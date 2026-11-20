@@ -54,7 +54,7 @@ export async function startApprovalApp(
   }
 }
 
-if (import.meta.main) {
+export async function main() {
   const app = await startApprovalApp();
   console.error(`Agent approvals listening on ${app.socketPath}`);
   const stop = () => {
@@ -71,3 +71,5 @@ if (import.meta.main) {
     await app.close();
   }
 }
+
+if (import.meta.main) await main();

@@ -3,7 +3,7 @@
   "hooks": {
     "preToolUse": [
       {
-        "command": "bun \"/absolute/path/to/omochi/examples/agent-approval/hook.ts\" cursor",
+        "command": "omochi-agent-approval hook cursor",
         "matcher": ".*",
         "timeout": 360,
         "failClosed": false

@@ -72,3 +72,10 @@ bun run quickstart
 ## ライセンス
 
 [Apache-2.0](LICENSE)
+
+## HubなしでSDKとrendererを使う
+
+[直接接続例](examples/direct-renderer/README.md)には、ブラウザー内とWebSocketの2構成があります。
+rendererはSDKのAppやRuntimeを参照せず、A2UIメッセージで接続します。
+import先の変更は[移行ガイド](docs/migrations/sdk-renderer-separation.md)、
+Agent Approvalなどの独立アプリは[Exporters](exporters/README.md)を参照してください。

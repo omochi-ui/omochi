@@ -30,6 +30,6 @@ Surfaces remain available while the MCP server runs. To respond to buttons, the 
 
 ## Add tool approval controls
 
-The [agent approval example](https://github.com/omochi-ui/omochi/tree/main/examples/agent-approval) provides an Approve/Reject view for Codex, Claude Code, Cursor, and OpenCode. Follow its README to configure hooks and run the demo. This example runs from a source checkout.
+The [Agent Approval Exporter](https://github.com/omochi-ui/omochi/tree/main/exporters/agent-approval) provides an Approve/Reject view for Codex, Claude Code, Cursor, and OpenCode. Follow its README to install the standalone package, configure hooks, and run the demo.
 
 Approval follows each agent's permission controls. Check which hooks are supported and what happens when the service is unavailable before using it.

@@ -72,3 +72,11 @@ bun run quickstart
 ## License
 
 [Apache-2.0](LICENSE)
+
+## SDK and renderer without a Hub
+
+See [direct-renderer](examples/direct-renderer/README.md) for browser-local and
+WebSocket compositions. The renderer accepts A2UI messages independently of the
+SDK runtime. See the [migration guide](docs/migrations/sdk-renderer-separation.md)
+for changed imports and [Exporters](exporters/README.md) for standalone apps such
+as Agent Approval.

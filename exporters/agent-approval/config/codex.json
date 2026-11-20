@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"/absolute/path/to/omochi/examples/agent-approval/hook.ts\" codex",
+            "command": "omochi-agent-approval hook codex",
             "timeout": 360,
             "statusMessage": "Waiting for Omochi approval"
           }

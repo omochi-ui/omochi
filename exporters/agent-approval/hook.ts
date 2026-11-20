@@ -2,8 +2,7 @@ import { hookOutput, normalizeHook, type CommandAgent } from './adapters.ts';
 import { requestApproval } from './client.ts';
 import { MAX_FRAME_BYTES } from './protocol.ts';
 
-async function main(): Promise<void> {
-  const agent = process.argv[2];
+export async function main(agent = process.argv[2]): Promise<void> {
   if (!['codex', 'claude-code', 'cursor'].includes(agent ?? '')) {
     console.error('Usage: bun hook.ts codex|claude-code|cursor');
     return;

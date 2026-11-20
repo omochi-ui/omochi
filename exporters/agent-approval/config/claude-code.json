@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"/absolute/path/to/omochi/examples/agent-approval/hook.ts\" claude-code",
+            "command": "omochi-agent-approval hook claude-code",
             "timeout": 360
           }
         ]

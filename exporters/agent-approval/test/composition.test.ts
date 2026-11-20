@@ -28,7 +28,7 @@ test('documented composition serves the dashboard and routes all four demo decis
       'up',
       '--port',
       '0',
-      'examples/agent-approval/omochi.toml',
+      'exporters/agent-approval/omochi.toml',
     ],
     {
       cwd: repository,
@@ -69,7 +69,7 @@ test('documented composition serves the dashboard and routes all four demo decis
   };
   await waitFor(() => socket.readyState === WebSocket.OPEN && !!surfaceId);
   const demo = Bun.spawn(
-    [process.execPath, 'examples/agent-approval/demo.ts'],
+    [process.execPath, 'exporters/agent-approval/demo.ts'],
     {
       cwd: repository,
       env,
