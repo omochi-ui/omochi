@@ -15,7 +15,7 @@ ui.image(photo)
 ui.video(clip)
 ```
 
-TypeScriptは`app.resources.file(path, mimeType?)`・`app.resources.bytes(data, mimeType)`、Rustは`app.resources.file(path, Option<&str>)?`・`app.resources.bytes(&data, mime)?`です。いずれも`omochi://resources/<id>`のURIを返します。ブラウザーがアプリのファイルシステムへアクセスする必要はありません。
+TypeScriptの`ResourceRegistry.bytes(data, mimeType)`はブラウザーでも使えます。ファイルは`@omochi-ui/sdk/node`の`FileResourceRegistry`を`App`の第3引数へ渡し、`resources.file(path, mimeType?)`で登録します。Rustは`app.resources.file(path, Option<&str>)?`・`app.resources.bytes(&data, mime)?`です。いずれも`omochi://resources/<id>`のURIを返します。ブラウザーがアプリのファイルシステムへアクセスする必要はありません。
 
 ## 登録と解放
 

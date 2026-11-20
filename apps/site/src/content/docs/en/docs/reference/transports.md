@@ -10,7 +10,7 @@ Choose the connection between an SDK app and its clients.
 | Transport | Use | Availability |
 | --- | --- | --- |
 | `LocalServerTransport` | Publish an app for discovery by a Hub | Python, Node.js/Bun, Rust |
-| `StdioTransport` | JSONL stdin/stdout for a bridge or custom client | All SDKs; default for `app.start()` |
+| `StdioTransport` | JSONL stdin/stdout for a bridge or custom client | All SDKs; TypeScript imports from `/node` and passes an explicit transport |
 | `WebSocketTransport` | Attach a caller-owned WebSocket-like connection | Python, TypeScript |
 | `WebSocketServerTransport` | Host browser clients directly | Node.js/Bun |
 | `CallbackTransport` | Integrate with another message channel | All SDKs |

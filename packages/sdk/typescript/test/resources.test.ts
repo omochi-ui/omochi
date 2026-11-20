@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from '@omochi-ui/core/testing';
-import { ResourceRegistry } from '../src/resources.js';
+import { FileResourceRegistry as ResourceRegistry } from '../src/node/resources.js';
 import { App } from '../src/index.js';
 import { WebSocketServerTransport } from '../src/node/index.js';
 const fixture = JSON.parse(

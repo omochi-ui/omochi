@@ -15,7 +15,7 @@ ui.image(photo)
 ui.video(clip)
 ```
 
-TypeScript uses `app.resources.file(path, mimeType?)` and `app.resources.bytes(data, mimeType)`. Rust uses `app.resources.file(path, Option<&str>)?` and `app.resources.bytes(&data, mime)?`. All return `omochi://resources/<id>` URIs. The browser does not need access to the app's filesystem.
+TypeScript uses `ResourceRegistry.bytes(data, mimeType)` for browser-safe byte resources. For files, import `FileResourceRegistry` from `@omochi-ui/sdk/node`, pass it as the third `App` constructor argument, and call `resources.file(path, mimeType?)`. Rust uses `app.resources.file(path, Option<&str>)?` and `app.resources.bytes(&data, mime)?`. All return `omochi://resources/<id>` URIs. The browser does not need access to the app's filesystem.
 
 ## Registration and release
 

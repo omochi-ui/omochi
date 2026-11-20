@@ -3,7 +3,7 @@ import {
   resourceHello,
   type ResourceFrame,
 } from '@omochi-ui/core';
-import { ResourceRegistry } from '../resources.js';
+import { type ResourceStore } from '../resources.js';
 
 import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
 
@@ -48,7 +48,7 @@ interface PendingReceive {
  * renderer and merges their inbound messages into a single stream for the Runtime.
  */
 export class LocalServerTransport implements Transport {
-  resources?: ResourceRegistry;
+  resources?: ResourceStore;
   readonly capabilities: ReadonlySet<string>;
   readonly ready: Promise<void>;
 

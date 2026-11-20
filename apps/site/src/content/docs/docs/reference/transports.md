@@ -10,7 +10,7 @@ SDKアプリとクライアントの接続方法を選びます。
 | Transport | 用途 | 対応 |
 | --- | --- | --- |
 | `LocalServerTransport` | Hubが検出できるアプリを公開 | Python・Node.js/Bun・Rust |
-| `StdioTransport` | ブリッジや独自クライアントへ標準入出力のJSONLを渡す | 全SDK。`app.start()`の既定 |
+| `StdioTransport` | ブリッジや独自クライアントへ標準入出力のJSONLを渡す | 全SDK。TypeScriptは`/node`からimportし、transportを明示 |
 | `WebSocketTransport` | 呼び出し元が持つWebSocket相当の接続を使う | Python・TypeScript |
 | `WebSocketServerTransport` | ブラウザーを直接接続するサーバー | Node.js/Bun |
 | `CallbackTransport` | 別のメッセージ経路に組み込む | 全SDK |

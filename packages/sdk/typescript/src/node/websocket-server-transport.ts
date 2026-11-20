@@ -6,7 +6,7 @@ import {
   serveResources,
   type ResourceFrame,
 } from '@omochi-ui/core';
-import { ResourceRegistry } from '../resources.js';
+import { type ResourceStore } from '../resources.js';
 import { createServer, type Server } from 'node:http';
 
 import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
@@ -49,7 +49,7 @@ function displayHost(host: string): string {
 }
 
 export class WebSocketServerTransport implements Transport {
-  resources?: ResourceRegistry;
+  resources?: ResourceStore;
   readonly capabilities: ReadonlySet<string>;
   readonly ready: Promise<void>;
 

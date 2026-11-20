@@ -1,5 +1,5 @@
 import { schema, App } from '@omochi-ui/sdk';
-import { LocalServerTransport } from '@omochi-ui/sdk/node';
+import { LocalServerTransport, StdioTransport } from '@omochi-ui/sdk/node';
 
 const state: { temperature: number; result: string | null } = {
   temperature: 50,
@@ -41,5 +41,5 @@ await app.start(
         name: 'TypeScript example',
         icon: '\u{1F537}',
       })
-    : undefined,
+    : new StdioTransport(),
 );

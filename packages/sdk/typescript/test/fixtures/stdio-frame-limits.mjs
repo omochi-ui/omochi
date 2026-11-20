@@ -1,8 +1,9 @@
+import { StdioTransport } from '@omochi-ui/sdk/node';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { App, StdioTransport, schema } from '@omochi-ui/sdk';
+import { App, schema } from '@omochi-ui/sdk';
 
 const limit = 4 * 1024 * 1024;
 const mode = process.argv[3];

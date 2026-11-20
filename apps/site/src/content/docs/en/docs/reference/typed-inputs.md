@@ -104,7 +104,8 @@ Combine explicit fields with a browser object when its keys are dynamic. The ren
 TypeScript infers the result type:
 
 ```ts
-import { mergeObjects, MERGE_OBJECTS_CAPABILITY, StdioTransport } from "@omochi-ui/sdk";
+import { mergeObjects, MERGE_OBJECTS_CAPABILITY } from "@omochi-ui/sdk";
+import { StdioTransport } from "@omochi-ui/sdk/node";
 // Inside a Surface; run expects { title: string; count: number }.
 const counts = ui.local("counts", { count: 1 });
 ui.button("Run", run.call(mergeObjects({ title: "x" }, counts.value())));

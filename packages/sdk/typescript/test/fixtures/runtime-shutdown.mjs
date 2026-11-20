@@ -1,3 +1,4 @@
+import { StdioTransport } from '@omochi-ui/sdk/node';
 // Strict rejection handling and natural process exit catch detached reads/listeners.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-import { App, CallbackTransport, StdioTransport, schema } from '@omochi-ui/sdk';
+import { App, CallbackTransport, schema } from '@omochi-ui/sdk';
 import {
   LocalServerTransport,
   WebSocketServerTransport,
