@@ -1,6 +1,6 @@
-import { assertResolvedInput } from './expressions.js';
-import { MessageProcessor, type A2uiMessage } from '@a2ui/web_core/v0_9';
-import type { ReactCatalogComponent } from '@a2ui/react/v0_9';
+import { assertResolvedInput } from '@omochi-ui/renderer';
+import { type A2uiMessage } from '@a2ui/web_core/v0_9';
+import { createA2uiRenderer, type Processor } from '@omochi-ui/renderer';
 import {
   SessionFault,
   type ApplyResult,
@@ -13,19 +13,15 @@ import {
   type Unsubscribe,
 } from '@omochi-ui/core/browser';
 import { BrowserImages } from './images.js';
-import { createResourceCatalog } from './resources.js';
-import {
-  createActionMessage,
-  messageSurfaceId,
-  prepareRendererMessage,
-} from './messages.js';
+import { createResourceCatalog } from '@omochi-ui/renderer';
+import { messageSurfaceId } from '@omochi-ui/renderer';
 import {
   applyDirectCreate,
   applyDirectDataPatch,
   preserveDirectRoot,
 } from './data-patch.js';
 
-export type Processor = MessageProcessor<ReactCatalogComponent>;
+export type { Processor } from '@omochi-ui/renderer';
 export interface A2uiSession {
   processor: Processor | null;
   surfaceIds: readonly string[];
@@ -60,30 +56,33 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     source.imagePolicy === 'sdk-png' ? 'Disconnected' : 'Connecting…';
   let error: string | null = null;
   let errorCode: SessionErrorCode | null = null;
-  const catalog = createResourceCatalog(source.imagePolicy);
-  const processor: Processor = new MessageProcessor([catalog], (action) => {
-    if (applying || stopping || closed) return;
-    try {
-      assertResolvedInput(action.context);
-    } catch (failure) {
-      error = failure instanceof Error ? failure.message : String(failure);
-      publish();
-      return;
-    }
-    const lease = leases.get(action.surfaceId);
-    if (!lease || lease.signal.aborted) return;
-    void source
-      .action(
-        lease.id,
-        createActionMessage(action, processor.getClientDataModel()),
-      )
-      .catch(() => {
+  const catalog = createResourceCatalog(
+    source.imagePolicy === 'native' ? 'url' : 'scoped',
+  );
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => {
+      if (!('action' in message)) return;
+      const action = message.action;
+      if (applying || stopping || closed) return;
+      try {
+        assertResolvedInput(action.context);
+      } catch (failure) {
+        error = failure instanceof Error ? failure.message : String(failure);
+        publish();
+        return;
+      }
+      const lease = leases.get(action.surfaceId);
+      if (!lease || lease.signal.aborted) return;
+      void source.action(lease.id, message).catch(() => {
         if (!closed && !lease.signal.aborted) {
           error = new SessionFault('SourceUnavailable').message;
           publish();
         }
       });
+    },
   });
+  const processor = renderer.processor;
   let snapshot: Readonly<A2uiSession> = {
     processor,
     surfaceIds: [],
@@ -163,7 +162,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
         for (const id of previous) forgetSurface(id);
         for (const lease of event.leases) bind(lease);
         for (const message of event.messages) checkCatalog(message);
-        processor.processMessages(event.messages.map(prepareRendererMessage));
+        renderer.apply(event.messages);
         services.set(event.service, new Set(attempted));
       } else {
         const message = event.message;
@@ -190,7 +189,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
           'createSurface' in message
         )
           applyDirectCreate(processor, message, event.budget);
-        else processor.processMessages([prepareRendererMessage(message)]);
+        else renderer.apply([message]);
         if ('deleteSurface' in message) ids.delete(id);
       }
     } catch (failure) {
@@ -261,7 +260,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
       publish();
     });
   } catch (failure) {
-    processor.model.dispose();
+    renderer.close();
     throw failure;
   }
   void source.start().catch((failure) => {
@@ -299,7 +298,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
           images = null;
           created.unsubscribe();
           deleted.unsubscribe();
-          processor.model.dispose();
+          renderer.close();
           closed = true;
           applying = false;
           status = 'Disconnected';

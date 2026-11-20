@@ -29,7 +29,7 @@
     "check": "bun run format:check && bun run lint && bun run typecheck:web && bun run typecheck:python",
     "build": "bun run build:sdk-local && bun run build:web && cargo build --manifest-path crates/Cargo.toml --locked -p omochi-cli -p omochi-utils",
     "quickstart": "bun run build && bun run omochi-ui up --open examples/quickstart/omochi.toml",
-    "test": "bun run build && bun run test:format && bun run test:checks && bun run --filter './packages/**' test && bun run test:server-rust && bun --check --tsconfig-override tests/native/tsconfig.json && OMOCHI_NATIVE_TEST=1 bun test tests/native packages/renderer/test/native.test.ts && bun run test:approval && bun run test:packaging && bun run test:sdk-ownership",
+    "test": "bun run build && bun run test:format && bun run test:checks && bun run test:boundaries && bun run --filter './packages/**' test && bun run test:server-rust && bun --check --tsconfig-override tests/native/tsconfig.json && OMOCHI_NATIVE_TEST=1 bun test tests/native packages/hub-ui/test/renderer-native.test.ts && bun run test:approval && bun run test:packaging && bun run test:sdk-ownership",
     "test:packaging": "bun run release:typecheck && bun test scripts/release.test.ts scripts/native-release.test.ts && python3 -B scripts/test_native_packaging.py && python3 -B scripts/test_build_local.py",
     "test:renderer-package": "bun run build:web && bun scripts/test-renderer-package.ts",
     "test:approval": "bun --check --tsconfig-override examples/agent-approval/tsconfig.json && bun test ./examples/agent-approval/test",
@@ -46,7 +46,7 @@
     "release:stage:npm": "bun scripts/release.ts stage-npm",
     "build:native": "bun run build:sdk-local && bun run --filter @omochi-ui/core build && bun run --filter @omochi-ui/renderer build && bun run --filter @omochi-ui/hub-ui build && cargo build --manifest-path crates/Cargo.toml --locked -p omochi-cli -p omochi-utils",
     "build:native:release": "python3 scripts/package-native.py",
-    "test:native-renderer": "bun run build:native && OMOCHI_NATIVE_TEST=1 bun test packages/renderer/test/native.test.ts",
+    "test:native-renderer": "bun run build:native && OMOCHI_NATIVE_TEST=1 bun test packages/hub-ui/test/renderer-native.test.ts",
     "release:native:check": "bun scripts/native-release.ts check",
     "release:native:pack:crates": "python3 scripts/package-crates.py",
     "release:native:pack:npm": "python3 scripts/package-native-npm.py",
@@ -72,7 +72,11 @@
     "build:hosted": "bun run build:web && bun run --filter @omochi-ui/hub-transport build:wasm && bun run --filter @omochi-ui/hub-ui build:hosted",
     "test:dashboard-sharing": "bun run build:native && bun run build:hosted && cargo build --manifest-path crates/Cargo.toml --locked -p omochi-hub --example dashboard_fixture && bun tests/browser/sharing.mjs",
     "check:dashboard-app": "bun run --filter @omochi-ui/dashboard-app check",
-    "build:sdk-local": "python3 scripts/build-local.py"
+    "build:sdk-local": "python3 scripts/build-local.py",
+    "example:direct": "bun run --filter @omochi-ui/example-direct-renderer dev",
+    "example:direct:server": "bun run examples/direct-renderer/server.ts",
+    "test:direct-renderer": "node tests/browser/direct-renderer.mjs",
+    "test:boundaries": "bun test scripts/boundaries.test.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
@@ -106,7 +110,8 @@
     "experiments/browser-dashboard/hub",
     "experiments/browser-dashboard/app",
     "packages/hub-transport",
-    "apps/dashboard"
+    "apps/dashboard",
+    "examples/direct-renderer"
   ],
   "trustedDependencies": [
     "esbuild"

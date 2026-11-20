@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
-import { BrowserImages } from '../src/images.js';
-import { A2uiWebSocketClient, type Processor } from '../src/client.js';
+import { BrowserImages } from '../src/renderer/images.js';
+import { A2uiWebSocketClient, type Processor } from '../src/renderer/client.js';
 
 const headers = {
   'content-type': 'image/png',

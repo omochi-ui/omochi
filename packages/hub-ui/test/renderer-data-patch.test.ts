@@ -18,10 +18,13 @@ import {
   type ApplyResult,
   type ClientMessage,
 } from '@omochi-ui/core/browser';
-import { resourceCatalog } from '../src/resources.js';
-import { applyDirectCreate, applyDirectDataPatch } from '../src/data-patch.js';
-import { createActionMessage, type Processor } from '../src/client.js';
-import { createA2uiSession } from '../src/session.js';
+import { resourceCatalog } from '@omochi-ui/renderer';
+import {
+  applyDirectCreate,
+  applyDirectDataPatch,
+} from '../src/renderer/data-patch.js';
+import { createActionMessage, type Processor } from '../src/renderer/client.js';
+import { createA2uiSession } from '../src/renderer/session.js';
 
 const surfaceId = `${'a'.repeat(64)}~app/main`;
 const create: A2uiMessage = {

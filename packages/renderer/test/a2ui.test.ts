@@ -1,0 +1,144 @@
+import { expect } from 'bun:test';
+import { test } from '@omochi-ui/core/testing';
+import { createA2uiRenderer } from '../src/a2ui.js';
+import { resourceCatalog } from '../src/resources.js';
+
+test('standalone actions reject unresolved paths and preserve resolved null inputs', async (t) => {
+  const { GenericBinder, ComponentContext, ButtonApi } =
+    await import('@a2ui/web_core/v0_9');
+  const messages: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage: (message) => messages.push(message),
+  });
+  t.after(() => renderer.close());
+  renderer.apply([
+    {
+      version: 'v0.9',
+      createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
+    },
+    {
+      version: 'v0.9',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: {
+              event: { name: 'run', context: { input: { path: '/missing' } } },
+            },
+          },
+          { id: 'label', component: 'Text', text: 'Run' },
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const errors: string[] = [];
+  surface.onError.subscribe((error) => {
+    errors.push(String(error.message));
+  });
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  await binder.snapshot.action();
+  expect(messages).toEqual([]);
+  expect(errors.join(' ')).toContain('action input could not be resolved');
+  surface.dataModel.set('/missing', { count: 3 });
+  await binder.snapshot.action();
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toMatchObject({
+    action: { context: { input: { count: 3 } } },
+  });
+  renderer.apply([
+    {
+      version: 'v0.9',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            id: 'void',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'run', context: { input: null } } },
+          },
+        ],
+      },
+    },
+  ]);
+  const voidBinder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'void'),
+    ButtonApi.schema,
+  );
+  t.after(() => voidBinder.dispose());
+  await voidBinder.snapshot.action();
+  expect(messages).toHaveLength(2);
+  expect(messages[1]).toMatchObject({ action: { context: { input: null } } });
+});
+
+test('standalone renderer accepts opaque surface IDs and disposes them', () => {
+  const messages: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage: (message) => messages.push(message),
+  });
+  try {
+    renderer.apply([
+      {
+        version: 'v0.9',
+        createSurface: {
+          surfaceId: 'opaque/id',
+          catalogId: resourceCatalog.id,
+        },
+      },
+    ]);
+    expect(renderer.getSnapshot()).toEqual(['opaque/id']);
+    expect(messages).toEqual([]);
+    renderer.reset();
+    expect(renderer.getSnapshot()).toEqual([]);
+    renderer.close();
+    renderer.close();
+    expect(() => renderer.apply([])).toThrow('Renderer is closed');
+  } finally {
+    renderer.close();
+  }
+});
+
+test('A2UI fixture round trips input and removes and recreates a surface without an SDK', async (t) => {
+  const { GenericBinder, ComponentContext, ButtonApi } =
+    await import('@a2ui/web_core/v0_9');
+  const fixture = await Bun.file(
+    new URL('../../../spec/fixtures/basic.json', import.meta.url),
+  ).json();
+  const messages: import('@a2ui/web_core/v0_9').A2uiClientMessage[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage: (message) => messages.push(message),
+  });
+  t.after(() => renderer.close());
+  renderer.apply(fixture.initialMessages);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => void }>(
+    new ComponentContext(surface, 'action:run'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  surface.dataModel.set('/$local/form/temperature', 75);
+  binder.snapshot.action();
+  await Promise.resolve();
+  expect(messages).toHaveLength(1);
+  const message = messages[0]!;
+  expect('action' in message && message.action.context.input).toEqual({
+    temperature: 75,
+  });
+  renderer.apply(fixture.afterActionMessages);
+  renderer.apply([{ version: 'v0.9', deleteSurface: { surfaceId: 'main' } }]);
+  expect(renderer.getSnapshot()).toEqual([]);
+  renderer.apply(fixture.initialMessages);
+  expect(renderer.getSnapshot()).toEqual(['main']);
+  expect(renderer.processor.model.getSurface('main')).not.toBe(surface);
+});

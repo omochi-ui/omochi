@@ -65,7 +65,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/crates/target
       - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test tests/native/mcp.test.ts
-      - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/renderer/test/native.test.ts
+      - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/hub-ui/test/renderer-native.test.ts
       # Linux Clippy runs in lint.yml; retain coverage of the Apple backends.
       - if: runner.os == 'macOS'
         run: bun run lint:rust:server

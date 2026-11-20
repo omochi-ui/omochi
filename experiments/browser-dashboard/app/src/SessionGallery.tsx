@@ -1,4 +1,5 @@
-import { SurfaceView, type RendererSession } from '@omochi-ui/renderer';
+import { SurfaceView } from '../../../../packages/hub-ui/src/renderer/surface.js';
+import type { RendererSession } from '../../../../packages/hub-ui/src/renderer/session.js';
 import { useSyncExternalStore } from 'react';
 
 /** Shared connection preview and test consumer of the production renderer. */

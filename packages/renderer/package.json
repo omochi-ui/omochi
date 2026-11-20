@@ -1,8 +1,14 @@
 {
   "name": "@omochi-ui/renderer",
   "version": "0.2.2",
-  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
-  "files": ["dist", "src/styles.css"],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "dist",
+    "src/styles.css"
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -10,17 +16,20 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./styles.css": "./src/styles.css"
+    "./styles.css": "./src/styles.css",
+    "./a2ui": {
+      "types": "./dist/a2ui.d.ts",
+      "default": "./dist/a2ui.js"
+    }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "rm -rf dist && tsc -p tsconfig.json",
     "build:types": "tsc -p tsconfig.json --emitDeclarationOnly",
     "typecheck": "bun check -p tsconfig.test.json",
     "test": "bun check -p tsconfig.test.json && bun test ./test",
     "lint": "oxlint"
   },
   "dependencies": {
-    "@omochi-ui/core": "workspace:*",
     "@a2ui/markdown-it": "0.2.2",
     "@a2ui/react": "0.15.0",
     "@a2ui/web_core": "0.15.0",
@@ -35,7 +44,8 @@
     "@types/react-dom": "^19.2.3",
     "oxlint": "^1.90.0",
     "typescript": "~6.0.3",
-    "@types/markdown-it": "^14.1.2"
+    "@types/markdown-it": "^14.1.2",
+    "@omochi-ui/core": "workspace:*"
   },
   "repository": {
     "type": "git",

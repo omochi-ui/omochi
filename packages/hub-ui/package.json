@@ -11,6 +11,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./preview": {
+      "types": "./dist/preview/preview.d.ts",
+      "default": "./dist/preview/preview.js"
+    },
     "./contracts": {
       "types": "./dist/contracts/contracts.d.ts",
       "default": "./dist/contracts/contracts.js"
@@ -18,9 +22,9 @@
     "./assets": "./dist/index.html"
   },
   "scripts": {
-    "build": "bun check -p tsconfig.app.json && vite build && tsc -p tsconfig.contracts.json",
-    "build:types": "tsc -p tsconfig.contracts.json --emitDeclarationOnly",
-    "typecheck": "bun check -p tsconfig.app.json && bun check -p tsconfig.hosted.json && bun check -p tsconfig.contracts.json && bun check -p tsconfig.test.json",
+    "build": "bun check -p tsconfig.app.json && vite build && tsc -p tsconfig.contracts.json && tsc -p tsconfig.preview.json",
+    "build:types": "tsc -p tsconfig.contracts.json --emitDeclarationOnly && tsc -p tsconfig.preview.json --emitDeclarationOnly",
+    "typecheck": "bun check -p tsconfig.app.json && bun check -p tsconfig.hosted.json && bun check -p tsconfig.contracts.json && bun check -p tsconfig.preview.json --noEmit && bun check -p tsconfig.test.json",
     "dev": "vite",
     "lint": "oxlint",
     "test": "bun check -p tsconfig.test.json && bun test ./test",
@@ -33,10 +37,11 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-grid-layout": "2.3.0",
-    "react-i18next": "^17.1.12"
+    "react-i18next": "^17.1.12",
+    "@a2ui/web_core": "0.15.0",
+    "@omochi-ui/core": "workspace:*"
   },
   "devDependencies": {
-    "@omochi-ui/core": "workspace:*",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

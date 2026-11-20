@@ -7,7 +7,7 @@ import {
   isA2uiMessage,
   A2uiWebSocketClient,
   type Processor,
-} from '../src/client.js';
+} from '../src/renderer/client.js';
 test('creates a raw A2UI action message with the current client model', () => {
   const action = {
     name: 'run',
@@ -118,7 +118,7 @@ test('sessions accept surface updates, recover after disconnect, and stop retryi
 });
 
 test('an unresolved action is reported and never sent to the socket', async (t) => {
-  const { resourceCatalog } = await import('../src/resources.js');
+  const { resourceCatalog } = await import('@omochi-ui/renderer');
   const { ComponentContext, GenericBinder, ButtonApi } =
     await import('@a2ui/web_core/v0_9');
   const errors: (string | null)[] = [];

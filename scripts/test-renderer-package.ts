@@ -26,7 +26,11 @@ try {
     release.packages.map(({ manifest }) => [manifest.name, manifest.version]),
   );
   const dependencies: Record<string, string> = {};
-  for (const name of ['@omochi-ui/core', '@omochi-ui/renderer']) {
+  for (const name of [
+    '@omochi-ui/core',
+    '@omochi-ui/sdk',
+    '@omochi-ui/renderer',
+  ]) {
     const workspace = release.packages.find(
       ({ manifest }) => manifest.name === name,
     )!;
@@ -97,10 +101,10 @@ try {
   await writeFile(
     path.join(consumer, 'consumer.ts'),
     [
-      "import { SurfaceView, useA2uiSession, useA2uiSource, createA2uiSession, createLocalHubSession, createResourceCatalog, A2uiWebSocketClient, BrowserImages } from '@omochi-ui/renderer';",
-      "import type { LiveSession, RenderBudget } from '@omochi-ui/core/browser';",
-      'export const publicApi = { SurfaceView, useA2uiSession, useA2uiSource, createA2uiSession, createLocalHubSession, createResourceCatalog, A2uiWebSocketClient, BrowserImages };',
-      'export type BrowserContracts = { session: LiveSession; budget: RenderBudget };',
+      "import { SurfaceView, RendererSurface, createA2uiRenderer, createResourceCatalog } from '@omochi-ui/renderer';",
+      "import { App, CallbackTransport, ResourceRegistry } from '@omochi-ui/sdk';",
+      'export const sdk = { App, CallbackTransport, ResourceRegistry };',
+      'export const publicApi = { SurfaceView, RendererSurface, createA2uiRenderer, createResourceCatalog };',
     ].join('\n'),
   );
   await run(

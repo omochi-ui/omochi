@@ -8,10 +8,12 @@ export class NativeImages {
   private next = 0;
   private stopped = false;
   private readonly pending = new Map<number, Pending>();
-  constructor(
-    private readonly endpoint: string,
-    private readonly send: (value: unknown) => void,
-  ) {}
+  private readonly endpoint: string;
+  private readonly send: (value: unknown) => void;
+  constructor(endpoint: string, send: (value: unknown) => void) {
+    this.endpoint = endpoint;
+    this.send = send;
+  }
   response(value: Record<string, unknown>): void {
     if (!Number.isSafeInteger(value.id))
       throw new Error('Invalid image response');

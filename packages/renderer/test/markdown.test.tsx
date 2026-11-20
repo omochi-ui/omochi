@@ -3,21 +3,25 @@ import { test } from '@omochi-ui/core/testing';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ScopedMarkdown } from '../src/markdown.js';
 import { ScopedImage } from '../src/image_view.js';
-import { BrowserImages } from '../src/images.js';
+import type { BrowserImageScope } from '../src/images.js';
 
 test('scoped Text Markdown and Image never put service URLs into browser image elements', () => {
-  const images = new BrowserImages('ws://localhost/ws', () => {});
-  images.update('main', 'opaque');
+  const scope: BrowserImageScope = {
+    signal: new AbortController().signal,
+    async load() {
+      throw new Error('static rendering must not load images');
+    },
+  };
   const html = renderToStaticMarkup(
     <>
       <ScopedMarkdown
-        imageScope={images.scope('main')}
+        imageScope={scope}
         text={
           '**Before** ![Diagram](https://private.example/markdown.png?secret=hidden) and [explicit link](https://example.com/)\n\n- Item'
         }
       />
       <ScopedImage
-        scope={images.scope('main')}
+        scope={scope}
         uri="https://private.example/image.png?secret=hidden"
         description="Photo"
         style={{}}
@@ -31,5 +35,4 @@ test('scoped Text Markdown and Image never put service URLs into browser image e
   assert(html.includes('<strong>Before</strong>'));
   assert(html.includes('href="https://example.com/"'));
   assert(html.includes('<li>'));
-  images.close();
 });

@@ -5,7 +5,7 @@ import {
   type Processor,
   type RendererSession,
 } from './session.js';
-export { createActionMessage, isA2uiMessage } from './messages.js';
+export { createActionMessage, isA2uiMessage } from '@omochi-ui/renderer';
 export type { Processor } from './session.js';
 
 export interface A2uiWebSocketClientCallbacks {
@@ -20,10 +20,12 @@ export class A2uiWebSocketClient {
   private session: RendererSession | null = null;
   private unsubscribe: (() => void) | null = null;
   private stopped = false;
-  constructor(
-    private readonly url: string,
-    private readonly callbacks: A2uiWebSocketClientCallbacks,
-  ) {}
+  private readonly url: string;
+  private readonly callbacks: A2uiWebSocketClientCallbacks;
+  constructor(url: string, callbacks: A2uiWebSocketClientCallbacks) {
+    this.url = url;
+    this.callbacks = callbacks;
+  }
   connect(): void {
     if (this.session || this.stopped) return;
     const session = createA2uiSession(createLocalHubSession(this.url));

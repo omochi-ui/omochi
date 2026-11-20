@@ -341,12 +341,13 @@ grant records and live application state. See the
 [schema](../spec/board-export.schema.json) and
 [codec](../packages/hub-ui/src/board-codec.ts).
 
-[`packages/renderer`](../packages/renderer/src/session.ts) connects a `LiveSession`
-to one authoritative A2UI processor sink. It applies source messages synchronously,
-tracks leases and exposes snapshots for React observers. Observers do not apply
-messages or acknowledge delivery independently. Closing a session stops its
-source, retracts Surfaces and releases model/image state. Layout and media
-overrides adapt the Basic Catalog while preserving A2UI actions and data paths.
+[`packages/renderer`](../packages/renderer/src/a2ui.tsx) consumes A2UI messages
+synchronously and emits client messages without knowing the SDK, Hub, or service
+addresses. Catalogs and media resolution are supplied by the consuming app.
+The [dashboard adapter](../packages/hub-ui/src/renderer/session.ts) connects a
+LiveSession to this sink, owns leases and image lifetimes, and exposes dashboard
+snapshots. Observers do not apply messages or acknowledge delivery independently.
+Closing the adapter stops its source, retracts surfaces and releases state.
 
 The dashboard editor keeps a draft, detects conflicting saves and supports grid
 drag/resize plus keyboard/button layout adjustments. Board view hides navigation

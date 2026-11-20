@@ -1,5 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import { createA2uiSession, type RendererSession } from '@omochi-ui/renderer';
+import {
+  createA2uiSession,
+  type RendererSession,
+} from '../../../../packages/hub-ui/src/renderer/session.js';
 import {
   browserSessionDiagnostics,
   createBrowserSession,

@@ -83,7 +83,12 @@ export function ConnectionScreen({
   return (
     <DashboardNavigationProvider>
       <App
-        environment={{ authority: { kind: 'owner' }, session: source, boards }}
+        environment={{
+          authority: { kind: 'owner' },
+          session: source,
+          boards,
+          serviceSelection: 'selected-service',
+        }}
         connectionUi={
           <div className="connections-page">
             <header>

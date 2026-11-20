@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
-import { resolveResourceUrl } from '../src/resources.js';
+import { resolveResourceUrl } from '../src/renderer/resource-url.js';
 
 test('resolves resource URIs using the connection and service, without changing ordinary URLs', () => {
   const id = 'a'.repeat(32),

@@ -118,6 +118,7 @@ function Connections(props: ConnectionScreenProps) {
           key={active.id}
           environment={{
             session: active.session,
+            serviceSelection: 'all-surfaces',
             boards: active.boards,
             authority: active.owner
               ? { kind: 'owner' }

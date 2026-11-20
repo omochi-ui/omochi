@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { A2uiWebSocketClient, type Processor } from '../src/client.js';
+import { A2uiWebSocketClient, type Processor } from '../src/renderer/client.js';
 
 // Exercises the actual renderer model/client API, not DOM layout or browser input.
 test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(

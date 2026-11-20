@@ -8,6 +8,11 @@ aggregation remains an [opt-in experiment](../../experiments/browser-dashboard/R
 See [architecture](../../docs/architecture.md), [sharing and recovery](../../docs/dashboard-sharing.md),
 [UI behavior](../../docs/dashboard-ui.md) and [hosted deployment](../../apps/dashboard/README.md).
 
+`@omochi-ui/hub-ui/preview` exports `useA2uiSession(url)` and `SurfaceView` for
+the development preview. This application adapter owns the native connection,
+image negotiation, acknowledgements, revocable image scopes and service resource
+routes; the standalone renderer remains independent of the Hub.
+
 ## Localization
 
 Both the local hub dashboard and the hosted dashboard use [i18next](https://www.i18next.com/)
@@ -60,3 +65,12 @@ cold share startup, remembered dashboards, explicit share persistence, cross-tab
 endpoint ownership, and narrow Japanese layouts. It uses Chromium with real
 IndexedDB/Web Locks and controlled transport responses. Screenshots are written
 to `/tmp/omochi-connections-screenshots` (or `SCREENSHOT_DIR`).
+
+## Application boundary
+
+This package implements the dashboard application and builds its local and hosted
+assets. `apps/dashboard` hosts those assets; it is not the renderer library.
+The dashboard owns service discovery, connection state, sharing, boards, and
+resource authorization. Its `src/renderer` adapters feed A2UI into the public
+renderer package. The renderer can also be used without this application or a
+Hub, as demonstrated by `examples/direct-renderer`.

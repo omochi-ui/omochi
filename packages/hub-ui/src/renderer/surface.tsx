@@ -1,4 +1,5 @@
-import { ResourceContext } from './resources.js';
+import { resolveResourceUrl } from './resource-url.js';
+import { SurfaceView as RendererSurface } from '@omochi-ui/renderer';
 import {
   useEffect,
   useMemo,
@@ -14,8 +15,6 @@ import {
   type RendererSession,
 } from './session.js';
 import { createLocalHubSession } from './local-source.js';
-import { A2uiSurface, MarkdownContext } from '@a2ui/react/v0_9';
-import { renderMarkdown } from '@a2ui/markdown-it';
 
 export type { A2uiSession } from './session.js';
 const emptySession: Readonly<A2uiSession> = {
@@ -108,26 +107,21 @@ export function SurfaceView({
   surfaceId: string;
   fallback?: ReactNode;
 }) {
-  const surface = session.processor?.model.surfacesMap.get(surfaceId);
   return (
-    <div className="omochi-surface a2ui-light">
-      <ResourceContext.Provider
-        value={{
-          endpoint: session.endpoint,
+    <RendererSurface
+      processor={session.processor}
+      surfaceId={surfaceId}
+      fallback={fallback}
+      resolveResource={(uri) =>
+        resolveResourceUrl(
+          uri,
+          session.endpoint,
           surfaceId,
-          baseUrl: session.resourceBaseUrl,
-          scopedImages: session.images !== null,
-          imageScope: session.images?.scope(surfaceId),
-        }}
-      >
-        <MarkdownContext.Provider value={renderMarkdown}>
-          {surface ? (
-            <A2uiSurface key={surfaceId} surface={surface} />
-          ) : (
-            fallback
-          )}
-        </MarkdownContext.Provider>
-      </ResourceContext.Provider>
-    </div>
+          session.resourceBaseUrl,
+        )
+      }
+      scopedImages={session.images !== null}
+      imageScope={session.images?.scope(surfaceId)}
+    />
   );
 }

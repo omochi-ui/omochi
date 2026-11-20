@@ -11,7 +11,7 @@ import {
   type SurfaceLease,
   type Unsubscribe,
 } from '@omochi-ui/core/browser';
-import { isA2uiMessage, messageSurfaceId } from './messages.js';
+import { isA2uiMessage, messageSurfaceId } from '@omochi-ui/renderer';
 import { NativeImages } from './native-images.js';
 
 interface LocalLease {
@@ -39,7 +39,9 @@ class LocalHubSession implements LiveSession {
   private sequence = 0;
   private resyncs = 0;
   private reconnect: ReturnType<typeof setTimeout> | null = null;
-  constructor(private readonly url: string) {
+  private readonly url: string;
+  constructor(url: string) {
+    this.url = url;
     this.status = { kind: 'status', sourceId: url, state: 'Connecting…' };
   }
   subscribe(listener: (event: LiveEvent) => void): Unsubscribe {

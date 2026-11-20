@@ -14,7 +14,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { SurfaceView, useA2uiSource } from '@omochi-ui/renderer';
+import { SurfaceView, useA2uiSource } from './renderer/surface.js';
 import { Button } from './Button.js';
 import { Icon } from './Icon.js';
 import { PanelGrid } from './PanelGrid.js';
@@ -70,7 +70,7 @@ export function DashboardWorkspace({
   const { t } = useTranslation();
   const session = useA2uiSource(environment.session);
   const services: readonly ServiceView[] = session.services;
-  const direct = environment.session.imagePolicy === 'sdk-png';
+  const direct = environment.serviceSelection === 'selected-service';
   const shared =
     environment.authority.kind === 'share'
       ? environment.authority.permissions
