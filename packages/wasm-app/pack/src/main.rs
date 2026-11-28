@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use object::{Architecture, BinaryFormat, Object};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -27,6 +27,9 @@ enum Command {
         /// A new distribution directory (.app on macOS).
         #[arg(long)]
         output: PathBuf,
+        /// Stable reverse-DNS identifier for a macOS app (defaults to one derived from its name).
+        #[arg(long)]
+        bundle_id: Option<String>,
     },
 }
 
@@ -62,17 +65,49 @@ impl Target {
     }
 }
 
-fn pack(component: &Path, host: &Path, target: Target, output: &Path) -> Result<()> {
-    let mut header = [0; 8];
-    fs::File::open(component)?.read_exact(&mut header)?;
-    ensure!(&header == b"\0asm\x0d\0\x01\0", "expected a Wasm component");
-    target.check_host(host)?;
-    if matches!(target, Target::MacosArm64) {
+fn macos_bundle_id(output: &Path, requested: Option<&str>) -> Result<String> {
+    ensure!(
+        output.extension().is_some_and(|s| s == "app"),
+        "macOS output must have the .app extension"
+    );
+    if let Some(id) = requested {
         ensure!(
-            output.extension().is_some_and(|s| s == "app"),
-            "macOS output must have the .app extension"
+            id.contains('.')
+                && id.split('.').all(|part| !part.is_empty()
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
+            "--bundle-id must be a dotted identifier containing ASCII letters, digits or hyphens"
         );
+        return Ok(id.to_owned());
     }
+    let name = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("supply --bundle-id for a non-UTF-8 app name")?;
+    let digest = format!("{:x}", Sha256::digest(name.as_bytes()));
+    Ok(format!("fyi.omochi.app-{}", &digest[..32]))
+}
+
+fn pack(
+    component: &Path,
+    host: &Path,
+    target: Target,
+    output: &Path,
+    bundle_id: Option<&str>,
+) -> Result<()> {
+    let plist = if matches!(target, Target::MacosArm64) {
+        let id = macos_bundle_id(output, bundle_id)?;
+        Some(include_str!("Info.plist").replace("BUNDLE_IDENTIFIER", &id))
+    } else {
+        ensure!(
+            bundle_id.is_none(),
+            "--bundle-id is only valid for a macOS target"
+        );
+        None
+    };
+    let bytes = fs::read(component)?;
+    omochi_app_host::validate_component(&bytes)
+        .context("component is incompatible with the omochi:app application host")?;
+    target.check_host(host)?;
 
     let parent = output
         .parent()
@@ -88,12 +123,9 @@ fn pack(component: &Path, host: &Path, target: Target, output: &Path) -> Result<
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     }
-    fs::copy(component, binary_dir.join("app.wasm"))?;
-    if matches!(target, Target::MacosArm64) {
-        fs::write(
-            staging.path().join("Contents/Info.plist"),
-            include_str!("Info.plist"),
-        )?;
+    fs::write(binary_dir.join("app.wasm"), &bytes)?;
+    if let Some(plist) = plist {
+        fs::write(staging.path().join("Contents/Info.plist"), plist)?;
     }
     ensure!(!output.try_exists()?, "output already exists");
     fs::rename(staging.path(), output)?;
@@ -106,6 +138,7 @@ fn main() -> Result<()> {
         host,
         target,
         output,
+        bundle_id,
     } = Cli::parse().command;
-    pack(&component, &host, target, &output)
+    pack(&component, &host, target, &output, bundle_id.as_deref())
 }

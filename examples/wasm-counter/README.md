@@ -47,7 +47,9 @@ cargo build --locked --release --manifest-path packages/wasm-app/Cargo.toml -p o
 | Windows x86_64 | `omochi pack counter.wasm --target windows-x86-64 --host packages/wasm-app/target/release/omochi-app-host.exe --output Counter` | Open `Counter/omochi-app.exe` |
 | macOS arm64 | `omochi pack counter.wasm --target macos-arm64 --host packages/wasm-app/target/release/omochi-app-host --output Counter.app` | `open Counter.app` |
 
-The packer checks the host executable format and architecture and creates a new directory containing the executable and unchanged component bytes. Distribute the whole directory, preserving executable permissions. Local macOS builds produce a runnable app bundle. Distributing to other machines through Gatekeeper also requires signing and notarization by the distributor. Use a native OS or a POSIX archiver that preserves permissions when preparing Unix bundles.
+The packer checks the component’s WASI imports and WIT export signatures without running the guest. It checks the host executable format and architecture, then creates a new directory containing the executable and unchanged component bytes. Distribute the whole directory, preserving executable permissions. Local macOS builds produce a runnable app bundle. Distributing to other machines through Gatekeeper also requires signing and notarization by the distributor. Use a native OS or a POSIX archiver that preserves permissions when preparing Unix bundles.
+
+For a macOS release, pass a stable reverse-DNS identifier such as `--bundle-id com.example.counter`. By default, the packer derives the identifier from the output’s `.app` name. Rebuilding in a different directory preserves it. Renaming the output changes the default identifier.
 
 Click **Increment** once. A2UI updates the count from 0 to 1. Passing `--trace` to the executable prints the accepted updates and dispatched Actions as JSON lines.
 

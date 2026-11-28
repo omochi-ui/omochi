@@ -40,12 +40,25 @@ fn messages(batch: Result<Vec<String>, String>) -> Result<Vec<Value>> {
         .collect()
 }
 
+fn prepare(engine: &Engine, component: &Component) -> Result<ApplicationPre<State>> {
+    let mut linker = Linker::new(engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+    Ok(ApplicationPre::new(linker.instantiate_pre(component)?)?)
+}
+
+/// Check the host's WASI imports and generated WIT export types without running the guest.
+pub fn validate_component(bytes: &[u8]) -> Result<()> {
+    let engine = Engine::default();
+    let component = Component::from_binary(&engine, bytes)?;
+    prepare(&engine, &component)?;
+    Ok(())
+}
+
 impl Session {
     pub fn open(path: &Path) -> Result<(Self, Vec<Value>)> {
         let engine = Engine::default();
         let component = Component::from_file(&engine, path)?;
-        let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+        let prepared = prepare(&engine, &component)?;
         let mut store = Store::new(
             &engine,
             State {
@@ -53,7 +66,7 @@ impl Session {
                 table: ResourceTable::new(),
             },
         );
-        let app = Application::instantiate(&mut store, &component, &linker)?;
+        let app = prepared.instantiate(&mut store)?;
         let initial = messages(app.call_initialize(&mut store)?)?;
         Ok((Self { store, app }, initial))
     }

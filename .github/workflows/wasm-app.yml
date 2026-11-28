@@ -61,6 +61,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev xvfb xauth
       - name: Build the native host and packaging command
         run: cargo build --locked --workspace --features counter-smoke --manifest-path packages/wasm-app/Cargo.toml
+      - name: Test packaging and component validation
+        run: cargo test --locked --manifest-path packages/wasm-app/Cargo.toml -p omochi
       - name: Exercise WIT without a window
         run: cargo run --locked --no-default-features --manifest-path packages/wasm-app/host/Cargo.toml --example check_counter -- counter.wasm
       - name: Verify the packaged window
