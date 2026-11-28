@@ -1,17 +1,16 @@
 # PyTorch training exporter
 
-Publish one training process as an Omochi service. Install in the Python 3.11+
-environment where the model runs, from the repository root:
+Publish one training process as an Omochi service. From the repository root,
+install the exporter in the Python 3.11+ environment where the model runs.
+Building the SDK's native local transport from the same checkout requires Rust.
 
 ```sh
-pip install ./exporters/pytorch
+python -m pip install ./packages/sdk/python ./exporters/pytorch
 ```
 
 Use the PyTorch build appropriate to your CPU/CUDA environment. The exporter
 does not select or replace it. For the CPU example on Linux, install PyTorch
 with `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
-The exporter depends on the Omochi Python SDK. To use your SDK checkout,
-include `./packages/sdk/python` in the install command (requires Rust).
 
 Import `report` and call it once at the end of each epoch with the metrics
 already computed by your training loop:
@@ -55,8 +54,9 @@ state while the service is offline.
   time in milliseconds for the indicated step. The example synchronizes the
   CUDA device at measurement boundaries; timing is opt-in.
 - **GPU** is published when utilization and total/free memory can be sampled.
-  Install `pip install './exporters/pytorch[gpu]'` on a CUDA machine with a
-  working NVIDIA driver. Run the example with `--device cuda --timing` and add
+  On a CUDA machine with a working NVIDIA driver, install with
+  `python -m pip install ./packages/sdk/python './exporters/pytorch[gpu]'`.
+  Run the example with `--device cuda --timing` and add
   all three surfaces from that service to the board. Each GPU row reports
   device utilization and used/total memory (MiB). When `device` is omitted,
   sampling covers visible GPUs after CUDA initialization. Specifying `cpu`

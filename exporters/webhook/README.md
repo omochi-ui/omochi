@@ -1,17 +1,16 @@
 # Webhook inbox
 
 Receive GitHub pushes and Grafana Alerting notifications in one A2UI service.
-Install with Python 3.11+ from the repository root:
+Install with Python 3.11+ and Rust from the repository root. Build the SDK
+from the same checkout to include its native local transport.
 
 ```sh
 python -m venv .venv-webhook
 . .venv-webhook/bin/activate
-pip install ./exporters/webhook
+python -m pip install ./packages/sdk/python ./exporters/webhook
 ```
 
-The package depends on the Omochi Python SDK. For an unreleased checkout install
-`./packages/sdk/python` in the same pip command (Rust is required to build its
-local IPC adapter). On Windows activate the venv under `Scripts`.
+On Windows activate the venv under `Scripts`.
 
 Set `GITHUB_WEBHOOK_SECRET` to the secret configured in the GitHub webhook and
 `GRAFANA_WEBHOOK_TOKEN` to the Grafana contact point's bearer credential. For a
