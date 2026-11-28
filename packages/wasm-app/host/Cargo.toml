@@ -1,0 +1,11 @@
+[package]
+name = "omochi-app-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "anyhow"] }
+wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }

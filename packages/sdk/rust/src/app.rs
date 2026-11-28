@@ -1,3 +1,4 @@
+#[cfg(feature = "runtime")]
 use crate::resources::{ResourceRegistry, hello};
 use std::{
     collections::HashMap,
@@ -11,15 +12,14 @@ use std::{
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use tokio::{
-    sync::{Mutex, mpsc, oneshot},
-    task::JoinSet,
-};
+use tokio::sync::{Mutex, mpsc, oneshot};
+#[cfg(feature = "runtime")]
+use tokio::task::JoinSet;
 
-use crate::{
-    ActionHandle, Declaration, Error, Reconciler, Result, STANDARD_CATALOG, StdioTransport,
-    Transport, Ui,
-};
+use crate::{ActionHandle, Declaration, Error, Reconciler, Result, STANDARD_CATALOG, Ui};
+
+#[cfg(feature = "runtime")]
+use crate::{StdioTransport, Transport};
 
 type ActionFuture = Pin<Box<dyn Future<Output = Result<()>> + Send + 'static>>;
 type View<S> = Arc<dyn Fn(&mut Ui, &S) -> Result<()> + Send + Sync>;
@@ -73,6 +73,7 @@ impl<S> ActionContext<S> {
 }
 
 pub struct App<S> {
+    #[cfg(feature = "runtime")]
     pub resources: ResourceRegistry,
     catalog_id: String,
     state: Arc<Mutex<S>>,
@@ -86,6 +87,7 @@ impl<S: Send + Sync + 'static> App<S> {
     }
     pub fn with_catalog(state: S, catalog_id: impl Into<String>) -> Self {
         Self {
+            #[cfg(feature = "runtime")]
             resources: ResourceRegistry::default(),
             catalog_id: catalog_id.into(),
             state: Arc::new(Mutex::new(state)),
@@ -138,15 +140,18 @@ impl<S: Send + Sync + 'static> App<S> {
     pub fn build(self) -> Runtime<S> {
         Runtime::new(self)
     }
+    #[cfg(feature = "runtime")]
     pub async fn start(self) -> Result<()> {
         self.build().start().await
     }
+    #[cfg(feature = "runtime")]
     pub async fn start_with<T: Transport + 'static>(self, transport: T) -> Result<()> {
         self.build().start_with(transport).await
     }
 }
 
 pub struct Runtime<S> {
+    #[cfg(feature = "runtime")]
     pub resources: ResourceRegistry,
     catalog_id: String,
     state: Arc<Mutex<S>>,
@@ -154,16 +159,20 @@ pub struct Runtime<S> {
     surface_order: Vec<String>,
     actions: HashMap<String, RegisteredAction<S>>,
     reconciler: Reconciler,
+    #[cfg(feature = "runtime")]
     transport: Option<Box<dyn Transport>>,
     revision: Arc<AtomicU64>,
+    #[cfg(feature = "runtime")]
     started: bool,
     ready: bool,
     closed: bool,
+    #[cfg(feature = "runtime")]
     tasks: JoinSet<Result<()>>,
 }
 impl<S: Send + Sync + 'static> Runtime<S> {
     fn new(app: App<S>) -> Self {
         Self {
+            #[cfg(feature = "runtime")]
             resources: app.resources,
             catalog_id: app.catalog_id,
             state: app.state,
@@ -171,11 +180,14 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             surface_order: app.surface_order,
             actions: app.actions,
             reconciler: Reconciler::default(),
+            #[cfg(feature = "runtime")]
             transport: None,
             revision: Arc::new(AtomicU64::new(0)),
+            #[cfg(feature = "runtime")]
             started: false,
             ready: false,
             closed: false,
+            #[cfg(feature = "runtime")]
             tasks: JoinSet::new(),
         }
     }
@@ -195,12 +207,14 @@ impl<S: Send + Sync + 'static> Runtime<S> {
     pub fn is_closed(&self) -> bool {
         self.closed
     }
+    #[cfg(feature = "runtime")]
     pub fn spawn<F>(&mut self, task: F)
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
         self.tasks.spawn(task);
     }
+    #[cfg(feature = "runtime")]
     pub async fn shutdown(&mut self) {
         self.tasks.abort_all();
         while self.tasks.join_next().await.is_some() {}
@@ -232,6 +246,7 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         let mut all = vec![];
         for surface_id in self.surface_order.clone() {
             let messages = self.render(&surface_id).await?;
+            #[cfg(feature = "runtime")]
             if let Some(transport) = &mut self.transport {
                 for message in &messages {
                     transport.send(message).await?;
@@ -368,6 +383,7 @@ impl<S: Send + Sync + 'static> Runtime<S> {
     pub async fn dispatch(&mut self, message: Value) -> Result<Vec<Value>> {
         self.handle(message).await
     }
+    #[cfg(feature = "runtime")]
     pub async fn start_with<T: Transport + 'static>(&mut self, mut transport: T) -> Result<()> {
         if self.started {
             return Err(Error::Declaration(
@@ -408,6 +424,7 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         self.shutdown().await;
         result
     }
+    #[cfg(feature = "runtime")]
     pub async fn start(&mut self) -> Result<()> {
         self.start_with(StdioTransport::new()).await
     }
