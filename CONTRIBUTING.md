@@ -16,7 +16,7 @@ uv sync --locked
 bun run build
 ```
 
-Follow the [usage instructions](README.md#use-it) to open the dashboard.
+Follow the [usage instructions](README.md#open-omochi-dashboard) to open the dashboard.
 For hub frontend work, run `bun run omochi-ui hub` and, in another terminal,
 `bun run --filter @omochi-ui/hub-ui dev`. The frontend proxies the hub on port 5555;
 set `OMOCHI_HUB` to use another address.
