@@ -73,6 +73,8 @@ with `bun run --filter @omochi-ui/dev-server dev` from a built checkout. Open
 the preview URL printed by the bridge. Alternatively, launch the same command following
 `--` as a child and feed its stdout JSONL to your renderer. Keep stdout
 reserved for A2UI and send training logs to stderr.
+The renderer can leave stdin closed. If it closes the pipe it reads from,
+the exporter stops sending updates for the current run and training continues.
 
 **Renderer contract.** A2UI v0.9 Basic Catalog. Every surface uses Column and
 Text with literal values. There are no data references or Actions. SDK

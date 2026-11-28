@@ -2,28 +2,60 @@
 
 import asyncio
 import atexit
+import json
 import os
+import sys
 import threading
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from io import UnsupportedOperation
 from uuid import uuid4
 
-from omochi_ui import LocalServerTransport, StdioTransport
+from omochi_ui import LocalServerTransport
 
 from .metrics import StepTiming, TrainingSurfaces, cuda_rows
 
 __all__ = ["StepTiming", "close", "report"]
 
 
-class _Run:
+class _StdioRun:
     def __init__(self):
         self.surfaces = TrainingSurfaces()
-        self.transport = (
-            StdioTransport()
-            if os.environ.get("OMOCHI_TORCH_STDIO") == "1"
-            else LocalServerTransport(
-                os.environ.get("OMOCHI_TORCH_RUN_ID") or f"training-{uuid4().hex}",
-                name=os.environ.get("OMOCHI_TORCH_NAME") or "PyTorch training",
-            )
+        self.closed = False
+
+    def publish(self, training, gpu, timing):
+        if self.closed:
+            return
+        try:
+            fd = sys.stdout.fileno()
+        except (AttributeError, UnsupportedOperation):
+            fd = None
+        try:
+            # A failed flush must not leave bytes pending on the trainer's sys.stdout.
+            with (
+                nullcontext(sys.stdout)
+                if fd is None
+                else open(fd, "w", encoding="utf-8", closefd=False)
+            ) as out:
+                for message in self.surfaces.report(training, gpu, timing):
+                    line = json.dumps(
+                        message, separators=(",", ":"), ensure_ascii=False
+                    )
+                    out.write(line + "\n")
+                out.flush()
+        except BrokenPipeError:
+            self.close()
+
+    def close(self):
+        self.closed = True
+
+
+class _LocalRun:
+    def __init__(self):
+        self.surfaces = TrainingSurfaces()
+        self.transport = LocalServerTransport(
+            os.environ.get("OMOCHI_TORCH_RUN_ID") or f"training-{uuid4().hex}",
+            name=os.environ.get("OMOCHI_TORCH_NAME") or "PyTorch training",
         )
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(
@@ -37,7 +69,10 @@ class _Run:
         async for _ in self.transport.receive():
             pass
 
-    async def publish(self, training, gpu, timing):
+    def publish(self, training, gpu, timing):
+        self.submit(self._publish(training, gpu, timing))
+
+    async def _publish(self, training, gpu, timing):
         if self.reader is not None and self.reader.done():
             self.reader.result()
             raise RuntimeError("A2UI connection closed")
@@ -96,9 +131,13 @@ def report(
     with _lock:
         first_report = _run is None
         if first_report:
-            _run = _Run()
+            _run = (
+                _StdioRun()
+                if os.environ.get("OMOCHI_TORCH_STDIO") == "1"
+                else _LocalRun()
+            )
         try:
-            _run.submit(_run.publish(training, gpu, timing))
+            _run.publish(training, gpu, timing)
             if first_report:
                 # Native IPC registers its teardown when first loaded. Unpublish first.
                 atexit.register(close)
