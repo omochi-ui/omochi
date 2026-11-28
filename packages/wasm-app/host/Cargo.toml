@@ -4,8 +4,31 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[[bin]]
+name = "omochi-app-host"
+path = "src/main.rs"
+required-features = ["gui"]
+
 [dependencies]
 anyhow = "1"
 serde_json = "1"
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "anyhow"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+omochi-renderer-egui = { path = "../../native-renderer/egui", optional = true }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:omochi-renderer-egui"]
+counter-smoke = ["gui", "dep:image"]
+
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png"]
+optional = true
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.37", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37", optional = true, default-features = false, features = ["default_fonts", "wgpu"] }
