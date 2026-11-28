@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { chromium } from './cdp.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -98,11 +99,12 @@ try {
     ],
     { SDK_URL: new URL(sdk).origin },
   );
-  await wait(
-    () => /http:\/\/127\.0\.0\.1:\d+/.test(vite.log),
-    () => vite.log,
-  );
-  const url = vite.log.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  const viteUrl = () =>
+    stripVTControlCharacters(vite.log).match(
+      /(http:\/\/127\.0\.0\.1:\d+)\//,
+    )?.[1];
+  await wait(viteUrl, () => vite.log);
+  const url = viteUrl();
   browser = await chromium(path.join(temp, 'profile'));
   const exceptions = [];
   const unsubscribe = browser.onEvent((event) => {
