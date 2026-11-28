@@ -1,0 +1,93 @@
+{
+  "action": {
+    "action": {
+      "context": {
+        "input": "Done"
+      },
+      "name": "run",
+      "sourceComponentId": "action:run",
+      "surfaceId": "main",
+      "timestamp": "2026-08-12T00:00:00.000Z"
+    },
+    "version": "v0.9"
+  },
+  "initial": [
+    {
+      "createSurface": {
+        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "sendDataModel": true,
+        "surfaceId": "main"
+      },
+      "version": "v0.9"
+    },
+    {
+      "updateComponents": {
+        "components": [
+          {
+            "component": "Text",
+            "id": "status",
+            "text": "Ready"
+          },
+          {
+            "component": "Text",
+            "id": "action:run:label",
+            "text": "Run"
+          },
+          {
+            "action": {
+              "event": {
+                "context": {
+                  "input": {
+                    "path": "/$local/next"
+                  }
+                },
+                "name": "run"
+              }
+            },
+            "child": "action:run:label",
+            "component": "Button",
+            "id": "action:run"
+          },
+          {
+            "children": [
+              "status",
+              "action:run"
+            ],
+            "component": "Column",
+            "id": "root"
+          }
+        ],
+        "surfaceId": "main"
+      },
+      "version": "v0.9"
+    },
+    {
+      "updateDataModel": {
+        "path": "/",
+        "surfaceId": "main",
+        "value": {
+          "$local": {
+            "next": "Done"
+          },
+          "inputs": {}
+        }
+      },
+      "version": "v0.9"
+    }
+  ],
+  "updates": [
+    {
+      "updateComponents": {
+        "components": [
+          {
+            "component": "Text",
+            "id": "status",
+            "text": "Done"
+          }
+        ],
+        "surfaceId": "main"
+      },
+      "version": "v0.9"
+    }
+  ]
+}

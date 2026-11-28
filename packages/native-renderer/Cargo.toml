@@ -1,0 +1,10 @@
+[workspace]
+members = ["core", "egui"]
+resolver = "3"
+
+[workspace.dependencies]
+omochi-renderer-core = { path = "core" }
+serde_json = "1"
+
+[profile.dev]
+debug = 0
