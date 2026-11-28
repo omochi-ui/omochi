@@ -19,5 +19,8 @@ tokio.workspace = true
 tokio-util = { version = "0.7", features = ["codec"] }
 futures-util = { version = "0.3", features = ["sink"] }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+
 [profile.dev]
 debug = 0
