@@ -34,7 +34,7 @@ Each successful result is a list of strings containing individual JSON message o
 
 ## Pack and launch
 
-Build a matching host on each target with a native Rust toolchain and the normal eframe graphics prerequisites. On Ubuntu install `libxkbcommon-dev libwayland-dev libgl1-mesa-dev`. Install the packaging command on the machine doing the packing:
+Build a matching host on each target with a native Rust toolchain and the normal eframe graphics prerequisites. On Ubuntu install `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev`. Install the packaging command on the machine doing the packing:
 
 ```sh
 cargo install --locked --path packages/wasm-app/pack

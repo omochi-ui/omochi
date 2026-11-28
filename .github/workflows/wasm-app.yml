@@ -58,7 +58,7 @@ jobs:
           name: counter-component
       - name: Install Linux display libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev xvfb xauth
       - name: Build the native host and packaging command
         run: cargo build --locked --workspace --features counter-smoke --manifest-path packages/wasm-app/Cargo.toml
       - name: Exercise WIT without a window
