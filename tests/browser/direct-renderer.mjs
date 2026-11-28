@@ -73,10 +73,26 @@ try {
     () => server.log,
   );
   const sdk = server.log.match(/Direct SDK: (ws:\/\/\S+)/)[1];
+  const viteBin = 'examples/direct-renderer/node_modules/.bin/vite';
+  const dist = path.join(temp, 'dist');
+  const build = start([
+    viteBin,
+    'build',
+    'examples/direct-renderer',
+    '--outDir',
+    dist,
+  ]);
+  const [buildCode] = await once(build.child, 'exit');
+  assert.equal(buildCode, 0, build.log);
   const vite = start(
     [
-      'examples/direct-renderer/node_modules/.bin/vite',
+      viteBin,
+      'preview',
       'examples/direct-renderer',
+      '--outDir',
+      dist,
+      '--host',
+      '127.0.0.1',
       '--port',
       '0',
     ],
@@ -105,6 +121,12 @@ try {
     await browser.command('Page.navigate', { url: `${url}/?mode=${mode}` });
     await contains('Count: 0');
     await click('Increment');
+    await contains('Count: 1');
+    await browser.command('Page.navigate', {
+      url: `${url}/?mode=memory&history=1`,
+    });
+    await contains('Count: 0');
+    await browser.evaluate('history.back()');
     await contains('Count: 1');
     await browser.evaluate(
       "document.querySelector('input[type=range]').focus()",

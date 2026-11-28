@@ -28,7 +28,6 @@ const root = createRoot(document.getElementById('root')!);
 root.render(<View />);
 let dispose: () => void;
 if (new URLSearchParams(location.search).get('mode') === 'websocket') {
-  let stopped = false;
   let socket: WebSocket;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const connect = () => {
@@ -46,7 +45,7 @@ if (new URLSearchParams(location.search).get('mode') === 'websocket') {
     socket.onclose = () => {
       renderer.reset();
       status.textContent = 'Disconnected';
-      if (!stopped) timer = setTimeout(connect, 1000);
+      timer = setTimeout(connect, 1000);
     };
     send = (message) => {
       if (socket.readyState === WebSocket.OPEN)
@@ -55,10 +54,19 @@ if (new URLSearchParams(location.search).get('mode') === 'websocket') {
   };
   connect();
   dispose = () => {
-    stopped = true;
     clearTimeout(timer);
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
     socket.close();
+    renderer.reset();
   };
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) dispose();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) connect();
+  });
 } else {
   const queue: JsonObject[] = [];
   let wake: (() => void) | undefined;
@@ -92,12 +100,9 @@ if (new URLSearchParams(location.search).get('mode') === 'websocket') {
     transport.stopReceiving();
   };
 }
-window.addEventListener(
-  'pagehide',
-  () => {
-    dispose();
-    root.unmount();
-    renderer.close();
-  },
-  { once: true },
-);
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted) return;
+  dispose();
+  root.unmount();
+  renderer.close();
+});
