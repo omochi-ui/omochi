@@ -1,6 +1,6 @@
 # Omochi Dashboard for the Web
 
-Start with the [Dashboard guide](../../apps/site/src/content/docs/en/docs/guides/dashboards.md) to connect a service, place its surface on a board and send an Action back to it. The [Flutter app](../../apps/mobile/README.md) provides a native client for the same services.
+Start with the [Dashboard guide](https://omochi.fyi/en/docs/guides/dashboards/) to connect a service, place its surface on a board and send an Action back to it. The [Flutter app](../../apps/mobile/README.md) provides a native client for the same services.
 
 ![Omochi Dashboard showing the version reported after the Node version action](docs/dashboard.webp)
 

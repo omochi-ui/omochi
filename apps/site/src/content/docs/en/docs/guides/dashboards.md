@@ -23,7 +23,7 @@ For services on another computer, the provider installs the CLI there and starts
 
 ## Open an existing board
 
-Recipients of a shared link can open it in a browser with the permissions set by the owner. On mobile or desktop, open the link in the **Omochi Flutter app** to use that board. The app can also register its embedded Hub with a Gateway to assemble its own boards. See the [native client guide](../mobile/).
+Recipients can open a shared board in a browser with the permissions granted by its owner. To view it in the **Omochi Flutter app**, paste the share link in **Hub connections**. To view individual service surfaces, register the app’s embedded Hub with their Gateway. See the [native client guide](../mobile/).
 
 Existing installations keep the same CLI commands, Hub storage and client connections. Start the Hub with its existing configuration directory to reuse boards, identities and grants.
 
