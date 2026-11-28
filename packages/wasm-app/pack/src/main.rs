@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use object::{Architecture, BinaryFormat, Object, ObjectKind, ObjectSegment, SegmentFlags};
+use object::read::macho::{FatArch, FatArch32, FatArch64, MachOFatFile};
+use object::{
+    Architecture, BinaryFormat, FileKind, Object, ObjectKind, ObjectSegment, SegmentFlags,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -40,6 +43,16 @@ enum Target {
     MacosArm64,
 }
 
+fn arm64_slice<F: FatArch>(bytes: &[u8]) -> Result<&[u8]> {
+    let universal = MachOFatFile::<F>::parse(bytes)?;
+    let arch = universal
+        .arches()
+        .iter()
+        .find(|arch| arch.architecture() == Architecture::Aarch64)
+        .context("macOS host has no arm64 slice")?;
+    Ok(arch.data(bytes)?)
+}
+
 impl Target {
     fn executable(self) -> &'static str {
         match self {
@@ -51,7 +64,13 @@ impl Target {
 
     fn check_host(self, path: &Path) -> Result<()> {
         let bytes = fs::read(path)?;
-        let file = object::File::parse(bytes.as_slice())?;
+        let bytes = bytes.as_slice();
+        let executable_bytes = match (self, FileKind::parse(bytes)?) {
+            (Self::MacosArm64, FileKind::MachOFat32) => arm64_slice::<FatArch32>(bytes)?,
+            (Self::MacosArm64, FileKind::MachOFat64) => arm64_slice::<FatArch64>(bytes)?,
+            _ => bytes,
+        };
+        let file = object::File::parse(executable_bytes)?;
         let expected = match self {
             Self::LinuxX86_64 => (BinaryFormat::Elf, Architecture::X86_64),
             Self::WindowsX86_64 => (BinaryFormat::Pe, Architecture::X86_64),

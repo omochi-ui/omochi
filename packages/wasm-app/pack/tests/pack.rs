@@ -149,3 +149,33 @@ fn rejects_relocatable_and_shared_elf_hosts() {
         assert!(!output.exists());
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn packs_universal_host_with_arm64_slice_without_modifying_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("host.c");
+    let host = temp.path().join("universal-host");
+    fs::write(&source, "int main(void) { return 0; }").unwrap();
+    assert!(
+        Command::new("cc")
+            .args(["-arch", "arm64", "-arch", "x86_64"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&host)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = temp.path().join("Counter.app");
+    let result = pack_with_host(APPLICATION, &output, "macos-arm64", &[], &host);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read(host).unwrap(),
+        fs::read(output.join("Contents/MacOS/omochi-app")).unwrap()
+    );
+}
