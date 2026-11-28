@@ -220,5 +220,5 @@ try {
 } finally {
   await browser?.close();
   for (const record of processes.reverse()) await stop(record);
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 5 });
 }
