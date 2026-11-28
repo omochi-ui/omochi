@@ -158,3 +158,15 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
 出力先ディレクトリを先に作り、必要な言語を指定します。`--check`は書き込まず、生成物が存在しないか古ければ失敗します。全オプションとスキーマ対応は[カタログ生成](../catalog-generation/)を参照してください。
 
 保存先は[設定](../configuration/)、よくあるエラーは[トラブルシューティング](../../understand/troubleshooting/)を参照してください。
+
+## Wasm GUI アプリのパッケージ化
+
+リポジトリのルートで Rust 製のパッケージコマンドをインストールし、対象の OS でネイティブホストをビルドします。
+
+```sh
+cargo install --locked --path packages/wasm-app/pack
+cargo build --locked --release --manifest-path packages/wasm-app/Cargo.toml -p omochi-app-host
+omochi pack counter.wasm --target linux-x86-64 --host packages/wasm-app/target/release/omochi-app-host --output Counter
+```
+
+`omochi:app@0.1.0` を実装したコンポーネントと、対象 OS 用のホスト実行ファイル（`--host`）を指定します。`--target` は `linux-x86-64`、`windows-x86-64`、`macos-arm64` から選びます。`--output` には新しいディレクトリを指定してください。Windows ではホストの `.exe` を使います。macOS では出力名を `.app` で終え、必要に応じて `--bundle-id com.example.counter` で固定 ID を指定します。配布するときは出力ディレクトリ全体を渡してください。

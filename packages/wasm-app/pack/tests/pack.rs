@@ -7,13 +7,23 @@ use std::{
 const APPLICATION: &str = include_str!("fixtures/application.wat");
 
 fn pack(wat: &str, output: &Path, target: &str, extra: &[&str]) -> Output {
+    pack_with_host(
+        wat,
+        output,
+        target,
+        extra,
+        &std::env::current_exe().unwrap(),
+    )
+}
+
+fn pack_with_host(wat: &str, output: &Path, target: &str, extra: &[&str], host: &Path) -> Output {
     let input = output.with_extension("wasm");
     fs::write(&input, wat::parse_str(wat).unwrap()).unwrap();
     Command::new(env!("CARGO_BIN_EXE_omochi"))
         .arg("pack")
         .arg(input)
         .arg("--host")
-        .arg(std::env::current_exe().unwrap())
+        .arg(host)
         .args(["--target", target, "--output"])
         .arg(output)
         .args(extra)
@@ -112,4 +122,30 @@ fn rejects_invalid_bundle_ids_before_creating_output() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("--bundle-id"));
     assert!(!output.exists());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn rejects_relocatable_and_shared_elf_hosts() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("host.c");
+    fs::write(&source, "int answer(void) { return 42; }").unwrap();
+    for (flag, name) in [("-c", "host.o"), ("-shared", "host.so")] {
+        let host = temp.path().join(name);
+        assert!(
+            Command::new("cc")
+                .arg(flag)
+                .arg(&source)
+                .arg("-o")
+                .arg(&host)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = temp.path().join("Counter");
+        let result = pack_with_host(APPLICATION, &output, "linux-x86-64", &[], &host);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("runnable executable"));
+        assert!(!output.exists());
+    }
 }

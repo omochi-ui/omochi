@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use object::{Architecture, BinaryFormat, Object};
+use object::{Architecture, BinaryFormat, Object, ObjectKind, ObjectSegment, SegmentFlags};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -61,6 +61,18 @@ impl Target {
             (file.format(), file.architecture()) == expected,
             "host does not match the requested OS and architecture"
         );
+        let executable = match (file.format(), file.kind()) {
+            // ELF uses ET_DYN for position-independent executables and shared libraries.
+            (BinaryFormat::Elf, ObjectKind::Executable | ObjectKind::Dynamic) => {
+                let entry = file.entry();
+                entry != 0 && file.segments().any(|segment| {
+                    matches!(segment.flags(), SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0)
+                        && entry.checked_sub(segment.address()).is_some_and(|offset| offset < segment.file_range().1)
+                })
+            }
+            (_, kind) => kind == ObjectKind::Executable,
+        };
+        ensure!(executable, "host must be a runnable executable");
         Ok(())
     }
 }

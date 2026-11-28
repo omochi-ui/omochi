@@ -158,3 +158,15 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
 Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. See [Catalog generation](../catalog-generation/) for all flags and schema support.
 
 See [configuration](../configuration/) for storage paths and [troubleshooting](../../understand/troubleshooting/) for common errors.
+
+## Package a standalone Wasm GUI application
+
+Install the separate Rust packaging command from the repository root and build the native host on the target platform.
+
+```sh
+cargo install --locked --path packages/wasm-app/pack
+cargo build --locked --release --manifest-path packages/wasm-app/Cargo.toml -p omochi-app-host
+omochi pack counter.wasm --target linux-x86-64 --host packages/wasm-app/target/release/omochi-app-host --output Counter
+```
+
+Pass a component implementing `omochi:app@0.1.0` and a matching host executable via `--host`. Set `--target` to `linux-x86-64`, `windows-x86-64`, or `macos-arm64`. The `--output` directory must be new. On Windows pass the host’s `.exe` path. On macOS use a new `.app` directory and optionally set a stable identifier with `--bundle-id com.example.counter`. Distribute the whole output directory.
