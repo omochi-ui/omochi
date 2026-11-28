@@ -32,9 +32,12 @@ public:
       if (item.button) {
         // QPushButton interprets ampersands as mnemonics.
         auto *button = new QPushButton(text.replace("&", "&&"), this);
+        button->setEnabled(panel.can_activate(surface, item.id));
         rows->addWidget(button);
-        connect(button, &QPushButton::clicked, this,
-                [this, id = item.id] { send(panel.action(surface, id)); });
+        connect(button, &QPushButton::clicked, this, [this, id = item.id] {
+          if (panel.can_activate(surface, id))
+            send(panel.action(surface, id));
+        });
       } else {
         auto *label = new QLabel(this);
         label->setTextFormat(Qt::PlainText);

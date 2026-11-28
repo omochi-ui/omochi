@@ -43,7 +43,9 @@ fn one_egui_click_roundtrips_through_the_rust_sdk() {
     let mut app = sdk::app().unwrap();
     let initial = executor.block_on(app.render("main")).unwrap();
     let mut panel = Panel::default();
-    for m in &initial {
+    let (model, components) = initial.split_last().unwrap();
+    assert!(model.get("updateDataModel").is_some());
+    for m in components {
         panel.apply(m).unwrap();
     }
     let ctx = egui::Context::default();
@@ -62,6 +64,11 @@ fn one_egui_click_roundtrips_through_the_rust_sdk() {
             .1
             .is_empty()
     );
+    assert!(frame(&ctx, &panel, vec![button(false)]).1.is_empty());
+
+    panel.apply(model).unwrap();
+    assert!(frame(&ctx, &panel, vec![]).1.is_empty());
+    assert!(frame(&ctx, &panel, vec![button(true)]).1.is_empty());
     let (_, mut actions) = frame(&ctx, &panel, vec![button(false)]);
     assert_eq!(actions.len(), 1);
     let action = actions.remove(0);

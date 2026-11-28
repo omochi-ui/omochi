@@ -14,6 +14,7 @@ pub fn view(
             Item::Text { text } => column.child(text.clone()),
             Item::Button { id, label } => {
                 let key = SharedString::from(format!("{surface}/{id}"));
+                let enabled = panel.can_activate(surface, id);
                 let id = id.clone();
                 let on_button = on_button.clone();
                 column.child(
@@ -23,9 +24,16 @@ pub fn view(
                         .rounded_sm()
                         .border_color(rgb(0x777777))
                         .px_2()
-                        .cursor_pointer()
                         .child(label.clone())
-                        .on_click(move |_, win, cx| on_button(&id, win, cx)),
+                        .when_else(
+                            enabled,
+                            |button| {
+                                button
+                                    .cursor_pointer()
+                                    .on_click(move |_, win, cx| on_button(&id, win, cx))
+                            },
+                            |button| button.opacity(0.5),
+                        ),
                 )
             }
         };

@@ -64,6 +64,20 @@ pub unsafe extern "C" fn omochi_panel_apply(handle: &mut Handle, message: Bytes)
 }
 
 /// # Safety
+/// The handle and byte slices must be valid for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_can_activate(
+    handle: &Handle,
+    surface: Bytes,
+    id: Bytes,
+) -> bool {
+    match unsafe { (surface.text(), id.text()) } {
+        (Ok(surface), Ok(id)) => handle.panel.can_activate(surface, id),
+        _ => false,
+    }
+}
+
+/// # Safety
 /// All slices are borrowed from the caller for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_panel_action(
@@ -82,7 +96,7 @@ pub unsafe extern "C" fn omochi_panel_action(
             true
         }
         Ok(None) => {
-            handle.result = "no such visible button".into();
+            handle.result = "button is unavailable".into();
             false
         }
         Err(err) => {

@@ -22,6 +22,7 @@ struct Row {
 Handle *omochi_panel_new();
 void omochi_panel_free(Handle *);
 bool omochi_panel_apply(Handle *, Bytes);
+bool omochi_panel_can_activate(const Handle *, Bytes surface, Bytes id);
 bool omochi_panel_action(Handle *, Bytes surface, Bytes id);
 Bytes omochi_panel_result(const Handle *);
 bool omochi_panel_row(const Handle *, Bytes surface, std::size_t index, Row *);
@@ -47,6 +48,9 @@ public:
   void apply(std::string_view json) {
     if (!omochi_panel_apply(handle, bytes(json)))
       throw std::invalid_argument(copy(omochi_panel_result(handle)));
+  }
+  bool can_activate(std::string_view surface, std::string_view id) const {
+    return omochi_panel_can_activate(handle, bytes(surface), bytes(id));
   }
   std::string action(std::string_view surface, std::string_view id) {
     if (!omochi_panel_action(handle, bytes(surface), bytes(id)))

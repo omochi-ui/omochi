@@ -12,7 +12,14 @@ pub fn show(ui: &mut egui::Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
                         ui.label(text);
                     }
                     Item::Button { id, label } => {
-                        let button = ui.push_id(id, |ui| ui.button(label)).inner;
+                        let button = ui
+                            .push_id(id, |ui| {
+                                ui.add_enabled(
+                                    panel.can_activate(surface_id, id),
+                                    egui::Button::new(label),
+                                )
+                            })
+                            .inner;
                         if button.clicked()
                             && let Some(action) = panel.action(surface_id, id)
                         {

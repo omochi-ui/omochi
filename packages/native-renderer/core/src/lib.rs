@@ -10,9 +10,18 @@ const BASIC: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.
 #[derive(Deserialize)]
 #[serde(tag = "component")]
 enum Component {
-    Column { children: Vec<String> },
-    Text { text: TextValue },
-    Button { child: String, action: EventAction },
+    Column {
+        children: Vec<String>,
+    },
+    Text {
+        text: TextValue,
+    },
+    Button {
+        child: String,
+        action: EventAction,
+        #[serde(default)]
+        checks: Vec<Value>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -53,17 +62,29 @@ pub struct Panel {
     surfaces: BTreeMap<String, Surface>,
 }
 
-fn lookup<'a>(model: &'a Value, path: &str) -> Result<&'a Value, String> {
+fn lookup<'a>(model: Option<&'a Value>, path: &str) -> Result<Option<&'a Value>, String> {
     if path.is_empty() || path == "/" {
         return Ok(model);
     }
     if !path.starts_with('/') {
         return Err(format!("expected absolute data reference: {path}"));
     }
-    Ok(model.pointer(path).unwrap_or(&Value::Null))
+    Ok(model.and_then(|root| root.pointer(path)))
 }
 
-fn resolve(expr: &Value, model: &Value) -> Result<Value, String> {
+/// Resolve each expression even if a sibling is pending, so syntax errors still reject the update.
+fn resolve_values<'a>(
+    values: impl IntoIterator<Item = &'a mut Value>,
+    model: Option<&Value>,
+) -> Result<bool, String> {
+    let mut ready = true;
+    for value in values {
+        ready &= resolve(value, model)?;
+    }
+    Ok(ready)
+}
+
+fn resolve(expr: &mut Value, model: Option<&Value>) -> Result<bool, String> {
     match expr {
         Value::Object(object) if object.contains_key("call") => {
             Err("function expressions are outside the native panel subset".into())
@@ -72,28 +93,28 @@ fn resolve(expr: &Value, model: &Value) -> Result<Value, String> {
             let path = object["path"]
                 .as_str()
                 .ok_or("expected string data reference")?;
-            Ok(lookup(model, path)?.clone())
+            if let Some(value) = lookup(model, path)? {
+                *expr = value.clone();
+                Ok(true)
+            } else {
+                Ok(false)
+            }
         }
-        Value::Object(object) => Ok(Value::Object(
-            object
-                .iter()
-                .map(|(k, v)| Ok((k.clone(), resolve(v, model)?)))
-                .collect::<Result<_, String>>()?,
-        )),
-        Value::Array(array) => array.iter().map(|v| resolve(v, model)).collect(),
-        value => Ok(value.clone()),
+        Value::Object(object) => resolve_values(object.values_mut(), model),
+        Value::Array(array) => resolve_values(array, model),
+        _ => Ok(true),
     }
 }
 
 impl TextValue {
-    fn display(&self, model: &Value) -> Result<String, String> {
+    fn display(&self, model: Option<&Value>) -> Result<String, String> {
         match self {
             Self::Literal(s) => Ok(s.clone()),
-            Self::Reference { path } => match lookup(model, path)? {
-                Value::String(s) => Ok(s.clone()),
-                Value::Null => Ok(String::new()), // model may arrive after components
-                _ => Err(format!("expected string at {path}")),
-            },
+            // Component and model deltas can arrive in separate messages.
+            Self::Reference { path } => Ok(lookup(model, path)?
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()),
         }
     }
 }
@@ -105,10 +126,10 @@ impl Surface {
             ..Default::default()
         };
         let mut components = HashMap::new();
-        let mut model = Value::Null;
+        let mut model = None;
         for msg in surface.snapshot.messages() {
             if let Some(value) = msg.pointer("/updateDataModel/value") {
-                model = value.clone();
+                model = Some(value.clone());
             }
             if let Some(batch) = msg
                 .pointer("/updateComponents/components")
@@ -118,6 +139,13 @@ impl Surface {
                     let id = value["id"].as_str().ok_or("missing component id")?;
                     let component: Component = serde_json::from_value(value.clone())
                         .map_err(|e| format!("component {id}: {e}"))?;
+                    if let Component::Button { checks, .. } = &component
+                        && !checks.is_empty()
+                    {
+                        return Err(format!(
+                            "button {id}: checks are outside the native panel subset"
+                        ));
+                    }
                     components.insert(id.to_owned(), component);
                 }
             }
@@ -139,24 +167,22 @@ impl Surface {
                     pending.extend(children.iter().rev().map(String::as_str))
                 }
                 Component::Text { text } => surface.items.push(Item::Text {
-                    text: text.display(&model)?,
+                    text: text.display(model.as_ref())?,
                 }),
-                Component::Button { child, action } => {
+                Component::Button { child, action, .. } => {
                     let Some(Component::Text { text }) = components.get(child) else {
                         return Err(format!("button {id} needs a Text child"));
                     };
                     let event = &action.event;
-                    let context: Map<String, Value> = event
-                        .context
-                        .iter()
-                        .map(|(key, expr)| Ok((key.clone(), resolve(expr, &model)?)))
-                        .collect::<Result<_, String>>()?;
-                    surface
-                        .events
-                        .insert(id.to_owned(), (event.name.clone(), Value::Object(context)));
+                    let mut context = event.context.clone();
+                    if resolve_values(context.values_mut(), model.as_ref())? {
+                        surface
+                            .events
+                            .insert(id.to_owned(), (event.name.clone(), Value::Object(context)));
+                    }
                     surface.items.push(Item::Button {
                         id: id.to_owned(),
-                        label: text.display(&model)?,
+                        label: text.display(model.as_ref())?,
                     });
                 }
             }
@@ -182,11 +208,16 @@ impl Panel {
             "updateDataModel",
             "deleteSurface",
         ];
-        let mut present = kinds.into_iter().filter(|kind| message.get(kind).is_some());
-        let kind = present.next().ok_or("missing server message")?;
-        if present.next().is_some() {
-            return Err("ambiguous server message".into());
+        let envelope = message
+            .as_object()
+            .ok_or("expected a server message object")?;
+        if envelope.len() != 2 {
+            return Err("expected only version and one server message".into());
         }
+        let kind = kinds
+            .into_iter()
+            .find(|kind| envelope.contains_key(*kind))
+            .ok_or("missing server message")?;
         let body = &message[kind];
         let id = body["surfaceId"]
             .as_str()
@@ -219,6 +250,13 @@ impl Panel {
             .get(surface)
             .map(|s| s.items.as_slice())
             .unwrap_or_default()
+    }
+
+    /// A button is enabled when all action context references exist in the current model.
+    pub fn can_activate(&self, surface: &str, id: &str) -> bool {
+        self.surfaces
+            .get(surface)
+            .is_some_and(|s| s.events.contains_key(id))
     }
 
     pub fn action(&self, surface: &str, id: &str) -> Option<Value> {

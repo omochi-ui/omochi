@@ -23,12 +23,14 @@ inline std::optional<std::string> draw(Panel &panel,
     auto *end = item.label.data() + item.label.size();
     auto size = ImGui::CalcTextSize(item.label.data(), end);
     auto pad = ImGui::GetStyle().FramePadding;
+    ImGui::BeginDisabled(!panel.can_activate(surface, item.id));
     if (ImGui::Button("##action", {size.x + 2 * pad.x, size.y + 2 * pad.y}))
       action = panel.action(surface, item.id);
     auto pos = ImGui::GetItemRectMin();
     ImGui::GetWindowDrawList()->AddText({pos.x + pad.x, pos.y + pad.y},
                                         ImGui::GetColorU32(ImGuiCol_Text),
                                         item.label.data(), end);
+    ImGui::EndDisabled();
     ImGui::PopID();
   }
   ImGui::PopID();

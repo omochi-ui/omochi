@@ -15,6 +15,11 @@ fn shared_fixture_and_recovery() {
     assert_eq!(panel.surface_ids(), ["main"]);
     for invalid in [
         "{broken".to_owned(),
+        json!({"version":"v0.9","action":{},"deleteSurface":{"surfaceId":"main"}}).to_string(),
+        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+            {"id":"run","component":"Button","child":"label","action":{"event":{"name":"guarded"}},
+             "checks":[{"condition":false,"message":"Unavailable"}]}
+        ]}}).to_string(),
         json!({"version":"v1.0","deleteSurface":{"surfaceId":"main"}}).to_string(),
         json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
             {"id":"status","component":"Text","text":"discarded"},
@@ -37,4 +42,64 @@ fn shared_fixture_and_recovery() {
         .unwrap();
     assert!(panel.items("main").is_empty());
     assert!(panel.action("main", "run").is_none());
+}
+
+#[test]
+fn action_waits_for_references_and_preserves_explicit_null() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer-sdk.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    let button = "action:run";
+    for msg in &fixture["initial"].as_array().unwrap()[..2] {
+        panel.apply(msg).unwrap();
+    }
+    assert!(!panel.can_activate("main", button));
+    assert!(panel.action("main", button).is_none());
+
+    panel.apply(&fixture["initial"][2]).unwrap();
+    assert!(panel.can_activate("main", button));
+    assert_eq!(
+        panel.action("main", button).unwrap()["action"]["context"]["input"],
+        "Done"
+    );
+
+    let mut update =
+        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/$local/next"}});
+    panel.apply(&update).unwrap();
+    assert!(!panel.can_activate("main", button));
+    assert!(panel.action("main", button).is_none());
+
+    update["updateDataModel"]["value"] = Value::Null;
+    panel.apply(&update).unwrap();
+    assert!(panel.can_activate("main", button));
+    assert_eq!(
+        panel.action("main", button).unwrap()["action"]["context"],
+        json!({"input": null})
+    );
+}
+
+#[test]
+fn text_binding_survives_components_arriving_before_the_model_change() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer-sdk.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    for msg in fixture["initial"].as_array().unwrap() {
+        panel.apply(msg).unwrap();
+    }
+    let update = |value| json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/value","value":value}});
+    panel.apply(&update(json!(12))).unwrap();
+    panel
+        .apply(
+            &json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+                {"id":"status","component":"Text","text":{"path":"/value"}}
+            ]}}),
+        )
+        .unwrap();
+    assert!(matches!(&panel.items("main")[0], Item::Text {text} if text.is_empty()));
+    panel.apply(&update(json!("Done"))).unwrap();
+    assert!(matches!(&panel.items("main")[0], Item::Text {text} if text == "Done"));
 }
