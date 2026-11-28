@@ -9,6 +9,17 @@
       "surfaceId": "main",
       "timestamp": "2026-08-12T00:00:00.000Z"
     },
+    "metadata": {
+      "a2uiClientDataModel": {
+        "version": "v0.9",
+        "surfaces": {
+          "main": {
+            "$local": {"next": "Done"},
+            "inputs": {}
+          }
+        }
+      }
+    },
     "version": "v0.9"
   },
   "initial": [

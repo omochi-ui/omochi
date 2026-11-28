@@ -59,6 +59,7 @@ struct Surface {
     snapshot: A2uiSnapshot,
     items: Vec<Item>,
     events: HashMap<String, (String, Value)>,
+    action_model: Option<Value>,
 }
 
 #[derive(Default)]
@@ -131,7 +132,11 @@ impl Surface {
         };
         let mut components = HashMap::new();
         let mut model = None;
+        let mut send_data_model = false;
         for msg in surface.snapshot.messages() {
+            if msg["createSurface"]["sendDataModel"] == true {
+                send_data_model = true;
+            }
             if let Some(value) = msg.pointer("/updateDataModel/value") {
                 model = Some(value.clone());
             }
@@ -218,6 +223,9 @@ impl Surface {
                     });
                 }
             }
+        }
+        if send_data_model {
+            surface.action_model = Some(model.unwrap_or_else(|| json!({})));
         }
         Ok(surface)
     }
@@ -312,9 +320,17 @@ impl Panel {
 
     pub fn action(&self, surface: &str, id: &str) -> Option<Value> {
         let (name, context) = self.surfaces.get(surface)?.events.get(id)?;
-        Some(
-            json!({"version":"v0.9","action":{"name":name,"surfaceId":surface,"sourceComponentId":id,
-            "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),"context":context}}),
-        )
+        let mut message = json!({"version":"v0.9","action":{"name":name,"surfaceId":surface,"sourceComponentId":id,
+            "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),"context":context}});
+        let models: BTreeMap<_, _> = self
+            .surfaces
+            .iter()
+            .filter_map(|(id, surface)| surface.action_model.as_ref().map(|model| (id, model)))
+            .collect();
+        if !models.is_empty() {
+            message["metadata"] =
+                json!({"a2uiClientDataModel":{"version":"v0.9","surfaces":models}});
+        }
+        Some(message)
     }
 }

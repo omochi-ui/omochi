@@ -48,6 +48,63 @@ fn shared_fixture_and_recovery() {
 }
 
 #[test]
+fn actions_share_current_models_from_opted_in_surfaces() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    for message in fixture["initial"].as_array().unwrap() {
+        panel.apply(message).unwrap();
+    }
+    let action = |panel: &Panel| panel.action("main", "run").unwrap();
+    assert!(action(&panel).get("metadata").is_none());
+
+    for id in ["settings", "draft"] {
+        let mut create = fixture["initial"][0].clone();
+        create["createSurface"]["surfaceId"] = id.into();
+        create["createSurface"]["sendDataModel"] = true.into();
+        panel.apply(&create).unwrap();
+    }
+    let apply_model = |panel: &mut Panel, body| {
+        panel
+            .apply(&json!({"version":"v0.9","updateDataModel":body}))
+            .unwrap();
+    };
+    apply_model(
+        &mut panel,
+        json!({"surfaceId":"draft","path":"/text","value":"new"}),
+    );
+    apply_model(
+        &mut panel,
+        json!({"surfaceId":"settings","path":"/theme","value":"light"}),
+    );
+    apply_model(
+        &mut panel,
+        json!({"surfaceId":"settings","path":"/theme","value":"dark"}),
+    );
+    assert_eq!(
+        action(&panel)["metadata"]["a2uiClientDataModel"],
+        json!({
+            "version":"v0.9","surfaces":{"draft":{"text":"new"},"settings":{"theme":"dark"}}
+        })
+    );
+
+    panel
+        .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":"settings"}}))
+        .unwrap();
+    apply_model(&mut panel, json!({"surfaceId":"draft","path":"/"}));
+    assert_eq!(
+        action(&panel)["metadata"]["a2uiClientDataModel"]["surfaces"],
+        json!({"draft":{}})
+    );
+    panel
+        .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":"draft"}}))
+        .unwrap();
+    assert!(action(&panel).get("metadata").is_none());
+}
+
+#[test]
 fn malformed_expressions_in_pending_components_reject_their_own_batch() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/native-renderer.json"
