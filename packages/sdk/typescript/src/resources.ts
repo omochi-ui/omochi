@@ -31,7 +31,9 @@ export class ResourceRegistry implements ResourceStore {
       this.total + data.byteLength > this.maxTotalBytes
     )
       throw new Error('resource storage limit exceeded');
-    const id = crypto.randomUUID().replaceAll('-', '');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
     this.entries.set(id, { data: new Uint8Array(data), mime });
     this.total += data.byteLength;
     return `omochi://resources/${id}`;

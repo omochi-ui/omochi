@@ -2,6 +2,25 @@ import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { ResourceRegistry } from '../src/resources.js';
 
+test('resource IDs encode all 16 random bytes on an HTTP origin', (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+  t.after(() => Object.defineProperty(globalThis, 'crypto', descriptor));
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues(bytes: Uint8Array) {
+        bytes.set(Array.from({ length: 16 }, (_, i) => i));
+        return bytes;
+      },
+    },
+  });
+  const registry = new ResourceRegistry();
+  t.after(() => registry.close());
+  expect(registry.bytes(new Uint8Array([1]), 'image/png')).toBe(
+    'omochi://resources/000102030405060708090a0b0c0d0e0f',
+  );
+});
+
 test('browser resources copy bytes, bound storage, and release on close', () => {
   const registry = new ResourceRegistry(4, 6);
   const data = new Uint8Array([1, 2, 3]);
