@@ -26,7 +26,7 @@ that owns the Surface.
 | Wasm GUI app | One component owns the app state. Each OS host calls it using Wasmtime and WASI Preview 2 and presents its Surfaces using egui. `omochi pack` combines the component with the target's host. | [Counter build and pack guide](../examples/wasm-counter/README.md) · [WIT interface](../spec/wit/app.wit) |
 | Omochi Dashboard | The provider's Gateway makes services available to authorized Hubs. A Hub aggregates those services and owns boards and sharing. Users view and operate the Surfaces through the Web or Flutter client. | [Viewer and provider guide](../apps/site/src/content/docs/en/docs/guides/dashboards.md) · [Flutter](../apps/mobile/README.md) |
 
-For single-app development, the preview connects directly to a stdio app.
+For single-app development, the Rust dev bridge connects the browser preview to a stdio app.
 For Dashboard, the Hub and Gateway add discovery, routing and board ownership.
 
 ```text
@@ -58,7 +58,7 @@ orders changes for review. Adjacent PRs can implement independent paths.
 | Native Renderer [#15](https://github.com/omochi-ui/omochi/issues/15) | The typed SDK and reconciliation fixtures from [#10](https://github.com/omochi-ui/omochi/issues/10) supply the producer. For the egui handoff, **Run** emits one `run` Action from SDK component `action:run` with `context.input` resolved to `"Done"`. The SDK updates the same Surface from Ready to Done. The four-host check also uses a smaller shared input. [SDK round trip](../spec/fixtures/native-renderer-sdk.json) · [Four-host fixture](../spec/fixtures/native-renderer.json) |
 | Plugin [#16](https://github.com/omochi-ui/omochi/issues/16) | Uses the egui handoff from #15 for the subprocess example. Test both the Action round trip and progress pushed by the child, including cleanup when it exits. |
 | Wasm [#19](https://github.com/omochi-ui/omochi/issues/19) | The Rust SDK's `embedded` feature supplies the UI runtime without native IPC. Its headless WIT round trip can run independently of #15. GUI integration needs both that round trip and the egui handoff. The OS matrix packs the same component digest and checks that a click advances the counter from 0 to 1. [Platform verification](../.github/workflows/wasm-app.yml) |
-| Exporter [#17](https://github.com/omochi-ui/omochi/issues/17) | Follows the independently packaged Agent Approval example from [PR #20](https://github.com/omochi-ui/omochi/pull/20). The existing Dashboard and standalone Web Renderer replay the same messages and receipt-selection Action. [Compatibility fixture and checks](../exporters/README.md#compatibility-checks) |
+| Exporter [#17](https://github.com/omochi-ui/omochi/issues/17) | Follows the independently packaged Agent Approval example from [PR #20](https://github.com/omochi-ui/omochi/pull/20). The existing Dashboard and standalone Web Renderer replay the same messages and emit the same receipt-selection Action. [Compatibility fixture and checks](../exporters/README.md#compatibility-checks) |
 | Dashboard [#18](https://github.com/omochi-ui/omochi/issues/18) | Builds on PR #20's SDK/Web Renderer separation and direct example. The existing Gateway/Hub path accepts compatible publishers, including the #17 exporters. [Migration guide](migrations/sdk-renderer-separation.md) |
 
 The initial native Renderer, Plugin and Wasm paths use A2UI `v0.9` with the
@@ -479,7 +479,8 @@ Its stdio MCP server exposes `publish_messages`, `list_surfaces` and `read_event
 Events are cursor-based observations; publishing an action event does not execute
 code by itself. The shared publisher validates ordered A2UI batches and maintains
 replay state. The [Agent Approval exporter](../exporters/agent-approval/README.md)
-uses these interfaces to publish approval requests.
+receives hook requests on a separate `approval.sock` and publishes their surfaces
+through the TypeScript SDK’s `LocalServerTransport`.
 
 ## Build, distribution and verification
 
