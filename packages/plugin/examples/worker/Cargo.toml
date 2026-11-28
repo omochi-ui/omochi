@@ -1,0 +1,14 @@
+[package]
+name = "omochi-example-plugin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+omochi-ui = { path = "../../../sdk/rust" }
+tokio.workspace = true
+
+[dev-dependencies]
+omochi-plugin = { path = "../.." }
+omochi-renderer-core = { path = "../../../native-renderer/core" }
+tokio = { workspace = true, features = ["process"] }
