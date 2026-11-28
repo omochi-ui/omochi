@@ -5,13 +5,9 @@ sidebar:
   order: 1
 ---
 
-Python・TypeScript・Rustのいずれかで、スライダーの値を受け取るアプリを作ります。Linux・macOS・Windows 11で、[Hubを起動](../../start/installation/)しておいてください。
+Python・TypeScript・Rustのいずれかで、スライダーの値を受け取るアプリを作ります。以下の言語別の手順でアプリをローカルサービスとして公開します。Omochi Dashboardで表示する場合は、同じOSユーザーで[Web版](../dashboards/)を起動してください。
 
-```sh
-npx @omochi-ui/cli hub
-```
-
-言語をひとつ選び、以下のファイルを自分のプロジェクトに作成します。アプリはローカルIPCで公開され、Hubに検出されます。
+単一アプリの開発中は、標準入出力のトランスポートで[開発プレビュー](../../reference/cli/#dev)を使えます。自分のアプリにRendererを組み込むには[SDKとRendererの直接接続例](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer)を実行してください。ブラウザー内またはWebSocket経由でA2UIの更新とActionをやり取りできます。
 
 ## Python
 

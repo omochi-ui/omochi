@@ -5,9 +5,9 @@ sidebar:
   order: 1
 ---
 
-## Hubを起動する
+## Omochi Dashboardを起動する
 
-SDKやutilsで作ったUIを表示するには、アプリと同じPCでHubを起動します。Linux・macOS・Windows 11とNode.js 22以上があれば、任意のディレクトリで実行できます。
+Omochi Dashboardでボードを管理するには、ボードを保存するマシンでHubを起動します。Linux・macOS・Windows 11とNode.js 22以上があれば、任意のディレクトリで実行できます。
 
 ```sh
 npx @omochi-ui/cli hub

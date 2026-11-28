@@ -49,7 +49,7 @@ function Connections(props: ConnectionScreenProps) {
     return () => cancelAnimationFrame(frame);
   }, [active?.id]);
   useEffect(() => {
-    if (!active) document.title = `${t('connection.title')} · omochi`;
+    if (!active) document.title = `${t('connection.title')} · Omochi Dashboard`;
   }, [active, t]);
 
   const controls = (

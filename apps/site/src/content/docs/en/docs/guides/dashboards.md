@@ -1,17 +1,37 @@
 ---
-title: "Compose a dashboard"
-description: "Compose a dashboard · omochi"
+title: "Omochi Dashboard"
+description: "Open Omochi Dashboard, publish a service and manage boards"
 sidebar:
   order: 2
 ---
 
-## Arrange views
+Omochi Dashboard brings A2UI surfaces from running services into boards. The Hub manages boards, sharing and connections. A Gateway on the service provider's machine connects its local services to authorized Hubs.
 
-Start the Hub and a utility using [your first UI](../../start/first-ui/), or publish your own app using the [SDK guide](../sdks/).
+## Open the Web app and connect a service
 
-Create a dashboard in the Hub and select a Surface through **Add view**. Adjust its title, position, and size, then save. Multiple Surfaces from one app can be placed independently.
+1. **Dashboard owner:** On the computer where you want to keep boards, run `npx @omochi-ui/cli hub` and open **http://127.0.0.1:5555/**. The CLI includes the Web UI and starts a local Gateway. For platform requirements and other distributions, see [installation](../../start/installation/).
+2. **Service provider:** For a first run on the same computer, use a second terminal as the same OS user. With Node.js 22+ installed, publish a button that reports the installed Node.js version:
 
-The Hub discovers running apps; keep their processes running while using their views. A stopped app becomes unavailable and returns when restarted with the same service ID. Saving a dashboard preserves its layout, not the application's running state.
+   ```sh
+   npx @omochi-ui/utils button --service-id version-check --name "Node version" -- node --version
+   ```
+
+3. **Dashboard owner:** Create a dashboard, choose **Add view**, select the button's surface and save the board. Press **Run**. The Action reaches the utility, which runs the command and sends its version output back to the same view.
+4. Stop the utility with Ctrl+C. The saved board marks the view unavailable. Run the same command again to reconnect the view with the same service ID.
+
+For services on another computer, the provider installs the CLI there and starts `omochi-ui gateway --remote --pair` alongside the services. The Dashboard owner registers their Hub using the invitation. Keep both sides running. Follow [remote connections](../remote/) for pairing and revocation.
+
+## Open an existing board
+
+Recipients of a shared link can open it in a browser with the permissions set by the owner. On mobile or desktop, open the link in the **Omochi Flutter app** to use that board. The app can also register its embedded Hub with a Gateway to assemble its own boards. See the [native client guide](../mobile/).
+
+Existing installations keep the same CLI commands, Hub storage and client connections. Start the Hub with its existing configuration directory to reuse boards, identities and grants.
+
+## Develop or embed a single surface
+
+- Preview an SDK program that speaks stdio with the [development preview](../../reference/cli/#dev).
+- Connect an SDK to a renderer directly with the [browser-local and WebSocket example](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer). Press **Increment** to return an Action and see the updated count. Both modes work without starting a Hub or Gateway.
+- Install the [Webhook](https://github.com/omochi-ui/omochi/tree/main/exporters/webhook) or [PyTorch](https://github.com/omochi-ui/omochi/tree/main/exporters/pytorch) Exporter on the producer's machine. Each guide specifies its A2UI version, catalog, surfaces and standalone connection.
 
 ## Start multiple processes together
 

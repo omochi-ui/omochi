@@ -34,7 +34,7 @@ Connections carry view updates and user actions. `omochi-ui hub` starts a local
 Gateway automatically. The Flutter app can use its embedded Hub or connect to
 an external Hub.
 
-## Use it
+## Open Omochi Dashboard
 
 On Linux, macOS or Windows 11 with Node.js 22+:
 
@@ -44,7 +44,7 @@ npx @omochi-ui/cli hub
 
 Open http://127.0.0.1:5555/ and add views from running apps.
 
-[Getting started](https://omochi.fyi/en/docs/start/installation/) ·
+[Dashboard walkthrough for viewers and service providers](apps/site/src/content/docs/en/docs/guides/dashboards.md) ·
 [Utilities](https://omochi.fyi/en/docs/guides/utils/)
 
 ## Add a UI to your program
