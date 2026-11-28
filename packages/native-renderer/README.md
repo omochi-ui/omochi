@@ -1,8 +1,10 @@
 # Native A2UI panels
 
+[日本語](README.ja.md)
+
 Embed a Surface in a host-owned window. Feed one A2UI v0.9 JSON object at a time to the panel, render it inside the host layout, and deliver the Action envelope to the producer. The host owns the window, event loop, connection and lifetime. A Hub or Gateway is optional.
 
-The initial subset of the Basic Catalog is vertical `Column` layouts, `Text` with a literal or absolute string data reference, and `Button` with a Text child and a named event. The shared Rust core applies component and data deltas with the SDK snapshot materializer. It resolves literal JSON and absolute path references in event context and stamps each click with an RFC 3339 UTC timestamp. A text reference shows an empty label until its value is a string. Buttons stay disabled while a context reference is missing, and a reference to an explicit JSON null sends null. Buttons with nonempty `checks` are rejected because this subset cannot evaluate their conditions. A malformed message returns an error and leaves the previous panel usable. Delete a Surface with `deleteSurface` or drop the panel when its source exits.
+The initial subset of the Basic Catalog is vertical `Column` layouts, `Text` with a literal or absolute string data reference, and `Button` with a Text child and a named event. The shared Rust core applies component and data deltas with the SDK snapshot materializer. Parents and children may arrive in separate component updates. A missing child appears when its definition arrives. A shared child renders at each reference, with up to 100,000 component visits per panel update. It resolves literal JSON and absolute path references in event context and stamps each click with an RFC 3339 UTC timestamp. A text reference shows an empty label until its value is a string. Buttons stay disabled while a context reference is missing, and a reference to an explicit JSON null sends null. Buttons with nonempty `checks` are rejected because this subset cannot evaluate their conditions. A malformed message returns an error and leaves the previous panel usable. Delete a Surface with `deleteSurface` or drop the panel when its source exits.
 
 ## Linux examples
 
@@ -34,6 +36,7 @@ cmake -S packages/native-renderer/cpp -B /tmp/omochi-cpp \
   -DOMOCHI_RENDERER_FFI="$PWD/packages/native-renderer/target/debug/libomochi_renderer_ffi.so" \
   -DIMGUI_DIR=/tmp/omochi-imgui
 cmake --build /tmp/omochi-cpp --parallel
+(cd /tmp/omochi-cpp && ctest --output-on-failure)
 /tmp/omochi-cpp/qt-panel
 /tmp/omochi-cpp/imgui-panel
 ```

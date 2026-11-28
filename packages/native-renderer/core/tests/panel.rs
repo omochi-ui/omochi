@@ -15,6 +15,9 @@ fn shared_fixture_and_recovery() {
     assert_eq!(panel.surface_ids(), ["main"]);
     for invalid in [
         "{broken".to_owned(),
+        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/status","vale":"Done"}}).to_string(),
+        json!({"version":"v0.9","deleteSurface":{"surfaceId":"main","extra":true}}).to_string(),
+        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[]}}).to_string(),
         json!({"version":"v0.9","action":{},"deleteSurface":{"surfaceId":"main"}}).to_string(),
         json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
             {"id":"run","component":"Button","child":"label","action":{"event":{"name":"guarded"}},
@@ -102,4 +105,45 @@ fn text_binding_survives_components_arriving_before_the_model_change() {
     assert!(matches!(&panel.items("main")[0], Item::Text {text} if text.is_empty()));
     panel.apply(&update(json!("Done"))).unwrap();
     assert!(matches!(&panel.items("main")[0], Item::Text {text} if text == "Done"));
+}
+
+#[test]
+fn renders_forward_references_and_shared_children_in_display_order() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    panel.apply(&fixture["initial"][0]).unwrap();
+    let batch = |components: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":components}});
+    panel
+        .apply(&batch(json!([
+            {"id":"root","component":"Column","children":["first","run","second"]},
+            {"id":"first","component":"Column","children":["status"]},
+            {"id":"second","component":"Column","children":["status"]},
+            {"id":"run","component":"Button","child":"label","action":{"event":{"name":"run"}}}
+        ])))
+        .unwrap();
+    assert!(panel.items("main").is_empty());
+    assert!(!panel.can_activate("main", "run"));
+    panel
+        .apply(&batch(
+            json!([{"id":"status","component":"Text","text":"Ready"}]),
+        ))
+        .unwrap();
+    assert!(
+        matches!(panel.items("main"), [Item::Text { text: a }, Item::Text { text: b }] if a=="Ready" && b=="Ready")
+    );
+    panel
+        .apply(&batch(
+            json!([{"id":"label","component":"Text","text":"Run"}]),
+        ))
+        .unwrap();
+    assert!(
+        matches!(panel.items("main"), [Item::Text { .. }, Item::Button {label,..}, Item::Text { .. }] if label=="Run")
+    );
+    assert_eq!(
+        panel.action("main", "run").unwrap()["action"]["name"],
+        "run"
+    );
 }

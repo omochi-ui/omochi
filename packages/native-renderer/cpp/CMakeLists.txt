@@ -37,9 +37,17 @@ set(IMGUI_DIR "" CACHE PATH "Path to a Dear ImGui source checkout; enables the G
 if(IMGUI_DIR)
   find_package(glfw3 REQUIRED)
   find_package(OpenGL REQUIRED)
+  add_library(panel_imgui STATIC
+    ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp)
+  target_include_directories(panel_imgui PUBLIC ${IMGUI_DIR})
   add_executable(imgui-panel imgui.cpp
-    ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
-  target_include_directories(imgui-panel PRIVATE ${IMGUI_DIR} "${CMAKE_CURRENT_BINARY_DIR}")
-  target_link_libraries(imgui-panel PRIVATE omochi_renderer glfw OpenGL::GL ${CMAKE_DL_LIBS})
+  target_include_directories(imgui-panel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(imgui-panel PRIVATE omochi_renderer panel_imgui glfw OpenGL::GL ${CMAKE_DL_LIBS})
+  include(CTest)
+  if(BUILD_TESTING)
+    add_executable(imgui-panel-test tests/imgui_panel.cpp)
+    target_link_libraries(imgui-panel-test PRIVATE omochi_renderer panel_imgui)
+    add_test(NAME imgui-panel-widget-ids COMMAND imgui-panel-test)
+  endif()
 endif()

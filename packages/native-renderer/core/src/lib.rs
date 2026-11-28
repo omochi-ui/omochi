@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+// Shared subtrees can expand into many rows from a small component list.
+const MAX_COMPONENT_VISITS: usize = 100_000;
 const BASIC: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
 
 #[derive(Deserialize)]
@@ -32,11 +34,13 @@ enum TextValue {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EventAction {
     event: Event,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Event {
     name: String,
     #[serde(default)]
@@ -150,27 +154,44 @@ impl Surface {
                 }
             }
         }
-        if !components.contains_key("root") {
-            return Ok(surface);
+        enum Visit<'a> {
+            Enter(&'a str),
+            LeaveColumn(&'a str),
         }
-        let mut pending = vec!["root"];
-        let mut seen = HashSet::new();
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                return Err(format!("repeated component in tree: {id}"));
-            }
-            match components
-                .get(id)
-                .ok_or_else(|| format!("unknown component: {id}"))?
-            {
+        let mut pending = vec![Visit::Enter("root")];
+        let mut ancestors = HashSet::new();
+        let mut remaining = MAX_COMPONENT_VISITS - 1;
+        while let Some(visit) = pending.pop() {
+            let id = match visit {
+                Visit::Enter(id) => id,
+                Visit::LeaveColumn(id) => {
+                    ancestors.remove(id);
+                    continue;
+                }
+            };
+            let Some(component) = components.get(id) else {
+                // The definition can arrive in a later updateComponents message.
+                continue;
+            };
+            match component {
                 Component::Column { children } => {
-                    pending.extend(children.iter().rev().map(String::as_str))
+                    if !ancestors.insert(id) {
+                        return Err(format!("cycle in component tree: {id}"));
+                    }
+                    remaining = remaining
+                        .checked_sub(children.len())
+                        .ok_or("expanded panel exceeds component limit")?;
+                    pending.push(Visit::LeaveColumn(id));
+                    pending.extend(children.iter().rev().map(|id| Visit::Enter(id)));
                 }
                 Component::Text { text } => surface.items.push(Item::Text {
                     text: text.display(model.as_ref())?,
                 }),
                 Component::Button { child, action, .. } => {
-                    let Some(Component::Text { text }) = components.get(child) else {
+                    let Some(label) = components.get(child) else {
+                        continue;
+                    };
+                    let Component::Text { text } = label else {
                         return Err(format!("button {id} needs a Text child"));
                     };
                     let event = &action.event;
@@ -202,11 +223,14 @@ impl Panel {
         if message["version"] != "v0.9" {
             return Err("expected A2UI v0.9".into());
         }
-        let kinds = [
-            "createSurface",
-            "updateComponents",
-            "updateDataModel",
-            "deleteSurface",
+        let kinds: [(&str, &[&str]); 4] = [
+            (
+                "createSurface",
+                &["surfaceId", "catalogId", "theme", "sendDataModel"],
+            ),
+            ("updateComponents", &["surfaceId", "components"]),
+            ("updateDataModel", &["surfaceId", "path", "value"]),
+            ("deleteSurface", &["surfaceId"]),
         ];
         let envelope = message
             .as_object()
@@ -214,20 +238,36 @@ impl Panel {
         if envelope.len() != 2 {
             return Err("expected only version and one server message".into());
         }
-        let kind = kinds
+        let (kind, fields) = kinds
             .into_iter()
-            .find(|kind| envelope.contains_key(*kind))
+            .find(|(kind, _)| envelope.contains_key(*kind))
             .ok_or("missing server message")?;
         let body = &message[kind];
+        let object = body.as_object().ok_or("expected a server message body")?;
+        if let Some(key) = object.keys().find(|key| !fields.contains(&key.as_str())) {
+            return Err(format!("unexpected {kind} field: {key}"));
+        }
         let id = body["surfaceId"]
             .as_str()
             .ok_or("expected string surfaceId")?;
         if kind == "deleteSurface" {
-            self.surfaces.remove(id);
+            self.surfaces
+                .remove(id)
+                .ok_or_else(|| format!("unknown surface: {id}"))?;
             return Ok(());
         }
-        if kind == "createSurface" && body["catalogId"] != BASIC {
-            return Err("expected v0.9 Basic Catalog".into());
+        if kind == "createSurface" {
+            if body["catalogId"] != BASIC {
+                return Err("expected v0.9 Basic Catalog".into());
+            }
+            if object.get("theme").is_some_and(|v| !v.is_object())
+                || object.get("sendDataModel").is_some_and(|v| !v.is_boolean())
+            {
+                return Err("expected an object theme and boolean sendDataModel".into());
+            }
+        }
+        if kind == "updateComponents" && body["components"].as_array().is_some_and(Vec::is_empty) {
+            return Err("expected at least one component".into());
         }
         data_path::validate(message).map_err(|e| e.to_string())?;
         let mut snapshot = self
