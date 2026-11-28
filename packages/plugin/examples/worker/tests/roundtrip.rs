@@ -1,8 +1,11 @@
 use omochi_plugin::Connection;
 use omochi_renderer_core::{Item, Panel};
-use std::{process::Stdio, time::Duration};
+use omochi_ui::{App, CallbackTransport, Text};
+use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::{
+    io::{AsyncWriteExt, duplex},
     process::Command,
+    sync::Mutex,
     time::{sleep, timeout},
 };
 
@@ -24,6 +27,37 @@ async fn wait_for(panel: &mut Panel, connection: &mut Connection, surface: &str,
     })
     .await
     .expect("plugin update timed out")
+}
+
+#[tokio::test]
+async fn standard_sdk_startup_reaches_the_panel() {
+    let mut app = App::new(());
+    app.surface("main", |ui, _| ui.add(Text::new("Ready")))
+        .unwrap();
+    let (output, reader) = duplex(8192);
+    let output = Arc::new(Mutex::new(output));
+    let transport = CallbackTransport::new(
+        move |message| {
+            let output = output.clone();
+            async move {
+                output
+                    .lock()
+                    .await
+                    .write_all(format!("{message}\n").as_bytes())
+                    .await?;
+                Ok(())
+            }
+        },
+        std::future::pending,
+    );
+    let mut runtime = app.build();
+    let mut connection = Connection::attach(reader, tokio::io::sink(), || {});
+    let mut panel = Panel::default();
+    tokio::select! {
+        result = runtime.start_with(transport) => panic!("unexpected SDK exit: {result:?}"),
+        () = wait_for(&mut panel, &mut connection, "main", "Ready") => {}
+    }
+    runtime.shutdown().await;
 }
 
 #[tokio::test]

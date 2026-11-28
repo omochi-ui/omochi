@@ -37,7 +37,11 @@ impl Connection {
                 let mut input = FramedRead::new(reader, LinesCodec::new_with_max_length(MAX_FRAME));
                 while let Some(frame) = input.next().await {
                     let line = frame.map_err(io::Error::other)?;
-                    let update = serde_json::from_str(&line)?;
+                    let update: Value = serde_json::from_str(&line)?;
+                    // The SDK advertises its resource channel before the first surface.
+                    if update["omochi"] == "resources/1" && update["kind"] == "hello" {
+                        continue;
+                    }
                     updates_tx.send(update).await.map_err(io::Error::other)?;
                     wake();
                 }

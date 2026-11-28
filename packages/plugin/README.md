@@ -20,8 +20,8 @@ Pass a different executable after `--` to select it. For example, append `-- ./m
 ## Implement a plugin
 
 1. Declare surfaces with `App::surface` and their controls with `Text` and `Button`. Register handlers with `App::action`. This example uses the same Column/Text/Button subset as the [renderer–SDK fixture](../../spec/fixtures/native-renderer-sdk.json).
-2. Build the runtime. For each surface, send every message from `Runtime::render` through `StdioTransport::send`. This creates its initial panel.
-3. Send incoming Actions from `StdioTransport::receive` to `Runtime::handle`. Return its updates in order. Background work can call `Runtime::update` to publish changes independently. Exit the loop on stdin EOF.
+2. For a plugin driven by Actions, call `app.start().await` to run the SDK's stdio loop. The connection consumes the SDK's resource announcement before delivering the first surface to the panel.
+3. For a plugin that also pushes background updates, follow the example's event loop. Send the initial messages from `Runtime::render` through `StdioTransport::send`. Pass incoming Actions to `Runtime::handle` and call `Runtime::update` for background changes. Send each update in order and exit on stdin EOF.
 
 To try changing the layout, move the `Button` declaration before the status text in the plugin's `main` surface, returning `Ok(())` after adding both controls. Rebuild just the plugin with `cargo build --locked --manifest-path packages/plugin/Cargo.toml -p omochi-example-plugin`, then relaunch the existing host binary. The plugin crate depends on the SDK and Tokio. Diagnostics go to stderr because stdout carries A2UI.
 
