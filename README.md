@@ -44,7 +44,7 @@ npx @omochi-ui/cli hub
 
 Open http://127.0.0.1:5555/ and add views from running apps.
 
-[Dashboard walkthrough for viewers and service providers](apps/site/src/content/docs/en/docs/guides/dashboards.md) ·
+[Dashboard walkthrough for viewers and service providers](https://omochi.fyi/en/docs/guides/dashboards/) ·
 [Utilities](https://omochi.fyi/en/docs/guides/utils/)
 
 ## Add a UI to your program

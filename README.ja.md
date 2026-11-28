@@ -44,7 +44,7 @@ npx @omochi-ui/cli hub
 
 http://127.0.0.1:5555/ を開き、実行中のアプリのビューを追加してください。
 
-[利用者・サービス提供者向けDashboardガイド](apps/site/src/content/docs/docs/guides/dashboards.md) ·
+[利用者・サービス提供者向けDashboardガイド](https://omochi.fyi/docs/guides/dashboards/) ·
 [ユーティリティー](https://omochi.fyi/docs/guides/utils/)
 
 ## プログラムにUIを追加する
