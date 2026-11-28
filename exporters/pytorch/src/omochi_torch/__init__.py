@@ -21,33 +21,50 @@ __all__ = ["StepTiming", "close", "report"]
 class _StdioRun:
     def __init__(self):
         self.surfaces = TrainingSurfaces()
+        self.output = sys.stdout
+        self.published = ()
         self.closed = False
 
     def publish(self, training, gpu, timing):
         if self.closed:
             return
+        messages = self.surfaces.report(training, gpu, timing)
+        self._write(messages)
+        self.published = tuple(self.surfaces.runtimes)
+
+    def _write(self, messages):
+        if getattr(self.output, "closed", False):
+            self.closed = True
+            return
         try:
-            fd = sys.stdout.fileno()
+            fd = self.output.fileno()
         except (AttributeError, UnsupportedOperation):
             fd = None
         try:
             # A failed flush must not leave bytes pending on the trainer's sys.stdout.
             with (
-                nullcontext(sys.stdout)
+                nullcontext(self.output)
                 if fd is None
                 else open(fd, "w", encoding="utf-8", closefd=False)
             ) as out:
-                for message in self.surfaces.report(training, gpu, timing):
+                for message in messages:
                     line = json.dumps(
                         message, separators=(",", ":"), ensure_ascii=False
                     )
                     out.write(line + "\n")
                 out.flush()
         except BrokenPipeError:
-            self.close()
+            self.closed = True
 
     def close(self):
+        if self.closed:
+            return
         self.closed = True
+        if self.published:
+            self._write(
+                {"version": "v0.9", "deleteSurface": {"surfaceId": surface}}
+                for surface in self.published
+            )
 
 
 class _LocalRun:

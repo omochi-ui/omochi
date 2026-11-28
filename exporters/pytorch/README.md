@@ -65,7 +65,7 @@ state while the service is offline.
 To use a standalone renderer on a Unix host, set `OMOCHI_TORCH_STDIO=1`:
 
 ```sh
-OMOCHI_TORCH_STDIO=1 omochi-ui dev -- python exporters/pytorch/examples/train.py --timing
+OMOCHI_TORCH_STDIO=1 omochi-ui dev --port 5557 -- python exporters/pytorch/examples/train.py --timing
 ```
 
 In another terminal, start the [development preview frontend](../../packages/dev-server/README.md)
@@ -73,8 +73,11 @@ with `bun run --filter @omochi-ui/dev-server dev` from a built checkout. Open
 the preview URL printed by the bridge. Alternatively, launch the same command following
 `--` as a child and feed its stdout JSONL to your renderer. Keep stdout
 reserved for A2UI and send training logs to stderr.
-The renderer can leave stdin closed. If it closes the pipe it reads from,
-the exporter stops sending updates for the current run and training continues.
+The renderer can leave stdin closed. A custom host must keep reading stdout
+while training runs because a full pipe blocks the reporting call. If the host
+closes the pipe, the exporter stops sending updates and training continues.
+Calling `close()` removes the run’s surfaces from the stream so another run
+can publish to the same renderer.
 
 **Renderer contract.** A2UI v0.9 Basic Catalog. Every surface uses Column and
 Text with literal values. There are no data references or Actions. SDK

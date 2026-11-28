@@ -33,8 +33,9 @@ Set `--port` or `--host` to choose the listening address.
 | Grafana | POST /grafana | Default webhook JSON. Configure HTTP authorization scheme Bearer and the matching token.                                           |
 
 Start `omochi-ui hub` on the same machine and open its printed URL. Add a panel
-from **Webhook inbox** → **main** to a board. For a standalone preview, start
-the exporter with `omochi-ui dev -- omochi-webhook --stdio` and, in a second terminal, run
+from **Webhook inbox** → **main** to a board. For a standalone preview, stop
+the running webhook receiver to release port 8765. Start the exporter with
+`omochi-ui dev --port 5557 -- omochi-webhook --stdio` and, in a second terminal, run
 `bun run --filter @omochi-ui/dev-server dev` from a built checkout. Open the
 preview URL printed by the bridge (see [preview setup](../../packages/dev-server/README.md)). A custom host can spawn `omochi-webhook --stdio`, consume its A2UI
 JSONL on stdout and write Actions to stdin.

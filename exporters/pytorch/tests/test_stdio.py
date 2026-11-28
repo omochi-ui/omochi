@@ -7,7 +7,9 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-from omochi_torch import close, report
+from omochi_torch import StepTiming, close, report
+from omochi_torch.metrics import PHASES
+from omochi_ui import A2uiSnapshot
 
 
 class StdioTests(unittest.TestCase):
@@ -36,6 +38,10 @@ report(epoch=3, step=3, train_loss=0.25, device="cpu")
     def test_closed_action_input_allows_updates_and_a_new_run(self):
         result = self.run_trainer(subprocess.PIPE)
         frames = [json.loads(line) for line in result.stdout.splitlines()]
+        snapshot = A2uiSnapshot()
+        for frame in frames:
+            snapshot.apply(frame)
+        self.assertEqual(snapshot.surface_ids(), [])
         surfaces = [
             m["createSurface"]["surfaceId"] for m in frames if "createSurface" in m
         ]
@@ -56,10 +62,20 @@ report(epoch=3, step=3, train_loss=0.25, device="cpu")
 
     def test_host_can_capture_stdout_without_a_file_descriptor(self):
         output = StringIO()
-        with patch.dict(os.environ, OMOCHI_TORCH_STDIO="1"), redirect_stdout(output):
+        timing = StepTiming(1)
+        timing.durations.update(dict.fromkeys(PHASES, 1.0))
+        with (
+            patch.dict(os.environ, OMOCHI_TORCH_STDIO="1"),
+            patch("omochi_torch.cuda_rows", return_value={"GPU 0": "50%"}),
+        ):
             try:
-                report(epoch=1, step=1, train_loss=1, device="cpu")
+                with redirect_stdout(output):
+                    report(epoch=1, step=1, train_loss=1, timing=timing)
             finally:
                 close()
-        initial = json.loads(output.getvalue().splitlines()[0])
-        self.assertEqual(initial["createSurface"]["surfaceId"], "Training")
+        deleted = [
+            frame["deleteSurface"]["surfaceId"]
+            for frame in map(json.loads, output.getvalue().splitlines())
+            if "deleteSurface" in frame
+        ]
+        self.assertEqual(deleted, ["Training", "GPU", "Step timing"])
