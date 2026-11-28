@@ -1748,6 +1748,7 @@ dependencies = [
  "eframe",
  "omochi-plugin",
  "omochi-renderer-egui",
+ "serde_json",
  "tokio",
 ]
 

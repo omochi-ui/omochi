@@ -36,6 +36,8 @@ let mut panel = Panel::default();
 
 Supply an owned `AsyncRead` for updates and an owned `AsyncWrite` for Actions. The adapter uses one JSON object per line in each direction, with a 4 MiB limit and bounded queues. On a wakeup, drain `connection.next_update()` and pass the messages to `panel.apply(&message)`. Draw each surface with `omochi_renderer_egui::show`; send each returned envelope to **that producer's** `connection.send_action(&action)`. When integrating several producers, scope each one's egui widgets by producer ID, since surface IDs are local to their connection.
 
+If `send_action` returns `WouldBlock`, keep the Action and retry it when the queue has room. The example temporarily disables plugin controls while it retries pending Actions in order. The host button and incoming surface updates remain active.
+
 The example monitors the child as well as the streams. Process exit, a broken stream, or an invalid update retires its connection and panel together. Dropping the connection cancels its reader/writer task and pending Actions. A new process gets fresh pipes and panel state. The host reports the affected executable and error, including when launch fails.
 
 ## Execution and trust

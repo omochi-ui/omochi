@@ -14,13 +14,13 @@ async fn wait_for(panel: &mut Panel, connection: &mut Connection, surface: &str,
         loop {
             while let Some(update) = connection.next_update().unwrap() {
                 panel.apply(&update).unwrap();
-            }
-            if panel
-                .items(surface)
-                .iter()
-                .any(|item| matches!(item, Item::Text { text } if text == expected))
-            {
-                return;
+                if panel
+                    .items(surface)
+                    .iter()
+                    .any(|item| matches!(item, Item::Text { text } if text == expected))
+                {
+                    return;
+                }
             }
             sleep(Duration::from_millis(10)).await;
         }
@@ -75,6 +75,7 @@ async fn a_child_pushes_progress_accepts_run_and_retires_its_connection() {
     );
     let mut panel = Panel::default();
     wait_for(&mut panel, &mut connection, "main", "Ready").await;
+    wait_for(&mut panel, &mut connection, "progress", "Progress: 0/10").await;
     wait_for(&mut panel, &mut connection, "progress", "Progress: 1/10").await;
     assert!(
         !panel

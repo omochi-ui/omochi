@@ -1,7 +1,9 @@
 use eframe::egui;
 use omochi_plugin::Connection;
 use omochi_renderer_egui::{Panel, show};
+use serde_json::Value;
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -13,6 +15,20 @@ struct Plugin {
     child: Child,
     connection: Connection,
     panel: Panel,
+    pending_actions: VecDeque<Value>,
+}
+
+fn flush_actions(connection: &Connection, pending: &mut VecDeque<Value>) -> io::Result<()> {
+    while let Some(action) = pending.front() {
+        match connection.send_action(action) {
+            Ok(()) => {
+                pending.pop_front();
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 impl Plugin {
@@ -32,6 +48,7 @@ impl Plugin {
             child,
             connection,
             panel: Panel::default(),
+            pending_actions: VecDeque::new(),
         })
     }
 
@@ -47,16 +64,16 @@ impl Plugin {
             };
             self.panel.apply(&message).map_err(io::Error::other)?;
         }
+        let accepting_actions = self.pending_actions.is_empty();
         for id in self.panel.surface_ids() {
-            ui.group(|ui| -> io::Result<()> {
-                for action in show(ui, &self.panel, &id) {
-                    self.connection.send_action(&action)?;
+            ui.group(|ui| {
+                if !accepting_actions {
+                    ui.disable();
                 }
-                Ok(())
-            })
-            .inner?;
+                self.pending_actions.extend(show(ui, &self.panel, &id));
+            });
         }
-        Ok(())
+        flush_actions(&self.connection, &mut self.pending_actions)
     }
 }
 
@@ -123,6 +140,32 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader, duplex};
+
+    #[tokio::test]
+    async fn a_full_queue_retries_each_pending_action_in_order() {
+        let (_plugin_output, reader) = duplex(1024);
+        let (writer, plugin_input) = duplex(1024);
+        let connection = Connection::attach(reader, writer, || {});
+        let actions: Vec<_> = (0..64)
+            .map(|i| serde_json::json!({"version": "v0.9", "action": {"name": "run", "context": {"i": i}}}))
+            .collect();
+        let mut pending = VecDeque::from(actions.clone());
+        flush_actions(&connection, &mut pending).unwrap();
+        assert!(!pending.is_empty());
+
+        let mut input = BufReader::new(plugin_input).lines();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for expected in actions {
+                flush_actions(&connection, &mut pending).unwrap();
+                let line = input.next_line().await.unwrap().unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
+            }
+        })
+        .await
+        .unwrap();
+        assert!(pending.is_empty());
+    }
 
     #[tokio::test]
     async fn a_missing_executable_returns_its_launch_error() {
