@@ -21,6 +21,10 @@ transactional rollback of a partially applied batch. The connection owner must
 reset after a failed replay before accepting interactions. Surface IDs are
 opaque and are never interpreted as service or gateway addresses.
 
+The supplied resource catalog supports Omochi object and null inputs on Basic
+Catalog buttons. Components in custom catalogs retain the action properties
+defined by their schemas.
+
 Supply `resolveResource` to RendererSurface or SurfaceView when media URIs need
 application-specific resolution. Supply an imageScope and scopedImages for
 restricted bitmap loading. The renderer does not construct service URLs or own

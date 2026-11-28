@@ -1,4 +1,4 @@
-import { createActionMessage, prepareRendererMessage } from './messages.js';
+import { createActionMessage, prepareSurfaceMessage } from './messages.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -70,7 +70,11 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       if (closed) throw new Error('Renderer is closed');
       applying = true;
       try {
-        processor.processMessages(messages.map(prepareRendererMessage));
+        for (const message of messages) {
+          processor.processMessages([
+            prepareSurfaceMessage(message, processor.model),
+          ]);
+        }
       } finally {
         applying = false;
         publish();

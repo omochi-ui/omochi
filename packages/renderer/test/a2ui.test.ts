@@ -1,7 +1,91 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
+import { Catalog, type A2uiMessage } from '@a2ui/web_core/v0_9';
+import { createComponentImplementation } from '@a2ui/react/v0_9';
+import { z } from 'zod';
 import { createA2uiRenderer } from '../src/a2ui.js';
 import { resourceCatalog } from '../src/resources.js';
+
+test('each update uses the active catalog for its component, including after surface recreation', (t) => {
+  const customButton = createComponentImplementation(
+    {
+      name: 'Button',
+      schema: z.object({
+        action: z.object({
+          event: z.object({
+            context: z.object({
+              severity: z.object({ level: z.number() }),
+            }),
+          }),
+        }),
+      }),
+    },
+    () => null,
+  );
+  const custom = new Catalog(
+    'https://example.org/custom',
+    'v0.9',
+    [customButton],
+    [...resourceCatalog.functions.values()],
+  );
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog, custom],
+    onMessage() {},
+  });
+  t.after(() => renderer.close());
+  const create = (catalogId: string): A2uiMessage => ({
+    version: 'v0.9',
+    createSurface: { surfaceId: 'main', catalogId },
+  });
+  const remove: A2uiMessage = {
+    version: 'v0.9',
+    deleteSurface: { surfaceId: 'main' },
+  };
+  const customUpdate = (catalogId?: string): A2uiMessage => ({
+    version: 'v0.9',
+    updateComponents: {
+      surfaceId: 'main',
+      components: [
+        {
+          id: 'root',
+          component: 'Button',
+          ...(catalogId && { catalogId }),
+          action: { event: { context: { severity: { level: 3 } } } },
+        },
+      ],
+    },
+  });
+  const sdkUpdate: A2uiMessage = {
+    version: 'v0.9',
+    updateComponents: {
+      surfaceId: 'main',
+      components: [
+        {
+          id: 'root',
+          component: 'Button',
+          child: 'label',
+          action: { event: { name: 'run', context: { input: null } } },
+        },
+        { id: 'label', component: 'Text', text: 'Run' },
+      ],
+    },
+  };
+  renderer.apply([
+    create(custom.id),
+    customUpdate(),
+    remove,
+    create(resourceCatalog.id),
+    sdkUpdate,
+    remove,
+    create(resourceCatalog.id),
+    customUpdate(custom.id),
+    customUpdate(),
+  ]);
+  expect(
+    renderer.processor.model.getSurface('main')?.componentsModel.get('root')
+      ?.catalog,
+  ).toBe(custom);
+});
 
 test('standalone actions reject unresolved paths and preserve resolved null inputs', async (t) => {
   const { GenericBinder, ComponentContext, ButtonApi } =
