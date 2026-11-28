@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "omochi-webhook"
+version = "0.1.0"
+description = "Receive GitHub pushes and Grafana notifications as an A2UI service"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["omochi-ui>=0.2.2,<0.3", "aiohttp>=3.12,<4"]
+
+[project.scripts]
+omochi-webhook = "omochi_webhook.server:main"

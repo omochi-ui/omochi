@@ -1,0 +1,404 @@
+{
+  "webhook": {
+    "empty": [
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "main",
+          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+          "sendDataModel": true
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Received notifications",
+              "variant": "h2"
+            },
+            {
+              "id": "detail",
+              "component": "Text",
+              "text": "Waiting for notifications"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": ["title", "detail"]
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/",
+          "value": {
+            "inputs": {},
+            "$local": {}
+          }
+        }
+      }
+    ],
+    "github": [
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "receipt-1:label",
+              "component": "Text",
+              "text": "GitHub · 2026-11-01T12:00:00+00:00 · octo/kitchen · refs/heads/main · 1 commit"
+            },
+            {
+              "id": "receipt-1",
+              "component": "Button",
+              "action": {
+                "event": {
+                  "name": "select",
+                  "context": {
+                    "input": 1
+                  }
+                }
+              },
+              "child": "receipt-1:label"
+            },
+            {
+              "id": "detail",
+              "component": "Text",
+              "text": "Select a receipt to view its details"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": ["title", "receipt-1", "detail"]
+            }
+          ]
+        }
+      }
+    ],
+    "githubAction": {
+      "version": "v0.9",
+      "action": {
+        "name": "select",
+        "surfaceId": "main",
+        "sourceComponentId": "receipt-1",
+        "context": {
+          "input": 1
+        },
+        "timestamp": "2026-11-01T12:00:00Z"
+      }
+    },
+    "githubDetails": [
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "detail",
+              "component": "Text",
+              "text": "octo/kitchen · refs/heads/main\n\nGitHub · 2026-11-01T12:00:00+00:00 · 1 commit\n\nabcdef123456 Add soup recipe\n\n[Compare changes](https://github.com/octo/kitchen/compare/123...456)"
+            }
+          ]
+        }
+      }
+    ],
+    "grafana": [
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "receipt-2:label",
+              "component": "Text",
+              "text": "Grafana · 2026-11-01T12:00:00+00:00 · firing · Kitchen temperatures · 2 alerts"
+            },
+            {
+              "id": "receipt-2",
+              "component": "Button",
+              "action": {
+                "event": {
+                  "name": "select",
+                  "context": {
+                    "input": 2
+                  }
+                }
+              },
+              "child": "receipt-2:label"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": ["title", "receipt-2", "receipt-1", "detail"]
+            }
+          ]
+        }
+      }
+    ],
+    "grafanaAction": {
+      "version": "v0.9",
+      "action": {
+        "name": "select",
+        "surfaceId": "main",
+        "sourceComponentId": "receipt-2",
+        "context": {
+          "input": 2
+        },
+        "timestamp": "2026-11-01T12:00:00Z"
+      }
+    },
+    "grafanaDetails": [
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "detail",
+              "component": "Text",
+              "text": "firing · Kitchen temperatures\n\nGrafana · 2026-11-01T12:00:00+00:00 · 2 alerts\n\nAlert 1 · firing\n\nalertname = Oven hot\n\nzone = east\n\nOven above threshold\n\nAlert 2 · resolved\n\nalertname = Fridge warm\n\nzone = west\n\nFridge back in range"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "training": {
+    "initial": [
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "Training",
+          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+          "sendDataModel": true
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "Training",
+          "components": [
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Training",
+              "variant": "h2"
+            },
+            {
+              "id": "Status",
+              "component": "Text",
+              "text": "Status: Training"
+            },
+            {
+              "id": "Epoch",
+              "component": "Text",
+              "text": "Epoch: 1"
+            },
+            {
+              "id": "Step",
+              "component": "Text",
+              "text": "Step: 5"
+            },
+            {
+              "id": "Train loss",
+              "component": "Text",
+              "text": "Train loss: 1.234"
+            },
+            {
+              "id": "Validation loss",
+              "component": "Text",
+              "text": "Validation loss: 1.5"
+            },
+            {
+              "id": "Gradient norm",
+              "component": "Text",
+              "text": "Gradient norm: 4.5"
+            },
+            {
+              "id": "Learning rate",
+              "component": "Text",
+              "text": "Learning rate: 0.01"
+            },
+            {
+              "id": "Last updated (UTC)",
+              "component": "Text",
+              "text": "Last updated (UTC): 2026-11-01T12:00:00+00:00"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": [
+                "title",
+                "Status",
+                "Epoch",
+                "Step",
+                "Train loss",
+                "Validation loss",
+                "Gradient norm",
+                "Learning rate",
+                "Last updated (UTC)"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "Training",
+          "path": "/",
+          "value": {
+            "inputs": {},
+            "$local": {}
+          }
+        }
+      }
+    ],
+    "update": [
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "Training",
+          "components": [
+            {
+              "id": "Epoch",
+              "component": "Text",
+              "text": "Epoch: 2"
+            },
+            {
+              "id": "Step",
+              "component": "Text",
+              "text": "Step: 10"
+            },
+            {
+              "id": "Train loss",
+              "component": "Text",
+              "text": "Train loss: 0.75"
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "GPU",
+          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+          "sendDataModel": true
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "GPU",
+          "components": [
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "GPU",
+              "variant": "h2"
+            },
+            {
+              "id": "GPU 0 · Example",
+              "component": "Text",
+              "text": "GPU 0 · Example: 80% · 512 / 1024 MiB"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": ["title", "GPU 0 · Example"]
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "GPU",
+          "path": "/",
+          "value": {
+            "inputs": {},
+            "$local": {}
+          }
+        }
+      },
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "Step timing",
+          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+          "sendDataModel": true
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "Step timing",
+          "components": [
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Step timing",
+              "variant": "h2"
+            },
+            {
+              "id": "Step",
+              "component": "Text",
+              "text": "Step: 10"
+            },
+            {
+              "id": "data loading",
+              "component": "Text",
+              "text": "data loading: 0.100 ms"
+            },
+            {
+              "id": "forward",
+              "component": "Text",
+              "text": "forward: 2.000 ms"
+            },
+            {
+              "id": "backward",
+              "component": "Text",
+              "text": "backward: 4.000 ms"
+            },
+            {
+              "id": "optimizer step",
+              "component": "Text",
+              "text": "optimizer step: 1.000 ms"
+            },
+            {
+              "id": "root",
+              "component": "Column",
+              "children": [
+                "title",
+                "Step",
+                "data loading",
+                "forward",
+                "backward",
+                "optimizer step"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "Step timing",
+          "path": "/",
+          "value": {
+            "inputs": {},
+            "$local": {}
+          }
+        }
+      }
+    ]
+  }
+}
