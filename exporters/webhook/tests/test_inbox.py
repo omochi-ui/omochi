@@ -29,6 +29,14 @@ class WebhookTests(AioHTTPTestCase):
             },
         )
 
+    async def test_push_with_empty_commit_message(self):
+        push = json.loads((EXAMPLES / "github.json").read_bytes())
+        push["commits"][0]["message"] = ""
+        response = await self.post_github(json.dumps(push).encode())
+        self.assertEqual(response.status, 202)
+        receipt = self.runtime.state.history[0]
+        self.assertEqual(receipt.notification.details[0], push["commits"][0]["id"][:12])
+
     async def test_authenticated_deliveries(self):
         raw = (EXAMPLES / "github.json").read_bytes()
         self.assertEqual((await self.post_github(raw)).status, 202)

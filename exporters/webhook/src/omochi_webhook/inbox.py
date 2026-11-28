@@ -63,10 +63,15 @@ def github_push(data: dict) -> Notification:
     repository = string(data["repository"]["full_name"], 256)
     ref = string(data["ref"], 256)
     commits = list(objects(data["commits"], 100))
-    details = [
-        f"{string(commit['id'], 128)[:12]} {string(commit['message']).splitlines()[0]}"
-        for commit in commits
-    ]
+    details = []
+    for commit in commits:
+        short_id = string(commit["id"], 128)[:12]
+        message = commit["message"]
+        if message == "":
+            details.append(short_id)
+        else:
+            subject = string(message).splitlines()[0]
+            details.append(f"{short_id} {subject}".rstrip())
     compare = data.get("compare")
     if compare:
         link = urlsplit(string(compare))
