@@ -53,6 +53,9 @@ impl Connection {
             let write = async {
                 let mut output = FramedWrite::new(writer, LinesCodec::new());
                 while let Some(action) = actions_rx.recv().await {
+                    // A host retaining an Action after WouldBlock can retry as soon as
+                    // this slot is available, even if the pipe write itself must wait.
+                    wake();
                     output.send(action).await.map_err(io::Error::other)?;
                 }
                 Ok::<(), io::Error>(())
@@ -133,6 +136,27 @@ impl Drop for Connection {
 mod tests {
     use super::*;
     use tokio::io::{AsyncWriteExt, duplex};
+
+    #[tokio::test]
+    async fn freed_action_capacity_wakes_an_idle_host() {
+        let (_plugin_output, reader) = duplex(32);
+        let (writer, _plugin_input) = duplex(1);
+        let wakeup = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notify = wakeup.clone();
+        let connection = Connection::attach(reader, writer, move || notify.notify_one());
+        let action = serde_json::json!({"version":"v0.9","action":{"name":"run"}});
+        for _ in 0..QUEUE_DEPTH {
+            connection.send_action(&action).unwrap();
+        }
+        assert_eq!(
+            connection.send_action(&action).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), wakeup.notified())
+            .await
+            .unwrap();
+        connection.send_action(&action).unwrap();
+    }
 
     #[tokio::test]
     async fn malformed_input_retires_already_buffered_updates() {
