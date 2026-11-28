@@ -13,6 +13,14 @@ from .inbox import build_inbox, github_push, grafana_alert
 MAX_BODY = 64 * 1024
 
 
+class InboxStdioTransport(StdioTransport):
+    """The standalone inbox exports A2UI only and has no media resources."""
+
+    async def send(self, message):
+        if message.get("omochi") != "resources/1":
+            await super().send(message)
+
+
 def receiver(runtime, github_secret: bytes, grafana_token: bytes):
     if not github_secret or not grafana_token:
         raise ValueError("both webhook credentials are required")
@@ -64,7 +72,7 @@ def receiver(runtime, github_secret: bytes, grafana_token: bytes):
 async def serve(args, github_secret, grafana_token):
     runtime = build_inbox()
     transport = (
-        StdioTransport()
+        InboxStdioTransport()
         if args.stdio
         else LocalServerTransport(args.service_id, name="Webhook inbox")
     )

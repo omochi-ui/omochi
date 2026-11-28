@@ -1,6 +1,9 @@
 import hashlib
 import hmac
 import json
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -10,6 +13,27 @@ from omochi_webhook.inbox import HISTORY_LIMIT, Notification, build_inbox, grafa
 from omochi_webhook.server import MAX_BODY, receiver
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+class StandaloneStreamTests(unittest.TestCase):
+    def test_stdio_command_writes_only_a2ui_server_messages(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "omochi_webhook.server", "--stdio", "--port", "0"],
+            env={
+                **os.environ,
+                "GITHUB_WEBHOOK_SECRET": "test",
+                "GRAFANA_WEBHOOK_TOKEN": "test",
+            },
+            input=b"",
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        messages = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(messages[0]["createSurface"]["surfaceId"], "main")
+        snapshot = A2uiSnapshot()
+        for message in messages:
+            snapshot.apply(message)
 
 
 class WebhookTests(AioHTTPTestCase):
