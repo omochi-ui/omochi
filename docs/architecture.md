@@ -171,7 +171,8 @@ cross-language ordering.
 
 ## Local publication, discovery and Gateway
 
-SDK transports default to stdio JSONL for a single child-process integration.
+For a single child process, Python and Rust use stdio JSONL by default.
+TypeScript applications pass a `StdioTransport` from `@omochi-ui/sdk/node`.
 All three SDKs expose `LocalServerTransport` for discovery. TypeScript also
 supplies callback/WebSocket transports and a Node/Bun WebSocket server.
 The shared `omochi-local` module owns local publication and byte streams;

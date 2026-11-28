@@ -37,7 +37,15 @@ For the v2 upgrade, stop all publishers, Gateway and Hub together. Use `LocalSer
 
 ## Stdio and custom clients
 
-`await app.start()` selects stdio in Python and TypeScript; Rust uses `app.start().await`. Logging must go to stderr because stdout carries JSONL. A stdio app needs a bridge or a client to display its UI. The source-based Vite preview is described in [Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application).
+In TypeScript, pass an explicit stdio transport to the app.
+
+```ts
+import { StdioTransport } from "@omochi-ui/sdk/node";
+
+await app.start(new StdioTransport());
+```
+
+Python uses `await app.start()` and Rust uses `app.start().await`. Logging must go to stderr because stdout carries JSONL. A stdio app needs a bridge or a client to display its UI. The source-based Vite preview is described in [Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application).
 
 For an explicit transport, use `await app.start(transport)` in Python/TypeScript and `app.start_with(transport).await` in Rust. Each transport carries one app. Configure renderer capabilities before the first Surface is rendered; enable a capability only when the client implements it.
 

@@ -37,7 +37,15 @@ v2への更新ではpublisher・Gateway・Hubをまとめて停止してくだ�
 
 ## 標準入出力と独自クライアント
 
-Python・TypeScriptの`await app.start()`、Rustの`app.start().await`は標準入出力を使います。標準出力はJSONL用なので、ログは標準エラーへ出します。表示にはブリッジかクライアントが必要です。ソースからViteプレビューを使う手順は[Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application)を参照してください。
+TypeScriptでは標準入出力のTransportを明示します。
+
+```ts
+import { StdioTransport } from "@omochi-ui/sdk/node";
+
+await app.start(new StdioTransport());
+```
+
+Pythonの`await app.start()`とRustの`app.start().await`は標準入出力を使います。標準出力はJSONL用なので、ログは標準エラーへ出します。表示にはブリッジかクライアントが必要です。ソースからViteプレビューを使う手順は[Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application)を参照してください。
 
 Transportを明示する場合はPython・TypeScriptで`await app.start(transport)`、Rustで`app.start_with(transport).await`を使います。Transportはひとつのアプリを扱います。レンダラーのcapabilityは最初のSurfaceを描画する前に設定し、クライアントが実装しているものだけを有効にしてください。
 
