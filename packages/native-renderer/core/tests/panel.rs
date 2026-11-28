@@ -48,6 +48,43 @@ fn shared_fixture_and_recovery() {
 }
 
 #[test]
+fn malformed_expressions_in_pending_components_reject_their_own_batch() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    for msg in fixture["initial"].as_array().unwrap() {
+        panel.apply(msg).unwrap();
+    }
+    let batch = |components: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":components}});
+    for malformed in [
+        json!({"id":"pending","component":"Text","text":{"path":"relative"}}),
+        json!({"id":"pending","component":"Button","child":"later","action":{
+            "event":{"name":"run","context":{"bad":{"path":12}}}
+        }}),
+    ] {
+        assert!(
+            panel
+                .apply(&batch(json!([
+                    {"id":"status","component":"Text","text":"discarded"},
+                    malformed
+                ])))
+                .is_err()
+        );
+        assert!(matches!(&panel.items("main")[0], Item::Text { text } if text == "Ready"));
+        assert!(panel.can_activate("main", "run"));
+    }
+    panel
+        .apply(&batch(json!([
+            {"id":"root","component":"Column","children":["pending","later"]},
+            {"id":"later","component":"Text","text":"Recovered"}
+        ])))
+        .unwrap();
+    assert!(matches!(panel.items("main"), [Item::Text { text }] if text == "Recovered"));
+}
+
+#[test]
 fn action_waits_for_references_and_preserves_explicit_null() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/native-renderer-sdk.json"

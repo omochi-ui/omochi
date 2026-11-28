@@ -25,7 +25,7 @@ cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example
 ![egui、GPUI、Qt Widgets、Dear ImGui の各画面で、操作前は Ready と 0、操作後は Done と 1 が表示されている。](evidence/linux-hosts.png)
 
 - **egui 0.37** では `packages/native-renderer/egui` をパス依存に追加します。ホストが `omochi_renderer_egui::Panel` を所有し、`panel.apply(&message)?` で更新します。既存の `&mut egui::Ui` を `show(ui, &panel, "main")` に渡し、返った JSON オブジェクトをそれぞれ提供元に転送します。[eframe の例](egui/examples/panel.rs)
-- **GPUI 0.2.2** では `packages/native-renderer/gpui` をパス依存に追加します。既存ビューの子に `view(&panel, "main", on_button)` を追加します。クリック時に現在のパネルの `panel.action("main", id)` で Action を取り出し、応答を適用したらビューのコンテキストに変更を通知します。[GPUI の例](gpui/examples/gpui_panel.rs)
+- **GPUI 0.2.2** では `packages/native-renderer/gpui` をパス依存に追加します。既存ビューの子に `view(&panel, "main", "producer-panel", on_button)` を追加します。複数の提供元が同じ Surface ID やコンポーネント ID を使う場合も、ホストは各パネルの表示位置に、兄弟要素の中で一意な固定 ID を渡してください。クリック時に現在のパネルの `panel.action("main", id)` で Action を取り出し、応答を適用したらビューのコンテキストに変更を通知します。[GPUI の例](gpui/examples/gpui_panel.rs)
 
 ## C++ ホストに組み込む
 

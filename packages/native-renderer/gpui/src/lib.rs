@@ -1,15 +1,17 @@
 //! Embed a Surface in an existing GPUI render tree. The host owns the panel and update loop.
-use gpui::{App, Div, SharedString, Window, div, prelude::*, rgb};
+use gpui::{App, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, rgb};
 pub use omochi_renderer_core::{Item, Panel};
 use std::collections::HashMap;
 
+/// Give each mount a stable ID unique among its siblings.
 /// Deliver clicks by component id. Resolve the Action against the host's current panel on click.
 pub fn view(
     panel: &Panel,
     surface: &str,
+    mount_id: impl Into<ElementId>,
     on_button: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
-) -> Div {
-    let mut column = div().flex().flex_col().gap_2();
+) -> Stateful<Div> {
+    let mut column = div().id(mount_id).flex().flex_col().gap_2();
     let mut occurrences = HashMap::new();
     for item in panel.items(surface) {
         column = match item {
@@ -44,4 +46,18 @@ pub fn view(
         };
     }
     column
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Element;
+
+    #[test]
+    fn sibling_mounts_of_the_same_surface_have_independent_id_scopes() {
+        let panel = Panel::default();
+        let mount = |id: &'static str| Element::id(&view(&panel, "main", id, |_, _, _| {}));
+        assert_eq!(mount("left"), Some("left".into()));
+        assert_eq!(mount("right"), Some("right".into()));
+    }
 }

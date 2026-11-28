@@ -23,7 +23,7 @@ The Linux x86_64 window captures below show each host before and after one host 
 ![The egui, GPUI, Qt Widgets and Dear ImGui examples each show Ready and count 0 before clicking, then Done and count 1.](evidence/linux-hosts.png)
 
 - **egui 0.37** — depend on the path crate `packages/native-renderer/egui`. Own an `omochi_renderer_egui::Panel`, call `panel.apply(&message)?` and pass your existing `&mut egui::Ui` to `show(ui, &panel, "main")`. Forward each returned JSON object to the producer. [eframe host](egui/examples/panel.rs)
-- **GPUI 0.2.2** — use the path crate `packages/native-renderer/gpui`. Add `view(&panel, "main", on_button)` as a child of an existing view. Resolve clicks against the current panel with `panel.action("main", id)`, apply replies, then notify the view's context. [GPUI host](gpui/examples/gpui_panel.rs)
+- **GPUI 0.2.2** — use the path crate `packages/native-renderer/gpui`. Add `view(&panel, "main", "producer-panel", on_button)` as a child of an existing view. Give each mounted panel a stable ID unique among its siblings, including when producers use the same surface and component IDs. Resolve clicks against the current panel with `panel.action("main", id)`, apply replies, then notify the view's context. [GPUI host](gpui/examples/gpui_panel.rs)
 
 ## C++ hosts
 

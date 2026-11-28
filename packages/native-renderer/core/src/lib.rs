@@ -141,14 +141,25 @@ impl Surface {
             {
                 for value in batch {
                     let id = value["id"].as_str().ok_or("missing component id")?;
-                    let component: Component = serde_json::from_value(value.clone())
+                    let mut component: Component = serde_json::from_value(value.clone())
                         .map_err(|e| format!("component {id}: {e}"))?;
-                    if let Component::Button { checks, .. } = &component
-                        && !checks.is_empty()
-                    {
-                        return Err(format!(
-                            "button {id}: checks are outside the native panel subset"
-                        ));
+                    // Validate syntax even when the component or its child is not yet visible.
+                    // An absent model leaves expressions intact for resolution during rendering.
+                    match &mut component {
+                        Component::Text {
+                            text: TextValue::Reference { path },
+                        } => {
+                            lookup(None, path)?;
+                        }
+                        Component::Button { action, checks, .. } => {
+                            if !checks.is_empty() {
+                                return Err(format!(
+                                    "button {id}: checks are outside the native panel subset"
+                                ));
+                            }
+                            resolve_values(action.event.context.values_mut(), None)?;
+                        }
+                        _ => {}
                     }
                     components.insert(id.to_owned(), component);
                 }

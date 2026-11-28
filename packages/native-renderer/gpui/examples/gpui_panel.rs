@@ -32,15 +32,20 @@ impl Render for Host {
                         cx.notify();
                     })),
             )
-            .child(view(&self.panel, "main", move |id, _, cx| {
-                let _ = host.update(cx, |host, cx| {
-                    if let Some(action) = host.panel.action("main", id) {
-                        println!("{action}");
-                        host.panel.apply(&host.update).unwrap();
-                        cx.notify();
-                    }
-                });
-            }))
+            .child(view(
+                &self.panel,
+                "main",
+                "producer-panel",
+                move |id, _, cx| {
+                    let _ = host.update(cx, |host, cx| {
+                        if let Some(action) = host.panel.action("main", id) {
+                            println!("{action}");
+                            host.panel.apply(&host.update).unwrap();
+                            cx.notify();
+                        }
+                    });
+                },
+            ))
     }
 }
 
