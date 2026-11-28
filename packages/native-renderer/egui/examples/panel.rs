@@ -9,7 +9,7 @@ struct Host {
 
 impl eframe::App for Host {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             if ui
                 .button(format!("Host button ({})", self.clicks))
                 .clicked()

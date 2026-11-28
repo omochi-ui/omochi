@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.19)
+project(omochi_native_panel_examples LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(OMOCHI_RENDERER_FFI "" CACHE FILEPATH "Absolute path to the built omochi_renderer_ffi shared library")
+if(NOT EXISTS "${OMOCHI_RENDERER_FFI}")
+  message(FATAL_ERROR "Build omochi-renderer-ffi with Cargo and set OMOCHI_RENDERER_FFI to its shared library")
+endif()
+add_library(omochi_renderer SHARED IMPORTED)
+set_target_properties(omochi_renderer PROPERTIES IMPORTED_LOCATION "${OMOCHI_RENDERER_FFI}"
+  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Embed the common example input as JSON strings. The host sends each message separately.
+set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/../../../spec/fixtures/native-renderer.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fixture}")
+file(READ "${fixture}" data)
+string(JSON count LENGTH "${data}" initial)
+math(EXPR last "${count} - 1")
+set(initial "")
+foreach(i RANGE 0 ${last})
+  string(JSON msg GET "${data}" initial ${i})
+  string(APPEND initial "R\"fixture(${msg})fixture\",\n")
+endforeach()
+string(JSON update GET "${data}" update)
+configure_file(fixture.hpp.in fixture.hpp @ONLY)
+
+option(BUILD_QT "Build the Qt Widgets host" ON)
+if(BUILD_QT)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+  add_executable(qt-panel qt.cpp)
+  target_include_directories(qt-panel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(qt-panel PRIVATE omochi_renderer Qt6::Widgets)
+endif()
+
+set(IMGUI_DIR "" CACHE PATH "Path to a Dear ImGui source checkout; enables the GLFW example")
+if(IMGUI_DIR)
+  find_package(glfw3 REQUIRED)
+  find_package(OpenGL REQUIRED)
+  add_executable(imgui-panel imgui.cpp
+    ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
+  target_include_directories(imgui-panel PRIVATE ${IMGUI_DIR} "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(imgui-panel PRIVATE omochi_renderer glfw OpenGL::GL ${CMAKE_DL_LIBS})
+endif()

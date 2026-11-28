@@ -1,7 +1,7 @@
 //! Transport-independent, embeddable v0.9 Basic Catalog panel.
 use chrono::{SecondsFormat, Utc};
 use omochi_ui::{A2uiSnapshot, data_path};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -35,8 +35,7 @@ struct Event {
 }
 
 /// Ordered leaves of nested vertical Columns, with data references resolved.
-#[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug)]
 pub enum Item {
     Text { text: String },
     Button { id: String, label: String },
@@ -66,7 +65,10 @@ fn lookup<'a>(model: &'a Value, path: &str) -> Result<&'a Value, String> {
 
 fn resolve(expr: &Value, model: &Value) -> Result<Value, String> {
     match expr {
-        Value::Object(object) if object.len() == 1 && object.contains_key("path") => {
+        Value::Object(object) if object.contains_key("call") => {
+            Err("function expressions are outside the native panel subset".into())
+        }
+        Value::Object(object) if object.contains_key("path") => {
             let path = object["path"]
                 .as_str()
                 .ok_or("expected string data reference")?;
@@ -144,10 +146,14 @@ impl Surface {
                         return Err(format!("button {id} needs a Text child"));
                     };
                     let event = &action.event;
-                    let context = resolve(&Value::Object(event.context.clone()), &model)?;
+                    let context: Map<String, Value> = event
+                        .context
+                        .iter()
+                        .map(|(key, expr)| Ok((key.clone(), resolve(expr, &model)?)))
+                        .collect::<Result<_, String>>()?;
                     surface
                         .events
-                        .insert(id.to_owned(), (event.name.clone(), context));
+                        .insert(id.to_owned(), (event.name.clone(), Value::Object(context)));
                     surface.items.push(Item::Button {
                         id: id.to_owned(),
                         label: text.display(&model)?,

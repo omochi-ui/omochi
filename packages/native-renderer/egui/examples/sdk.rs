@@ -11,7 +11,7 @@ struct Host {
 
 impl eframe::App for Host {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             for action in show(ui, &self.panel, "main") {
                 println!("{action}");
                 for update in self.executor.block_on(self.app.handle(action)).unwrap() {
