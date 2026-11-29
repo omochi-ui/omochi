@@ -298,3 +298,56 @@ fn a_later_id_collision_preserves_local_edits() {
         "current"
     );
 }
+
+#[test]
+fn mounted_callbacks_never_resolve_stale_keys_as_new_producer_ids() {
+    let mut panel = fixture();
+    let update = |defs: Value| json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}});
+    let row = |children: Value| json!({"component":"Row","id":"root","children":children});
+    let button = |id: &str| json!({"id":id,"component":"Button","child":"saveLabel","action":{"event":{"name":id}}});
+    let field =
+        |id: &str| json!({"id":id,"component":"TextField","label":"Name","value":"initial"});
+    panel
+        .apply(&update(json!([
+            row(json!(["save", "name"])),
+            button("save"),
+            field("name")
+        ])))
+        .unwrap();
+    let original = panel.tree("main").unwrap();
+    let old_button = &original.children[0].key;
+    let old_field = &original.children[1].key;
+    panel
+        .apply(&update(json!([
+            row(json!(["save", "name", old_button, old_field])),
+            button(old_button),
+            field(old_field)
+        ])))
+        .unwrap();
+    assert!(panel.activate_instance("main", old_button).is_err());
+    assert!(
+        panel
+            .edit_instance("main", old_field, json!("stale"))
+            .is_err()
+    );
+    let current = panel.tree("main").unwrap();
+    assert_eq!(current.children[3].props["value"], "initial");
+    assert_eq!(
+        panel.action("main", old_button).unwrap()["action"]["name"],
+        *old_button
+    );
+    assert_eq!(
+        panel
+            .activate_instance("main", &current.children[0].key)
+            .unwrap()
+            .unwrap()["action"]["name"],
+        "save"
+    );
+    panel
+        .edit_instance("main", &current.children[1].key, json!("current"))
+        .unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().children[1].props["value"],
+        "current"
+    );
+}

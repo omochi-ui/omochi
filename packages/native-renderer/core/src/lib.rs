@@ -309,10 +309,23 @@ impl PanelHandle {
         self.0.read().unwrap().surfaces.keys().cloned().collect()
     }
     pub fn edit(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, false)
+    }
+    /// Edit the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
+    pub fn edit_instance(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, true)
+    }
+    fn edit_target(
+        &self,
+        surface: &str,
+        key: &str,
+        value: Value,
+        instance_only: bool,
+    ) -> Result<(), String> {
         let mut state = self.0.write().unwrap();
         let s = state.surfaces.get(surface).ok_or("unknown surface")?;
         let (key, binding) = s
-            .find(key)
+            .find(key, instance_only)
             .ok_or("unknown or ambiguous component instance")?;
         let Interaction::Input {
             kind,
@@ -340,7 +353,7 @@ impl PanelHandle {
     pub fn can_activate(&self, surface: &str, key: &str) -> bool {
         let state = self.0.read().unwrap();
         matches!(
-            state.surfaces.get(surface).and_then(|s| s.find(key)),
+            state.surfaces.get(surface).and_then(|s| s.find(key, false)),
             Some((_, Interaction::Event { .. } | Interaction::Local { .. }))
         )
     }
@@ -348,10 +361,22 @@ impl PanelHandle {
         self.activate(surface, key).ok().flatten()
     }
     pub fn activate(&self, surface: &str, key: &str) -> Result<Option<Value>, String> {
+        self.activate_target(surface, key, false)
+    }
+    /// Activate the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
+    pub fn activate_instance(&self, surface: &str, key: &str) -> Result<Option<Value>, String> {
+        self.activate_target(surface, key, true)
+    }
+    fn activate_target(
+        &self,
+        surface: &str,
+        key: &str,
+        instance_only: bool,
+    ) -> Result<Option<Value>, String> {
         let state = self.0.read().unwrap();
         let s = state.surfaces.get(surface).ok_or("unknown surface")?;
         let (_, interaction) = s
-            .find(key)
+            .find(key, instance_only)
             .ok_or("button unavailable or instance ambiguous")?;
         match interaction {
             Interaction::Event { id, name, context } => {

@@ -52,6 +52,12 @@ pub(super) enum Interaction {
         props: Value,
     },
 }
+enum Alias {
+    Instance(String),
+    Component(String),
+    Ambiguous,
+}
+
 pub(super) struct Surface {
     pub snapshot: A2uiSnapshot,
     pub root: Option<Node>,
@@ -62,12 +68,16 @@ pub(super) struct Surface {
     pub generation: u64,
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
-    aliases: HashMap<String, Option<String>>,
+    aliases: HashMap<String, Alias>,
 }
 
 impl Surface {
-    pub fn find(&self, key: &str) -> Option<(&str, &Interaction)> {
-        let instance = self.aliases.get(key)?.as_ref()?;
+    pub fn find(&self, key: &str, instance_only: bool) -> Option<(&str, &Interaction)> {
+        let instance = match self.aliases.get(key)? {
+            Alias::Instance(key) => key,
+            Alias::Component(key) if !instance_only => key,
+            _ => return None,
+        };
         self.interactions
             .get_key_value(instance)
             .map(|(k, v)| (k.as_str(), v))
@@ -146,7 +156,7 @@ struct Builder<'a> {
     settings: &'a Settings,
     local: &'a HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
-    aliases: HashMap<String, Option<String>>,
+    aliases: HashMap<String, Alias>,
     ancestors: HashSet<String>,
     remaining: usize,
 }
@@ -318,10 +328,11 @@ impl Builder<'_> {
         };
         self.aliases
             .entry(id.into())
-            .and_modify(|key| *key = None)
-            .or_insert_with(|| Some(key.clone()));
+            .and_modify(|alias| *alias = Alias::Ambiguous)
+            .or_insert_with(|| Alias::Component(key.clone()));
         if let Some(interaction) = interaction {
-            self.aliases.insert(node.key.clone(), Some(key.clone()));
+            self.aliases
+                .insert(node.key.clone(), Alias::Instance(key.clone()));
             self.interactions.insert(key, interaction);
         }
         self.ancestors.remove(id);

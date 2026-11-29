@@ -26,7 +26,7 @@ struct Surface {
 
 impl Surface {
     fn activate(&self, key: &str, id: &str, window: &mut Window, cx: &mut App) {
-        match self.panel.activate(&self.id, key) {
+        match self.panel.activate_instance(&self.id, key) {
             Ok(Some(message)) => {
                 let reference = button_reference(&self.panel, &self.id, id, key);
                 (self.send)(reference, message, window, cx)
@@ -43,7 +43,7 @@ impl Surface {
         window.refresh();
     }
     fn edit(&self, key: &str, value: Value, window: &mut Window, cx: &mut App) {
-        if let Err(error) = self.panel.edit(&self.id, key, value) {
+        if let Err(error) = self.panel.edit_instance(&self.id, key, value) {
             (self.send)(
                 key,
                 self.panel

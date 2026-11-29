@@ -299,6 +299,23 @@ fn calendar_bound(value: &str, time: &str) -> Option<chrono::DateTime<chrono::Fi
     )
 }
 
+fn calendar_bound_day(
+    bound: &str,
+    time: &str,
+    with_time: bool,
+    minimum: bool,
+) -> Option<NaiveDate> {
+    let limit = calendar_bound(bound, if with_time { time } else { "" })?;
+    let day = limit.date_naive();
+    // A date-only selection commits midnight UTC, so a lower bound later
+    // that day makes the entire day unavailable.
+    if !with_time && minimum && limit.time() != NaiveTime::MIN {
+        day.succ_opt()
+    } else {
+        Some(day)
+    }
+}
+
 fn selected_datetime(day: NaiveDate, time: &str, min: &str, max: &str) -> String {
     let value = format!("{day}T{}", if time.is_empty() { "00:00" } else { time });
     let Some(selected) = omochi_renderer_core::parse_input_datetime(&value) else {
@@ -327,16 +344,8 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
     };
     let mut group = div().flex().flex_wrap().gap_2();
     if date {
-        let bound_day = |name| {
-            let bound = string(p, name);
-            if time {
-                calendar_bound(bound, current_time).map(|d| d.date_naive())
-            } else {
-                date_part(bound)
-            }
-        };
-        let min = bound_day("min");
-        let max = bound_day("max");
+        let min = calendar_bound_day(string(p, "min"), current_time, time, true);
+        let max = calendar_bound_day(string(p, "max"), current_time, time, false);
         let selected = w.use_keyed_state(
             SharedString::from(format!("date/{min:?}/{max:?}")),
             cx,
@@ -455,8 +464,19 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::{calendar_bound, selected_datetime};
+    use super::{calendar_bound, calendar_bound_day, selected_datetime};
     use chrono::NaiveDate;
+    #[test]
+    fn date_only_picker_enables_only_days_with_admissible_utc_midnights() {
+        let may2 = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
+        for (bound, minimum) in [
+            ("2026-05-01T12:00:00Z", true),
+            ("2026-05-01T23:30:00-10:00", false),
+            ("2026-05-02", true),
+        ] {
+            assert_eq!(calendar_bound_day(bound, "", false, minimum), Some(may2));
+        }
+    }
     #[test]
     fn calendar_and_selection_compare_bounds_in_the_editors_timezone() {
         let day = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();

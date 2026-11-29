@@ -113,7 +113,7 @@ impl View<'_> {
             "Button" => {
                 let r = self.button(ui, node, node.enabled);
                 if r.clicked()
-                    && let Ok(Some(action)) = self.panel.activate(self.surface, &node.key)
+                    && let Ok(Some(action)) = self.panel.activate_instance(self.surface, &node.key)
                 {
                     self.actions.push(action);
                 }

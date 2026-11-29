@@ -198,7 +198,7 @@ class ImGuiTree {
     return {w, line};
   }
   void edit(const Node &n, const Json::Value &value) {
-    panel.edit(surface, str(n, "key"), json_wire(value));
+    panel.edit_instance(surface, str(n, "key"), json_wire(value));
   }
   void layout(const Node &n, ImVec2 pos, ImVec2 size, bool scroll = false) {
     auto &c = n["children"], &p = n["props"];
@@ -362,7 +362,7 @@ class ImGuiTree {
     if (clicked) {
       if (modal)
         ImGui::OpenPopup("##dialog");
-      else if (auto wire = panel.activate(surface, str(n, "key")))
+      else if (auto wire = panel.activate_instance(surface, str(n, "key")))
         action = std::move(wire);
     }
     const auto &child =

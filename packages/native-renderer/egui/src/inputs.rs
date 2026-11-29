@@ -121,7 +121,7 @@ impl View<'_> {
         };
         accessible(&r, node);
         if let Some(next) = next
-            && let Err(error) = self.panel.edit(self.surface, &node.key, next)
+            && let Err(error) = self.panel.edit_instance(self.surface, &node.key, next)
         {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }

@@ -74,7 +74,7 @@ class QtPanel : public QWidget {
       order.push_back(widget);
   }
   void edit(const std::string &key, const Json::Value &value) {
-    if (panel.edit(surface, key, json_wire(value)))
+    if (panel.edit_instance(surface, key, json_wire(value)))
       schedule_refresh();
   }
   void schedule_refresh() {
@@ -433,7 +433,7 @@ class QtPanel : public QWidget {
                 [this] { schedule_refresh(); });
       } else
         connect(button, &QPushButton::clicked, this, [this, key] {
-          if (auto action = panel.activate(surface, key))
+          if (auto action = panel.activate_instance(surface, key))
             send(*action);
         });
       return button;

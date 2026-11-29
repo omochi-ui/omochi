@@ -204,10 +204,36 @@ pub unsafe extern "C" fn omochi_panel_edit(
     key: Bytes,
     json: Bytes,
 ) -> bool {
+    unsafe { edit_target(handle, surface, key, json, false) }
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_edit_instance(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    json: Bytes,
+) -> bool {
+    unsafe { edit_target(handle, surface, key, json, true) }
+}
+
+unsafe fn edit_target(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    json: Bytes,
+    instance_only: bool,
+) -> bool {
     let value = (|| {
         let (surface, key, json) = unsafe { (surface.text()?, key.text()?, json.text()?) };
         let value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        handle.panel.edit(surface, key, value)?;
+        if instance_only {
+            handle.panel.edit_instance(surface, key, value)
+        } else {
+            handle.panel.edit(surface, key, value)
+        }?;
         Ok(String::new())
     })();
     handle.save(value)
@@ -222,13 +248,34 @@ pub unsafe extern "C" fn omochi_panel_activate(
     surface: Bytes,
     key: Bytes,
 ) -> bool {
+    unsafe { activate_target(handle, surface, key, false) }
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_activate_instance(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+) -> bool {
+    unsafe { activate_target(handle, surface, key, true) }
+}
+
+unsafe fn activate_target(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    instance_only: bool,
+) -> bool {
     let value = (|| {
         let (surface, key) = unsafe { (surface.text()?, key.text()?) };
-        Ok(handle
-            .panel
-            .activate(surface, key)?
-            .map(|v| v.to_string())
-            .unwrap_or_default())
+        let action = if instance_only {
+            handle.panel.activate_instance(surface, key)
+        } else {
+            handle.panel.activate(surface, key)
+        }?;
+        Ok(action.map(|v| v.to_string()).unwrap_or_default())
     })();
     handle.save(value)
 }

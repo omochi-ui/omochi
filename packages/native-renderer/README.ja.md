@@ -18,7 +18,7 @@ egui、GPUI、Qt Widgets、Dear ImGui は共通のカタログとコンポーネ
 
 リストのテンプレート内で使う相対パスは、その行のデータを参照します。入力すると、参照先のモデル、表示、検証メッセージ、ボタンの有効状態が即座に更新されます。ボタンの操作でイベントを送信するか、クライアント関数を実行できます。文字列の入れ子の式展開、ロケールに応じた書式、URL を開く操作を含む全14関数に対応します。相対 URL の基準はホストで `panel.set_base_url(...)` に渡します。ロケールは OS の設定を使用し、`panel.set_locale(...)` で指定できます。[公式カタログと実装ガイド](https://github.com/google/A2UI/tree/36725eee042da90c526f469f94246f96e16fdc35/catalogs/basic/v0_9_1)
 
-Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せられます。独自のアダプターでは `Panel::tree` で現在のツリーを取得し、ノードのインスタンスキーで `edit` と `activate` を呼びます。互換 API の `items` は最後に適用したサーバーメッセージの Text と Button を返します。不正な更新を受け取った場合は直前の状態を保持し、先に参照された子は定義が届いた時点で表示します。
+Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せられます。独自のアダプターでは `Panel::tree` で現在のツリーを取得し、ノードのインスタンスキーで `edit_instance` と `activate_instance` を呼びます。互換 API の `items` は最後に適用したサーバーメッセージの Text と Button を返します。不正な更新を受け取った場合は直前の状態を保持し、先に参照された子は定義が届いた時点で表示します。
 
 動画・音声の再生に Qt Widgets は Qt Multimedia を使います。egui、GPUI、Dear ImGui では実行環境のライブラリ検索パスに libmpv ABI 2 が必要です。利用可能なコーデックは各環境のメディアバックエンドに依存します。GPUI 0.2.2 と Dear ImGui はアクセシビリティのラベルと説明をツールチップに表示します。Qt Widgets と egui はコントロールのアクセシビリティ属性にも設定します。
 
