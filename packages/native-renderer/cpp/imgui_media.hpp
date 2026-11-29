@@ -45,12 +45,15 @@ inline ImGuiTextures gl_textures() {
 }
 
 // Decode off the host UI thread. A shared worker bounds simultaneous network
-// requests.
+// requests and pending jobs. Removing an asset releases its queued task.
 class ImageDecoder {
+public:
   using Task = std::packaged_task<std::shared_ptr<Image>()>;
+
+private:
   std::mutex lock;
   std::condition_variable ready;
-  std::queue<Task> tasks;
+  std::queue<std::weak_ptr<Task>> tasks;
   bool done = false;
   std::thread worker;
   ImageDecoder()
@@ -60,10 +63,13 @@ class ImageDecoder {
             ready.wait(guard, [this] { return done || !tasks.empty(); });
             if (done)
               return;
-            auto next = std::move(tasks.front());
+            auto next = tasks.front().lock();
             tasks.pop();
             guard.unlock();
-            next();
+            if (next) {
+              Task run(std::move(*next));
+              run();
+            }
           }
         }) {}
 
@@ -80,19 +86,22 @@ public:
     ready.notify_one();
     worker.join();
   }
-  template <class F> auto decode(F job) {
-    Task task(std::move(job));
-    auto result = task.get_future();
-    {
-      std::lock_guard<std::mutex> guard(lock);
-      tasks.push(std::move(task));
-    }
+  template <class F>
+  std::future<std::shared_ptr<Image>> decode(std::shared_ptr<Task> &owner,
+                                             F job) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (tasks.size() >= 8)
+      return {};
+    owner = std::make_shared<Task>(std::move(job));
+    auto result = owner->get_future();
+    tasks.push(owner);
     ready.notify_one();
     return result;
   }
 };
 
 struct ImGuiAsset {
+  std::shared_ptr<ImageDecoder::Task> decode_task;
   std::string source;
   std::future<std::shared_ptr<Image>> decoded;
   std::unique_ptr<MediaPlayer, decltype(&omochi_player_free)> player{

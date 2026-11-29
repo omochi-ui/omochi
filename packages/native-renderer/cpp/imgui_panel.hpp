@@ -276,8 +276,8 @@ class ImGuiTree {
         str(n, "key"),
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
-    if (asset.seen < 0 && !input.empty()) {
-      asset.decoded = ImageDecoder::instance().decode([=] {
+    if (!asset.decode_task && !input.empty()) {
+      asset.decoded = ImageDecoder::instance().decode(asset.decode_task, [=] {
         return icon ? load_icon(input, rgba >> IM_COL32_R_SHIFT,
                                 rgba >> IM_COL32_G_SHIFT,
                                 rgba >> IM_COL32_B_SHIFT, 24)

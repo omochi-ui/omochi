@@ -54,7 +54,39 @@ static bool clicks_reach_their_mount() {
   return true;
 }
 
+static bool decoder_skips_removed_assets_and_retries_after_saturation() {
+  auto &decoder = omochi::ImageDecoder::instance();
+  std::promise<void> running, resume;
+  std::shared_ptr<omochi::ImageDecoder::Task> active;
+  auto worker = decoder.decode(active, [&] {
+    running.set_value();
+    resume.get_future().wait();
+    return std::shared_ptr<omochi::Image>{};
+  });
+  running.get_future().wait();
+  int obsolete = 0;
+  auto job = [&] {
+    ++obsolete;
+    return std::shared_ptr<omochi::Image>{};
+  };
+  std::shared_ptr<omochi::ImageDecoder::Task> discarded, retained;
+  for (int i = 0; i < 7; ++i) {
+    decoder.decode(discarded, job);
+    discarded.reset();
+  }
+  auto last = decoder.decode(retained, job);
+  bool full = !decoder.decode(discarded, job).valid();
+  resume.set_value();
+  worker.get();
+  last.get();
+  auto retry = decoder.decode(discarded, job);
+  retry.get();
+  return full && obsolete == 2;
+}
+
 int main() {
+  if (!decoder_skips_removed_assets_and_retries_after_saturation())
+    return 1;
   ImGui::CreateContext();
   auto &io = ImGui::GetIO();
   io.IniFilename = nullptr;
