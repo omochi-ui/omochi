@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
@@ -363,9 +363,24 @@ impl SurfaceSnapshot {
         batch: &[Value],
         mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
     ) -> Result<Vec<(String, Value)>> {
+        // Only the first definition of an ID in this batch can inherit from the
+        // retained surface. Later replacements inherit from the staged entry.
+        let mut needed = HashSet::new();
+        for input in batch.iter().rev() {
+            if let Some(id) = input["id"].as_str() {
+                if input.get("component").is_none() {
+                    needed.insert(id);
+                } else {
+                    needed.remove(id);
+                }
+            }
+        }
         let mut retained_types = HashMap::new();
-        if batch.iter().any(|c| c.get("component").is_none()) {
-            for (id, wire) in &self.components {
+        for (id, wire) in &self.components {
+            if needed.is_empty() {
+                break;
+            }
+            if needed.remove(id.as_str()) {
                 if let Some(kind) = wire["component"].as_str() {
                     retained_types.insert(id.as_str(), kind);
                 }
