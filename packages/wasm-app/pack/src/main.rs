@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
+use object::elf::{ELFOSABI_LINUX, ELFOSABI_SYSV};
 use object::macho::{LC_VERSION_MIN_MACOSX, PLATFORM_MACOS};
+use object::pe::{IMAGE_SUBSYSTEM_WINDOWS_CUI, IMAGE_SUBSYSTEM_WINDOWS_GUI};
 use object::read::macho::{
     FatArch, FatArch32, FatArch64, LoadCommandVariant, MachOFatFile, MachOFile64,
 };
-use object::{
-    Architecture, BinaryFormat, FileKind, Object, ObjectKind, ObjectSegment, SegmentFlags,
-};
+use object::{Architecture, FileKind, Object, ObjectKind, ObjectSegment, SegmentFlags};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -96,33 +96,55 @@ impl Target {
             _ => bytes,
         };
         let file = object::File::parse(executable_bytes)?;
-        let expected = match self {
-            Self::LinuxX86_64 => (BinaryFormat::Elf, Architecture::X86_64),
-            Self::WindowsX86_64 => (BinaryFormat::Pe, Architecture::X86_64),
-            Self::MacosArm64 => (BinaryFormat::MachO, Architecture::Aarch64),
+        let architecture = match self {
+            Self::LinuxX86_64 | Self::WindowsX86_64 => Architecture::X86_64,
+            Self::MacosArm64 => Architecture::Aarch64,
         };
         ensure!(
-            (file.format(), file.architecture()) == expected,
-            "host does not match the requested OS and architecture"
+            file.architecture() == architecture,
+            "host does not match the requested architecture"
         );
-        let executable = match (file.format(), file.kind()) {
-            // ELF uses ET_DYN for position-independent executables and shared libraries.
-            (BinaryFormat::Elf, ObjectKind::Executable | ObjectKind::Dynamic) => {
+        let executable = match (self, &file) {
+            (Self::LinuxX86_64, object::File::Elf64(elf)) => {
+                ensure!(
+                    matches!(
+                        elf.elf_header().e_ident.os_abi,
+                        ELFOSABI_SYSV | ELFOSABI_LINUX
+                    ),
+                    "host does not target Linux"
+                );
                 let entry = file.entry();
-                entry != 0 && file.segments().any(|segment| {
+                let has_entry = file.segments().any(|segment| {
                     matches!(segment.flags(), SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0)
                         && entry.checked_sub(segment.address()).is_some_and(|offset| offset < segment.file_range().1)
-                })
+                });
+                // ELF uses ET_DYN for position-independent executables and shared libraries.
+                matches!(file.kind(), ObjectKind::Executable | ObjectKind::Dynamic)
+                    && entry != 0
+                    && has_entry
             }
-            (_, kind) => kind == ObjectKind::Executable,
+            (Self::WindowsX86_64, object::File::Pe64(pe)) => {
+                let subsystem = pe
+                    .nt_headers()
+                    .optional_header
+                    .subsystem
+                    .get(object::LittleEndian);
+                ensure!(
+                    matches!(
+                        subsystem,
+                        IMAGE_SUBSYSTEM_WINDOWS_GUI | IMAGE_SUBSYSTEM_WINDOWS_CUI
+                    ),
+                    "host does not target Windows GUI or console"
+                );
+                file.kind() == ObjectKind::Executable
+            }
+            (Self::MacosArm64, object::File::MachO64(macho)) => {
+                ensure!(supports_macos(macho)?, "host does not target macOS");
+                file.kind() == ObjectKind::Executable
+            }
+            _ => anyhow::bail!("host does not match the requested OS and architecture"),
         };
         ensure!(executable, "host must be a runnable executable");
-        if matches!(self, Self::MacosArm64) {
-            let object::File::MachO64(macho) = file else {
-                anyhow::bail!("macOS host must be a 64-bit Mach-O executable");
-            };
-            ensure!(supports_macos(&macho)?, "host does not target macOS");
-        }
         Ok(())
     }
 }

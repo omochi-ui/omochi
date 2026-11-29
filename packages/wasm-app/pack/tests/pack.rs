@@ -169,6 +169,32 @@ fn checks_modern_and_legacy_macho_platform_commands() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn checks_linux_elf_os_abi() {
+    use object::elf::{ELFOSABI_FREEBSD, ELFOSABI_LINUX, ELFOSABI_SYSV, Ident};
+
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("host");
+    let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+    for (abi, supported) in [
+        (ELFOSABI_SYSV, true),
+        (ELFOSABI_LINUX, true),
+        (ELFOSABI_FREEBSD, false),
+    ] {
+        bytes[std::mem::offset_of!(Ident, os_abi)] = abi;
+        fs::write(&host, &bytes).unwrap();
+        let output = temp.path().join(format!("Counter-{abi}"));
+        let result = pack_with_host(APPLICATION, &output, "linux-x86-64", &[], &host);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), supported, "OS/ABI {abi}: {stderr}");
+        assert_eq!(output.exists(), supported);
+        if !supported {
+            assert!(stderr.contains("does not target Linux"), "{stderr}");
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn rejects_relocatable_and_shared_elf_hosts() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("host.c");
@@ -190,6 +216,43 @@ fn rejects_relocatable_and_shared_elf_hosts() {
         assert!(!result.status.success());
         assert!(String::from_utf8_lossy(&result.stderr).contains("runnable executable"));
         assert!(!output.exists());
+    }
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[test]
+fn checks_windows_pe_subsystem() {
+    use object::pe::{
+        IMAGE_SUBSYSTEM_EFI_APPLICATION, IMAGE_SUBSYSTEM_WINDOWS_CUI, IMAGE_SUBSYSTEM_WINDOWS_GUI,
+        ImageDosHeader, ImageNtHeaders64,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("host.exe");
+    let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+    let header = ImageDosHeader::parse(bytes.as_slice())
+        .unwrap()
+        .nt_headers_offset() as usize;
+    let offset = header + std::mem::offset_of!(ImageNtHeaders64, optional_header.subsystem);
+    for (subsystem, supported) in [
+        (IMAGE_SUBSYSTEM_WINDOWS_GUI, true),
+        (IMAGE_SUBSYSTEM_WINDOWS_CUI, true),
+        (IMAGE_SUBSYSTEM_EFI_APPLICATION, false),
+    ] {
+        bytes[offset..offset + 2].copy_from_slice(&subsystem.to_le_bytes());
+        fs::write(&host, &bytes).unwrap();
+        let output = temp.path().join(format!("Counter-{subsystem}"));
+        let result = pack_with_host(APPLICATION, &output, "windows-x86-64", &[], &host);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(
+            result.status.success(),
+            supported,
+            "subsystem {subsystem}: {stderr}"
+        );
+        assert_eq!(output.exists(), supported);
+        if !supported {
+            assert!(stderr.contains("does not target Windows"), "{stderr}");
+        }
     }
 }
 
