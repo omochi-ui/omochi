@@ -1,5 +1,7 @@
 #pragma once
 #include <cstddef>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -20,10 +22,19 @@ struct Row {
   bool button;
 };
 Handle *omochi_panel_new();
+bool omochi_panel_base_url(Handle *, Bytes);
+bool omochi_panel_capabilities(Handle *);
+bool omochi_panel_locale(Handle *, Bytes);
 void omochi_panel_free(Handle *);
 bool omochi_panel_apply(Handle *, Bytes);
 bool omochi_panel_can_activate(const Handle *, Bytes surface, Bytes id);
 bool omochi_panel_action(Handle *, Bytes surface, Bytes id);
+bool omochi_panel_tree(Handle *, Bytes surface);
+bool omochi_panel_theme(Handle *, Bytes surface);
+bool omochi_panel_edit(Handle *, Bytes surface, Bytes key, Bytes json);
+bool omochi_panel_edit_instance(Handle *, Bytes surface, Bytes key, Bytes json);
+bool omochi_panel_activate(Handle *, Bytes surface, Bytes key);
+bool omochi_panel_activate_instance(Handle *, Bytes surface, Bytes key);
 Bytes omochi_panel_result(const Handle *);
 bool omochi_panel_row(const Handle *, Bytes surface, std::size_t index, Row *);
 }
@@ -34,12 +45,31 @@ struct Item {
 };
 class Panel {
   Handle *handle = omochi_panel_new();
+  std::size_t revision_ = 0;
   static Bytes bytes(std::string_view text) {
     return {text.data(), text.size()};
   }
   static std::string copy(Bytes text) { return {text.data, text.len}; }
 
 public:
+  // The immediate-mode view retains decoded assets and widget state per host
+  // mount.
+  std::shared_ptr<class ImGuiMounts> imgui_mounts;
+  std::size_t revision() const { return revision_; }
+  void set_base_url(std::string_view url) {
+    if (!omochi_panel_base_url(handle, bytes(url)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    ++revision_;
+  }
+  void set_locale(std::string_view locale) {
+    if (!omochi_panel_locale(handle, bytes(locale)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    ++revision_;
+  }
+  std::string capabilities() {
+    omochi_panel_capabilities(handle);
+    return copy(omochi_panel_result(handle));
+  }
   Panel() = default;
   ~Panel() { omochi_panel_free(handle); }
   Panel(const Panel &) = delete;
@@ -48,6 +78,33 @@ public:
   void apply(std::string_view json) {
     if (!omochi_panel_apply(handle, bytes(json)))
       throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    ++revision_;
+  }
+  std::string tree_json(std::string_view surface) {
+    if (!omochi_panel_tree(handle, bytes(surface)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    return copy(omochi_panel_result(handle));
+  }
+  std::string theme_json(std::string_view surface) {
+    if (!omochi_panel_theme(handle, bytes(surface)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    return copy(omochi_panel_result(handle));
+  }
+  bool edit(std::string_view surface, std::string_view key,
+            std::string_view value) {
+    return edit_with(omochi_panel_edit, surface, key, value);
+  }
+  bool edit_instance(std::string_view surface, std::string_view key,
+                     std::string_view value) {
+    return edit_with(omochi_panel_edit_instance, surface, key, value);
+  }
+  std::optional<std::string> activate(std::string_view surface,
+                                      std::string_view key) {
+    return activate_with(omochi_panel_activate, surface, key);
+  }
+  std::optional<std::string> activate_instance(std::string_view surface,
+                                               std::string_view key) {
+    return activate_with(omochi_panel_activate_instance, surface, key);
   }
   bool can_activate(std::string_view surface, std::string_view id) const {
     return omochi_panel_can_activate(handle, bytes(surface), bytes(id));
@@ -64,6 +121,25 @@ public:
          ++i)
       items.push_back({row.button, copy(row.id), copy(row.label)});
     return items;
+  }
+
+private:
+  bool edit_with(decltype(&omochi_panel_edit) apply, std::string_view surface,
+                 std::string_view key, std::string_view value) {
+    if (!apply(handle, bytes(surface), bytes(key), bytes(value)))
+      return false;
+    ++revision_;
+    return true;
+  }
+  std::optional<std::string>
+  activate_with(decltype(&omochi_panel_activate) apply,
+                std::string_view surface, std::string_view key) {
+    if (!apply(handle, bytes(surface), bytes(key)))
+      return std::nullopt;
+    auto message = copy(omochi_panel_result(handle));
+    if (message.empty())
+      return std::nullopt;
+    return message;
   }
 };
 } // namespace omochi

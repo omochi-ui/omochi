@@ -1,4 +1,4 @@
-#include "fixture.hpp"
+#include "example_fixture.hpp"
 #include "qt_panel.hpp"
 #include <QApplication>
 #include <iostream>
@@ -6,8 +6,7 @@
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   omochi::Panel panel;
-  for (const auto *message : fixture::initial)
-    panel.apply(message);
+  auto update = fixture::load(panel, argc, argv);
   QWidget window;
   window.setWindowTitle("Omochi Qt");
   QVBoxLayout layout(&window);
@@ -19,10 +18,13 @@ int main(int argc, char **argv) {
   layout.addWidget(&host);
   omochi::QtPanel surface(panel, "main", [&](std::string action) {
     std::cout << action << std::endl;
-    panel.apply(fixture::update);
+    if (!update.empty())
+      panel.apply(update);
     surface.refresh();
   });
   layout.addWidget(&surface);
+  if (argc > 1)
+    window.resize(720, 700);
   window.show();
   return app.exec();
 }

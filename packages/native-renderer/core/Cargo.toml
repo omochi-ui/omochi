@@ -5,9 +5,23 @@ edition = "2024"
 publish = false
 
 [dependencies]
+markdown = "1"
 fluent-uri = { version = "0.4", default-features = false }
 indexmap = "2"
 serde_json.workspace = true
 omochi-ui = { path = "../../sdk/rust", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 serde = { version = "1", features = ["derive"] }
+jsonschema = { version = "0.63", default-features = false }
+fancy-regex = "0.20"
+url = "2"
+open = "5"
+icu_locale_core = "2.4"
+icu_decimal = "2.4"
+icu_plurals = "2.4"
+icu_calendar = "2.4"
+icu_datetime = "2.4"
+icu_experimental = "0.7"
+fixed_decimal = "0.7"
+sys-locale = "0.3"
+writeable = "0.6"

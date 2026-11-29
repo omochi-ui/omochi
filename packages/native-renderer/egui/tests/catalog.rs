@@ -1,0 +1,230 @@
+use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use omochi_renderer_egui::{Panel, show};
+use serde_json::Value;
+
+struct Screen {
+    ctx: Context,
+    panel: Panel,
+    labels: Vec<(String, Pos2)>,
+    actions: Vec<Value>,
+}
+impl Screen {
+    fn new() -> Self {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+        ))
+        .unwrap();
+        let mut panel = Panel::default();
+        for m in fixture["initial"].as_array().unwrap() {
+            panel.apply(m).unwrap();
+        }
+        let mut screen = Self {
+            ctx: Context::default(),
+            panel,
+            labels: Vec::new(),
+            actions: Vec::new(),
+        };
+        for _ in 0..3 {
+            screen.frame(vec![]);
+        }
+        screen
+    }
+    fn frame(&mut self, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 1000.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = self.ctx.run_ui(input, |ui| {
+            self.actions.extend(show(ui, &self.panel, "main"))
+        });
+        output.textures_delta.clear();
+        self.labels = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.job.text.clone(), t.visual_bounding_rect().center()))
+                }
+                _ => None,
+            })
+            .collect();
+    }
+    fn click(&mut self, label: &str) {
+        let pos = self
+            .labels
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("missing {label} in {:?}", self.labels))
+            .1;
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        self.frame(vec![]);
+    }
+    fn has(&self, label: &str) -> bool {
+        self.labels.iter().any(|(s, _)| s == label)
+    }
+}
+#[test]
+fn edit_a_template_row_then_switch_tabs_and_open_modal() {
+    let mut s = Screen::new();
+    s.click("Aki");
+    let modifiers = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    s.frame(vec![
+        Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        },
+        Event::Text("Miki".into()),
+    ]);
+    s.frame(vec![]);
+    assert!(s.has("Name: Miki"));
+    s.click("Subscribe");
+    s.click("Email");
+    s.click("Save");
+    let action = s.actions.pop().unwrap();
+    assert_eq!(action["action"]["context"]["contact"]["name"], "Miki");
+    assert_eq!(
+        action["action"]["context"]["contact"]["channels"][0],
+        "mail"
+    );
+    assert_eq!(action["action"]["context"]["contact"]["subscribed"], true);
+    assert_eq!(
+        action["metadata"]["a2uiClientDataModel"]["surfaces"]["main"]["users"][1]["name"],
+        "Ren"
+    );
+    s.click("Media");
+    assert!(!s.has("Name: Miki"));
+    s.click("Details");
+    assert!(s.has("Close"));
+    s.click("Close");
+    assert!(!s.has("Close"));
+    assert!(s.actions.is_empty(), "modal trigger emitted an action");
+}
+
+#[test]
+fn theme_identity_appears_before_the_first_component_batch() {
+    let url = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='24'%3E%3Crect%20width='24'%20height='24'%20fill='red'/%3E%3C/svg%3E";
+    for (theme, name, icon) in [
+        (
+            serde_json::json!({"agentDisplayName":"Directory agent"}),
+            true,
+            false,
+        ),
+        (serde_json::json!({"iconUrl":url}), false, true),
+        (
+            serde_json::json!({"agentDisplayName":"Directory agent","iconUrl":url}),
+            true,
+            true,
+        ),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":theme}})).unwrap();
+        let ctx = Context::default();
+        let start = std::time::Instant::now();
+        loop {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                show(ui, &panel, "main");
+            });
+            assert_eq!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Directory agent")),name);
+            // A decoded icon has a texture distinct from egui's font atlas.
+            let has_image=ctx.tessellate(output.shapes,output.pixels_per_point).iter().any(|p|
+                matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id!=egui::TextureId::default())
+            );
+            output.textures_delta.clear();
+            if has_image == icon {
+                break;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(3),
+                "theme icon never reached the screen"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn formatted_button_renders_the_visible_markdown_label() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Button","child":"caption","action":{"event":{"name":"confirm"}}},
+        {"id":"caption","component":"Text","text":"**日 *月*** and `code`"}
+    ]}})).unwrap();
+    s.frame(vec![]);
+    s.click("日 月 and code");
+    assert_eq!(s.actions.last().unwrap()["action"]["name"], "confirm");
+}
+
+#[test]
+fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Text","text":"one **two** three"}
+    ]}})).unwrap();
+    let mut output = s.ctx.run_ui(Default::default(), |ui| {
+        show(ui, &s.panel, "main");
+    });
+    output.textures_delta.clear();
+    let ink: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "one two three" => {
+                Some((text.pos, text.galley.num_indices))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ink.len(), 2);
+    assert!(ink[1].0.x > ink[0].0.x);
+    assert_eq!(ink[1].1, 3 * 6);
+    assert!(ink[0].1 > ink[1].1);
+}
+
+#[test]
+fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
+    let mut panel = Panel::default();
+    panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":{"primaryColor":"#ffffff"}}})).unwrap();
+    panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Button","child":"text","variant":"primary","action":{"event":{"name":"save"}}},
+        {"id":"text","component":"Text","text":"**Save** `now`"}
+    ]}})).unwrap();
+    let ctx = Context::default();
+    ctx.set_visuals(egui::Visuals::dark());
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        show(ui, &panel, "main");
+    });
+    output.textures_delta.clear();
+    let label = output
+        .shapes
+        .iter()
+        .find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.job.text == "Save now" => Some(&t.galley.job),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        label
+            .sections
+            .iter()
+            .all(|s| s.format.color == egui::Color32::BLACK)
+    );
+    assert!(label.sections.last().unwrap().format.background.intensity() > 0.6);
+}

@@ -61,10 +61,10 @@ orders changes for review. Adjacent PRs can implement independent paths.
 | Exporter [#17](https://github.com/omochi-ui/omochi/issues/17) | Follows the independently packaged Agent Approval example from [PR #20](https://github.com/omochi-ui/omochi/pull/20). The existing Dashboard and standalone Web Renderer replay the same messages and emit the same receipt-selection Action. [Compatibility fixture and checks](../exporters/README.md#compatibility-checks) |
 | Dashboard [#18](https://github.com/omochi-ui/omochi/issues/18) | Builds on PR #20's SDK/Web Renderer separation and direct example. The existing Gateway/Hub path accepts compatible publishers, including the #17 exporters. [Migration guide](migrations/sdk-renderer-separation.md) |
 
-The initial native Renderer, Plugin and Wasm paths use A2UI `v0.9` with the
-Basic Catalog's Column, Text and Button subset. Check each exporter's catalog,
-components, bindings and Action behavior before choosing a renderer. Support
-for another protocol version is tracked in [#13](https://github.com/omochi-ui/omochi/issues/13).
+The four native renderers implement the A2UI v0.9.1 Basic Catalog and accept the
+v0.9 messages used by the Plugin and Wasm examples. See the [native panel
+integration guide](../packages/native-renderer/README.md) for host dependencies,
+bindings and media playback.
 
 ## Domain objects and ownership
 

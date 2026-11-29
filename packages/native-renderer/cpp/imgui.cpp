@@ -1,18 +1,17 @@
-#include "fixture.hpp"
+#include "example_fixture.hpp"
 #include "imgui_panel.hpp"
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
 #include <iostream>
 
-int main() {
+int main(int argc, char **argv) {
   omochi::Panel panel;
-  for (const auto *message : fixture::initial)
-    panel.apply(message);
+  auto update = fixture::load(panel, argc, argv);
   if (!glfwInit())
     return 1;
-  auto *window =
-      glfwCreateWindow(480, 240, "Omochi Dear ImGui", nullptr, nullptr);
+  auto *window = glfwCreateWindow(argc > 1 ? 720 : 480, argc > 1 ? 700 : 240,
+                                  "Omochi Dear ImGui", nullptr, nullptr);
   if (!window) {
     glfwTerminate();
     return 1;
@@ -20,6 +19,7 @@ int main() {
   glfwMakeContextCurrent(window);
   glfwSwapInterval(1);
   ImGui::CreateContext();
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   ImGui_ImplGlfw_InitForOpenGL(window, true);
   ImGui_ImplOpenGL3_Init();
   int count = 0;
@@ -37,7 +37,8 @@ int main() {
       ++count;
     if (auto action = omochi::draw(panel, "main")) {
       std::cout << *action << std::endl;
-      panel.apply(fixture::update);
+      if (!update.empty())
+        panel.apply(update);
     }
     ImGui::End();
     ImGui::Render();
@@ -48,6 +49,7 @@ int main() {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glfwSwapBuffers(window);
   }
+  panel.imgui_mounts.reset();
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
   ImGui::DestroyContext();
