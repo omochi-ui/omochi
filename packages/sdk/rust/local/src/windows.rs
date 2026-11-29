@@ -141,9 +141,24 @@ pub(crate) fn validate_owner(handle: HANDLE, private: bool) -> io::Result<()> {
             }
             let mut ace = ptr::null_mut();
             check(GetAce(dacl, 0, &mut ace))?;
-            let allowed = &*(ace.cast::<ACCESS_ALLOWED_ACE>());
-            if allowed.Header.AceType != 0 /* ACCESS_ALLOWED_ACE_TYPE */ || EqualSid(ptr::addr_of!(allowed.SidStart).cast_mut().cast(), sid) == 0
+            let header = ace.cast::<ACE_HEADER>().as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "missing ACL entry")
+            })?;
+            const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+            let sid_offset = mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart);
+            // Use the trusted token SID's length. The comparison includes the subauthority count.
+            let sid_len = GetLengthSid(sid) as usize;
+            if header.AceType != ACCESS_ALLOWED_ACE_TYPE
+                || usize::from(header.AceSize) < sid_offset + sid_len
             {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "invalid access-allowed ACL entry",
+                ));
+            }
+            let entry_sid = std::slice::from_raw_parts(ace.cast::<u8>().add(sid_offset), sid_len);
+            let user_sid = std::slice::from_raw_parts(sid.cast::<u8>(), sid_len);
+            if entry_sid != user_sid {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "foreign ACL entry",
