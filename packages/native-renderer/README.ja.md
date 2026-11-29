@@ -52,6 +52,18 @@ Qt のみをビルドする場合は `IMGUI_DIR` を省略し、Dear ImGui の�
 - **Qt 6 Widgets** ではパネル、Surface ID、Action コールバックを渡して `QtPanel` をレイアウトに追加します。更新の適用に成功したら `refresh()` を呼びます。ラベルとボタンに QWidget を使うため Qt Widgets だけで描画できます。[QtPanel](cpp/qt_panel.hpp) · [Qt の例](cpp/qt.cpp)
 - **Dear ImGui** では `imgui_panel.hpp` をインクルードし、各フレームで現在の ImGui ウィンドウ内から `omochi::draw(panel, "main")` を呼びます。戻り値の optional に JSON が含まれていれば、提供元に転送します。コンテキスト、GLFW/OpenGL バックエンド、フレームの描画はホストが管理します。[imgui_panel.hpp](cpp/imgui_panel.hpp) · [Dear ImGui の例](cpp/imgui.cpp)
 
+同じパネルの同じ Surface を1つの ImGui ウィンドウ内の2箇所に表示する場合は、クリックした側のボタンが反応するよう、表示箇所ごとに異なる固定 ID を指定します。
+
+```cpp
+for (const char *mount : {"sidebar", "inspector"}) {
+  ImGui::PushID(mount);
+  auto action = omochi::draw(panel, "main");
+  ImGui::PopID();
+  if (action)
+    send_to_producer(*action);
+}
+```
+
 ## Rust SDK と egui で Action を往復させる
 
 ```sh

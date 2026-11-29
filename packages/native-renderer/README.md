@@ -50,6 +50,18 @@ To embed in an existing application, link the Rust shared library, include [pane
 - **Qt 6 Widgets** — add [QtPanel](cpp/qt_panel.hpp) to your layout with the panel, surface ID and an Action callback. Call `refresh()` after a successful update. This uses native QWidget labels and buttons, so the host only needs Qt Widgets. [Qt example](cpp/qt.cpp)
 - **Dear ImGui** — include [imgui_panel.hpp](cpp/imgui_panel.hpp) and call `omochi::draw(panel, "main")` inside an active ImGui window each frame. If the optional contains JSON, forward it to the source. The host owns the context, GLFW/OpenGL backends and frame rendering. [ImGui example](cpp/imgui.cpp)
 
+When showing the same panel and Surface twice in one ImGui window, give each mount its own stable ID so clicks reach the corresponding button.
+
+```cpp
+for (const char *mount : {"sidebar", "inspector"}) {
+  ImGui::PushID(mount);
+  auto action = omochi::draw(panel, "main");
+  ImGui::PopID();
+  if (action)
+    send_to_producer(*action);
+}
+```
+
 ## Rust SDK → egui → SDK
 
 ```sh

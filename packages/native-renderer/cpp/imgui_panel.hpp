@@ -18,7 +18,8 @@ inline void push_panel_id(std::string_view id) {
 }
 
 // Draw into the host's current ImGui window and return the Action produced this
-// frame.
+// frame. When mounting the same panel and surface twice in one window, wrap
+// each call in its own stable ImGui::PushID/PopID scope.
 inline std::optional<std::string> draw(Panel &panel,
                                        const std::string &surface) {
   std::optional<std::string> action;

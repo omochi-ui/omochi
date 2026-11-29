@@ -1,4 +1,6 @@
+#include "fixture.hpp"
 #include "imgui_panel.hpp"
+#include <array>
 
 // Render one A2UI button at a time, recording the actual ID from ImGui.
 static ImGuiID button_id(omochi::Panel &panel, std::string surface,
@@ -10,6 +12,46 @@ static ImGuiID button_id(omochi::Panel &panel, std::string surface,
       R"(","component":"Button","child":"label","action":{"event":{"name":"run"}}},{"id":"label","component":"Text","text":"Run"}]}})");
   omochi::draw(panel, surface);
   return ImGui::GetItemID();
+}
+
+static bool clicks_reach_their_mount() {
+  omochi::Panel panel;
+  for (const char *message : fixture::initial)
+    panel.apply(message);
+  const std::array<const char *, 2> mounts{"sidebar", "inspector"};
+  std::array<ImVec2, 2> centers{};
+  std::vector<std::string> activated;
+  auto frame = [&] {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("Repeated mounts");
+    for (std::size_t i = 0; i < mounts.size(); ++i) {
+      ImGui::PushID(mounts[i]);
+      if (omochi::draw(panel, "main"))
+        activated.emplace_back(mounts[i]);
+      const auto min = ImGui::GetItemRectMin();
+      const auto max = ImGui::GetItemRectMax();
+      centers[i] = {(min.x + max.x) / 2, (min.y + max.y) / 2};
+      ImGui::PopID();
+    }
+    ImGui::End();
+    ImGui::Render();
+  };
+  frame();
+  auto &io = ImGui::GetIO();
+  for (std::size_t i = 0; i < mounts.size(); ++i) {
+    io.AddMousePosEvent(centers[i].x, centers[i].y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    if (activated != std::vector<std::string>{mounts[i]})
+      return false;
+    activated.clear();
+  }
+  return true;
 }
 
 int main() {
@@ -32,6 +74,7 @@ int main() {
   auto third = button_id(panel, "b###main", "approve###decision");
   ImGui::End();
   ImGui::Render();
+  const bool routed = clicks_reach_their_mount();
   ImGui::DestroyContext();
-  return first != 0 && first != second && first != third ? 0 : 1;
+  return first != 0 && first != second && first != third && routed ? 0 : 1;
 }
