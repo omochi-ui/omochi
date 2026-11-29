@@ -195,6 +195,62 @@ fn checks_linux_elf_os_abi() {
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
+fn checks_system_v_elf_interpreters_and_platform_notes() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("host.S");
+    let host = temp.path().join("host");
+    for (name, interpreter, platform_note, supported) in [
+        ("Static", None, None, true),
+        ("Musl", Some("/lib/ld-musl-x86_64.so.1"), None, true),
+        ("Custom", Some("/opt/publisher/lib/loader"), None, true),
+        ("NetBSD", Some("/libexec/ld.elf_so"), None, false),
+        ("Android", Some("/system/bin/linker64"), None, false),
+        ("StaticNetBSD", None, Some(("NetBSD", 999000000)), false),
+        ("StaticAndroid", None, Some(("Android", 35)), false),
+        ("GnuLinux", None, Some(("GNU", 0)), true),
+        ("GnuFreeBSD", None, Some(("GNU", 3)), false),
+    ] {
+        let mut assembly = String::from(".text\n.global _start\n_start: ret\n");
+        if let Some((owner, os)) = platform_note {
+            let descriptor = if owner == "GNU" {
+                format!("{os},0,0,0")
+            } else {
+                os.to_string()
+            };
+            assembly.push_str(&format!(
+                ".section .note.platform,\"a\",@note\n.balign 4\n.long 2f-1f,4f-3f,1\n\
+                 1: .asciz \"{owner}\"\n2: .balign 4\n3: .long {descriptor}\n4:\n"
+            ));
+        }
+        fs::write(&source, assembly).unwrap();
+        let mut cc = Command::new("cc");
+        cc.arg("-nostdlib");
+        if let Some(path) = interpreter {
+            cc.arg("-pie").arg(format!("-Wl,--dynamic-linker,{path}"));
+        } else {
+            cc.args(["-static", "-no-pie"]);
+        }
+        assert!(
+            cc.arg(&source)
+                .arg("-o")
+                .arg(&host)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let output = temp.path().join(name);
+        let result = pack_with_host(APPLICATION, &output, "linux-x86-64", &[], &host);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), supported, "{name}: {stderr}");
+        assert_eq!(output.exists(), supported);
+        if !supported {
+            assert!(stderr.contains("does not target Linux"), "{stderr}");
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
 fn rejects_relocatable_and_shared_elf_hosts() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("host.c");

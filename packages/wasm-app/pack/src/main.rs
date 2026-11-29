@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use object::elf::{ELFOSABI_LINUX, ELFOSABI_SYSV};
+use object::elf::{ELF_NOTE_GNU, ELF_NOTE_OS_LINUX, ELFOSABI_LINUX, ELFOSABI_SYSV, NT_GNU_ABI_TAG};
 use object::macho::{LC_VERSION_MIN_MACOSX, PLATFORM_MACOS};
 use object::pe::{IMAGE_SUBSYSTEM_WINDOWS_CUI, IMAGE_SUBSYSTEM_WINDOWS_GUI};
+use object::read::elf::{ElfFile64, ProgramHeader};
 use object::read::macho::{
     FatArch, FatArch32, FatArch64, LoadCommandVariant, MachOFatFile, MachOFile64,
 };
@@ -78,6 +79,53 @@ fn supports_macos(file: &MachOFile64<'_>) -> Result<bool> {
     Ok(!has_platform)
 }
 
+fn supports_linux(file: &ElfFile64<'_>) -> Result<bool> {
+    if !file.is_little_endian()
+        || !matches!(
+            file.elf_header().e_ident.os_abi,
+            ELFOSABI_SYSV | ELFOSABI_LINUX
+        )
+    {
+        return Ok(false);
+    }
+    let endian = file.endian();
+    for header in file.elf_program_headers() {
+        // System V is also used on other OSes. Check their explicit loader paths,
+        // leaving distributions free to relocate or replace the Linux loader.
+        if matches!(
+            header.interpreter(endian, file.data())?,
+            Some(
+                b"/libexec/ld.elf_so"
+                    | b"/libexec/ld-elf.so.1"
+                    | b"/usr/libexec/ld.so"
+                    | b"/lib/amd64/ld.so.1"
+                    | b"/usr/lib/amd64/ld.so.1"
+                    | b"/system/bin/linker64"
+                    | b"/apex/com.android.runtime/bin/linker64"
+            )
+        ) {
+            return Ok(false);
+        }
+        if let Some(notes) = header.notes(endian, file.data())? {
+            for note in notes {
+                let note = note?;
+                match (note.name(), note.n_type(endian)) {
+                    (ELF_NOTE_GNU, NT_GNU_ABI_TAG)
+                        if !note.desc().starts_with(&ELF_NOTE_OS_LINUX.to_le_bytes()) =>
+                    {
+                        return Ok(false);
+                    }
+                    (b"NetBSD" | b"FreeBSD" | b"OpenBSD" | b"DragonFly" | b"Android", 1) => {
+                        return Ok(false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 impl Target {
     fn executable(self) -> &'static str {
         match self {
@@ -106,13 +154,7 @@ impl Target {
         );
         let executable = match (self, &file) {
             (Self::LinuxX86_64, object::File::Elf64(elf)) => {
-                ensure!(
-                    matches!(
-                        elf.elf_header().e_ident.os_abi,
-                        ELFOSABI_SYSV | ELFOSABI_LINUX
-                    ),
-                    "host does not target Linux"
-                );
+                ensure!(supports_linux(elf)?, "host does not target Linux");
                 let entry = file.entry();
                 let has_entry = file.segments().any(|segment| {
                     matches!(segment.flags(), SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0)
