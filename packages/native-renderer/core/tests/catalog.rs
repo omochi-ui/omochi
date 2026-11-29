@@ -420,3 +420,26 @@ fn date_input_enforces_literal_and_bound_limits_on_zoned_minute_edits() {
         );
     }
 }
+
+#[test]
+fn markdown_indents_nested_list_items_and_restores_parent_depth() {
+    let runs = omochi_renderer_core::text_runs("- Project\n  1. Task\n     - Step\n- Other");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "• Project\n  1. Task\n    • Step\n• Other"
+    );
+}
+
+#[test]
+fn markdown_marks_each_quoted_line_and_keeps_nested_styles() {
+    let runs =
+        omochi_renderer_core::text_runs("> *first* line\n> continued\n>\n> > nested\n\noutside");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "> first line\n> continued\n> > nested\noutside"
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "first" && run.style.italic)
+    );
+}

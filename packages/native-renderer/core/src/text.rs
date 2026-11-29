@@ -31,7 +31,7 @@ fn append(runs: &mut Vec<TextRun>, text: &str, style: TextStyle) {
     }
 }
 
-fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
+fn visit(node: &Node, mut style: TextStyle, list_depth: usize, runs: &mut Vec<TextRun>) {
     match node {
         Node::Strong(_) | Node::Heading(_) => style.bold = true,
         Node::Emphasis(_) => style.italic = true,
@@ -54,6 +54,27 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
         Node::ImageReference(image) => return append(runs, &image.alt, style),
         _ => {}
     }
+    if matches!(node, Node::Blockquote(_)) {
+        let mut quoted = Vec::new();
+        visit_children(node, style, list_depth, &mut quoted);
+        let mut start_of_line = true;
+        for run in quoted {
+            for line in run.text.split_inclusive('\n') {
+                if start_of_line {
+                    append(runs, "> ", style);
+                }
+                append(runs, line, run.style);
+                start_of_line = line.ends_with('\n');
+            }
+        }
+    } else if node.children().is_some() {
+        visit_children(node, style, list_depth, runs);
+    } else {
+        append(runs, &node.to_string(), style);
+    }
+}
+
+fn visit_children(node: &Node, style: TextStyle, list_depth: usize, runs: &mut Vec<TextRun>) {
     if let Some(children) = node.children() {
         for (i, child) in children
             .iter()
@@ -77,6 +98,9 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
                 append(runs, " | ", style);
             }
             if let Node::List(list) = node {
+                for _ in 0..list_depth {
+                    append(runs, "  ", style);
+                }
                 if list.ordered {
                     append(
                         runs,
@@ -87,17 +111,20 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
                     append(runs, "• ", style);
                 }
             }
-            visit(child, style, runs);
+            visit(
+                child,
+                style,
+                list_depth + usize::from(matches!(node, Node::List(_))),
+                runs,
+            );
         }
-    } else {
-        append(runs, &node.to_string(), style);
     }
 }
 
 pub fn text_runs(source: &str) -> Vec<TextRun> {
     let mut runs = Vec::new();
     match markdown::to_mdast(source, &ParseOptions::gfm()) {
-        Ok(root) => visit(&root, TextStyle::default(), &mut runs),
+        Ok(root) => visit(&root, TextStyle::default(), 0, &mut runs),
         Err(_) => append(&mut runs, source, TextStyle::default()),
     }
     runs
