@@ -1,0 +1,141 @@
+#include "catalog_fixture.hpp"
+#include "imgui_panel.hpp"
+#include <iostream>
+#include <thread>
+
+static bool received_image = false, received_video = false;
+static ImTextureID upload(ImTextureID, const omochi::Image &image) {
+  if (image.width() == 16 && image.height() == 16) {
+    auto *center = image.data() + 4 * (8 * 16 + 8);
+    received_image |= center[2] > 200 && center[0] < 20;
+    received_video |=
+        center[0] > 80 && center[1] > 80 && center[2] > 80 && center[3] == 255;
+  }
+  return 42;
+}
+
+int main(int argc, char **argv) {
+  ImGui::CreateContext();
+  try {
+    auto &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {800, 800};
+    unsigned char *pixels;
+    int w, h;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    omochi::Panel panel;
+    load_catalog(panel, argv[1]);
+    ImVec2 pos, center;
+    bool popup = false;
+    int actions = 0;
+    auto frame = [&] {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize(io.DisplaySize);
+      ImGui::Begin("Native catalog");
+      pos = ImGui::GetCursorScreenPos();
+      if (omochi::draw(panel, "main", {upload, [](ImTextureID) {}}))
+        ++actions;
+      auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+      center = {(min.x + max.x) / 2, (min.y + max.y) / 2};
+      popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                              ImGuiPopupFlags_AnyPopupLevel);
+      ImGui::End();
+      ImGui::Render();
+    };
+    auto click = [&](ImVec2 target) {
+      io.AddMousePosEvent(target.x, target.y);
+      frame();
+      io.AddMouseButtonEvent(0, true);
+      frame();
+      io.AddMouseButtonEvent(0, false);
+      frame();
+    };
+    auto root = [&](const char *definition) {
+      panel.apply(
+          std::string(
+              R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[)") +
+          definition + "]}}");
+    };
+    frame();
+    root(
+        R"({"id":"root","component":"Tabs","tabs":[{"title":"Contacts","child":"list"},{"title":"Media","child":"media"}]})");
+    frame();
+    float secondTab = ImGui::CalcTextSize("Contacts").x + 12 +
+                      ImGui::GetStyle().ItemSpacing.x;
+    click({pos.x + secondTab + 4, pos.y + ImGui::GetFrameHeight() / 2});
+    for (int i = 0; i < 150 && !received_image; ++i) {
+      frame();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(received_image, "tab failed to display decoded SVG pixels");
+    root(
+        R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"path":"/users/1/subscribed"}})");
+    frame();
+    click(center);
+    require(omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
+                true,
+            "click did not edit the bound checkbox");
+    if (argc > 2) {
+      std::string clip =
+          "data:video/"
+          "x-yuv4mpeg,YUV4MPEG2%20W16%20H16%20F10:1%20Ip%20A1:1%20C420jpeg%0A";
+      for (int frame = 0; frame < 8; ++frame) {
+        clip += "FRAME%0A";
+        for (int i = 0; i < 384; ++i)
+          clip += i < 256 ? "%b4" : "%80";
+      }
+      Json::Value video;
+      video["id"] = "root";
+      video["component"] = "Video";
+      video["url"] = clip;
+      root(omochi::json_wire(video).c_str());
+      for (int i = 0; i < 400 && !received_video; ++i) {
+        frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      require(received_video, "video did not produce a decoded frame");
+      auto &asset =
+          panel.imgui_mounts->views.begin()->second.assets.begin()->second;
+      require(omochi::omochi_player_paused(asset.player.get()),
+              "video autoplayed");
+      click({pos.x + 10, pos.y + 360 + ImGui::GetStyle().ItemSpacing.y + 10});
+      require(!omochi::omochi_player_paused(asset.player.get()),
+              "video Play control did not start playback");
+    }
+    root(
+        R"({"id":"root","component":"Modal","trigger":"details","content":"title"})");
+    frame();
+    require(!popup, "modal started open");
+    click(center);
+    frame();
+    require(popup && actions == 0,
+            "modal trigger failed to intercept the action");
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    frame();
+    panel.apply(R"({"version":"v0.9.1","deleteSurface":{"surfaceId":"main"}})");
+    frame();
+    require(panel.imgui_mounts->views.begin()->second.assets.empty(),
+            "deleted surface retained media");
+    load_catalog(panel, argv[1], true);
+    auto &mount = panel.imgui_mounts->views.begin()->second;
+    for (int i = 0; i < 150; ++i) {
+      frame();
+      if (mount.assets.at("~theme/icon").texture)
+        break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    require(mount.header["children"][1u]["props"]["text"] == "Contacts agent" &&
+                mount.assets.at("~theme/icon").texture,
+            "theme identity missing");
+    panel.imgui_mounts.reset();
+    ImGui::DestroyContext();
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    ImGui::DestroyContext();
+    return 1;
+  }
+}
