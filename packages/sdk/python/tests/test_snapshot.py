@@ -18,6 +18,13 @@ class SnapshotTest(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages(), FIXTURE["snapshot"])
 
+    def test_materializes_gap_boundary_leaf(self) -> None:
+        snapshot = A2uiSnapshot()
+        snapshot.apply(FIXTURE["messages"][0])
+        snapshot.apply(FIXTURE["acceptedGapBoundary"])
+        model = snapshot.messages()[-1]["updateDataModel"]["value"]
+        self.assertIs(model[50_000][50_000], True)
+
     def test_rejected_updates_preserve_replay(self) -> None:
         fixture = FIXTURE["rejectedUpdates"]
         for rejected in fixture["cases"]:

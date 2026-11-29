@@ -5,8 +5,6 @@
     { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "Old", "variant": "h1" }, { "id": "root", "text": "Intermediate" }] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 0, "obsolete": true, "nested": { "list": [1, 2] } } } },
     { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "text": "New" }] } },
-    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list/50002/50000", "value": true } },
-    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list", "value": [1, 2] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/count", "value": 5 } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/obsolete" } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list/1", "value": 9 } },
@@ -28,6 +26,7 @@
     { "version": "v0.9", "createSurface": { "surfaceId": "aux", "catalogId": "second" } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "aux", "path": "/", "value": { "rows": [{ "label": "first row" }] } } }
   ],
+  "acceptedGapBoundary": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/50000/50000", "value": true } },
   "rejectedUpdates": {
     "messages": [
       { "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } },

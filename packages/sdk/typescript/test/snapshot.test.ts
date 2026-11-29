@@ -13,6 +13,7 @@ const fixture = JSON.parse(
 ) as {
   messages: A2UIMessage[];
   snapshot: JsonObject[];
+  acceptedGapBoundary: A2UIMessage;
   rejectedUpdates: {
     messages: A2UIMessage[];
     cases: { name: string; message: A2UIMessage }[];
@@ -25,6 +26,16 @@ test('materializes the shared snapshot fixture', () => {
   const snapshot = new A2uiSnapshot();
   for (const message of fixture.messages) snapshot.apply(message);
   assert.deepEqual(snapshot.messages(), fixture.snapshot);
+});
+
+test('materializes the leaf at the cumulative sparse-array limit', () => {
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply(fixture.messages[0]!);
+  snapshot.apply(fixture.acceptedGapBoundary);
+  const replay = snapshot.messages().at(-1)!;
+  assert.ok('updateDataModel' in replay);
+  const { value } = replay.updateDataModel as { value: unknown[][] };
+  assert.equal(value[50000]?.[50000], true);
 });
 
 test('prototype-sensitive updates are literal and surface-local', () => {

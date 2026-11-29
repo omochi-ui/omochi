@@ -30,6 +30,18 @@ fn materializes_the_shared_snapshot_fixture() {
 }
 
 #[test]
+fn materializes_gap_boundary_leaf() {
+    let fixture = fixture();
+    let mut snapshot = A2uiSnapshot::new();
+    snapshot.apply(&fixture["messages"][0]).unwrap();
+    snapshot.apply(&fixture["acceptedGapBoundary"]).unwrap();
+    assert_eq!(
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"][50_000][50_000],
+        true
+    );
+}
+
+#[test]
 fn rejects_duplicate_and_unknown_surfaces() {
     let mut snapshot = A2uiSnapshot::new();
     let create =
