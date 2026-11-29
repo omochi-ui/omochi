@@ -4,15 +4,27 @@ on:
   pull_request:
     paths:
       - '.github/workflows/wasm-app.yml'
+      - '.cargo/**'
+      - 'rust-toolchain*'
       - 'examples/wasm-counter/**'
       - 'packages/wasm-app/**'
       - 'packages/native-renderer/**'
+      # The Wasm host links core and egui. Keep shared workspace manifests in scope.
+      - '!packages/native-renderer/cpp/**'
+      - '!packages/native-renderer/ffi/src/**'
+      - '!packages/native-renderer/gpui/src/**'
+      - '!packages/native-renderer/gpui/examples/**'
+      - '!packages/native-renderer/evidence/**'
       - 'packages/sdk/rust/**'
       - 'spec/wit/**'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: wasm-app-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   component:
