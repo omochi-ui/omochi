@@ -42,6 +42,12 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
                 append(runs, if checked { "[x] " } else { "[ ] " }, style);
             }
         }
+        Node::FootnoteReference(note) => {
+            return append(runs, &format!("[^{}]", note.identifier), style);
+        }
+        Node::FootnoteDefinition(note) => {
+            append(runs, &format!("[^{}]: ", note.identifier), style);
+        }
         Node::Break(_) => return append(runs, "\n", style),
         Node::Image(image) => return append(runs, &image.alt, style),
         Node::ImageReference(image) => return append(runs, &image.alt, style),
@@ -53,6 +59,7 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
                 && matches!(
                     node,
                     Node::Root(_)
+                        | Node::FootnoteDefinition(_)
                         | Node::Blockquote(_)
                         | Node::ListItem(_)
                         | Node::List(_)

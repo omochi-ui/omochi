@@ -241,6 +241,9 @@ fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
         "2026-01-16T00:30:00+09:00",
         "2026-01-16T23:30:00-09:00",
         "2026-01-16T12:30",
+        "2026-01-16T00:30+09:00",
+        "2026-01-16T23:30-09:00",
+        "2026-01-16T00:30Z",
     ] {
         panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Text","text":{"call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
@@ -372,5 +375,19 @@ fn markdown_task_lists_keep_completed_and_pending_items_distinct() {
     assert_eq!(
         runs.iter().map(|r| r.text.as_str()).collect::<String>(),
         "• [x] Done\n• [ ] Pending\n• Ordinary"
+    );
+}
+
+#[test]
+fn footnotes_keep_matching_markers_and_styled_definitions() {
+    let runs =
+        omochi_renderer_core::text_runs("A[^One], B[^two].\n\n[^two]: *second*\n\n[^one]: first");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "A[^one], B[^two].\n[^two]: second\n[^one]: first"
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.text == "second" && run.style.italic)
     );
 }
