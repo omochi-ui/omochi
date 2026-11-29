@@ -175,3 +175,33 @@ for (const rejected of fixture.rejectedUpdates.cases) {
     assert.deepEqual(snapshot.messages(), fixture.rejectedUpdates.snapshot);
   });
 }
+
+test('snapshot replacements only inherit a type present on the wire', () => {
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply({
+    version: 'v0.9',
+    createSurface: { surfaceId: 'main', catalogId: 'test' },
+  });
+  const message = {
+    version: 'v0.9',
+    updateComponents: { surfaceId: 'main', components: [{ id: 'a' }] },
+  };
+  snapshot.apply(message);
+  const previous = Object.getOwnPropertyDescriptor(
+    Object.prototype,
+    'component',
+  );
+  Object.defineProperty(Object.prototype, 'component', {
+    value: 'Text',
+    configurable: true,
+    writable: true,
+  });
+  try {
+    snapshot.apply(message);
+  } finally {
+    if (previous)
+      Object.defineProperty(Object.prototype, 'component', previous);
+    else Reflect.deleteProperty(Object.prototype, 'component');
+  }
+  assert.deepEqual(snapshot.messages()[1], message);
+});

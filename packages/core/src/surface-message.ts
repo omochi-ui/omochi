@@ -23,13 +23,25 @@ export function assertMessageSurfaceId(message: object): void {
   }
 }
 
+export function ownComponentType(
+  value?: Record<string, unknown>,
+): string | undefined {
+  if (
+    value &&
+    Object.hasOwn(value, 'component') &&
+    typeof value.component === 'string'
+  )
+    return value.component;
+}
+
 /** Retain the type needed to replay a v0.9 replacement as a new definition. */
 export function withComponentType(
   component: Record<string, unknown>,
   previous: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  return !Object.hasOwn(component, 'component') &&
-    typeof previous?.component === 'string'
-    ? { ...component, component: previous.component }
-    : component;
+  if (!Object.hasOwn(component, 'component')) {
+    const type = ownComponentType(previous);
+    if (type !== undefined) return { ...component, component: type };
+  }
+  return component;
 }

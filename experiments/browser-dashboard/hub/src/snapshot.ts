@@ -7,7 +7,7 @@ import {
   materializeJson,
   planDataPatch,
   splitRouteId,
-  withComponentType,
+  ownComponentType,
   type A2uiMessage,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
@@ -131,14 +131,19 @@ export class BoundedSnapshot {
       if ('updateComponents' in message) {
         // Only this bounded input overlay is allocated before admission, not the merged map/list.
         const overlay = new Map<string, Record<string, unknown>>();
-        for (const component of message.updateComponents.components)
-          overlay.set(
-            component.id,
-            withComponentType(
-              component,
-              overlay.get(component.id) ?? old.components.get(component.id),
-            ),
-          );
+        const inherited = new Map<string, string>();
+        for (const component of message.updateComponents.components) {
+          const key = component.id;
+          if (Object.hasOwn(component, 'component')) {
+            inherited.delete(key);
+          } else if (!inherited.has(key)) {
+            const type = ownComponentType(
+              overlay.get(key) ?? old.components.get(key),
+            );
+            if (type !== undefined) inherited.set(key, type);
+          }
+          overlay.set(key, component);
+        }
         function* components() {
           for (const [key, value] of old!.components)
             yield overlay.get(key) ?? value;
@@ -149,9 +154,18 @@ export class BoundedSnapshot {
           old.byteSize -
           componentBytes(id, old.components.values()) +
           componentBytes(id, components());
+        // Every definition already has an id, so an inherited field adds one comma.
+        for (const type of inherited.values())
+          candidateBytes += ',"component":'.length + jsonStringBytes(type);
         build = () => {
           const merged = new Map(old.components);
-          for (const [key, value] of overlay) merged.set(key, owned(value));
+          for (const [key, value] of overlay) {
+            const type = inherited.get(key);
+            merged.set(
+              key,
+              owned(type === undefined ? value : { ...value, component: type }),
+            );
+          }
           return { ...old, components: merged, byteSize: candidateBytes };
         };
       } else {

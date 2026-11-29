@@ -16,4 +16,5 @@ export * from './resource-protocol.js';
 export {
   assertMessageSurfaceId,
   withComponentType,
+  ownComponentType,
 } from './surface-message.js';
