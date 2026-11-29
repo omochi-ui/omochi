@@ -9,6 +9,7 @@ use std::{
 };
 
 enum Resource {
+    WaitingForWorker,
     Loading(Arc<Mutex<Option<Result<RgbaImage, String>>>>),
     Picture(TextureHandle),
     Player(Mutex<Player>, Option<TextureHandle>),
@@ -66,6 +67,15 @@ fn texture(ui: &Ui, id: Id, image: RgbaImage) -> TextureHandle {
 }
 
 pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
+    show_with_queue(ui, node, id, images)
+}
+
+fn show_with_queue<'a>(
+    ui: &mut Ui,
+    node: &Node,
+    id: Id,
+    queue: impl FnOnce() -> &'a mpsc::SyncSender<Task>,
+) -> Option<Response> {
     let url = string(node, "url");
     let kind = node.kind.as_str();
     if kind != "Icon" && url.is_empty() {
@@ -81,35 +91,40 @@ pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
     let plugin = ctx.plugin_or_default::<MediaCache>();
     let slot = (ctx.viewport_id(), id);
     let previous = plugin.lock().0.remove(&slot).filter(|e| e.source == source);
-    let mut resource = previous.map(|e| e.resource).unwrap_or_else(|| match kind {
-        "Icon" => match icon(&node.props["name"], [tint.r(), tint.g(), tint.b()], 48) {
-            Ok(i) => Resource::Picture(texture(ui, id, i)),
-            Err(e) => Resource::Error(e),
-        },
-        "Image" => {
-            let ready = Arc::new(Mutex::new(None));
-            let send = Arc::downgrade(&ready);
-            let url = url.to_owned();
-            let ctx = ctx.clone();
-            if images()
-                .try_send(Box::new(move || {
-                    if let Some(send) = send.upgrade() {
-                        *send.lock().unwrap_or_else(|e| e.into_inner()) = Some(load_image(&url));
-                        ctx.request_repaint();
-                    }
-                }))
-                .is_err()
-            {
-                Resource::Error("Too many image requests".into())
-            } else {
-                Resource::Loading(ready)
+    let mut resource = previous
+        .map(|e| e.resource)
+        .filter(|r| !matches!(r, Resource::WaitingForWorker))
+        .unwrap_or_else(|| match kind {
+            "Icon" => match icon(&node.props["name"], [tint.r(), tint.g(), tint.b()], 48) {
+                Ok(i) => Resource::Picture(texture(ui, id, i)),
+                Err(e) => Resource::Error(e),
+            },
+            "Image" => {
+                let ready = Arc::new(Mutex::new(None));
+                let send = Arc::downgrade(&ready);
+                let url = url.to_owned();
+                let ctx = ctx.clone();
+                if queue()
+                    .try_send(Box::new(move || {
+                        if let Some(send) = send.upgrade() {
+                            *send.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(load_image(&url));
+                            ctx.request_repaint();
+                        }
+                    }))
+                    .is_err()
+                {
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                    Resource::WaitingForWorker
+                } else {
+                    Resource::Loading(ready)
+                }
             }
-        }
-        _ => match Player::open(url, kind == "Video") {
-            Ok(p) => Resource::Player(Mutex::new(p), None),
-            Err(e) => Resource::Error(e),
-        },
-    });
+            _ => match Player::open(url, kind == "Video") {
+                Ok(p) => Resource::Player(Mutex::new(p), None),
+                Err(e) => Resource::Error(e),
+            },
+        });
     if let Resource::Loading(state) = &resource {
         let result = state.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(result) = result {
@@ -120,7 +135,7 @@ pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
         }
     }
     let r = match &mut resource {
-        Resource::Loading(_) => ui.spinner(),
+        Resource::WaitingForWorker | Resource::Loading(_) => ui.spinner(),
         Resource::Error(e) => ui.colored_label(ui.visuals().error_fg_color, e.as_str()),
         Resource::Picture(t) => {
             let w = ui.available_width().clamp(1., 4096.);
@@ -251,4 +266,42 @@ pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
         },
     );
     Some(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_image_retries_after_its_queue_drains() {
+        let (queue, jobs) = mpsc::sync_channel::<Task>(1);
+        queue.send(Box::new(|| {})).unwrap();
+        let node = Node {
+            kind: "Image".into(),
+            id: "photo".into(),
+            key: "photo".into(),
+            props: serde_json::json!({"url":"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1'%20height='1'/%3E"}),
+            children: Vec::new(),
+            enabled: true,
+            errors: Vec::new(),
+        };
+        let ctx = egui::Context::default();
+        let id = Id::unique("photo");
+        let frame = || {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                show_with_queue(ui, &node, id, || &queue);
+            });
+            output.textures_delta.clear();
+        };
+        frame();
+        jobs.try_recv().unwrap()();
+        frame();
+        jobs.try_recv()
+            .expect("image should be queued on a later frame")();
+        frame();
+        let cache = ctx.plugin_or_default::<MediaCache>();
+        assert!(matches!(
+            cache.lock().0[&(ctx.viewport_id(), id)].resource,
+            Resource::Picture(_)
+        ));
+    }
 }

@@ -105,7 +105,7 @@ fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
     } else {
         let s = value.as_str()?;
         if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-            dt.with_timezone(&Local).naive_local()
+            dt.naive_local()
         } else if let Ok(dt) = s.parse::<NaiveDateTime>() {
             dt
         } else {

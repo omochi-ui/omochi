@@ -40,6 +40,11 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     let choices = common["$defs"]["DynamicValue"]["oneOf"]
         .as_array_mut()
         .unwrap();
+    for choice in choices.iter_mut() {
+        if choice["type"] == "array" {
+            choice["items"] = json!({"$ref":"#/$defs/common/$defs/DynamicValue"});
+        }
+    }
     choices.push(json!({"type":"null"}));
     choices.push(json!({"type":"object","not":{"anyOf":[{"required":["path"]},{"required":["call"]}]},"additionalProperties":{"$ref":"#/$defs/common/$defs/DynamicValue"}}));
     for (name, fields) in [
@@ -84,6 +89,9 @@ pub fn validate(component: &Value) -> Result<(), String> {
     diagnose(component).map_err(|(path, message)| format!("{path}: {message}"))?;
     fn paths(value: &Value) -> Result<(), String> {
         if let Some(map) = value.as_object() {
+            if map.contains_key("call") && !map.get("args").is_some_and(Value::is_object) {
+                return Err("function call requires an args object".into());
+            }
             if let Some(p) = map.get("path") {
                 let p = p.as_str().ok_or("invalid binding path")?;
                 if p.split('~').skip(1).any(|s| !s.starts_with(['0', '1'])) {

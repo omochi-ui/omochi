@@ -58,6 +58,16 @@ int main(int argc, char **argv) {
           definition + "]}}");
     };
     frame();
+    root(R"({"id":"root","component":"Text","text":"日 月 and code"})");
+    frame();
+    const int plain_vertices = ImGui::GetDrawData()->TotalVtxCount;
+    root(R"({"id":"root","component":"Text","text":"**日 *月*** and `code`"})");
+    frame();
+    auto styled = omochi::parse_json(panel.tree_json("main"));
+    require(omochi::visible_text(styled) == "日 月 and code" &&
+                ImGui::GetDrawData()->TotalVtxCount > plain_vertices,
+            "ImGui did not paint the formatted runs");
+    frame();
     root(
         R"({"id":"root","component":"Tabs","tabs":[{"title":"Contacts","child":"list"},{"title":"Media","child":"media"}]})");
     frame();

@@ -3,7 +3,9 @@ mod expressions;
 mod inputs;
 mod intl;
 mod schema;
+mod text;
 mod tree;
+pub use text::{TextRun, TextStyle, text_runs};
 
 use chrono::{SecondsFormat, Utc};
 use indexmap::IndexMap;

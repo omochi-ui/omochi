@@ -159,3 +159,15 @@ fn theme_identity_appears_before_the_first_component_batch() {
         }
     }
 }
+
+#[test]
+fn formatted_button_renders_the_visible_markdown_label() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Button","child":"caption","action":{"event":{"name":"confirm"}}},
+        {"id":"caption","component":"Text","text":"**日 *月*** and `code`"}
+    ]}})).unwrap();
+    s.frame(vec![]);
+    s.click("日 月 and code");
+    assert_eq!(s.actions.last().unwrap()["action"]["name"], "confirm");
+}

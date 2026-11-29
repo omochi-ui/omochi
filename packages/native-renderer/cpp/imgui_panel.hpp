@@ -49,6 +49,55 @@ class ImGuiTree {
   static void text(const std::string &s) {
     ImGui::TextUnformatted(s.data(), s.data() + s.size());
   }
+  // Wrap the complete label so a change of style never creates a line break.
+  static void styled_text(const Node &node, ImVec2 origin, float width) {
+    const auto label = visible_text(node);
+    const auto &runs = node["textRuns"];
+    auto *font = ImGui::GetFont();
+    auto *draw = ImGui::GetWindowDrawList();
+    const float size = ImGui::GetStyle().FontSizeBase *
+                       text_scale(str(node["props"], "variant"));
+    const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+    const char *begin = label.data(), *end = begin + label.size();
+    Json::ArrayIndex index = 0;
+    const char *run_end =
+        runs.empty() ? end : begin + str(runs[0u], "text").size();
+    const char *newline = std::find(begin, end, '\n');
+    for (const char *line = begin; line < end; origin.y += size) {
+      const char *stop = font->CalcWordWrapPosition(size, line, newline, width);
+      ImVec2 pos = origin;
+      for (const char *part = line; part < stop;) {
+        while (part >= run_end && index + 1 < runs.size())
+          run_end += str(runs[++index], "text").size();
+        auto next = std::min(run_end, stop);
+        const auto &run = runs[index];
+        auto advance = font->CalcTextSizeA(size, FLT_MAX, 0, part, next).x;
+        if (flag(run, "code"))
+          draw->AddRectFilled(pos, {pos.x + advance, pos.y + size},
+                              ImGui::GetColorU32(ImGuiCol_FrameBg));
+        auto first = draw->VtxBuffer.Size;
+        draw->AddText(font, size, pos, color, part, next);
+        if (flag(run, "bold"))
+          draw->AddText(font, size, {pos.x + 1, pos.y}, color, part, next);
+        if (flag(run, "italic"))
+          for (int i = first; i < draw->VtxBuffer.Size; ++i)
+            draw->VtxBuffer[i].pos.x +=
+                (pos.y + size - draw->VtxBuffer[i].pos.y) * .18f;
+        if (flag(run, "strike"))
+          draw->AddLine({pos.x, pos.y + size / 2},
+                        {pos.x + advance, pos.y + size / 2}, color);
+        pos.x += advance;
+        part = next;
+      }
+      line = stop;
+      if (line == newline && line < end) {
+        ++line;
+        newline = std::find(line, end, '\n');
+      } else
+        while (line < end && (*line == ' ' || *line == '\t'))
+          ++line;
+    }
+  }
   static float image_height(const Node &p) {
     auto v = str(p, "variant");
     return v == "icon"           ? 24
@@ -113,7 +162,7 @@ class ImGuiTree {
     if (k == "Text") {
       ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase *
                                    text_scale(str(p, "variant")));
-      auto sz = text_size(str(p, "text"), w);
+      auto sz = text_size(visible_text(n), w);
       ImGui::PopFont();
       return sz;
     }
@@ -324,12 +373,7 @@ class ImGuiTree {
     auto origin = shifted(pos, std::max(0.f, (size.x - sz.x) / 2),
                           std::max(0.f, (size.y - sz.y) / 2));
     if (child["kind"] == "Text") {
-      auto label = str(child["props"], "text");
-      ImGui::GetWindowDrawList()->AddText(
-          ImGui::GetFont(),
-          ImGui::GetFontSize() * text_scale(str(child["props"], "variant")),
-          origin, ImGui::GetColorU32(ImGuiCol_Text), label.data(),
-          label.data() + label.size(), std::max(1.f, size.x - 8));
+      styled_text(child, origin, std::max(1.f, size.x - 8));
     } else {
       ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.f);
       ImGui::BeginDisabled();
@@ -530,12 +574,8 @@ class ImGuiTree {
         paint(c[unsigned(local.tab)], shifted(pos, 0, line + gap),
               {size.x, size.y - line - gap});
     } else if (k == "Text") {
-      ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase *
-                                   text_scale(str(p, "variant")));
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size.x);
-      text(str(p, "text"));
-      ImGui::PopTextWrapPos();
-      ImGui::PopFont();
+      styled_text(n, pos, size.x);
+      ImGui::Dummy(intrinsic(n, size.x));
     } else if (k == "Icon" || k == "Image") {
       visual(n, pos, size);
     } else if (k == "Video" || k == "AudioPlayer") {

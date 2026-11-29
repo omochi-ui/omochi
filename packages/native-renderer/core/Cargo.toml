@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+markdown = "1"
 fluent-uri = { version = "0.4", default-features = false }
 indexmap = "2"
 serde_json.workspace = true

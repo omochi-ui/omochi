@@ -109,7 +109,7 @@ impl Context<'_> {
                         || v.as_str() == Some("")
                         || v.as_array().is_some_and(Vec::is_empty)))));
                 }
-                let args = self.resolve(&m["args"], depth + 1)?;
+                let args = self.resolve(m.get("args")?, depth + 1)?;
                 self.call(name, &args, depth + 1)
             }
             Value::Object(m) => Some(Value::Object(

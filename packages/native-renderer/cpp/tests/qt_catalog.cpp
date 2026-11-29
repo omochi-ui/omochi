@@ -1,6 +1,7 @@
 #include "catalog_fixture.hpp"
 #include "qt_panel.hpp"
 #include <QElapsedTimer>
+#include <QTextDocument>
 #include <QThread>
 #include <iostream>
 
@@ -108,6 +109,30 @@ int main(int argc, char **argv) {
             "Play button did not start playback");
     player->setPosition(500);
     require(player->position() >= 500, "player did not seek");
+    panel.apply(
+        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Row","children":["computed","formatted"]},{"id":"computed","component":"TextField","label":"Computed","value":{"call":"formatString","args":{"value":"fixed"},"returnType":"string"}},{"id":"formatted","component":"Text","text":"**日 *月*** and `code`"}]}})");
+    view.refresh();
+    auto *computed = control<QLineEdit>(view, "computed");
+    require(!computed->isEnabled() && computed->text() == "fixed",
+            "computed field accepted edits");
+    auto *wrapper = view.findChild<QWidget *>(QString::fromStdString(
+        omochi::parse_json(panel.tree_json("main"))["children"][1u]["key"]
+            .asString()));
+    bool formatted = false;
+    for (auto *label : wrapper->findChildren<QLabel *>())
+      if (label->textFormat() == Qt::RichText) {
+        QTextDocument doc;
+        doc.setHtml(label->text());
+        formatted = doc.toPlainText() == "日 月 and code" &&
+                    label->text().contains("<i>") &&
+                    label->text().contains("<code>");
+      }
+    require(formatted, "Qt lost inline Markdown styling");
+    panel.apply(
+        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"computed","component":"TextField","label":"Editable","value":{"path":"/name"}}]}})");
+    view.refresh();
+    require(computed->isEnabled(),
+            "field did not become editable after rebinding");
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

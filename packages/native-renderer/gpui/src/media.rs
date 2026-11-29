@@ -121,6 +121,10 @@ impl RenderOnce for Icon {
     }
 }
 
+fn needs_repaint(ready: bool, paused: bool, seek_pending: bool) -> bool {
+    !ready || !paused || seek_pending
+}
+
 struct Playback {
     player: Result<Player, String>,
     frame: Option<Arc<RenderImage>>,
@@ -175,7 +179,11 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
         let paused = player.paused();
-        if !paused || Instant::now() < data.repaint_until {
+        if needs_repaint(
+            player.playback_ready(),
+            paused,
+            Instant::now() < data.repaint_until,
+        ) {
             w.request_animation_frame();
         }
         Ok((
@@ -237,4 +245,16 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             .child(format!("{:.0} / {:.0} s", position, duration));
     }
     body.child(bar).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_repaint;
+    #[test]
+    fn slow_paused_media_keeps_polling_until_load_completes() {
+        assert!(needs_repaint(false, true, false));
+        assert!(!needs_repaint(true, true, false));
+        assert!(needs_repaint(true, false, false));
+        assert!(needs_repaint(true, true, true));
+    }
 }

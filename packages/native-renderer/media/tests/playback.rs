@@ -31,7 +31,10 @@ fn decode_video_play_pause_and_seek() {
         clip.extend_from_slice(&[128; 128]);
     }
     let mut player = Player::open(&data_url("video/x-yuv4mpeg", &clip), true).unwrap();
-    wait_for(|| player.dimensions() == Some((16, 16)));
+    wait_for(|| {
+        assert_eq!(player.error(), None);
+        player.playback_ready() && player.dimensions() == Some((16, 16))
+    });
     assert!(player.paused());
     wait_for(|| {
         player
@@ -64,7 +67,10 @@ fn load_audio_duration() {
     wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     wav.extend_from_slice(&samples);
     let player = Player::open(&data_url("audio/wav", &wav), false).unwrap();
-    wait_for(|| (player.duration() - 1.).abs() < 0.02);
+    wait_for(|| {
+        assert_eq!(player.error(), None);
+        player.playback_ready() && (player.duration() - 1.).abs() < 0.02
+    });
 }
 
 #[test]

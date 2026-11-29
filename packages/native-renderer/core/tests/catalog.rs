@@ -183,3 +183,113 @@ fn validation_feedback_carries_the_component_path_version_and_current_models() {
     );
     assert_eq!(panel.tree("main").unwrap().kind, "Column");
 }
+
+#[test]
+fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
+    let mut panel = fixture();
+    let update = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Button","child":"saveLabel","action":{"event":{
+            "name":"invalid","context":{"values":[[{"call":"formatDate"}]]}
+        }}}
+    ]}});
+    let error = panel.apply_with_feedback(&update).unwrap_err();
+    assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
+    assert_eq!(panel.tree("main").unwrap().kind, "Column");
+    assert!(panel.apply(&json!({"version":"v0.9.1","updateDataModel":{"surfaceId":"main","path":"/users/0/name","value":"Updated"}})).is_ok());
+}
+
+#[test]
+fn producer_ids_and_generated_keys_select_their_own_buttons() {
+    let mut panel = fixture();
+    let mut children = vec!["save", "@0/root/save#0", "@0/root/save#0#"];
+    let mut defs: Vec<_> = children.iter().map(|id|
+        json!({"id":id,"component":"Button","child":"saveLabel","action":{"event":{"name":id}}})
+    ).collect();
+    children.push("save");
+    defs.push(json!({"id":"root","component":"Row","children":children}));
+    panel
+        .apply(
+            &json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}}),
+        )
+        .unwrap();
+    let root = panel.tree("main").unwrap();
+    for child in &root.children {
+        assert_eq!(
+            panel.action("main", &child.key).unwrap()["action"]["name"],
+            child.id
+        );
+        if child.id != "save" {
+            assert_eq!(
+                panel.action("main", &child.id).unwrap()["action"]["name"],
+                child.id
+            );
+        }
+    }
+    assert!(panel.action("main", "save").is_none());
+}
+
+#[test]
+fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
+    let mut panel = fixture();
+    panel.set_locale("en-US").unwrap();
+    for stamp in ["2026-01-16T00:30:00+09:00", "2026-01-16T23:30:00-09:00"] {
+        panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+            {"id":"root","component":"Text","text":{"call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
+        ]}})).unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().props["text"],
+            format!("2026-01-16 {}", &stamp[11..16])
+        );
+    }
+}
+
+#[test]
+fn inline_styles_preserve_nested_unicode_and_inert_content() {
+    let runs = omochi_renderer_core::text_runs(
+        "**日 *月*** and `code` ~~old~~\n\n![夕](https://example.test/image)",
+    );
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "日 月 and code old\n夕"
+    );
+    assert!(runs[0].style.bold && !runs[0].style.italic);
+    assert!(runs[1].style.bold && runs[1].style.italic);
+    assert!(runs.iter().any(|r| r.text == "code" && r.style.code));
+    assert!(runs.iter().any(|r| r.text == "old" && r.style.strike));
+}
+
+#[test]
+fn a_later_id_collision_preserves_local_edits() {
+    let mut panel = fixture();
+    let update = |defs: Value| json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}});
+    panel
+        .apply(&update(json!([
+            {"component":"Row","id":"root","children":["name"]},
+            {"component":"TextField","id":"name","label":"Name","value":"initial"}
+        ])))
+        .unwrap();
+    let root = panel.tree("main").unwrap();
+    panel
+        .edit("main", &root.children[0].key, json!("edited"))
+        .unwrap();
+    panel
+        .apply(&update(json!([
+            {"component":"Text","id":root.key,"text":"unused"},
+            {"component":"Text","id":root.children[0].key,"text":"unused"}
+        ])))
+        .unwrap();
+    let next = panel.tree("main").unwrap();
+    assert_eq!(next.children[0].props["value"], "edited");
+    assert!(
+        panel
+            .edit("main", &root.children[0].key, json!("stale"))
+            .is_err()
+    );
+    panel
+        .edit("main", &next.children[0].key, json!("current"))
+        .unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().children[0].props["value"],
+        "current"
+    );
+}

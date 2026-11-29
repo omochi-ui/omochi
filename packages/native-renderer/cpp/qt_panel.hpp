@@ -24,6 +24,25 @@ inline QString qtext(const Json::Value &props, const char *key,
                      const char *fallback = "") {
   return QString::fromStdString(str(props, key, fallback));
 }
+inline QString styled_html(const Json::Value &node) {
+  QString html;
+  bool styled = false;
+  for (const auto &run : node["textRuns"]) {
+    QString part = qtext(run, "text").toHtmlEscaped();
+    for (auto [field, tag] : {std::pair{"bold", "b"},
+                              {"italic", "i"},
+                              {"strike", "s"},
+                              {"code", "code"}}) {
+      if (flag(run, field)) {
+        part = QString("<%1>%2</%1>").arg(tag, part);
+        styled = true;
+      }
+    }
+    html += part;
+  }
+  return styled ? "<span style='white-space:pre-wrap'>" + html + "</span>"
+                : QString();
+}
 inline void empty_layout(QLayout *layout) {
   // Detach layout items only. Retained controls keep their native identity,
   // keyboard focus, pointer grabs and in-flight editor composition.
@@ -145,11 +164,15 @@ class QtPanel : public QWidget {
     control->setAccessibleDescription(
         description + (errors.empty() ? QString() : " " + errors.join(' ')));
     const QSignalBlocker blocker(control);
+    if (kind == "TextField" || kind == "Slider" || kind == "ChoicePicker" ||
+        kind == "CheckBox" || kind == "DateTimeInput")
+      control->setEnabled(flag(node, "enabled"));
     if (kind == "Text") {
       auto *text = static_cast<QLabel *>(control);
-      // The wire text is untrusted: use plain text, not QLabel's automatic HTML
-      // parser.
-      text->setText(qtext(p, "text"));
+      const auto html = styled_html(node);
+      text->setTextFormat(html.isEmpty() ? Qt::PlainText : Qt::RichText);
+      text->setText(html.isEmpty() ? QString::fromStdString(visible_text(node))
+                                   : html);
       auto f = font();
       auto variant = str(p, "variant");
       f.setPointSizeF(f.pointSizeF() * text_scale(variant));
@@ -173,11 +196,13 @@ class QtPanel : public QWidget {
       const auto &child = kind == "Modal" && trigger["kind"] == "Button"
                               ? trigger["children"][0u]
                               : trigger;
-      const bool plain = child.isNull() || child["kind"] == "Text";
-      QString text = plain ? qtext(child["props"], "text") : QString();
+      const bool plain = child.isNull() || (child["kind"] == "Text" &&
+                                            styled_html(child).isEmpty());
+      QString text =
+          plain ? QString::fromStdString(visible_text(child)) : QString();
       button->setText(text.replace("&", "&&"));
       if (button->accessibleName().isEmpty())
-        button->setAccessibleName(qtext(child["props"], "text"));
+        button->setAccessibleName(QString::fromStdString(visible_text(child)));
       empty_layout(slot.body);
       if (!plain) {
         if (auto *content = render(child, button)) {

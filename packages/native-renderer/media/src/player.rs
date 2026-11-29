@@ -202,6 +202,7 @@ pub struct Player {
     ctx: Handle,
     video: Handle,
     source: Box<Source>,
+    playback_ready: std::cell::Cell<bool>,
     last_size: (u32, u32),
 }
 // libmpv's client API is thread-safe, its software render context requires
@@ -225,6 +226,7 @@ impl Player {
                 url: url.to_owned(),
                 error: Default::default(),
             }),
+            playback_ready: Default::default(),
             last_size: (0, 0),
         };
         for (key, val) in [
@@ -272,6 +274,10 @@ impl Player {
             if e.id == 0 {
                 break;
             }
+            if e.id == 21 {
+                // MPV_EVENT_PLAYBACK_RESTART: initial decoding has finished.
+                self.playback_ready.set(true);
+            }
             if e.id == 7 && !e.data.is_null() {
                 let end = unsafe { &*e.data.cast::<EndFile>() };
                 if end.reason == 4
@@ -297,6 +303,10 @@ impl Player {
         let mut value = 0_i32;
         unsafe { (self.api.get)(self.ctx, name.as_ptr(), 3, ptr::from_mut(&mut value).cast()) };
         value != 0
+    }
+    /// Updated when error() drains the player event queue.
+    pub fn playback_ready(&self) -> bool {
+        self.playback_ready.get()
     }
     pub fn paused(&self) -> bool {
         self.flag(c"pause")

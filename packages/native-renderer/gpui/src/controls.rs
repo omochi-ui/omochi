@@ -284,6 +284,26 @@ fn date_part(text: &str) -> Option<NaiveDate> {
         .and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
 }
 
+fn selected_datetime(day: NaiveDate, time: &str, min: &str, max: &str) -> String {
+    let value = format!("{day}T{}", if time.is_empty() { "00:00" } else { time });
+    let clock = |s: &str| -> Option<chrono::NaiveDateTime> {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .map(|d| d.naive_utc())
+            .ok()
+            .or_else(|| s.parse().ok())
+            .or_else(|| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").ok())
+    };
+    if let Some(selected) = clock(&value) {
+        if date_part(min) == Some(day) && clock(min).is_some_and(|t| selected < t) {
+            return min.to_owned();
+        }
+        if date_part(max) == Some(day) && clock(max).is_some_and(|t| selected > t) {
+            return max.to_owned();
+        }
+    }
+    value
+}
+
 fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let p = &n.props;
     let date = p["enableDate"].as_bool().unwrap_or(false);
@@ -314,8 +334,16 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
             });
         }
         // The time suffix can change independently while the calendar stays mounted.
-        let clock = w.use_keyed_state("time-suffix", cx, |_, _| String::new());
-        clock.update(cx, |v, _| *v = current_time.to_owned());
+        let clock = w.use_keyed_state("time-suffix", cx, |_, _| {
+            <(String, String, String)>::default()
+        });
+        clock.update(cx, |v, _| {
+            *v = (
+                current_time.to_owned(),
+                string(p, "min").into(),
+                string(p, "max").into(),
+            )
+        });
         let surf = s.clone();
         let key = n.key.clone();
         w.use_keyed_state(
@@ -329,7 +357,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                         .map(|d| {
                             let t = clock.read(cx);
                             if time {
-                                format!("{d}T{}", if t.is_empty() { "00:00" } else { t })
+                                selected_datetime(d, &t.0, &t.1, &t.2)
                             } else {
                                 d.to_string()
                             }
@@ -405,4 +433,22 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
         }
     }
     group
+}
+
+#[cfg(test)]
+mod tests {
+    use super::selected_datetime;
+    use chrono::NaiveDate;
+    #[test]
+    fn first_calendar_selection_uses_an_allowed_time() {
+        let day = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        let min = "2026-05-01T09:00:00Z";
+        let max = "2026-05-01T17:00:00Z";
+        assert_eq!(selected_datetime(day, "", min, max), min);
+        assert_eq!(selected_datetime(day, "21:00", min, max), max);
+        assert_eq!(
+            selected_datetime(day, "12:30", min, max),
+            "2026-05-01T12:30"
+        );
+    }
 }

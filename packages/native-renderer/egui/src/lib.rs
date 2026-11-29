@@ -262,7 +262,7 @@ impl View<'_> {
     }
 }
 
-fn text(ui: &Ui, node: &Node) -> RichText {
+fn text(ui: &Ui, node: &Node) -> egui::WidgetText {
     let scale = match string(node, "variant") {
         "h1" => 2.5,
         "h2" => 2.0,
@@ -272,13 +272,26 @@ fn text(ui: &Ui, node: &Node) -> RichText {
         "caption" => 0.8,
         _ => 1.0,
     };
-    let text = RichText::new(string(node, "text"))
-        .size(egui::TextStyle::Body.resolve(ui.style()).size * scale);
-    if scale > 1.0 {
-        text.strong()
-    } else if scale < 1.0 {
-        text.italics()
-    } else {
-        text
-    }
+    let size = egui::TextStyle::Body.resolve(ui.style()).size * scale;
+    egui::WidgetText::concat(
+        ui,
+        omochi_renderer_core::text_runs(string(node, "text"))
+            .into_iter()
+            .map(|run| {
+                let mut text = RichText::new(run.text).size(size);
+                if scale > 1.0 || run.style.bold {
+                    text = text.strong();
+                }
+                if scale < 1.0 || run.style.italic {
+                    text = text.italics();
+                }
+                if run.style.strike {
+                    text = text.strikethrough();
+                }
+                if run.style.code {
+                    text = text.code();
+                }
+                text
+            }),
+    )
 }

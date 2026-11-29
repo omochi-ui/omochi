@@ -26,6 +26,14 @@ inline std::string str(const Json::Value &value, const char *key,
   return value[key].isString() ? value[key].asString() : fallback;
 }
 
+inline std::string visible_text(const Json::Value &node) {
+  if (!node.isMember("textRuns"))
+    return str(node["props"], "text");
+  std::string result;
+  for (const auto &run : node["textRuns"])
+    result += str(run, "text");
+  return result;
+}
 inline double number(const Json::Value &value, const char *key,
                      double fallback = 0) {
   return value[key].isNumeric() ? value[key].asDouble() : fallback;

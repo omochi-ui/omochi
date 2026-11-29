@@ -67,12 +67,9 @@ pub(super) struct Surface {
 
 impl Surface {
     pub fn find(&self, key: &str) -> Option<(&str, &Interaction)> {
+        let instance = self.aliases.get(key)?.as_ref()?;
         self.interactions
-            .get_key_value(key)
-            .or_else(|| {
-                self.interactions
-                    .get_key_value(self.aliases.get(key)?.as_ref()?)
-            })
+            .get_key_value(instance)
             .map(|(k, v)| (k.as_str(), v))
     }
     pub fn compile(
@@ -163,9 +160,15 @@ impl Builder<'_> {
         if self.ancestors.len() >= 128 || key.len() > 16384 {
             return Err("expanded panel exceeds nesting limit".into());
         }
+        // Generated keys end in a digit (or /root). A trailing # disambiguates
+        // a producer ID without colliding with another generated sibling key.
+        let mut public_key = key.clone();
+        while self.defs.contains_key(&public_key) {
+            public_key.push('#');
+        }
         let mut node = Node {
             id: id.into(),
-            key,
+            key: public_key,
             kind: "Missing".into(),
             props: json!({}),
             children: Vec::new(),
@@ -199,7 +202,7 @@ impl Builder<'_> {
             }
             node.props[field] = ctx.property(expr);
         }
-        if let Some((_, v)) = self.local.get(&node.key) {
+        if let Some((_, v)) = self.local.get(&key) {
             node.props["value"] = v.clone();
         }
         if let Some(url) = node.props.get_mut("url") {
@@ -231,7 +234,7 @@ impl Builder<'_> {
                 .replace('~', "~0")
                 .replace('/', "~1")
                 .replace('#', "~2");
-            let key = format!("{}/{escaped}#{}", node.key, *count);
+            let key = format!("{key}/{escaped}#{}", *count);
             *count += 1;
             node.children.push(this.visit(child, key, scope)?);
             Ok(())
@@ -316,9 +319,10 @@ impl Builder<'_> {
         self.aliases
             .entry(id.into())
             .and_modify(|key| *key = None)
-            .or_insert_with(|| Some(node.key.clone()));
+            .or_insert_with(|| Some(key.clone()));
         if let Some(interaction) = interaction {
-            self.interactions.insert(node.key.clone(), interaction);
+            self.aliases.insert(node.key.clone(), Some(key.clone()));
+            self.interactions.insert(key, interaction);
         }
         self.ancestors.remove(id);
         Ok(node)
