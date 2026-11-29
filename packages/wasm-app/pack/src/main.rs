@@ -62,7 +62,7 @@ fn supports_macos(file: &MachOFile64<'_>) -> Result<bool> {
     let mut has_platform = false;
     while let Some(command) = commands.next()? {
         let is_macos = match command.variant()? {
-            LoadCommandVariant::BuildVersion(version) => {
+            LoadCommandVariant::BuildVersion(version, _) => {
                 version.platform.get(file.endian()) == PLATFORM_MACOS
             }
             LoadCommandVariant::VersionMin(version) => {
@@ -115,7 +115,10 @@ fn supports_linux(file: &ElfFile64<'_>) -> Result<bool> {
                     {
                         return Ok(false);
                     }
-                    (b"NetBSD" | b"FreeBSD" | b"OpenBSD" | b"DragonFly" | b"Android", 1) => {
+                    (
+                        b"NetBSD" | b"FreeBSD" | b"OpenBSD" | b"DragonFly" | b"Android",
+                        object::elf::NoteType(1),
+                    ) => {
                         return Ok(false);
                     }
                     _ => {}
@@ -157,7 +160,7 @@ impl Target {
                 ensure!(supports_linux(elf)?, "host does not target Linux");
                 let entry = file.entry();
                 let has_entry = file.segments().any(|segment| {
-                    matches!(segment.flags(), SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0)
+                    matches!(segment.flags(), SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X))
                         && entry.checked_sub(segment.address()).is_some_and(|offset| offset < segment.file_range().1)
                 });
                 // ELF uses ET_DYN for position-independent executables and shared libraries.

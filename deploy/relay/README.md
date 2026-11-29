@@ -6,14 +6,14 @@ clients use the sharing link’s relay URLs with the same admission policy. Debu
 n0 public relays; use `--relay https://relay.omochi.fyi` to test production from a
 debug build. The token is attached only to that exact relay URL.
 
-These templates target **iroh-relay 1.4.1**, matching the native application's
+These templates target **iroh-relay 1.5.0**, matching the native application's
 pinned iroh version. They are provisioning examples for additional hosts. The
 operator must supply a DNS hostname, machine and certificate contact.
 
 Build the upstream binary with current stable Rust:
 
 ```sh
-cargo install --locked iroh-relay --version '=1.4.1' --features server
+cargo install --locked iroh-relay --version '=1.5.0' --features server
 ```
 
 Install that binary at `/usr/local/bin/iroh-relay`. Copy `relay.toml.example` to

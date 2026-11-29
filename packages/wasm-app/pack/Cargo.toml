@@ -8,7 +8,7 @@ publish = false
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
-object = { version = "0.37", default-features = false, features = ["read", "std"] }
+object = { version = "0.41", default-features = false, features = ["read", "std"] }
 omochi-app-host = { path = "../host", default-features = false }
 sha2 = "0.10"
 

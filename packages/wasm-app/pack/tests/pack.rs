@@ -133,18 +133,22 @@ fn checks_modern_and_legacy_macho_platform_commands() {
     for (name, command, supported) in [
         (
             "macOS",
-            &[LC_BUILD_VERSION, 24, PLATFORM_MACOS, 0, 0, 0][..],
+            &[LC_BUILD_VERSION.0, 24, PLATFORM_MACOS.0, 0, 0, 0][..],
             true,
         ),
-        ("iOS", &[LC_BUILD_VERSION, 24, PLATFORM_IOS, 0, 0, 0], false),
-        ("LegacyMac", &[LC_VERSION_MIN_MACOSX, 16, 0, 0], true),
-        ("LegacyPhone", &[LC_VERSION_MIN_IPHONEOS, 16, 0, 0], false),
+        (
+            "iOS",
+            &[LC_BUILD_VERSION.0, 24, PLATFORM_IOS.0, 0, 0, 0],
+            false,
+        ),
+        ("LegacyMac", &[LC_VERSION_MIN_MACOSX.0, 16, 0, 0], true),
+        ("LegacyPhone", &[LC_VERSION_MIN_IPHONEOS.0, 16, 0, 0], false),
     ] {
         let header = [
             MH_MAGIC_64,
-            CPU_TYPE_ARM64,
-            CPU_SUBTYPE_ARM64_ALL,
-            MH_EXECUTE,
+            CPU_TYPE_ARM64.0,
+            CPU_SUBTYPE_ARM64_ALL.0,
+            MH_EXECUTE.0,
             1,
             command.len() as u32 * 4,
             0,
@@ -180,7 +184,7 @@ fn checks_linux_elf_os_abi() {
         (ELFOSABI_LINUX, true),
         (ELFOSABI_FREEBSD, false),
     ] {
-        bytes[std::mem::offset_of!(Ident, os_abi)] = abi;
+        bytes[std::mem::offset_of!(Ident, os_abi)] = abi.0;
         fs::write(&host, &bytes).unwrap();
         let output = temp.path().join(format!("Counter-{abi}"));
         let result = pack_with_host(APPLICATION, &output, "linux-x86-64", &[], &host);

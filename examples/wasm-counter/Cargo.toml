@@ -11,4 +11,4 @@ crate-type = ["cdylib"]
 omochi-ui = { path = "../../packages/sdk/rust", default-features = false, features = ["embedded"] }
 futures = "0.3"
 serde_json = "1"
-wit-bindgen = "0.46"
+wit-bindgen = "0.63"

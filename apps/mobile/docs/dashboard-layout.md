@@ -1,6 +1,6 @@
 # Responsive dashboard layout
 
-The external-Hub dashboard uses sliver_dashboard 2.8.0 above 760 logical pixels
+The external-Hub dashboard uses sliver_dashboard 2.11.0 above 760 logical pixels
 and a reorderable list at narrower widths, including desktop windows. Wide grids
 use 12 columns, 40px rows and 16px gaps. Only completed user edits change the draft;
 resizing the window, importing a board or refreshing a connection never saves it.
