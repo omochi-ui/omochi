@@ -102,21 +102,24 @@ export function prepareSurfaceMessage(
           const existing = surface.componentsModel.get(component.id);
           if ((component.component ?? existing?.type) !== 'Button')
             return component;
-          const catalog =
+          const componentCatalog =
             typeof component.catalogId === 'string' && component.catalogId
               ? surface.availableCatalogs.get(component.catalogId)
               : existing?.type === 'Button'
                 ? existing.catalog
                 : surface.defaultCatalog;
+          // Web Core v0.9 resolves calls against the surface's default catalog.
+          const functions = surface.defaultCatalog?.functions;
           if (
-            catalog?.components.get('Button')?.schema !== ButtonApi.schema ||
-            catalog.functions.get(mergeObjectsFunction.name) !==
+            componentCatalog?.components.get('Button')?.schema !==
+              ButtonApi.schema ||
+            functions?.get(mergeObjectsFunction.name) !==
               mergeObjectsFunction ||
-            catalog.functions.get(nullInputFunction.name) !== nullInputFunction
+            functions.get(nullInputFunction.name) !== nullInputFunction
           )
             return component;
           supportsEntries =
-            catalog.functions.get(objectFromEntriesFunction.name) ===
+            functions.get(objectFromEntriesFunction.name) ===
             objectFromEntriesFunction;
         }
         const context = Object.fromEntries(

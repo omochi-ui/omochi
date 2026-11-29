@@ -4,12 +4,80 @@ import {
   GenericBinder,
   ComponentContext,
   ButtonApi,
+  Catalog,
   type A2uiClientAction,
   type A2uiMessage,
 } from '@a2ui/web_core/v0_9';
 import { test } from '@omochi-ui/core/testing';
+import { createA2uiRenderer } from '../src/a2ui.js';
 import { resourceCatalog } from '../src/resources.js';
 import { prepareRendererMessage } from '../src/messages.js';
+
+test('button action helpers use the surface catalog when the component names a different catalog', async (t) => {
+  const legacy = new Catalog(
+    'https://example.org/legacy',
+    'v0.9',
+    [...resourceCatalog.components.values()],
+    [...resourceCatalog.functions.values()].filter(
+      (fn) => fn.name !== 'omochiObjectFromEntries',
+    ),
+  );
+  const inputs: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [legacy, resourceCatalog],
+    onMessage(message) {
+      if ('action' in message) inputs.push(message.action.context.input);
+    },
+  });
+  t.after(() => renderer.close());
+  for (const [surfaceId, surfaceCatalog, buttonCatalog, value] of [
+    ['static', legacy, resourceCatalog, 'saved'],
+    ['bound', resourceCatalog, legacy, { path: '/name' }],
+  ] as const) {
+    renderer.apply([
+      {
+        version: 'v0.9',
+        createSurface: { surfaceId, catalogId: surfaceCatalog.id },
+      },
+      {
+        version: 'v0.9',
+        updateDataModel: { surfaceId, path: '/name', value: 'edited' },
+      },
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId,
+          components: [
+            {
+              id: 'button',
+              component: 'Button',
+              catalogId: buttonCatalog.id,
+              child: 'label',
+              action: {
+                event: {
+                  name: 'save',
+                  context: { input: { ['__proto__']: value } },
+                },
+              },
+            },
+            { id: 'label', component: 'Text', text: 'Save' },
+          ],
+        },
+      },
+    ]);
+    const surface = renderer.processor.model.getSurface(surfaceId)!;
+    const button = new GenericBinder<{ action(): Promise<void> }>(
+      new ComponentContext(surface, 'button'),
+      ButtonApi.schema,
+    );
+    t.after(() => button.dispose());
+    await button.snapshot.action();
+  }
+  assert.deepEqual(inputs, [
+    { ['__proto__']: 'saved' },
+    { ['__proto__']: 'edited' },
+  ]);
+});
 
 test('shared SDK fixture object input remains reactive through the latest catalog validator', async (t) => {
   const fixture = await Bun.file(
