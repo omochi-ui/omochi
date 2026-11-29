@@ -197,3 +197,34 @@ fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
     assert_eq!(ink[1].1, 3 * 6);
     assert!(ink[0].1 > ink[1].1);
 }
+
+#[test]
+fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
+    let mut panel = Panel::default();
+    panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":{"primaryColor":"#ffffff"}}})).unwrap();
+    panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Button","child":"text","variant":"primary","action":{"event":{"name":"save"}}},
+        {"id":"text","component":"Text","text":"**Save** `now`"}
+    ]}})).unwrap();
+    let ctx = Context::default();
+    ctx.set_visuals(egui::Visuals::dark());
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        show(ui, &panel, "main");
+    });
+    output.textures_delta.clear();
+    let label = output
+        .shapes
+        .iter()
+        .find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.job.text == "Save now" => Some(&t.galley.job),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        label
+            .sections
+            .iter()
+            .all(|s| s.format.color == egui::Color32::BLACK)
+    );
+    assert!(label.sections.last().unwrap().format.background.intensity() > 0.6);
+}

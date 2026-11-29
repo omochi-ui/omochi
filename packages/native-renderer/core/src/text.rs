@@ -37,6 +37,11 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
         Node::Emphasis(_) => style.italic = true,
         Node::Delete(_) => style.strike = true,
         Node::Code(_) | Node::InlineCode(_) => style.code = true,
+        Node::ListItem(item) => {
+            if let Some(checked) = item.checked {
+                append(runs, if checked { "[x] " } else { "[ ] " }, style);
+            }
+        }
         Node::Break(_) => return append(runs, "\n", style),
         Node::Image(image) => return append(runs, &image.alt, style),
         Node::ImageReference(image) => return append(runs, &image.alt, style),

@@ -365,3 +365,12 @@ fn markdown_table_preserves_rows_columns_and_inline_styles() {
     );
     assert!(runs.last().unwrap().style.bold);
 }
+
+#[test]
+fn markdown_task_lists_keep_completed_and_pending_items_distinct() {
+    let runs = omochi_renderer_core::text_runs("- [x] Done\n- [ ] Pending\n- Ordinary");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "• [x] Done\n• [ ] Pending\n• Ordinary"
+    );
+}

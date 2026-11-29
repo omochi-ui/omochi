@@ -214,11 +214,13 @@ impl View<'_> {
             let primary = string(node, "variant") == "primary";
             let fill = ui.visuals().selection.bg_fill;
             if primary {
-                ui.visuals_mut().override_text_color = Some(if fill.intensity() > 0.55 {
+                let foreground = if fill.intensity() > 0.55 {
                     Color32::BLACK
                 } else {
                     Color32::WHITE
-                });
+                };
+                ui.visuals_mut().override_text_color = Some(foreground);
+                ui.visuals_mut().code_bg_color = fill.lerp_to_gamma(foreground, 0.12);
             }
             if let Some(child) = node.children.first() {
                 if child.kind == "Text" {
@@ -291,6 +293,9 @@ fn text_widget(
             let mut text = RichText::new(run.text).size(size);
             if scale > 1.0 || run.style.bold {
                 text = text.strong();
+                if let Some(color) = ui.visuals().override_text_color {
+                    text = text.color(color);
+                }
             }
             if scale < 1.0 || run.style.italic {
                 text = text.italics();
