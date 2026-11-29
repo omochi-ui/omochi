@@ -133,6 +133,18 @@ int main(int argc, char **argv) {
     view.refresh();
     require(computed->isEnabled(),
             "field did not become editable after rebinding");
+    panel.apply(
+        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"formatted","variant":"primary","action":{"event":{"name":"submit"}}}]}})");
+    view.refresh();
+    app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto *primary = control<QPushButton>(view, "root");
+    bool saw_contrast = false;
+    for (auto *label : primary->findChildren<QLabel *>())
+      if (label->isVisible() && label->textFormat() == Qt::RichText)
+        saw_contrast = label->palette().color(label->foregroundRole()) ==
+                       QColor(Qt::white);
+    require(saw_contrast,
+            "formatted primary button label lost its contrast color");
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

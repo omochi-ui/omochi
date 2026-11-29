@@ -59,7 +59,11 @@ impl Param {
     }
 }
 
+type SetWakeup = unsafe extern "C" fn(Handle, Option<unsafe extern "C" fn(Handle)>, Handle);
+
 struct Api {
+    client_wakeup: SetWakeup,
+    render_wakeup: SetWakeup,
     _lib: Library,
     create: unsafe extern "C" fn() -> Handle,
     destroy: unsafe extern "C" fn(Handle),
@@ -100,6 +104,8 @@ impl Api {
                     };
                 }
                 Ok(Api {
+                    client_wakeup: sym!("mpv_set_wakeup_callback"),
+                    render_wakeup: sym!("mpv_render_context_set_update_callback"),
                     create: sym!("mpv_create"),
                     destroy: sym!("mpv_terminate_destroy"),
                     init: sym!("mpv_initialize"),
@@ -132,7 +138,17 @@ impl Api {
     }
 }
 
+// Called from libmpv threads. Coalesce notifications and leave all rendering
+// and event draining to the host. Source outlives both callback registrations.
+unsafe extern "C" fn wakeup(source: Handle) {
+    let source = unsafe { &*source.cast::<Source>() };
+    if let Some(updates) = &source.updates {
+        let _ = updates.try_send(());
+    }
+}
+
 struct Source {
+    updates: Option<async_channel::Sender<()>>,
     url: String,
     error: Mutex<Option<String>>,
 }
@@ -212,6 +228,24 @@ unsafe impl Send for Player {}
 impl Player {
     /// Start asynchronously loading a media resource and hold its first frame.
     pub fn open(url: &str, video: bool) -> Result<Self, String> {
+        Self::open_inner(url, video, None)
+    }
+
+    /// Open a player and notify the host when events or decoded frames are ready.
+    /// On each wake, drain events with error() and fetch the current frame.
+    pub fn open_notifying(
+        url: &str,
+        video: bool,
+    ) -> Result<(Self, async_channel::Receiver<()>), String> {
+        let (tx, rx) = async_channel::bounded(1);
+        Ok((Self::open_inner(url, video, Some(tx))?, rx))
+    }
+
+    fn open_inner(
+        url: &str,
+        video: bool,
+        updates: Option<async_channel::Sender<()>>,
+    ) -> Result<Self, String> {
         let api = Api::load()?;
         // One owned mpv instance per player. Drop handles partial initialization.
         let ctx = unsafe { (api.create)() };
@@ -224,6 +258,7 @@ impl Player {
             video: ptr::null_mut(),
             source: Box::new(Source {
                 url: url.to_owned(),
+                updates,
                 error: Default::default(),
             }),
             playback_ready: Default::default(),
@@ -255,6 +290,14 @@ impl Player {
         if video {
             let mut params = [Param::string(1, c"sw"), Param::end()];
             api.check(unsafe { (api.render_create)(&mut player.video, ctx, params.as_mut_ptr()) })?;
+        }
+        if player.source.updates.is_some() {
+            unsafe {
+                (api.client_wakeup)(ctx, Some(wakeup), source);
+                if !player.video.is_null() {
+                    (api.render_wakeup)(player.video, Some(wakeup), source);
+                }
+            }
         }
         // Only our private memory-backed stream is handed to the demuxer.
         let args = [

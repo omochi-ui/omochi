@@ -106,7 +106,10 @@ fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
         let s = value.as_str()?;
         if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
             dt.naive_local()
-        } else if let Ok(dt) = s.parse::<NaiveDateTime>() {
+        } else if let Ok(dt) = s
+            .parse::<NaiveDateTime>()
+            .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
+        {
             dt
         } else {
             NaiveDate::parse_from_str(s, "%Y-%m-%d")

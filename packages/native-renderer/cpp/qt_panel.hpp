@@ -86,21 +86,25 @@ class QtPanel : public QWidget {
       refresh();
     });
   }
-  static void rich_button(QPushButton *button, const Json::Value &p,
-                          const QColor &primary) {
+  static void rich_button(QPushButton *button, QWidget *content,
+                          const Json::Value &p, const QColor &primary) {
     const auto variant = str(p, "variant");
     button->setFlat(variant == "borderless");
+    QString content_style;
     if (variant == "primary") {
       const auto color = primary.isValid()
                              ? primary
                              : button->palette().color(QPalette::Highlight);
       const auto fg = color.lightnessF() > .55 ? "black" : "white";
+      content_style = QString("QLabel { color: %1; }").arg(fg);
       button->setStyleSheet(QString("QPushButton "
                                     "{background-color:%1;color:%2;border-"
                                     "radius:4px;padding:4px 9px;}")
                                 .arg(color.name(), fg));
     } else
       button->setStyleSheet({});
+    if (content)
+      content->setStyleSheet(content_style);
   }
   QColor primary;
   QWidget *render(const Json::Value &node, QWidget *parent) {
@@ -204,8 +208,10 @@ class QtPanel : public QWidget {
       if (button->accessibleName().isEmpty())
         button->setAccessibleName(QString::fromStdString(visible_text(child)));
       empty_layout(slot.body);
+      QWidget *content = nullptr;
       if (!plain) {
-        if (auto *content = render(child, button)) {
+        content = render(child, button);
+        if (content) {
           content->setAttribute(Qt::WA_TransparentForMouseEvents);
           for (auto *sub : content->findChildren<QWidget *>())
             sub->setFocusPolicy(Qt::NoFocus);
@@ -215,7 +221,8 @@ class QtPanel : public QWidget {
         }
       } else
         button->setMinimumSize(0, 0);
-      rich_button(button, kind == "Modal" ? trigger["props"] : p, primary);
+      rich_button(button, content, kind == "Modal" ? trigger["props"] : p,
+                  primary);
       button->setEnabled(trigger["kind"] != "Missing" &&
                          (kind == "Modal" || flag(node, "enabled")));
       focusable(button);

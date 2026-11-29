@@ -5304,6 +5304,7 @@ dependencies = [
 name = "omochi-renderer-media"
 version = "0.1.0"
 dependencies = [
+ "async-channel 2.5.0",
  "attohttpc",
  "data-url",
  "image",

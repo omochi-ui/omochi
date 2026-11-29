@@ -237,7 +237,11 @@ fn producer_ids_and_generated_keys_select_their_own_buttons() {
 fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
     let mut panel = fixture();
     panel.set_locale("en-US").unwrap();
-    for stamp in ["2026-01-16T00:30:00+09:00", "2026-01-16T23:30:00-09:00"] {
+    for stamp in [
+        "2026-01-16T00:30:00+09:00",
+        "2026-01-16T23:30:00-09:00",
+        "2026-01-16T12:30",
+    ] {
         panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Text","text":{"call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
         ]}})).unwrap();

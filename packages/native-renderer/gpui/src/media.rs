@@ -11,7 +11,6 @@ use serde_json::Value;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
-    time::{Duration, Instant},
 };
 
 fn image_key<T: Hash + ?Sized>(name: &'static str, value: &T) -> ElementId {
@@ -121,14 +120,9 @@ impl RenderOnce for Icon {
     }
 }
 
-fn needs_repaint(ready: bool, paused: bool, seek_pending: bool) -> bool {
-    !ready || !paused || seek_pending
-}
-
 struct Playback {
     player: Result<Player, String>,
     frame: Option<Arc<RenderImage>>,
-    repaint_until: Instant,
     error: Option<String>,
 }
 
@@ -142,10 +136,20 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             }
         })
         .detach();
+        let player = Player::open_notifying(url, video).map(|(player, updates)| {
+            cx.spawn(async move |weak, cx| {
+                while updates.recv().await.is_ok() {
+                    if weak.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            player
+        });
         Playback {
-            player: Player::open(url, video),
+            player,
             frame: None,
-            repaint_until: Instant::now() + Duration::from_secs(1),
             error: None,
         }
     });
@@ -179,11 +183,7 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
         let paused = player.paused();
-        if needs_repaint(
-            player.playback_ready(),
-            paused,
-            Instant::now() < data.repaint_until,
-        ) {
+        if !paused {
             w.request_animation_frame();
         }
         Ok((
@@ -234,7 +234,6 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
                 state.update(cx, |data, cx| {
                     if let Ok(player) = &mut data.player {
                         data.error = player.seek(value.start() as f64 * player.duration()).err();
-                        data.repaint_until = Instant::now() + Duration::from_secs(1);
                         cx.notify();
                     }
                 });
@@ -245,16 +244,4 @@ pub(super) fn playback(n: &Node, w: &mut Window, cx: &mut App) -> AnyElement {
             .child(format!("{:.0} / {:.0} s", position, duration));
     }
     body.child(bar).into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::needs_repaint;
-    #[test]
-    fn slow_paused_media_keeps_polling_until_load_completes() {
-        assert!(needs_repaint(false, true, false));
-        assert!(!needs_repaint(true, true, false));
-        assert!(needs_repaint(true, false, false));
-        assert!(needs_repaint(true, true, true));
-    }
 }

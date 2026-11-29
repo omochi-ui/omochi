@@ -30,8 +30,12 @@ fn decode_video_play_pause_and_seek() {
         clip.extend_from_slice(&[180; 256]);
         clip.extend_from_slice(&[128; 128]);
     }
-    let mut player = Player::open(&data_url("video/x-yuv4mpeg", &clip), true).unwrap();
+    let (mut player, updates) =
+        Player::open_notifying(&data_url("video/x-yuv4mpeg", &clip), true).unwrap();
     wait_for(|| {
+        if updates.try_recv().is_err() {
+            return false;
+        }
         assert_eq!(player.error(), None);
         player.playback_ready() && player.dimensions() == Some((16, 16))
     });
@@ -46,7 +50,13 @@ fn decode_video_play_pause_and_seek() {
     wait_for(|| player.position() > 0.1);
     player.set_paused(true).unwrap();
     player.seek(1.5).unwrap();
-    wait_for(|| (player.position() - 1.5).abs() < 0.2);
+    wait_for(|| {
+        if updates.try_recv().is_err() {
+            return false;
+        }
+        assert_eq!(player.error(), None);
+        (player.position() - 1.5).abs() < 0.2 && player.frame(32, 32).is_some()
+    });
 }
 
 #[test]
