@@ -4,11 +4,7 @@ import {
   type A2uiMessage,
 } from '@a2ui/web_core/v0_9';
 import type { Processor } from './a2ui.js';
-import {
-  mergeObjectsFunction,
-  nullInputFunction,
-  objectFromEntriesFunction,
-} from './expressions.js';
+import { mergeObjectsFunction, nullInputFunction } from './expressions.js';
 
 export function isA2uiMessage(value: unknown): value is A2uiMessage {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -57,7 +53,7 @@ function preserveActionKeys(value: unknown): unknown {
   ]);
   if (Object.hasOwn(value, '__proto__')) {
     return {
-      call: objectFromEntriesFunction.name,
+      call: mergeObjectsFunction.name,
       args: { entries },
       returnType: 'object',
     };
@@ -65,10 +61,15 @@ function preserveActionKeys(value: unknown): unknown {
   return Object.fromEntries(entries);
 }
 
-function prepareContextValue(value: unknown) {
-  if (value === null)
-    return { call: 'omochiNull', args: {}, returnType: 'any' };
+function prepareContextValue(
+  value: unknown,
+  supportsObjects: boolean,
+  supportsNull: boolean,
+) {
+  if (value === null && supportsNull)
+    return { call: nullInputFunction.name, args: {}, returnType: 'any' };
   if (
+    supportsObjects &&
     value &&
     typeof value === 'object' &&
     !Array.isArray(value) &&
@@ -76,7 +77,7 @@ function prepareContextValue(value: unknown) {
     !Object.hasOwn(value, 'call')
   )
     return {
-      call: 'omochiMergeObjects',
+      call: mergeObjectsFunction.name,
       args: { objects: [value] },
       returnType: 'object',
     };
@@ -89,6 +90,14 @@ export function prepareSurfaceMessage(
 ): A2uiMessage {
   if (!('updateComponents' in message)) return message;
   const surface = model?.getSurface(message.updateComponents.surfaceId);
+  // Web Core v0.9 resolves calls against the surface's default catalog.
+  const functions = surface?.defaultCatalog?.functions;
+  const supportsObjects =
+    !surface ||
+    functions?.get(mergeObjectsFunction.name) === mergeObjectsFunction;
+  const supportsNull =
+    !surface || functions?.get(nullInputFunction.name) === nullInputFunction;
+  if (!supportsObjects && !supportsNull) return message;
   return {
     ...message,
     updateComponents: {
@@ -97,7 +106,6 @@ export function prepareSurfaceMessage(
         const action = component.action as
           { event?: { context?: Record<string, unknown> } } | undefined;
         if (!action?.event?.context) return component;
-        let supportsEntries = true;
         if (surface) {
           const existing = surface.componentsModel.get(component.id);
           if ((component.component ?? existing?.type) !== 'Button')
@@ -108,27 +116,21 @@ export function prepareSurfaceMessage(
               : existing?.type === 'Button'
                 ? existing.catalog
                 : surface.defaultCatalog;
-          // Web Core v0.9 resolves calls against the surface's default catalog.
-          const functions = surface.defaultCatalog?.functions;
           if (
             componentCatalog?.components.get('Button')?.schema !==
-              ButtonApi.schema ||
-            functions?.get(mergeObjectsFunction.name) !==
-              mergeObjectsFunction ||
-            functions.get(nullInputFunction.name) !== nullInputFunction
+            ButtonApi.schema
           )
             return component;
-          supportsEntries =
-            functions.get(objectFromEntriesFunction.name) ===
-            objectFromEntriesFunction;
         }
         const context = Object.fromEntries(
           Object.entries(action.event.context).map(([name, value]) => [
             name,
             prepareContextValue(
-              name === 'input' && supportsEntries
+              name === 'input' && supportsObjects
                 ? preserveActionKeys(value)
                 : value,
+              supportsObjects,
+              supportsNull,
             ),
           ]),
         );

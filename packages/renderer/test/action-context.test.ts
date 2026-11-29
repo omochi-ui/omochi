@@ -9,9 +9,14 @@ import {
   type A2uiMessage,
 } from '@a2ui/web_core/v0_9';
 import { test } from '@omochi-ui/core/testing';
+import { App, schema } from '@omochi-ui/sdk';
 import { createA2uiRenderer } from '../src/a2ui.js';
 import { resourceCatalog } from '../src/resources.js';
-import { prepareRendererMessage } from '../src/messages.js';
+import {
+  prepareRendererMessage,
+  prepareSurfaceMessage,
+} from '../src/messages.js';
+import { mergeObjectsFunction, nullInputFunction } from '../src/expressions.js';
 
 test('button action helpers use the surface catalog when the component names a different catalog', async (t) => {
   const legacy = new Catalog(
@@ -22,17 +27,34 @@ test('button action helpers use the surface catalog when the component names a d
       (fn) => fn.name !== 'omochiObjectFromEntries',
     ),
   );
-  const inputs: unknown[] = [];
+  const app = new App({});
+  const handled: unknown[] = [];
+  app.action(
+    'save',
+    schema.object({
+      ['__proto__']: schema.string(),
+      rows: schema.array(schema.object({ ['__proto__']: schema.string() })),
+      ordinary: schema.string(),
+    }),
+    (input) => {
+      handled.push(input);
+    },
+  );
+  const runtime = app.build();
+  t.after(() => runtime.shutdown());
+  const messages: unknown[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [legacy, resourceCatalog],
     onMessage(message) {
-      if ('action' in message) inputs.push(message.action.context.input);
+      messages.push(message);
     },
   });
   t.after(() => renderer.close());
   for (const [surfaceId, surfaceCatalog, buttonCatalog, value] of [
-    ['static', legacy, resourceCatalog, 'saved'],
-    ['bound', resourceCatalog, legacy, { path: '/name' }],
+    ['legacy-static', legacy, resourceCatalog, 'saved'],
+    ['modern-static', resourceCatalog, legacy, 'saved'],
+    ['legacy-bound', legacy, resourceCatalog, { path: '/name' }],
+    ['modern-bound', resourceCatalog, legacy, { path: '/name' }],
   ] as const) {
     renderer.apply([
       {
@@ -41,7 +63,7 @@ test('button action helpers use the surface catalog when the component names a d
       },
       {
         version: 'v0.9',
-        updateDataModel: { surfaceId, path: '/name', value: 'edited' },
+        updateDataModel: { surfaceId, path: '/name', value: 'initial' },
       },
       {
         version: 'v0.9',
@@ -56,7 +78,13 @@ test('button action helpers use the surface catalog when the component names a d
               action: {
                 event: {
                   name: 'save',
-                  context: { input: { ['__proto__']: value } },
+                  context: {
+                    input: {
+                      ['__proto__']: value,
+                      rows: [{ ['__proto__']: value }],
+                      ordinary: 'control',
+                    },
+                  },
                 },
               },
             },
@@ -71,12 +99,83 @@ test('button action helpers use the surface catalog when the component names a d
       ButtonApi.schema,
     );
     t.after(() => button.dispose());
+    surface.dataModel.set('/name', 'edited');
     await button.snapshot.action();
+    assert.equal(messages.length, 1);
+    await runtime.handle(JSON.parse(JSON.stringify(messages.pop())));
+    const expected = typeof value === 'string' ? value : 'edited';
+    assert.deepEqual(handled.pop(), {
+      ['__proto__']: expected,
+      rows: [{ ['__proto__']: expected }],
+      ordinary: 'control',
+    });
   }
-  assert.deepEqual(inputs, [
-    { ['__proto__']: 'saved' },
-    { ['__proto__']: 'edited' },
-  ]);
+});
+
+test('preparation uses only canonical helpers from the surface catalog', (t) => {
+  const input = { field: 'value' };
+  const update = (context: Record<string, unknown>) => ({
+    version: 'v0.9' as const,
+    updateComponents: {
+      surfaceId: 'main',
+      components: [
+        {
+          id: 'button',
+          component: 'Button',
+          catalogId: resourceCatalog.id,
+          child: 'label',
+          action: { event: { name: 'save', context } },
+        },
+      ],
+    },
+  });
+  for (const [canonical, replaced, expected] of [
+    [
+      mergeObjectsFunction,
+      nullInputFunction,
+      {
+        input: {
+          call: mergeObjectsFunction.name,
+          args: { objects: [input] },
+          returnType: 'object',
+        },
+        other: null,
+      },
+    ],
+    [
+      nullInputFunction,
+      mergeObjectsFunction,
+      {
+        input,
+        other: { call: nullInputFunction.name, args: {}, returnType: 'any' },
+      },
+    ],
+  ] as const) {
+    const custom = new Catalog(
+      'https://example.org/partial',
+      'v0.9',
+      [...resourceCatalog.components.values()],
+      [canonical, { ...replaced, execute: () => 'custom' }],
+    );
+    const renderer = createA2uiRenderer({
+      catalogs: [custom, resourceCatalog],
+      onMessage() {},
+    });
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version: 'v0.9',
+        createSurface: { surfaceId: 'main', catalogId: custom.id },
+      },
+    ]);
+    assert.deepEqual(
+      prepareSurfaceMessage(
+        update({ input, other: null }),
+        renderer.processor.model,
+      ),
+      update(expected),
+    );
+  }
 });
 
 test('shared SDK fixture object input remains reactive through the latest catalog validator', async (t) => {

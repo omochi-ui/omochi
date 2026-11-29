@@ -26,10 +26,6 @@ export function resolveInput(
     return resolved;
   }
   if ('call' in value) {
-    if (value.call === 'omochiMergeObjects') {
-      const args = (value as { args?: { objects?: unknown } }).args;
-      return mergeInputs(args?.objects, context, depth + 1);
-    }
     const call = value as {
       call: unknown;
       args?: unknown;
@@ -48,6 +44,8 @@ export function resolveInput(
         resolveInput(item, context, depth + 1),
       ]),
     );
+    if (call.call === mergeObjectsFunction.name)
+      return mergeResolvedObjects(mergeArgs.parse(args));
     // Invoking directly avoids interpreting path/call properties in resolved data a second time.
     const result: unknown = context.functionInvoker(
       call.call,
@@ -66,18 +64,28 @@ export function resolveInput(
     ]),
   );
 }
-function mergeInputs(
-  objects: unknown,
-  context: DataContext,
-  depth = 0,
-): Record<string, unknown> {
-  if (!Array.isArray(objects))
-    throw new Error('mergeObjects expects an objects array');
+const entryArgs = z.object({
+  entries: z.array(z.tuple([z.string(), z.unknown()])),
+});
+const mergeArgs = z.union([
+  z.object({ objects: z.array(z.unknown()) }).strict(),
+  entryArgs.strict(),
+]);
+
+function mergeResolvedObjects(args: z.infer<typeof mergeArgs>) {
+  // Web Core has resolved each expression. Model data may itself have path/call keys.
+  if ('entries' in args) {
+    const object = Object.fromEntries(args.entries);
+    if (Object.keys(object).length !== args.entries.length)
+      throw new Error('duplicate input key in object entries');
+    assertResolvedInput(object);
+    return object;
+  }
   const entries = new Map<string, unknown>();
-  for (const expression of objects) {
-    const object = resolveInput(expression, context, depth + 1);
+  for (const object of args.objects) {
     if (!object || typeof object !== 'object' || Array.isArray(object))
       throw new Error('mergeObjects expects JSON objects');
+    assertResolvedInput(object);
     for (const [key, value] of Object.entries(object)) {
       if (entries.has(key)) throw new Error(`duplicate input key: ${key}`);
       entries.set(key, value);
@@ -86,34 +94,16 @@ function mergeInputs(
   return Object.fromEntries(entries);
 }
 export const mergeObjectsFunction = createFunctionImplementation(
-  {
-    name: 'omochiMergeObjects',
-    returnType: 'object',
-    schema: z.object({ objects: z.array(z.unknown()) }),
-  },
-  ({ objects }) => {
-    // A2UI 0.15 resolves function arguments recursively before execution.
-    // Values containing path/call keys are now model data, never expressions.
-    const entries = new Map<string, unknown>();
-    for (const object of objects) {
-      if (!object || typeof object !== 'object' || Array.isArray(object))
-        throw new Error('mergeObjects expects JSON objects');
-      assertResolvedInput(object);
-      for (const [key, value] of Object.entries(object)) {
-        if (entries.has(key)) throw new Error(`duplicate input key: ${key}`);
-        entries.set(key, value);
-      }
-    }
-    return Object.fromEntries(entries);
-  },
+  { name: 'omochiMergeObjects', returnType: 'object', schema: mergeArgs },
+  mergeResolvedObjects,
 );
 
-/** Rebuild own JSON properties after Web Core has resolved the entry values. */
+/** Keep prepared messages that use the original entry helper executable. */
 export const objectFromEntriesFunction = createFunctionImplementation(
   {
     name: 'omochiObjectFromEntries',
     returnType: 'object',
-    schema: z.object({ entries: z.array(z.tuple([z.string(), z.unknown()])) }),
+    schema: entryArgs,
   },
   ({ entries }) => Object.fromEntries(entries),
 );
