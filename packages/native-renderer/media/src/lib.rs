@@ -4,12 +4,7 @@ mod player;
 pub use player::Player;
 use resvg::{tiny_skia, usvg};
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    io::{Cursor, Read},
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{collections::HashMap, io::Cursor, sync::OnceLock, time::Duration};
 
 pub struct RgbaImage {
     pub width: u32,
@@ -21,7 +16,11 @@ pub struct RgbaImage {
 const IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 
-fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+fn fetch(
+    url: &str,
+    limit: usize,
+    cancel: Option<&async_channel::Receiver<()>>,
+) -> Result<Vec<u8>, String> {
     if url
         .get(..5)
         .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
@@ -32,6 +31,9 @@ fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
         let data = data_url::DataUrl::process(url).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         data.decode(|chunk| {
+            if cancel.is_some_and(|rx| rx.is_closed()) {
+                return Err("player closed");
+            }
             if chunk.len() > limit - bytes.len() {
                 return Err("media is too large");
             }
@@ -51,26 +53,61 @@ fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     {
         return Err("unsupported media URL".into());
     }
-    let response = attohttpc::get(parsed.as_str())
-        .timeout(Duration::from_secs(20))
-        .send()
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("media request returned {}", response.status()));
-    }
-    let mut bytes = Vec::new();
-    response
-        .take((limit + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > limit {
-        return Err("media exceeds the size limit".into());
-    }
-    Ok(bytes)
+    // Drive the request on the calling decoder/mpv thread. A dedicated reactor
+    // handles socket readiness even in hosts that already have their own runtime.
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    let runtime = RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let _runtime = runtime.enter();
+    let request = async {
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
+        // A separate client ensures cancelling a player also drops its connection.
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut response = client.get(parsed).send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("media request returned {}", response.status()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if chunk.len() > limit - bytes.len() {
+                return Err("media exceeds the size limit".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    };
+    futures_lite::future::block_on(async {
+        match cancel {
+            Some(cancel) => {
+                futures_lite::future::or(
+                    async {
+                        let _ = cancel.recv().await;
+                        Err("player closed".into())
+                    },
+                    request,
+                )
+                .await
+            }
+            None => request.await,
+        }
+    })
 }
 
 pub fn load_image(url: &str) -> Result<RgbaImage, String> {
-    let data = fetch(url, IMAGE_BYTES)?;
+    let data = fetch(url, IMAGE_BYTES, None)?;
     if data.iter().copied().find(|c| !c.is_ascii_whitespace()) == Some(b'<') {
         return svg(&data, None);
     }

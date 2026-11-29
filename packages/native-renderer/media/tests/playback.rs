@@ -93,3 +93,33 @@ fn invalid_media_reports_a_decoder_error() {
     let player = Player::open("data:application/octet-stream,unsupported", true).unwrap();
     wait_for(|| player.error().is_some());
 }
+
+#[test]
+#[ignore = "requires the native libmpv playback runtime and loopback"]
+fn drop_interrupts_a_pending_media_open() {
+    use std::{net::TcpListener, sync::mpsc, thread};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/clip", listener.local_addr().unwrap());
+    let players: Vec<_> = (0..4).map(|_| Player::open(&url, false).unwrap()).collect();
+    let mut sockets = Vec::new();
+    wait_for(|| {
+        if let Ok((socket, _)) = listener.accept() {
+            sockets.push(socket);
+        }
+        sockets.len() == players.len()
+    });
+    let (closed, done) = mpsc::channel();
+    let teardown = thread::spawn(move || {
+        drop(players);
+        let _ = closed.send(());
+    });
+    // All four server sockets stay open and send no response. A replacement
+    // must reach the server without waiting for an obsolete request to time out.
+    done.recv_timeout(Duration::from_secs(2)).unwrap();
+    teardown.join().unwrap();
+    let replacement = Player::open(&url, false).unwrap();
+    wait_for(|| listener.accept().is_ok());
+    drop(replacement);
+}
