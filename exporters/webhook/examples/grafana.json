@@ -6,7 +6,9 @@
     {
       "status": "firing",
       "labels": { "alertname": "Oven hot", "zone": "east" },
-      "annotations": { "description": "Oven above threshold" }
+      "annotations": {
+        "description": "Oven above threshold\n\n---\n\nInspect sensor"
+      }
     },
     {
       "status": "resolved",

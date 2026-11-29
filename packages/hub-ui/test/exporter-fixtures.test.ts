@@ -83,7 +83,11 @@ for (const mode of ['standalone', 'dashboard']) {
     feed(inbox.empty);
     expect(await content('main')).toContain('Waiting for notifications');
     for (const [provider, headline, detail] of [
-      ['github', 'refs/heads/main', 'Add soup recipe'],
+      [
+        'github',
+        'refs/heads/main',
+        'Add soup recipe with &amp; in the XML feed',
+      ],
       ['grafana', 'Kitchen temperatures', 'Fridge back in range'],
     ] as const) {
       feed(inbox[provider]);
@@ -100,7 +104,18 @@ for (const mode of ['standalone', 'dashboard']) {
         { version: 'v0.9', action: attributes },
       ]);
       feed(inbox[provider + 'Details']);
-      expect(await content('main')).toContain(detail);
+      await content('main');
+      expect(container.textContent).toContain(detail);
+      if (provider === 'github') {
+        const compare = container.querySelector('a');
+        expect(compare?.textContent).toBe('Compare changes');
+        expect(compare?.getAttribute('href')).toBe(
+          'https://github.com/octo/kitchen/compare/123...456',
+        );
+      } else {
+        expect(container.textContent).toContain('---');
+        expect(container.querySelector('hr')).toBeNull();
+      }
     }
     feed(fixture.training.initial);
     expect(await content('Training')).toContain('Epoch: 1');

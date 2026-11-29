@@ -1,6 +1,11 @@
 {
   "ref": "refs/heads/main",
   "repository": { "full_name": "octo/kitchen" },
-  "commits": [{ "id": "abcdef1234567890", "message": "Add soup recipe" }],
+  "commits": [
+    {
+      "id": "abcdef1234567890",
+      "message": "Add soup recipe with &amp; in the XML feed"
+    }
+  ],
   "compare": "https://github.com/octo/kitchen/compare/123...456"
 }

@@ -104,7 +104,7 @@
             {
               "id": "detail",
               "component": "Text",
-              "text": "octo/kitchen · refs/heads/main\n\nGitHub · 2026-11-01T12:00:00+00:00 · 1 commit\n\nabcdef123456 Add soup recipe\n\n[Compare changes](https://github.com/octo/kitchen/compare/123...456)"
+              "text": "octo/kitchen · refs/heads/main\n\nGitHub · 2026-11-01T12:00:00+00:00 · 1 commit\n\nabcdef123456 Add soup recipe with \\&amp; in the XML feed\n\n[Compare changes](https://github.com/octo/kitchen/compare/123...456)"
             }
           ]
         }
@@ -164,7 +164,7 @@
             {
               "id": "detail",
               "component": "Text",
-              "text": "firing · Kitchen temperatures\n\nGrafana · 2026-11-01T12:00:00+00:00 · 2 alerts\n\nAlert 1 · firing\n\nalertname = Oven hot\n\nzone = east\n\nOven above threshold\n\nAlert 2 · resolved\n\nalertname = Fridge warm\n\nzone = west\n\nFridge back in range"
+              "text": "firing · Kitchen temperatures\n\nGrafana · 2026-11-01T12:00:00+00:00 · 2 alerts\n\nAlert 1 · firing\n\nalertname = Oven hot\n\nzone = east\n\nOven above threshold\n\n\\---\n\nInspect sensor\n\nAlert 2 · resolved\n\nalertname = Fridge warm\n\nzone = west\n\nFridge back in range"
             }
           ]
         }

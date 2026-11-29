@@ -123,8 +123,18 @@ def grafana_alert(data: dict) -> Notification:
 
 
 def plain(text: str) -> str:
-    # Basic Catalog body text supports Markdown. Display sender text literally.
-    return re.sub(r"([\\`*_{}\[\]()<>#!|~])", r"\\\1", text)
+    # Body Text supports Markdown. Only escape punctuation that can change the
+    # display, so ordinary timestamps, refs and names also read well as raw text.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"([\\`*_{}\[\]()<>#!|~]|&(?=[\w#]+;))", r"\\\1", text)
+    text = re.sub(r"(?m)^([ ]{0,3})([-+=])", r"\1\\\2", text)
+    text = re.sub(r"(?m)^([ ]{0,3}\d{1,9})\.(?=\s|$)", r"\1\\.", text)
+    # Leading indentation can turn escaped characters back into verbatim code.
+    return re.sub(
+        r"(?m)^(?= {4}| {0,3}\t)[ \t]",
+        lambda match: f"&#{ord(match[0])};",
+        text,
+    )
 
 
 def build_inbox():
