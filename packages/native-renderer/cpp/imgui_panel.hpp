@@ -283,8 +283,7 @@ class ImGuiTree {
             return icon ? load_icon(input, rgba >> IM_COL32_R_SHIFT,
                                     rgba >> IM_COL32_G_SHIFT,
                                     rgba >> IM_COL32_B_SHIFT, 24)
-                        : own(omochi_image_decode_request(
-                              request, {input.data(), input.size()}));
+                        : load_image(request, input);
           });
     }
     asset.seen = frame;

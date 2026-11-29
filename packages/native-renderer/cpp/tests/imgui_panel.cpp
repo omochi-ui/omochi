@@ -91,8 +91,7 @@ int main(int argc, char **argv) {
     std::shared_ptr<omochi::ImageDecoder::Task> active;
     auto decoded = omochi::ImageDecoder::instance().decode(
         active, [url](const omochi::MediaRequest *request) {
-          return omochi::own(omochi::omochi_image_decode_request(
-              request, {url.data(), url.size()}));
+          return omochi::load_image(request, url);
         });
     // The test server signals after accepting the request. Returning exercises
     // the normal static decoder destructor while the response is outstanding.

@@ -78,8 +78,7 @@ public:
     watcher->setFuture(QtConcurrent::run([=, pending = request] {
       auto pixels =
           isIcon ? load_icon(input, color.red(), color.green(), color.blue(), h)
-                 : own(omochi_image_decode_request(
-                       pending.get(), {input.data(), input.size()}));
+                 : load_image(pending.get(), input);
       if (!pixels)
         return QImage();
       return QImage(pixels->data(), pixels->width(), pixels->height(),

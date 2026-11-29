@@ -50,6 +50,10 @@ inline std::shared_ptr<Image> own(Pixels *p) {
 inline std::shared_ptr<Image> load_image(const std::string &url) {
   return own(omochi_image_decode({url.data(), url.size()}));
 }
+inline std::shared_ptr<Image> load_image(const MediaRequest *request,
+                                         const std::string &url) {
+  return own(omochi_image_decode_request(request, {url.data(), url.size()}));
+}
 inline std::shared_ptr<Image> load_icon(const std::string &name, uint8_t r,
                                         uint8_t g, uint8_t b, uint32_t size) {
   return own(omochi_icon_decode({name.data(), name.size()}, r, g, b, size));
