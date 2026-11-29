@@ -191,6 +191,11 @@ fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
         json!([[{"call":"formatDate"}]]),
         json!([[{"call":"omochiMergeObjects","args":{"objects":[{"a":1}],"entries":[["b",2]]}}]]),
         json!([[{"call":"omochiMergeObjects","args":{}}]]),
+        json!([[{"call":"omochiMergeObjects","args":{"objects":42}}]]),
+        json!([[{"call":"omochiMergeObjects","args":{"objects":[null]}}]]),
+        json!([[{"call":"omochiMergeObjects","args":{"entries":[1]}}]]),
+        json!([[{"call":"omochiObjectFromEntries","args":{"entries":[["key"]]}}]]),
+        json!([[{"call":"omochiObjectFromEntries","args":{"entries":[[2,true]]}}]]),
         json!([[{"call":"omochiMergeObjects","args":{"entries":[],"extra":true}}]]),
         json!({"call":"omochiObjectFromEntries","args":{"entries":{"call":"formatDate","args":{}}}}),
     ] {

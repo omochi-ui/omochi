@@ -51,15 +51,27 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     // alternative would also accept malformed expressions inside SDK helpers.
     common["$defs"]["FunctionCall"]["properties"]["args"]["additionalProperties"] =
         json!({"$ref":"#/$defs/common/$defs/DynamicValue"});
+    // Bindings and calls can supply an entire collection, tuple or key.
+    // FunctionCall above already validates the expression itself recursively.
+    let expression = json!({"type":"object","anyOf":[{"required":["path"]},{"required":["call"]}]});
+    let dynamic = |literal: Value| json!({"anyOf":[literal, expression]});
+    let key = dynamic(json!({"type":"string"}));
+    let pair = dynamic(json!({"type":"array","minItems":2,"maxItems":2,"prefixItems":[key]}));
+    let entries = dynamic(json!({"type":"array","items":pair}));
+    let objects = dynamic(json!({"type":"array","items":{"type":"object"}}));
     for (name, args) in [
         ("omochiNull", json!({"type":"object"})),
         (
             "omochiObjectFromEntries",
-            json!({"type":"object","required":["entries"]}),
+            json!({"type":"object","properties":{"entries":entries},"required":["entries"]}),
         ),
         (
             "omochiMergeObjects",
-            json!({"type":"object","maxProperties":1,"oneOf":[{"required":["entries"]},{"required":["objects"]}]}),
+            json!({
+                "type":"object", "additionalProperties":false,
+                "properties":{"entries":entries,"objects":objects},
+                "oneOf":[{"required":["entries"]},{"required":["objects"]}]
+            }),
         ),
     ] {
         basic["$defs"]["anyFunction"]["oneOf"]
