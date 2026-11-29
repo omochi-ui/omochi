@@ -8,6 +8,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./data-model": {
+      "types": "./dist/data-model.d.ts",
+      "import": "./dist/data-model.js"
+    },
     "./browser": {
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"

@@ -1,5 +1,5 @@
 import { createActionMessage, prepareSurfaceMessage } from './messages.js';
-import { applyDataModelUpdate } from './data-model.js';
+import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -49,6 +49,10 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       );
     },
   );
+  if (options.dataModelUpdates !== 'processor')
+    processor.onSurfaceCreated((surface) =>
+      initializeWireModel(surface.dataModel),
+    );
   let snapshot: readonly string[] = [];
   const publish = () => {
     snapshot = [...processor.model.surfacesMap.keys()];

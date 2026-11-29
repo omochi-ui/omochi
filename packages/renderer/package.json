@@ -36,7 +36,8 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "zod": "^3.25.76",
-    "markdown-it": "^14.2.0"
+    "markdown-it": "^14.2.0",
+    "@omochi-ui/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
@@ -44,8 +45,7 @@
     "@types/react-dom": "^19.2.3",
     "oxlint": "^1.90.0",
     "typescript": "~6.0.3",
-    "@types/markdown-it": "^14.1.2",
-    "@omochi-ui/core": "workspace:*"
+    "@types/markdown-it": "^14.1.2"
   },
   "repository": {
     "type": "git",

@@ -1,4 +1,12 @@
-import type { A2uiMessage, DataModel } from '@a2ui/web_core/v0_9';
+import { pointerParts, updateAtPointer } from '@omochi-ui/core/data-model';
+import {
+  computed,
+  getValue,
+  MAX_ARRAY_INDEX,
+  type A2uiMessage,
+  type DataModel,
+  type Signal,
+} from '@a2ui/web_core/v0_9';
 import type { Processor } from './a2ui.js';
 
 const adaptedModels = new WeakSet<DataModel>();
@@ -29,7 +37,76 @@ export function preserveDataRoot(model: DataModel): void {
   };
 }
 
-/** Apply a wire edit through the processor so validation and error reporting stay intact. */
+// JSON replay encodes newly created array gaps as null. Keep Web Core's limit
+// when realizing those slots in the live model.
+function prepareArrayWrite(array: unknown[], index: number): void {
+  if (index > MAX_ARRAY_INDEX)
+    throw new RangeError(`Data model array index exceeds ${MAX_ARRAY_INDEX}`);
+  if (index > array.length) {
+    const start = array.length;
+    array.length = index;
+    array.fill(null, start);
+  }
+}
+
+function hasEmptySegment(path: string): boolean {
+  return (
+    path.startsWith('/') &&
+    path !== '/' &&
+    (path.endsWith('/') || path.includes('//'))
+  );
+}
+
+/** Initialize standalone surfaces with the same missing root as the SDK snapshot. */
+export function initializeWireModel(model: DataModel): void {
+  preserveDataRoot(model);
+  model.set('/', undefined);
+  // Web Core collapses empty pointer segments when it indexes signals. Resolve
+  // these bindings against the root signal so /a/b and /a//b remain distinct.
+  const get = model.get.bind(model);
+  const getSignal = model.getSignal.bind(model);
+  const set = model.set.bind(model);
+  const read = (root: unknown, path: string): unknown => {
+    for (const key of pointerParts(path)) {
+      if (
+        !root ||
+        typeof root !== 'object' ||
+        !Object.prototype.propertyIsEnumerable.call(root, key)
+      )
+        return undefined;
+      root = (root as Record<string, unknown>)[key];
+    }
+    return root;
+  };
+  model.get = <T>(path: string): T =>
+    hasEmptySegment(path) ? (read(get('/'), path) as T) : get<T>(path);
+  const signals = new Map<string, Signal<unknown>>();
+  model.getSignal = <T>(path: string) => {
+    if (!hasEmptySegment(path)) return getSignal<T>(path);
+    let signal = signals.get(path);
+    if (!signal) {
+      const root = getSignal('/');
+      signal = computed(() => read(getValue(root), path));
+      signals.set(path, signal);
+    }
+    return signal as Signal<T | undefined>;
+  };
+  model.set = (path, value, preserveNull) =>
+    hasEmptySegment(path)
+      ? set(
+          '/',
+          updateAtPointer(
+            get('/'),
+            path,
+            value !== undefined && (value !== null || !!preserveNull),
+            value,
+            prepareArrayWrite,
+          ),
+        )
+      : set(path, value, preserveNull);
+}
+
+/** Validate the original wire message, then commit its edit to the current live root. */
 export function applyDataModelUpdate(
   processor: Processor,
   message: Extract<A2uiMessage, { updateDataModel: unknown }>,
@@ -41,24 +118,18 @@ export function applyDataModelUpdate(
     processor.processMessages([message]);
     return;
   }
-  preserveDataRoot(model);
   const set = model.set;
-  // Web Core 0.15 omits preserveNull on v0.9 wire updates. Intercept just
-  // this write and restore set before it notifies any local subscribers.
+  // Restore the ordinary setter before publishing to local form subscribers.
   model.set = (path, value) => {
     model.set = set;
-    if (value === undefined) {
-      const slash = path.lastIndexOf('/');
-      const key = path.slice(slash + 1);
-      if (/^(0|[1-9]\d*)$/.test(key)) {
-        const parentPath = path.slice(0, slash) || '/';
-        const parent = model.get(parentPath);
-        const index = Number(key);
-        if (Array.isArray(parent) && index < parent.length)
-          return model.set(parentPath, parent.toSpliced(index, 1));
-      }
-    }
-    return model.set(path, value, true);
+    const next = updateAtPointer(
+      model.get('/'),
+      path,
+      Object.hasOwn(message.updateDataModel, 'value'),
+      value,
+      prepareArrayWrite,
+    );
+    return model.set('/', next);
   };
   try {
     processor.processMessages([message]);

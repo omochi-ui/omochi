@@ -1,3 +1,4 @@
+import { A2uiSnapshot } from '@omochi-ui/core';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { Catalog, type A2uiMessage } from '@a2ui/web_core/v0_9';
@@ -312,4 +313,107 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
       renderer.reset();
     }
   }
+});
+
+test('every live wire edit agrees with a new connection receiving the SDK snapshot', (t) => {
+  const live = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  const replay = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => live.close());
+  t.after(() => replay.close());
+  const snapshot = new A2uiSnapshot();
+  const create: A2uiMessage = {
+    version: 'v0.9',
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: resourceCatalog.id,
+      sendDataModel: true,
+    },
+  };
+  snapshot.apply(create);
+  live.apply([create]);
+  const model = live.processor.model.getSurface('main')!.dataModel;
+  expect(model.get('/')).toBeUndefined();
+  const edits: [string, unknown?][] = [
+    ['/0', 'first'],
+    ['/3', 'last'],
+    ['/1'],
+    ['/', null],
+    ['/0/name', 'row'],
+    ['', 5],
+    ['/a', false],
+    ['/a/b', 2],
+    ['/a//b', 3],
+    ['/a/', { b: 4 }],
+    ['/a~1b/~0k', 5],
+    ['/rows', [1, 2]],
+    ['/rows/0/name', 'first'],
+    ['/rows/0'],
+    ['/a//b'],
+    ['/'],
+    ['/0', 'first'],
+  ];
+  for (const [path, value] of edits) {
+    const edit: A2uiMessage = {
+      version: 'v0.9',
+      updateDataModel: {
+        surfaceId: 'main',
+        path,
+        ...(value !== undefined && { value }),
+      },
+    };
+    snapshot.apply(edit);
+    live.apply([edit]);
+    replay.reset();
+    // JSON serializes holes in SDK snapshot arrays as null.
+    replay.apply(JSON.parse(JSON.stringify(snapshot.messages())));
+    const replayModel = replay.processor.model.getSurface('main')!.dataModel;
+    expect(model.get('/')).toStrictEqual(replayModel.get('/'));
+    expect(live.processor.getClientDataModel()).toStrictEqual(
+      replay.processor.getClientDataModel(),
+    );
+  }
+});
+
+test('wire edits preserve live drafts and notify bindings with escaped and empty pointer segments', (t) => {
+  const live = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => live.close());
+  live.apply([
+    {
+      version: 'v0.9',
+      createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
+    },
+  ]);
+  const model = live.processor.model.getSurface('main')!.dataModel;
+  model.set('/$local/form/name', 'edited');
+  model.set('/a~1b/answer', 'ordinary');
+  const changes: unknown[] = [];
+  const sub = model.subscribe('/a~1b//~0answer', (value) =>
+    changes.push(value),
+  );
+  t.after(() => sub.unsubscribe());
+  const update = (value?: unknown): A2uiMessage => ({
+    version: 'v0.9',
+    updateDataModel: {
+      surfaceId: 'main',
+      path: '/a~1b//~0answer',
+      ...(value !== undefined && { value }),
+    },
+  });
+  live.apply([update(3)]);
+  expect(model.get('/a~1b//~0answer')).toBe(3);
+  expect(sub.value).toBe(3);
+  model.set('/a~1b//~0answer', 4);
+  live.apply([update(null), update()]);
+  expect(changes).toEqual([3, 4, null, undefined]);
+  expect(model.get('/a~1b/answer')).toBe('ordinary');
+  expect(model.get('/$local/form/name')).toBe('edited');
 });
