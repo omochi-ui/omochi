@@ -1,6 +1,7 @@
 //! Transport-independent A2UI v0.9 and v0.9.1 Basic Catalog client.
 mod expressions;
 mod inputs;
+pub use inputs::parse_input_datetime;
 mod intl;
 mod schema;
 mod text;

@@ -284,21 +284,31 @@ fn date_part(text: &str) -> Option<NaiveDate> {
         .and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
 }
 
+// Floating datetimes and date-only bounds use UTC for comparisons in the core.
+fn editor_offset(time: &str) -> chrono::FixedOffset {
+    chrono::DateTime::parse_from_rfc3339(&format!("2000-01-01T{time}"))
+        .map(|dt| *dt.offset())
+        .unwrap_or_else(|_| chrono::FixedOffset::east_opt(0).unwrap())
+}
+
+fn calendar_bound(value: &str, time: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    Some(
+        omochi_renderer_core::parse_input_datetime(value)?
+            .and_utc()
+            .with_timezone(&editor_offset(time)),
+    )
+}
+
 fn selected_datetime(day: NaiveDate, time: &str, min: &str, max: &str) -> String {
     let value = format!("{day}T{}", if time.is_empty() { "00:00" } else { time });
-    let clock = |s: &str| -> Option<chrono::NaiveDateTime> {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .map(|d| d.naive_utc())
-            .ok()
-            .or_else(|| s.parse().ok())
-            .or_else(|| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").ok())
+    let Some(selected) = omochi_renderer_core::parse_input_datetime(&value) else {
+        return value;
     };
-    if let Some(selected) = clock(&value) {
-        if date_part(min) == Some(day) && clock(min).is_some_and(|t| selected < t) {
-            return min.to_owned();
-        }
-        if date_part(max) == Some(day) && clock(max).is_some_and(|t| selected > t) {
-            return max.to_owned();
+    for (bound, lower) in [(min, true), (max, false)] {
+        if let Some(limit) = calendar_bound(bound, time)
+            && ((lower && selected < limit.naive_utc()) || (!lower && selected > limit.naive_utc()))
+        {
+            return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
         }
     }
     value
@@ -317,8 +327,16 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
     };
     let mut group = div().flex().flex_wrap().gap_2();
     if date {
-        let min = date_part(string(p, "min"));
-        let max = date_part(string(p, "max"));
+        let bound_day = |name| {
+            let bound = string(p, name);
+            if time {
+                calendar_bound(bound, current_time).map(|d| d.date_naive())
+            } else {
+                date_part(bound)
+            }
+        };
+        let min = bound_day("min");
+        let max = bound_day("max");
         let selected = w.use_keyed_state(
             SharedString::from(format!("date/{min:?}/{max:?}")),
             cx,
@@ -437,8 +455,23 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::selected_datetime;
+    use super::{calendar_bound, selected_datetime};
     use chrono::NaiveDate;
+    #[test]
+    fn calendar_and_selection_compare_bounds_in_the_editors_timezone() {
+        let day = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
+        let min = "2026-05-01T23:30:00-10:00";
+        assert_eq!(calendar_bound(min, "").unwrap().date_naive(), day);
+        assert_eq!(selected_datetime(day, "", min, ""), "2026-05-02T09:30:00Z");
+        assert_eq!(
+            selected_datetime(day, "12:00", "", "2026-05-02"),
+            "2026-05-02T00:00:00Z"
+        );
+        assert_eq!(
+            selected_datetime(day, "00:00:00+02:00", min, ""),
+            "2026-05-02T11:30:00+02:00"
+        );
+    }
     #[test]
     fn first_calendar_selection_uses_an_allowed_time() {
         let day = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();

@@ -2,7 +2,8 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
 use std::collections::HashSet;
 
-fn date(s: &str) -> Option<NaiveDateTime> {
+/// Normalize an ISO catalog date, time or datetime for range comparisons.
+pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
     if let Ok(t) = DateTime::parse_from_rfc3339(s) {
         return Some(t.naive_utc());
     }
@@ -46,7 +47,7 @@ pub fn validate(kind: &str, props: &Value, value: &Value) -> Result<(), String> 
         }),
         "DateTimeInput" => value.as_str().is_some_and(|s| {
             s.is_empty()
-                || date(s).is_some_and(|v| {
+                || parse_input_datetime(s).is_some_and(|v| {
                     let day = props["enableDate"] == true;
                     let time = props["enableTime"] == true;
                     let matches = match (day, time) {
@@ -58,11 +59,11 @@ pub fn validate(kind: &str, props: &Value, value: &Value) -> Result<(), String> 
                     matches
                         && props["min"]
                             .as_str()
-                            .and_then(date)
+                            .and_then(parse_input_datetime)
                             .is_none_or(|min| v >= min)
                         && props["max"]
                             .as_str()
-                            .and_then(date)
+                            .and_then(parse_input_datetime)
                             .is_none_or(|max| v <= max)
                 })
         }),

@@ -53,10 +53,11 @@ class ImGuiTree {
   static void styled_text(const Node &node, ImVec2 origin, float width) {
     const auto label = visible_text(node);
     const auto &runs = node["textRuns"];
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase *
+                                 text_scale(str(node["props"], "variant")));
     auto *font = ImGui::GetFont();
     auto *draw = ImGui::GetWindowDrawList();
-    const float size = ImGui::GetStyle().FontSizeBase *
-                       text_scale(str(node["props"], "variant"));
+    const float size = ImGui::GetFontSize();
     const auto color = ImGui::GetColorU32(ImGuiCol_Text);
     const char *begin = label.data(), *end = begin + label.size();
     Json::ArrayIndex index = 0;
@@ -97,6 +98,7 @@ class ImGuiTree {
         while (line < end && (*line == ' ' || *line == '\t'))
           ++line;
     }
+    ImGui::PopFont();
   }
   static float image_height(const Node &p) {
     auto v = str(p, "variant");

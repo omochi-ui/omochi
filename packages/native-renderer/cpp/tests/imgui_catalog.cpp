@@ -28,14 +28,23 @@ int main(int argc, char **argv) {
     ImVec2 pos, center;
     bool popup = false;
     int actions = 0;
+    float painted_height = 0;
     auto frame = [&] {
       ImGui::NewFrame();
       ImGui::SetNextWindowPos({0, 0});
       ImGui::SetNextWindowSize(io.DisplaySize);
       ImGui::Begin("Native catalog");
       pos = ImGui::GetCursorScreenPos();
+      auto &vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+      const int first_vertex = vertices.Size;
       if (omochi::draw(panel, "main", {upload, [](ImTextureID) {}}))
         ++actions;
+      float top = FLT_MAX, bottom = -FLT_MAX;
+      for (int i = first_vertex; i < vertices.Size; ++i) {
+        top = std::min(top, vertices[i].pos.y);
+        bottom = std::max(bottom, vertices[i].pos.y);
+      }
+      painted_height = bottom - top;
       auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
       center = {(min.x + max.x) / 2, (min.y + max.y) / 2};
       popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
@@ -62,6 +71,13 @@ int main(int argc, char **argv) {
     frame();
     const int plain_vertices = ImGui::GetDrawData()->TotalVtxCount;
     root(R"({"id":"root","component":"Text","text":"**日 *月*** and `code`"})");
+    frame();
+    const float normal_height = painted_height;
+    ImGui::GetStyle().FontScaleMain = 2;
+    frame();
+    require(normal_height > 0 && painted_height > normal_height * 1.7f,
+            "formatted text did not follow host font scaling");
+    ImGui::GetStyle().FontScaleMain = 1;
     frame();
     auto styled = omochi::parse_json(panel.tree_json("main"));
     require(omochi::visible_text(styled) == "日 月 and code" &&

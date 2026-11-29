@@ -187,14 +187,19 @@ fn validation_feedback_carries_the_component_path_version_and_current_models() {
 #[test]
 fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
     let mut panel = fixture();
-    let update = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
-        {"id":"root","component":"Button","child":"saveLabel","action":{"event":{
-            "name":"invalid","context":{"values":[[{"call":"formatDate"}]]}
-        }}}
-    ]}});
-    let error = panel.apply_with_feedback(&update).unwrap_err();
-    assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
-    assert_eq!(panel.tree("main").unwrap().kind, "Column");
+    for values in [
+        json!([[{"call":"formatDate"}]]),
+        json!({"call":"omochiObjectFromEntries","args":{"entries":{"call":"formatDate","args":{}}}}),
+    ] {
+        let update = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+            {"id":"root","component":"Button","child":"saveLabel","action":{"event":{
+                "name":"invalid","context":{"values":values}
+            }}}
+        ]}});
+        let error = panel.apply_with_feedback(&update).unwrap_err();
+        assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
+        assert_eq!(panel.tree("main").unwrap().kind, "Column");
+    }
     assert!(panel.apply(&json!({"version":"v0.9.1","updateDataModel":{"surfaceId":"main","path":"/users/0/name","value":"Updated"}})).is_ok());
 }
 

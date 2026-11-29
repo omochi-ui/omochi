@@ -47,6 +47,10 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     }
     choices.push(json!({"type":"null"}));
     choices.push(json!({"type":"object","not":{"anyOf":[{"required":["path"]},{"required":["call"]}]},"additionalProperties":{"$ref":"#/$defs/common/$defs/DynamicValue"}}));
+    // DynamicValue now covers literal objects too. The upstream untyped object
+    // alternative would also accept malformed expressions inside SDK helpers.
+    common["$defs"]["FunctionCall"]["properties"]["args"]["additionalProperties"] =
+        json!({"$ref":"#/$defs/common/$defs/DynamicValue"});
     for (name, fields) in [
         ("omochiNull", vec![]),
         ("omochiObjectFromEntries", vec!["entries"]),
@@ -89,9 +93,6 @@ pub fn validate(component: &Value) -> Result<(), String> {
     diagnose(component).map_err(|(path, message)| format!("{path}: {message}"))?;
     fn paths(value: &Value) -> Result<(), String> {
         if let Some(map) = value.as_object() {
-            if map.contains_key("call") && !map.get("args").is_some_and(Value::is_object) {
-                return Err("function call requires an args object".into());
-            }
             if let Some(p) = map.get("path") {
                 let p = p.as_str().ok_or("invalid binding path")?;
                 if p.split('~').skip(1).any(|s| !s.starts_with(['0', '1'])) {
