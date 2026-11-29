@@ -52,10 +52,15 @@ async function connect() {
   lines.on('error', () => {});
   const messages = lines[Symbol.asyncIterator]();
   assert.equal(JSON.parse((await messages.next()).value).kind, 'hello');
-  return { socket, closed, messages };
+  // A reset can close the socket before Bun calls a pending write callback.
+  const disconnected = closed.then(() => new Error('socket closed'));
+  const write = (chunk) =>
+    Promise.race([
+      new Promise((resolve) => socket.write(chunk, resolve)),
+      disconnected,
+    ]);
+  return { socket, closed, messages, write };
 }
-const write = (socket, chunk) =>
-  new Promise((resolve) => socket.write(chunk, resolve));
 try {
   await transport.ready;
   const healthy = await connect();
@@ -93,15 +98,11 @@ try {
     const peer = await connect();
     // Force the limit to span multiple writes, keeping the socket open at overflow.
     for (let offset = 0; offset < frame.length; offset += 65537) {
-      const error = await write(
-        peer.socket,
-        frame.subarray(offset, offset + 65537),
-      );
+      const error = await peer.write(frame.subarray(offset, offset + 65537));
       if (error) break;
     }
     if (ending && !peer.socket.destroyed)
-      await write(
-        peer.socket,
+      await peer.write(
         Buffer.from(
           `${ending}${JSON.stringify(action('must not dispatch'))}\n`,
         ),
@@ -120,9 +121,7 @@ try {
     const next = received.next();
     const frame = encode(message);
     for (let offset = 0; offset < frame.length; offset += 65537) {
-      assert.ifError(
-        await write(peer.socket, frame.subarray(offset, offset + 65537)),
-      );
+      assert.ifError(await peer.write(frame.subarray(offset, offset + 65537)));
     }
     if (ending) peer.socket.write(ending);
     else peer.socket.end();
