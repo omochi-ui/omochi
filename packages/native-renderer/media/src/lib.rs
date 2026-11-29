@@ -80,10 +80,9 @@ impl MediaRequest {
             .map_err(Clone::clone)?;
         let _runtime = runtime.enter();
         let request = async {
-            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-            let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
             // A separate client ensures cancelling a player also drops its connection.
             let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
                 .referer(false)
                 .redirect(reqwest::redirect::Policy::limited(5))
                 .build()
@@ -106,11 +105,7 @@ impl MediaRequest {
                 self.0.cancelled().await;
                 Err("media request cancelled".into())
             },
-            async {
-                tokio::time::timeout(Duration::from_secs(20), request)
-                    .await
-                    .map_err(|_| "media request timed out")?
-            },
+            request,
         ))
     }
 }

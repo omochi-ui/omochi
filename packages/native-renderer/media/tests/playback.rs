@@ -97,7 +97,12 @@ fn invalid_media_reports_a_decoder_error() {
 #[test]
 #[ignore = "requires the native libmpv playback runtime and loopback"]
 fn drop_interrupts_a_pending_media_open() {
-    use std::{net::TcpListener, sync::mpsc, thread};
+    use std::{
+        io::{ErrorKind, Read},
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+    };
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -119,6 +124,17 @@ fn drop_interrupts_a_pending_media_open() {
     // must reach the server without waiting for an obsolete request to time out.
     done.recv_timeout(Duration::from_secs(2)).unwrap();
     teardown.join().unwrap();
+    for mut socket in sockets {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        // Consume any request bytes, then observe that cancellation closed the peer.
+        match socket.read_to_end(&mut Vec::new()) {
+            Ok(_) => (),
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => (),
+            Err(e) => panic!("cancelled request remained open: {e}"),
+        }
+    }
     let replacement = Player::open(&url, false).unwrap();
     wait_for(|| listener.accept().is_ok());
     drop(replacement);
