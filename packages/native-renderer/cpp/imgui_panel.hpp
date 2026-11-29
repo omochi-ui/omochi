@@ -271,14 +271,15 @@ class ImGuiTree {
     bool icon = n["kind"] == "Icon";
     auto rgba =
         ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    const auto input = icon ? json_wire(p["name"]) : str(p, "url");
+    auto input = icon ? json_wire(p["name"]) : str(p, "url");
     auto &asset = mount.asset(
         str(n, "key"),
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
     if (!asset.decode_task && !input.empty()) {
       asset.decoded = ImageDecoder::instance().decode(
-          asset.decode_task, [=](const MediaRequest *request) {
+          asset.decode_task,
+          [icon, rgba, input = std::move(input)](const MediaRequest *request) {
             return icon ? load_icon(input, rgba >> IM_COL32_R_SHIFT,
                                     rgba >> IM_COL32_G_SHIFT,
                                     rgba >> IM_COL32_B_SHIFT, 24)

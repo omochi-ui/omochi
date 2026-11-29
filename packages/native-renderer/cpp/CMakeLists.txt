@@ -80,6 +80,7 @@ if(IMGUI_DIR)
     endif()
     add_test(NAME imgui-basic-catalog COMMAND imgui-catalog-test "${catalog_fixture}" ${playback_test})
     add_test(NAME imgui-panel-widget-ids COMMAND imgui-panel-test)
+    set_tests_properties(imgui-panel-widget-ids PROPERTIES TIMEOUT 25)
     if(Python3_Interpreter_FOUND)
       add_test(NAME imgui-pending-download-shutdown COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/image_shutdown.py" $<TARGET_FILE:imgui-panel-test>)
