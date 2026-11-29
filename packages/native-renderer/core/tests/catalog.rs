@@ -351,3 +351,13 @@ fn mounted_callbacks_never_resolve_stale_keys_as_new_producer_ids() {
         "current"
     );
 }
+
+#[test]
+fn markdown_table_preserves_rows_columns_and_inline_styles() {
+    let runs = omochi_renderer_core::text_runs("| Debit | Credit |\n|---|---|\n| 1 | **200** |");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "Debit | Credit\n1 | 200"
+    );
+    assert!(runs.last().unwrap().style.bold);
+}

@@ -47,10 +47,17 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
             if i > 0
                 && matches!(
                     node,
-                    Node::Root(_) | Node::Blockquote(_) | Node::ListItem(_) | Node::List(_)
+                    Node::Root(_)
+                        | Node::Blockquote(_)
+                        | Node::ListItem(_)
+                        | Node::List(_)
+                        | Node::Table(_)
                 )
             {
                 append(runs, "\n", style);
+            }
+            if i > 0 && matches!(node, Node::TableRow(_)) {
+                append(runs, " | ", style);
             }
             if let Node::List(list) = node {
                 if list.ordered {

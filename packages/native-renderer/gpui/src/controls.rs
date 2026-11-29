@@ -316,8 +316,9 @@ fn calendar_bound_day(
     }
 }
 
-fn selected_datetime(day: NaiveDate, time: &str, min: &str, max: &str) -> String {
-    let value = format!("{day}T{}", if time.is_empty() { "00:00" } else { time });
+fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> String {
+    let time = if time.is_empty() { "00:00" } else { time };
+    let value = day.map_or_else(|| time.to_owned(), |d| format!("{d}T{time}"));
     let Some(selected) = omochi_renderer_core::parse_input_datetime(&value) else {
         return value;
     };
@@ -325,7 +326,17 @@ fn selected_datetime(day: NaiveDate, time: &str, min: &str, max: &str) -> String
         if let Some(limit) = calendar_bound(bound, time)
             && ((lower && selected < limit.naive_utc()) || (!lower && selected > limit.naive_utc()))
         {
-            return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+            // Keep the wire offset on a time-only bound. Changing the offset
+            // could change its UTC day when the core anchors it to 1970-01-01.
+            if day.is_none() && !bound.contains('T') && bound.contains(':') {
+                return bound.to_owned();
+            }
+            let stamp = limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+            return if day.is_some() {
+                stamp
+            } else {
+                stamp.split_once('T').unwrap().1.to_owned()
+            };
         }
     }
     value
@@ -384,7 +395,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                         .map(|d| {
                             let t = clock.read(cx);
                             if time {
-                                selected_datetime(d, &t.0, &t.1, &t.2)
+                                bounded_time(Some(d), &t.0, &t.1, &t.2)
                             } else {
                                 d.to_string()
                             }
@@ -418,6 +429,8 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
             let surf = surf.clone();
             let key = key.clone();
             let suffix = suffix.clone();
+            let min = string(p, "min").to_owned();
+            let max = string(p, "max").to_owned();
             let write = move |value: i32, w: &mut Window, cx: &mut App| {
                 let (h, m) = if part == "Hour" {
                     (value, minute)
@@ -428,14 +441,10 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                     return;
                 }
                 let time = format!("{h:02}:{m:02}{suffix}");
-                let value = if date {
-                    let Some(d) = current_date else {
-                        return;
-                    };
-                    format!("{d}T{time}")
-                } else {
-                    time
-                };
+                if date && current_date.is_none() {
+                    return;
+                }
+                let value = bounded_time(if date { current_date } else { None }, &time, &min, &max);
                 surf.edit(&key, json!(value), w, cx);
             };
             group = group.child(w.with_id(part, |w| {
@@ -464,8 +473,15 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::{calendar_bound, calendar_bound_day, selected_datetime};
+    use super::{bounded_time, calendar_bound, calendar_bound_day};
     use chrono::NaiveDate;
+    #[test]
+    fn either_clock_field_can_make_the_first_time_only_selection() {
+        for first in ["09:00", "00:30"] {
+            assert_eq!(bounded_time(None, first, "09:30", "09:45"), "09:30");
+        }
+        assert_eq!(bounded_time(None, "09:42", "09:30", "09:45"), "09:42");
+    }
     #[test]
     fn date_only_picker_enables_only_days_with_admissible_utc_midnights() {
         let may2 = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
@@ -482,13 +498,13 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
         let min = "2026-05-01T23:30:00-10:00";
         assert_eq!(calendar_bound(min, "").unwrap().date_naive(), day);
-        assert_eq!(selected_datetime(day, "", min, ""), "2026-05-02T09:30:00Z");
+        assert_eq!(bounded_time(Some(day), "", min, ""), "2026-05-02T09:30:00Z");
         assert_eq!(
-            selected_datetime(day, "12:00", "", "2026-05-02"),
+            bounded_time(Some(day), "12:00", "", "2026-05-02"),
             "2026-05-02T00:00:00Z"
         );
         assert_eq!(
-            selected_datetime(day, "00:00:00+02:00", min, ""),
+            bounded_time(Some(day), "00:00:00+02:00", min, ""),
             "2026-05-02T11:30:00+02:00"
         );
     }
@@ -497,10 +513,10 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
         let min = "2026-05-01T09:00:00Z";
         let max = "2026-05-01T17:00:00Z";
-        assert_eq!(selected_datetime(day, "", min, max), min);
-        assert_eq!(selected_datetime(day, "21:00", min, max), max);
+        assert_eq!(bounded_time(Some(day), "", min, max), min);
+        assert_eq!(bounded_time(Some(day), "21:00", min, max), max);
         assert_eq!(
-            selected_datetime(day, "12:30", min, max),
+            bounded_time(Some(day), "12:30", min, max),
             "2026-05-01T12:30"
         );
     }
