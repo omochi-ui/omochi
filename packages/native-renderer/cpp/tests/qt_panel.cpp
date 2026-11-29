@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QPromise>
 #include <iostream>
 
 static void send_key(QEvent::Type type, Qt::Key key) {
@@ -28,6 +29,36 @@ static void tab_to(const char *label) {
     throw std::runtime_error(std::string("Tab missed ") + label);
 }
 
+// Deliver the old A completion after the new A has painted. The old download
+// returns an empty image when cancelled, just as it would on a slow connection.
+static void check_repeated_image_source() {
+  omochi::QtImage image;
+  Json::Value props;
+  props["url"] = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/"
+                 "svg'%20width='8'%20height='8'%3E%3Crect%20width='8'%20height="
+                 "'8'%20fill='red'/%3E%3C/svg%3E";
+  image.configure(props, false);
+  auto *first = dynamic_cast<QFutureWatcher<QImage> *>(image.children().last());
+  check(first, "missing first image watcher");
+  QPromise<QImage> cancelled;
+  cancelled.start();
+  first->setFuture(cancelled.future());
+  auto other = props;
+  other["url"] = "";
+  image.configure(other, false);
+  image.configure(props, false);
+  auto *last = dynamic_cast<QFutureWatcher<QImage> *>(image.children().last());
+  check(last && last != first, "missing replacement image watcher");
+  last->waitForFinished();
+  QCoreApplication::sendPostedEvents(last, QEvent::FutureCallOut);
+  cancelled.addResult(QImage());
+  cancelled.finish();
+  QCoreApplication::sendPostedEvents(first, QEvent::FutureCallOut);
+  const auto pixels = image.grab().toImage();
+  check(pixels.pixelColor(pixels.rect().center()) == QColor(Qt::red),
+        "obsolete download cleared the current image");
+}
+
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   if (argc == 2) {
@@ -38,6 +69,7 @@ int main(int argc, char **argv) {
     return std::cin.get() == '\n' ? 0 : 1;
   }
   try {
+    check_repeated_image_source();
     omochi::Panel panel;
     QWidget window;
     QVBoxLayout layout(&window);

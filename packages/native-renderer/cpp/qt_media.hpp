@@ -19,6 +19,7 @@ namespace omochi {
 class QtImage : public QWidget {
   QString source, fit, variant;
   QImage image;
+  quint64 generation = 0;
   std::shared_ptr<MediaRequest> request;
 
 public:
@@ -57,6 +58,7 @@ public:
       omochi_media_request_cancel(request.get());
       request.reset();
     }
+    const auto revision = ++generation;
     source = identity;
     image = {};
     update();
@@ -64,8 +66,8 @@ public:
       return;
     auto *watcher = new QFutureWatcher<QImage>(this);
     connect(watcher, &QFutureWatcher<QImage>::finished, this,
-            [this, watcher, identity] {
-              if (identity == source) {
+            [this, watcher, revision] {
+              if (revision == generation) {
                 image = watcher->result();
                 update();
               }
