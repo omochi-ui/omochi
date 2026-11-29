@@ -1,43 +1,259 @@
+mod inputs;
+mod layout;
+mod media;
+
+use egui::{Color32, Frame, Id, Response, RichText, Ui, UiBuilder};
+use omochi_renderer_core::Node;
 pub use omochi_renderer_core::{Item, Panel};
 use serde_json::Value;
-use std::collections::HashMap;
 
-/// Place an A2UI surface at the current host cursor. A click returns one action envelope.
-/// If the host moves this mount between frames, give its enclosing UI an explicit
-/// [`egui::UiBuilder::scope_id`] to preserve keyboard focus across the move.
-pub fn show(ui: &mut egui::Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
-    let mut actions = Vec::new();
-    ui.push_id(surface_id, |ui| {
-        ui.vertical(|ui| {
-            let mount = ui.unique_id();
-            let mut occurrences = HashMap::new();
-            for item in panel.items(surface_id) {
-                match item {
-                    Item::Text { text } => {
-                        ui.label(text);
-                    }
-                    Item::Button { id, label } => {
-                        // An explicit scope keeps the button's focus when earlier rows change.
-                        let occurrence = occurrences.entry(id).or_insert(0usize);
-                        let scope = egui::UiBuilder::new().scope_id(mount.with((id, *occurrence)));
-                        *occurrence += 1;
-                        let button = ui
-                            .scope_builder(scope, |ui| {
-                                ui.add_enabled(
-                                    panel.can_activate(surface_id, id),
-                                    egui::Button::new(label),
-                                )
-                            })
-                            .inner;
-                        if button.clicked()
-                            && let Some(action) = panel.action(surface_id, id)
-                        {
-                            actions.push(action);
+fn string<'a>(node: &'a Node, key: &str) -> &'a str {
+    node.props[key].as_str().unwrap_or_default()
+}
+
+fn accessible(response: &Response, node: &Node) {
+    response.ctx.accesskit_node_builder(response.id, |a| {
+        let props = &node.props["accessibility"];
+        if let Some(label) = props["label"].as_str().or(node.props["label"].as_str()) {
+            a.set_label(label);
+        }
+        if let Some(description) = props["description"]
+            .as_str()
+            .or(node.props["description"].as_str())
+        {
+            a.set_description(description);
+        }
+    });
+}
+
+/// Place a catalog surface at the current host cursor and return emitted action envelopes.
+/// Give the enclosing UI a stable scope ID if the mount can move between frames.
+pub fn show(ui: &mut Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
+    let mut view = View {
+        panel,
+        surface: surface_id,
+        actions: Vec::new(),
+        mount: ui.unique_id(),
+    };
+    if let Some(root) = panel.tree(surface_id) {
+        ui.push_id(surface_id, |ui| {
+            view.mount = ui.unique_id();
+            if let Some(color) = panel.theme(surface_id)["primaryColor"]
+                .as_str()
+                .and_then(|s| Color32::from_hex(s).ok())
+            {
+                ui.visuals_mut().selection.bg_fill = color;
+                ui.visuals_mut().hyperlink_color = color;
+            }
+            view.draw(ui, &root);
+        });
+    }
+    view.actions
+}
+
+struct View<'a> {
+    panel: &'a Panel,
+    surface: &'a str,
+    actions: Vec<Value>,
+    mount: Id,
+}
+impl View<'_> {
+    fn draw(&mut self, ui: &mut Ui, node: &Node) {
+        if node.kind == "Missing" {
+            return;
+        }
+        let id = self.mount.with(&node.key);
+        let r = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
+            let margin = match node.kind.as_str() {
+                "Row" | "Column" | "List" | "Modal" | "Tabs" => 0,
+                _ => 4,
+            };
+            Frame::NONE.inner_margin(margin).show(ui, |ui| {
+                let response = self.widget(ui, node, id);
+                if let Some(r) = response {
+                    accessible(&r, node);
+                }
+                for error in &node.errors {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            })
+        });
+        accessible(&r.response, node);
+    }
+
+    fn widget(&mut self, ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
+        let children = &node.children;
+        match node.kind.as_str() {
+            "Text" => return Some(ui.label(text(ui, node))),
+            "Button" => {
+                let r = self.button(ui, node, node.enabled);
+                if r.clicked()
+                    && let Ok(Some(action)) = self.panel.activate(self.surface, &node.key)
+                {
+                    self.actions.push(action);
+                }
+                return Some(r);
+            }
+            "Row" | "Column" => self.flex(ui, node, node.kind == "Row", false),
+            "List" => {
+                let horizontal = string(node, "direction") == "horizontal";
+                let scroll = if horizontal {
+                    egui::ScrollArea::horizontal()
+                } else {
+                    egui::ScrollArea::vertical()
+                };
+                scroll
+                    .id_salt(id)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.flex(ui, node, horizontal, true));
+            }
+            "Card" => {
+                Frame::group(ui.style())
+                    .inner_margin(12)
+                    .corner_radius(8)
+                    .show(ui, |ui| {
+                        if let Some(child) = children.first() {
+                            self.draw(ui, child);
                         }
+                    });
+            }
+            "Divider" => {
+                let line = egui::Separator::default();
+                return Some(ui.add(if string(node, "axis") == "vertical" {
+                    line.vertical()
+                } else {
+                    line.horizontal()
+                }));
+            }
+            "Tabs" => {
+                let mut selected = ui
+                    .data(|d| d.get_temp::<usize>(id))
+                    .unwrap_or_default()
+                    .min(children.len().saturating_sub(1));
+                ui.horizontal_wrapped(|ui| {
+                    for (i, tab) in node.props["tabs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        ui.selectable_value(
+                            &mut selected,
+                            i,
+                            tab["title"].as_str().unwrap_or_default(),
+                        );
                     }
+                });
+                ui.data_mut(|d| d.insert_temp(id, selected));
+                if let Some(child) = children.get(selected) {
+                    self.draw(ui, child);
                 }
             }
+            "Modal" => {
+                let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
+                if let Some(trigger) = children.first().filter(|n| n.kind != "Missing") {
+                    let r = if trigger.kind == "Button" {
+                        self.button(ui, trigger, true)
+                    } else {
+                        self.clickable(ui, trigger, Frame::NONE)
+                    };
+                    accessible(&r, trigger);
+                    open |= r.clicked();
+                }
+                if open {
+                    let response = egui::Modal::new(id.with("dialog")).show(ui.ctx(), |ui| {
+                        if let Some(content) = children.get(1) {
+                            self.draw(ui, content);
+                        }
+                        if ui.button("Close").clicked() {
+                            ui.close();
+                        }
+                    });
+                    open = !response.should_close();
+                }
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            "CheckBox" | "TextField" | "ChoicePicker" | "Slider" | "DateTimeInput" => {
+                return ui
+                    .add_enabled_ui(node.enabled, |ui| self.input(ui, node, id))
+                    .inner;
+            }
+            "Icon" | "Image" | "Video" | "AudioPlayer" => return media::show(ui, node, id),
+            _ => {}
+        }
+        None
+    }
+
+    fn button(&mut self, ui: &mut Ui, node: &Node, enabled: bool) -> Response {
+        ui.add_enabled_ui(enabled, |ui| {
+            let primary = string(node, "variant") == "primary";
+            let fill = ui.visuals().selection.bg_fill;
+            if primary {
+                ui.visuals_mut().override_text_color = Some(if fill.intensity() > 0.55 {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                });
+            }
+            if let Some(child) = node.children.first() {
+                if child.kind == "Text" {
+                    let mut button = egui::Button::new(text(ui, child))
+                        .frame(string(node, "variant") != "borderless");
+                    if primary {
+                        button = button.fill(fill);
+                    }
+                    ui.add(button)
+                } else {
+                    let frame = match string(node, "variant") {
+                        "primary" => Frame::group(ui.style()).fill(fill),
+                        "borderless" => Frame::NONE,
+                        _ => Frame::group(ui.style())
+                            .fill(ui.visuals().widgets.inactive.weak_bg_fill),
+                    };
+                    self.clickable(ui, child, frame)
+                }
+            } else {
+                ui.button("")
+            }
+        })
+        .inner
+    }
+
+    fn clickable(&mut self, ui: &mut Ui, child: &Node, frame: Frame) -> Response {
+        let r = ui
+            .scope_builder(UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                frame.show(ui, |ui| {
+                    let opacity = ui.painter().opacity();
+                    ui.disable();
+                    ui.set_opacity(opacity);
+                    self.draw(ui, child);
+                });
+            })
+            .response;
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), string(child, "label"))
         });
-    });
-    actions
+        r
+    }
+}
+
+fn text(ui: &Ui, node: &Node) -> RichText {
+    let scale = match string(node, "variant") {
+        "h1" => 2.5,
+        "h2" => 2.0,
+        "h3" => 1.75,
+        "h4" => 1.5,
+        "h5" => 1.25,
+        "caption" => 0.8,
+        _ => 1.0,
+    };
+    let text = RichText::new(string(node, "text"))
+        .size(egui::TextStyle::Body.resolve(ui.style()).size * scale);
+    if scale > 1.0 {
+        text.strong()
+    } else if scale < 1.0 {
+        text.italics()
+    } else {
+        text
+    }
 }
