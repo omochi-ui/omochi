@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 
-
 # These applications are leaf consumers, not inputs to the other applications.
 # All shared packages, fixtures, tool/config changes, and unknown paths run all
 # checks. Keep workspace manifests conservative even inside a leaf application.
@@ -65,7 +64,8 @@ def main():
         paths = changed_paths(os.environ.get("BASE_SHA"), os.environ.get("HEAD_SHA"))
     except (OSError, subprocess.SubprocessError, UnicodeError) as error:
         print(
-            f"Could not determine PR scope; running all checks: {error}", file=sys.stderr
+            f"Could not determine PR scope; running all checks: {error}",
+            file=sys.stderr,
         )
         paths = []
     for scope, enabled in select(paths).items():
