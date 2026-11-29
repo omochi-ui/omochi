@@ -272,6 +272,9 @@ impl A2uiSnapshot {
                 .ok_or_else(|| {
                     Error::Protocol("updateComponents must contain components".into())
                 })?;
+            let surface_index = self
+                .index_of(id)
+                .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))?;
             // Prepare the whole batch before changing the replay retained for new clients.
             let components = self
                 .resolved_components(id, components)
@@ -282,7 +285,7 @@ impl A2uiSnapshot {
                     Ok((id.to_owned(), component.into_owned()))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let surface = self.surface_mut(id)?;
+            let surface = &mut self.surfaces[surface_index].1;
             for (component_id, component) in components {
                 match surface
                     .components
