@@ -268,3 +268,99 @@ fn renders_forward_references_and_shared_children_in_display_order() {
         "run"
     );
 }
+
+#[test]
+fn validates_component_fields_before_replacing_the_panel() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    for msg in fixture["initial"].as_array().unwrap() {
+        panel.apply(msg).unwrap();
+    }
+    let batch = |components: Value| {
+        json!({"version":"v0.9","updateComponents":{
+            "surfaceId":"main","components":components
+        }})
+    };
+    let root = json!({"id":"root","component":"Column","children":["status","run"],
+        "align":"stretch","justify":"spaceBetween"});
+    let status = json!({"id":"status","component":"Text","text":{"path":"/status"},
+        "variant":"h2","weight":1.5,"accessibility":{"description":{"path":"/status"}}});
+    let run = json!({"id":"run","component":"Button","child":"label",
+        "action":{"event":{"name":"run"}},"variant":"primary","checks":[],
+        "accessibility":{"label":"Run","extension":true}});
+    panel.apply(&batch(json!([root, status, run]))).unwrap();
+    assert!(
+        matches!(panel.items("main"), [Item::Text { text }, Item::Button { label, .. }]
+        if text == "Ready" && label == "Run")
+    );
+
+    for (base, property, invalid) in [
+        (
+            &run,
+            "check",
+            json!([{"condition":false,"message":"Unavailable"}]),
+        ),
+        (&run, "variant", json!(12)),
+        (&status, "weight", json!("1")),
+        (&status, "accessibility", json!({"description":false})),
+        (&status, "text", json!({"path":"/status","unexpected":true})),
+        (
+            &run,
+            "action",
+            json!({"event":{"name":"run","context":{"value":{"path":"/status","unexpected":true}}}}),
+        ),
+        (&root, "justify", json!("left")),
+        (&root, "align", json!(null)),
+        (&status, "weight", json!("1")),
+        (&status, "variant", json!("heading")),
+        (&status, "accessibility", json!({"label":true})),
+        (&status, "text", json!({"path":"/status","extra":true})),
+        (
+            &run,
+            "action",
+            json!({"event":{"name":"run","context":{"x":{"path":"/status","extra":true}}}}),
+        ),
+    ] {
+        let mut component = base.clone();
+        component[property] = invalid;
+        // Even an invalid definition replaced again in its own batch rejects the batch.
+        let msg = batch(json!([
+            {"id":"status","component":"Text","text":"discarded"}, component, base
+        ]));
+        assert!(panel.apply(&msg).is_err(), "accepted {msg}");
+        assert!(matches!(&panel.items("main")[0], Item::Text { text } if text == "Ready"));
+        assert_eq!(
+            panel.action("main", "run").unwrap()["action"]["name"],
+            "run"
+        );
+    }
+    panel.apply(&fixture["update"]).unwrap();
+    assert!(matches!(&panel.items("main")[0], Item::Text { text } if text == "Done"));
+}
+
+#[test]
+fn surface_order_and_repeated_deletes_match_snapshot_replay() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    let create = |id: &str| {
+        let mut msg = fixture["initial"][0].clone();
+        msg["createSurface"]["surfaceId"] = json!(id);
+        msg
+    };
+    for id in ["main", "aux", "last"] {
+        panel.apply(&create(id)).unwrap();
+    }
+    assert_eq!(panel.surface_ids(), ["main", "aux", "last"]);
+    let delete = json!({"version":"v0.9","deleteSurface":{"surfaceId":"aux"}});
+    panel.apply(&delete).unwrap();
+    panel.apply(&delete).unwrap();
+    assert_eq!(panel.surface_ids(), ["main", "last"]);
+    panel.apply(&create("aux")).unwrap();
+    assert_eq!(panel.surface_ids(), ["main", "last", "aux"]);
+}

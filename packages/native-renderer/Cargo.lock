@@ -4510,6 +4510,7 @@ name = "omochi-renderer-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "indexmap",
  "omochi-ui",
  "serde",
  "serde_json",

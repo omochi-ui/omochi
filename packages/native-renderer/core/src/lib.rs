@@ -1,5 +1,6 @@
 //! Transport-independent, embeddable v0.9 Basic Catalog panel.
 use chrono::{SecondsFormat, Utc};
+use indexmap::IndexMap;
 use omochi_ui::{A2uiSnapshot, data_path};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -27,7 +28,7 @@ enum Component {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 enum TextValue {
     Literal(String),
     Reference { path: String },
@@ -64,7 +65,7 @@ struct Surface {
 
 #[derive(Default)]
 pub struct Panel {
-    surfaces: BTreeMap<String, Surface>,
+    surfaces: IndexMap<String, Surface>,
 }
 
 fn lookup<'a>(model: Option<&'a Value>, path: &str) -> Result<Option<&'a Value>, String> {
@@ -95,6 +96,9 @@ fn resolve(expr: &mut Value, model: Option<&Value>) -> Result<bool, String> {
             Err("function expressions are outside the native panel subset".into())
         }
         Value::Object(object) if object.contains_key("path") => {
+            if object.len() != 1 {
+                return Err("unexpected field in data reference".into());
+            }
             let path = object["path"]
                 .as_str()
                 .ok_or("expected string data reference")?;
@@ -124,13 +128,101 @@ impl TextValue {
     }
 }
 
+// The renderer uses the layout, label and action fields. The Basic Catalog also
+// permits presentation attributes, whose wire types still apply when a host
+// uses its own presentation.
+fn validate_attributes(value: &Value) -> Result<(), String> {
+    let object = value.as_object().ok_or("expected component object")?;
+    let kind = value["component"]
+        .as_str()
+        .ok_or("expected component type")?;
+    for (key, value) in object {
+        let valid = match (kind, key.as_str()) {
+            (_, "id" | "component")
+            | ("Column", "children")
+            | ("Text", "text")
+            | ("Button", "child" | "action" | "checks") => true,
+            (_, "weight") => value.is_number(),
+            (_, "accessibility") => {
+                let attributes = value.as_object().ok_or("expected accessibility object")?;
+                // AccessibilityAttributes allows extensions in addition to these two fields.
+                for key in ["label", "description"] {
+                    if let Some(value) = attributes.get(key) {
+                        let text: TextValue =
+                            serde_json::from_value(value.clone()).map_err(|_| {
+                                format!("expected string or data reference in accessibility.{key}")
+                            })?;
+                        if let TextValue::Reference { path } = text {
+                            lookup(None, &path)?;
+                        }
+                    }
+                }
+                true
+            }
+            ("Column", "align") => {
+                matches!(value.as_str(), Some("center" | "end" | "start" | "stretch"))
+            }
+            ("Column", "justify") => matches!(
+                value.as_str(),
+                Some(
+                    "center"
+                        | "end"
+                        | "start"
+                        | "stretch"
+                        | "spaceBetween"
+                        | "spaceAround"
+                        | "spaceEvenly"
+                )
+            ),
+            ("Text", "variant") => matches!(
+                value.as_str(),
+                Some("h1" | "h2" | "h3" | "h4" | "h5" | "caption" | "body")
+            ),
+            ("Button", "variant") => {
+                matches!(value.as_str(), Some("default" | "primary" | "borderless"))
+            }
+            _ => return Err(format!("unexpected {kind} field: {key}")),
+        };
+        if !valid {
+            return Err(format!("invalid {kind}.{key}"));
+        }
+    }
+    Ok(())
+}
+
+impl Component {
+    fn from_wire(value: &Value) -> Result<Self, String> {
+        validate_attributes(value)?;
+        let mut component: Self =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        // An absent model leaves expressions intact while checking their syntax.
+        match &mut component {
+            Self::Text {
+                text: TextValue::Reference { path },
+            } => {
+                lookup(None, path)?;
+            }
+            Self::Button { action, checks, .. } => {
+                if !checks.is_empty() {
+                    return Err("button checks are outside the native panel subset".into());
+                }
+                resolve_values(action.event.context.values_mut(), None)?;
+            }
+            _ => {}
+        }
+        Ok(component)
+    }
+}
+
 impl Surface {
-    fn compile(snapshot: A2uiSnapshot) -> Result<Self, String> {
+    fn compile(
+        snapshot: A2uiSnapshot,
+        mut components: HashMap<String, Component>,
+    ) -> Result<Self, String> {
         let mut surface = Self {
             snapshot,
             ..Default::default()
         };
-        let mut components = HashMap::new();
         let mut model = Some(json!({}));
         let mut send_data_model = false;
         for msg in surface.snapshot.messages() {
@@ -146,27 +238,12 @@ impl Surface {
             {
                 for value in batch {
                     let id = value["id"].as_str().ok_or("missing component id")?;
-                    let mut component: Component = serde_json::from_value(value.clone())
-                        .map_err(|e| format!("component {id}: {e}"))?;
-                    // Validate syntax even when the component or its child is not yet visible.
-                    // An absent model leaves expressions intact for resolution during rendering.
-                    match &mut component {
-                        Component::Text {
-                            text: TextValue::Reference { path },
-                        } => {
-                            lookup(None, path)?;
-                        }
-                        Component::Button { action, checks, .. } => {
-                            if !checks.is_empty() {
-                                return Err(format!(
-                                    "button {id}: checks are outside the native panel subset"
-                                ));
-                            }
-                            resolve_values(action.event.context.values_mut(), None)?;
-                        }
-                        _ => {}
+                    if !components.contains_key(id) {
+                        // Previously accepted definitions are already validated.
+                        let component = serde_json::from_value(value.clone())
+                            .map_err(|e| format!("component {id}: {e}"))?;
+                        components.insert(id.to_owned(), component);
                     }
-                    components.insert(id.to_owned(), component);
                 }
             }
         }
@@ -270,9 +347,7 @@ impl Panel {
             .as_str()
             .ok_or("expected string surfaceId")?;
         if kind == "deleteSurface" {
-            self.surfaces
-                .remove(id)
-                .ok_or_else(|| format!("unknown surface: {id}"))?;
+            self.surfaces.shift_remove(id);
             return Ok(());
         }
         if kind == "createSurface" {
@@ -285,8 +360,20 @@ impl Panel {
                 return Err("expected an object theme and boolean sendDataModel".into());
             }
         }
-        if kind == "updateComponents" && body["components"].as_array().is_some_and(Vec::is_empty) {
-            return Err("expected at least one component".into());
+        let mut components = HashMap::new();
+        if kind == "updateComponents" {
+            let batch = body["components"]
+                .as_array()
+                .ok_or("expected component array")?;
+            if batch.is_empty() {
+                return Err("expected at least one component".into());
+            }
+            for value in batch {
+                let id = value["id"].as_str().ok_or("expected string component id")?;
+                let component =
+                    Component::from_wire(value).map_err(|e| format!("component {id}: {e}"))?;
+                components.insert(id.to_owned(), component);
+            }
         }
         data_path::validate(message).map_err(|e| e.to_string())?;
         let mut snapshot = self
@@ -296,7 +383,7 @@ impl Panel {
             .unwrap_or_default();
         snapshot.apply(message).map_err(|e| e.to_string())?;
         self.surfaces
-            .insert(id.to_owned(), Surface::compile(snapshot)?);
+            .insert(id.to_owned(), Surface::compile(snapshot, components)?);
         Ok(())
     }
 
