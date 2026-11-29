@@ -102,10 +102,12 @@ impl Connection {
     /// Route a renderer-produced Action to this connection's producer only.
     pub fn send_action(&self, action: &Value) -> io::Result<()> {
         self.check_open()?;
-        if action["version"] != "v0.9" || !action["action"].is_object() {
+        if !matches!(action["version"].as_str(), Some("v0.9" | "v0.9.1"))
+            || !action["action"].is_object()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "expected v0.9 Action",
+                "expected v0.9 or v0.9.1 Action",
             ));
         }
         let line = serde_json::to_string(action)?;
