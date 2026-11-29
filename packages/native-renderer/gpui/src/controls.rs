@@ -319,9 +319,9 @@ fn date_part(text: &str) -> Option<NaiveDate> {
 
 // Floating datetimes and date-only bounds use UTC for comparisons in the core.
 fn editor_offset(time: &str) -> chrono::FixedOffset {
-    chrono::DateTime::parse_from_rfc3339(&format!("2000-01-01T{time}"))
+    omochi_renderer_core::parse_zoned_datetime(&format!("2000-01-01T{time}"))
         .map(|dt| *dt.offset())
-        .unwrap_or_else(|_| chrono::FixedOffset::east_opt(0).unwrap())
+        .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).unwrap())
 }
 
 fn calendar_bound(value: &str, time: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
@@ -368,7 +368,7 @@ fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> Str
             // A time-only wire value is always anchored on the epoch's local
             // date. Choose an offset which keeps that date when removing it.
             let epoch = chrono::DateTime::UNIX_EPOCH.date_naive();
-            let original = chrono::DateTime::parse_from_rfc3339(bound).ok();
+            let original = omochi_renderer_core::parse_zoned_datetime(bound);
             let edge = if limit.date_naive() < epoch {
                 23 * 60 + 59
             } else {
@@ -530,6 +530,16 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
 mod tests {
     use super::{bounded_time, calendar_bound, calendar_bound_day, commit_clock_draft};
     use chrono::NaiveDate;
+    #[test]
+    fn minute_precision_clock_preserves_offsets_during_bounded_edits() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        assert_eq!(
+            bounded_time(Some(day), "12:31+02:00", "", "2026-05-01T10:30Z"),
+            "2026-05-01T12:30:00+02:00"
+        );
+        assert_eq!(bounded_time(None, "12:31+02:00", "", "10:30Z"), "10:30Z");
+    }
+
     #[test]
     fn clock_drafts_resync_when_the_committed_minute_is_unchanged() {
         let mut displayed_model = Some("30".to_owned());

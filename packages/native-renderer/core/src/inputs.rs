@@ -2,9 +2,23 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
 use std::collections::HashSet;
 
+/// Parse an ISO datetime with an explicit UTC offset and preserve its wall time.
+pub fn parse_zoned_datetime(value: &str) -> Option<DateTime<chrono::FixedOffset>> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
+        return Some(dt);
+    }
+    // RFC 3339 requires seconds, while ISO 8601 also allows minute precision.
+    let (date, time) = value.split_once('T')?;
+    let (minutes, zone) = time.split_at_checked(5)?;
+    if !zone.starts_with(['Z', '+', '-']) {
+        return None;
+    }
+    DateTime::parse_from_rfc3339(&format!("{date}T{minutes}:00{zone}")).ok()
+}
+
 /// Normalize an ISO catalog date, time or datetime for range comparisons.
 pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
-    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+    if let Some(t) = parse_zoned_datetime(s) {
         return Some(t.naive_utc());
     }
     if let Ok(t) = s.parse::<NaiveDateTime>() {
@@ -14,7 +28,7 @@ pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
     if let Ok(t) = NaiveTime::parse_from_str(hms, "%H:%M").or_else(|_| hms.parse()) {
         return Some(NaiveDate::parse_from_str(ymd, "%Y-%m-%d").ok()?.and_time(t));
     }
-    if let Ok(t) = DateTime::parse_from_rfc3339(&format!("1970-01-01T{s}")) {
+    if let Some(t) = parse_zoned_datetime(&format!("1970-01-01T{s}")) {
         return Some(t.naive_utc());
     }
     NaiveDate::parse_from_str(s, "%Y-%m-%d")

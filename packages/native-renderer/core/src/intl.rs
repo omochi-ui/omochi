@@ -97,19 +97,6 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
     Some(formatted)
 }
 
-fn zoned_datetime(value: &str) -> Option<DateTime<chrono::FixedOffset>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
-        return Some(dt);
-    }
-    // RFC 3339 requires seconds, while ISO 8601 also allows minute precision.
-    let (date, time) = value.split_once('T')?;
-    let (minutes, zone) = time.split_at_checked(5)?;
-    if !zone.starts_with(['Z', '+', '-']) {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(&format!("{date}T{minutes}:00{zone}")).ok()
-}
-
 fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
     let dt = if let Some(millis) = value.as_i64() {
         DateTime::from_timestamp_millis(millis)?
@@ -117,7 +104,7 @@ fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
             .naive_local()
     } else {
         let s = value.as_str()?;
-        if let Some(dt) = zoned_datetime(s) {
+        if let Some(dt) = crate::parse_zoned_datetime(s) {
             dt.naive_local()
         } else if let Ok(dt) = s
             .parse::<NaiveDateTime>()
