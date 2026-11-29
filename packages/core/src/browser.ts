@@ -13,3 +13,4 @@ export * from './data-patch.js';
 export * from './gateway-v4.js';
 
 export * from './resource-protocol.js';
+export { assertMessageSurfaceId } from './surface-message.js';

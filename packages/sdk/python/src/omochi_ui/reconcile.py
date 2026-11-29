@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .errors import CapabilityError
-from .ir import Declaration, Node
+from .ir import Declaration, Node, validate_declaration_surface_id
 
 PROTOCOL_VERSION = "v0.9"
 STANDARD_CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
@@ -134,6 +134,7 @@ class Reconciler:
             )
 
         surface_id = declaration.surface_id
+        validate_declaration_surface_id(surface_id)
         components = _flatten(surface_id, declaration.root)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []

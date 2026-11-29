@@ -1,3 +1,4 @@
+import { assertMessageSurfaceId } from './surface-message.js';
 import { updateAtPointer } from './data-model.js';
 import {
   A2uiMessageSchema,
@@ -29,6 +30,7 @@ export class A2uiSnapshot {
       throw new Error(detail ?? 'invalid A2UI v0.9 message');
     }
     const message = parsed.data;
+    assertMessageSurfaceId(message);
 
     if ('createSurface' in message) {
       const surfaceId = message.createSurface.surfaceId;

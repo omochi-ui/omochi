@@ -1,4 +1,7 @@
-import { type ResourceFrame } from '@omochi-ui/core/browser';
+import {
+  assertMessageSurfaceId,
+  type ResourceFrame,
+} from '@omochi-ui/core/browser';
 import { resourceMessages, type ResourceStore } from '../resources.js';
 import { JsonlFramer } from './jsonl-framer.js';
 import type { Transport } from '../transport.js';
@@ -13,6 +16,7 @@ export class StdioTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
+    assertMessageSurfaceId(message);
     await new Promise<void>((resolve, reject) => {
       process.stdout.write(`${JSON.stringify(message)}\n`, (error) =>
         error ? reject(error) : resolve(),

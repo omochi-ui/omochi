@@ -10,6 +10,20 @@ _ARRAY_INDEX = re.compile(r"^(0|[1-9]\d*)$")
 _MISSING = object()
 
 
+def validate_message_surface_id(message: dict[str, Any]) -> None:
+    for key in (
+        "createSurface",
+        "updateComponents",
+        "updateDataModel",
+        "deleteSurface",
+    ):
+        if key in message:
+            body = message[key]
+            surface_id = body.get("surfaceId") if isinstance(body, dict) else None
+            if not isinstance(surface_id, str) or not surface_id:
+                raise ValueError("Surface ID must be a nonempty string")
+
+
 def _pointer_parts(path: str) -> list[str]:
     if not path.startswith("/"):
         raise ValueError(f"data model path must start with '/': {path!r}")
@@ -102,6 +116,7 @@ class A2uiSnapshot:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
 
     def apply(self, message: dict[str, Any]) -> None:
+        validate_message_surface_id(message)
         if "createSurface" in message:
             surface_id = message["createSurface"]["surfaceId"]
             if surface_id in self._surfaces:

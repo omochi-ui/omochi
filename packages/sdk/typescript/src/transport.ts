@@ -1,4 +1,7 @@
-import { type ResourceFrame } from '@omochi-ui/core/browser';
+import {
+  assertMessageSurfaceId,
+  type ResourceFrame,
+} from '@omochi-ui/core/browser';
 import { type ResourceStore, resourceMessages } from './resources.js';
 import type { A2UIMessage, JsonObject } from './types.js';
 
@@ -27,6 +30,7 @@ export class WebSocketTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
+    assertMessageSurfaceId(message);
     await this.socket.send(JSON.stringify(message));
   }
 
@@ -68,7 +72,8 @@ export class CallbackTransport implements Transport {
     this.capabilities = new Set(capabilities);
   }
 
-  send(message: A2UIMessage | ResourceFrame): Promise<void> {
+  async send(message: A2UIMessage | ResourceFrame): Promise<void> {
+    assertMessageSurfaceId(message);
     return this.sender(message);
   }
 

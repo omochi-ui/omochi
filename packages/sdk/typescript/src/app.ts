@@ -10,7 +10,11 @@ import {
   type CatalogDefinition,
   type ComponentMap,
 } from './catalog.js';
-import { DeclarationError, ProtocolError } from './errors.js';
+import {
+  assertDeclarationSurfaceId,
+  DeclarationError,
+  ProtocolError,
+} from './errors.js';
 import { Reconciler } from './reconcile.js';
 import { type Transport } from './transport.js';
 import type {
@@ -52,6 +56,7 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
   ) {}
   surface(surfaceId: string, view: View<State, Components>): this {
     if (this.built) throw new DeclarationError('app is already built');
+    assertDeclarationSurfaceId(surfaceId);
     if (this.views.has(surfaceId))
       throw new DeclarationError(
         `surface already registered: ${JSON.stringify(surfaceId)}`,

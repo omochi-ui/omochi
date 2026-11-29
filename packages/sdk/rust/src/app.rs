@@ -99,6 +99,7 @@ impl<S: Send + Sync + 'static> App<S> {
         F: Fn(&mut Ui, &S) -> Result<()> + Send + Sync + 'static,
     {
         let surface_id = surface_id.into();
+        crate::ir::validate_declaration_surface_id(&surface_id)?;
         if self.views.contains_key(&surface_id) {
             return Err(Error::Declaration(format!(
                 "surface already registered: {surface_id:?}"

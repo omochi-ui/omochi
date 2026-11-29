@@ -1,3 +1,4 @@
+import { assertMessageSurfaceId } from '@omochi-ui/core/browser';
 import { updateAtPointer } from '@omochi-ui/core/data-model';
 import { A2uiMessageSchema } from '@a2ui/web_core/v0_9';
 
@@ -26,6 +27,7 @@ export class A2uiSnapshot {
       throw new Error(detail ?? 'invalid A2UI v0.9 message');
     }
     const message = value as A2UIMessage;
+    assertMessageSurfaceId(message);
 
     if ('createSurface' in message) {
       const create = message.createSurface as Record<string, unknown>;

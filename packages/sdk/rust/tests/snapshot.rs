@@ -64,13 +64,11 @@ fn keeps_a_root_deletion_visible_in_the_replay() {
     );
 }
 
-fn assert_rejected_updates_preserve_replay(kind: &str) {
+#[test]
+fn rejected_updates_preserve_replay() {
     let fixture = fixture();
     let fixture = &fixture["rejectedUpdates"];
     for rejected in fixture["cases"].as_array().unwrap() {
-        if rejected["message"].get(kind).is_none() {
-            continue;
-        }
         let mut snapshot = A2uiSnapshot::new();
         for message in fixture["messages"].as_array().unwrap() {
             snapshot.apply(message).unwrap();
@@ -93,14 +91,4 @@ fn assert_rejected_updates_preserve_replay(kind: &str) {
         }
         assert_eq!(Value::Array(snapshot.messages()), fixture["snapshot"]);
     }
-}
-
-#[test]
-fn rejected_component_updates_preserve_replay() {
-    assert_rejected_updates_preserve_replay("updateComponents");
-}
-
-#[test]
-fn rejected_data_updates_preserve_replay() {
-    assert_rejected_updates_preserve_replay("updateDataModel");
 }

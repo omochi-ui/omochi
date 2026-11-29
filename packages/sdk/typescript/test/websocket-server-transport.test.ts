@@ -223,7 +223,7 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
   await running;
 });
 
-test('rejects excessive array growth before broadcasting or retaining it for replay', async (t) => {
+test('rejects empty surface IDs and excessive array growth before broadcast or replay', async (t) => {
   const transport = new WebSocketServerTransport({ port: 0 });
   t.after(() => transport.close());
   await transport.ready;
@@ -231,6 +231,13 @@ test('rejects excessive array growth before broadcasting or retaining it for rep
   const next = messages(first);
   t.after(() => first.close());
   await opened(first);
+  await assert.rejects(
+    transport.send({
+      version: 'v0.9',
+      createSurface: { surfaceId: '', catalogId: 'test' },
+    }),
+    /nonempty string/,
+  );
 
   const create = {
     version: 'v0.9' as const,

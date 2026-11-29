@@ -162,12 +162,27 @@ fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
 }
 
-fn surface_id(message: &Value, key: &str) -> Result<String> {
+#[cfg(feature = "runtime")]
+pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
+    for key in [
+        "createSurface",
+        "updateComponents",
+        "updateDataModel",
+        "deleteSurface",
+    ] {
+        if message.get(key).is_some() {
+            surface_id(message, key)?;
+        }
+    }
+    Ok(())
+}
+
+fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
     body(message, key)
         .and_then(|object| object.get("surfaceId"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Protocol(format!("{key} must contain a string surfaceId")))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::Protocol(format!("{key} must contain a nonempty string surfaceId")))
 }
 
 impl A2uiSnapshot {
@@ -178,11 +193,11 @@ impl A2uiSnapshot {
     pub fn apply(&mut self, message: &Value) -> Result<()> {
         if message.get("createSurface").is_some() {
             let id = surface_id(message, "createSurface")?;
-            if self.index_of(&id).is_some() {
+            if self.index_of(id).is_some() {
                 return Err(Error::Protocol(format!("surface already exists: {id:?}")));
             }
             self.surfaces.push((
-                id,
+                id.to_owned(),
                 SurfaceSnapshot {
                     create: message.clone(),
                     components: Vec::new(),
@@ -198,7 +213,7 @@ impl A2uiSnapshot {
                 .ok_or_else(|| {
                     Error::Protocol("updateComponents must contain components".into())
                 })?;
-            let surface = self.surface_mut(&id)?;
+            let surface = self.surface_mut(id)?;
             // Prepare the whole batch before changing the replay retained for new clients.
             let components = components
                 .iter()
@@ -230,12 +245,12 @@ impl A2uiSnapshot {
                 .unwrap_or("/")
                 .to_owned();
             let value = update.get("value").cloned();
-            let surface = self.surface_mut(&id)?;
+            let surface = self.surface_mut(id)?;
             surface.data = update_at_pointer(surface.data.as_ref(), &path, value)?;
             surface.has_data = true;
         } else if message.get("deleteSurface").is_some() {
             let id = surface_id(message, "deleteSurface")?;
-            self.surfaces.retain(|(existing, _)| existing != &id);
+            self.surfaces.retain(|(existing, _)| existing != id);
         } else {
             return Err(Error::Protocol(
                 "expected an A2UI v0.9 server message".into(),

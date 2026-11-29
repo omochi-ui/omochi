@@ -33,6 +33,10 @@
       { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "items": [1, 2], "keep": "retained" } } }
     ],
     "cases": [
+      { "name": "create with an empty surface ID", "message": { "version": "v0.9", "createSurface": { "surfaceId": "", "catalogId": "test" } } },
+      { "name": "components with an empty surface ID", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "", "components": [{ "id": "root", "component": "Text" }] } } },
+      { "name": "data with an empty surface ID", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "", "value": 1 } } },
+      { "name": "delete with an empty surface ID", "message": { "version": "v0.9", "deleteSurface": { "surfaceId": "" } } },
       { "name": "missing component id", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "changed" }, { "id": "new", "component": "Text", "text": "added" }, { "component": "Text", "text": "invalid" }] } } },
       { "name": "non-string component id", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "changed" }, { "id": 7, "component": "Text", "text": "invalid" }] } } },
       { "name": "invalid pointer", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "items/0", "value": 9 } } },
