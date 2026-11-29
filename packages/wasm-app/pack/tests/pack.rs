@@ -124,6 +124,49 @@ fn rejects_invalid_bundle_ids_before_creating_output() {
     assert!(!output.exists());
 }
 
+#[test]
+fn checks_modern_and_legacy_macho_platform_commands() {
+    use object::macho::*;
+
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("arm64-host");
+    for (name, command, supported) in [
+        (
+            "macOS",
+            &[LC_BUILD_VERSION, 24, PLATFORM_MACOS, 0, 0, 0][..],
+            true,
+        ),
+        ("iOS", &[LC_BUILD_VERSION, 24, PLATFORM_IOS, 0, 0, 0], false),
+        ("LegacyMac", &[LC_VERSION_MIN_MACOSX, 16, 0, 0], true),
+        ("LegacyPhone", &[LC_VERSION_MIN_IPHONEOS, 16, 0, 0], false),
+    ] {
+        let header = [
+            MH_MAGIC_64,
+            CPU_TYPE_ARM64,
+            CPU_SUBTYPE_ARM64_ALL,
+            MH_EXECUTE,
+            1,
+            command.len() as u32 * 4,
+            0,
+            0,
+        ];
+        let bytes: Vec<u8> = header
+            .iter()
+            .chain(command)
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        fs::write(&host, bytes).unwrap();
+        let output = temp.path().join(format!("{name}.app"));
+        let result = pack_with_host(APPLICATION, &output, "macos-arm64", &[], &host);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), supported, "{name}: {stderr}");
+        assert_eq!(output.exists(), supported);
+        if !supported {
+            assert!(stderr.contains("does not target macOS"), "{stderr}");
+        }
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn rejects_relocatable_and_shared_elf_hosts() {

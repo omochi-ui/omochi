@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
-use object::read::macho::{FatArch, FatArch32, FatArch64, MachOFatFile};
+use object::macho::{LC_VERSION_MIN_MACOSX, PLATFORM_MACOS};
+use object::read::macho::{
+    FatArch, FatArch32, FatArch64, LoadCommandVariant, MachOFatFile, MachOFile64,
+};
 use object::{
     Architecture, BinaryFormat, FileKind, Object, ObjectKind, ObjectSegment, SegmentFlags,
 };
@@ -53,6 +56,28 @@ fn arm64_slice<F: FatArch>(bytes: &[u8]) -> Result<&[u8]> {
     Ok(arch.data(bytes)?)
 }
 
+fn supports_macos(file: &MachOFile64<'_>) -> Result<bool> {
+    let mut commands = file.macho_load_commands()?;
+    let mut has_platform = false;
+    while let Some(command) = commands.next()? {
+        let is_macos = match command.variant()? {
+            LoadCommandVariant::BuildVersion(version) => {
+                version.platform.get(file.endian()) == PLATFORM_MACOS
+            }
+            LoadCommandVariant::VersionMin(version) => {
+                version.cmd.get(file.endian()) == LC_VERSION_MIN_MACOSX
+            }
+            _ => continue,
+        };
+        if is_macos {
+            return Ok(true);
+        }
+        has_platform = true;
+    }
+    // Older Mach-O files can omit deployment platform commands entirely.
+    Ok(!has_platform)
+}
+
 impl Target {
     fn executable(self) -> &'static str {
         match self {
@@ -92,6 +117,12 @@ impl Target {
             (_, kind) => kind == ObjectKind::Executable,
         };
         ensure!(executable, "host must be a runnable executable");
+        if matches!(self, Self::MacosArm64) {
+            let object::File::MachO64(macho) = file else {
+                anyhow::bail!("macOS host must be a 64-bit Mach-O executable");
+            };
+            ensure!(supports_macos(&macho)?, "host does not target macOS");
+        }
         Ok(())
     }
 }
