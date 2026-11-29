@@ -5,9 +5,9 @@ sidebar:
   order: 1
 ---
 
-## Start the hub
+## Start Omochi Dashboard
 
-To display an SDK app or utility, start a hub on the same computer. On Linux, macOS or Windows 11 with Node.js 22+, run from any directory:
+To manage boards in Omochi Dashboard, start its Hub on the computer where you want to store them. On Linux, macOS or Windows 11 with Node.js 22+, run from any directory:
 
 ```sh
 npx @omochi-ui/cli hub

@@ -34,7 +34,7 @@ flowchart LR
 `omochi-ui hub`はローカルGatewayを自動起動します。
 Flutterアプリは内蔵Hubを使うか、外部Hubへ接続できます。
 
-## 使う
+## Omochi Dashboardを開く
 
 Linux・macOS・Windows 11とNode.js 22以上で起動します。
 
@@ -44,7 +44,7 @@ npx @omochi-ui/cli hub
 
 http://127.0.0.1:5555/ を開き、実行中のアプリのビューを追加してください。
 
-[はじめに](https://omochi.fyi/docs/start/installation/) ·
+[利用者・サービス提供者向けDashboardガイド](https://omochi.fyi/docs/guides/dashboards/) ·
 [ユーティリティー](https://omochi.fyi/docs/guides/utils/)
 
 ## プログラムにUIを追加する

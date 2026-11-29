@@ -1,0 +1,14 @@
+{
+  "initial": [
+    {"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}},
+    {"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+      {"id":"root","component":"Column","children":["status","run"]},
+      {"id":"status","component":"Text","text":{"path":"/status"}},
+      {"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{}}}},
+      {"id":"label","component":"Text","text":"Run"}
+    ]}},
+    {"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/status","value":"Ready"}}
+  ],
+  "update":{"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/status","value":"Done"}},
+  "action":{"version":"v0.9","action":{"name":"run","surfaceId":"main","sourceComponentId":"run","timestamp":"2026-08-12T00:00:00.000Z","context":{}}}
+}

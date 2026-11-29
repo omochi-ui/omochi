@@ -1,17 +1,37 @@
 ---
-title: "ダッシュボードを構成する"
-description: "ダッシュボードを構成する · omochi"
+title: "Omochi Dashboard"
+description: "Omochi Dashboardの導入、サービスの公開、ボードの管理"
 sidebar:
   order: 2
 ---
 
-## ビューを配置する
+Omochi Dashboardは、実行中のサービスが公開するA2UIの画面（Surface）をボードにまとめるアプリです。Hubはボード・共有・接続を管理します。Gatewayはサービス提供者のマシンで動き、そのマシンのサービスを登録済みのHubに接続します。
 
-[最初のUI](../../start/first-ui/)に従ってHubとツールを起動するか、[SDKガイド](../sdks/)で自分のアプリを公開します。
+## Web版でサービスを接続して操作する
 
-Hubでダッシュボードを作成し、**Add view**からSurfaceを選びます。タイトル・位置・サイズを調整して保存してください。ひとつのアプリが公開する複数のSurfaceも、別々に配置できます。
+1. **ボードの管理者**は、ボードを保存するマシンで `npx @omochi-ui/cli hub` を実行し、**http://127.0.0.1:5555/** を開きます。CLIにはWeb版が同梱され、同じマシンのGatewayも起動します。対応環境と他の配布形式は[インストール](../../start/installation/)を参照してください。
+2. **サービス提供者**は、初回は同じマシンの同じOSユーザーで別のターミナルを開きます。Node.js 22以上を用意し、Node.jsのバージョンを返すボタンを公開します。
 
-Hubは実行中のアプリを検出します。アプリ自体は起動しないので、利用中は公開元のプロセスを動かしておきます。停止したアプリのビューは利用不可になり、同じサービスIDで再起動すると戻ります。保存するのは配置であり、アプリの実行状態ではありません。
+   ```sh
+   npx @omochi-ui/utils button --service-id version-check --name "Node version" -- node --version
+   ```
+
+3. **ボードの管理者**は、ブラウザーでダッシュボードを作成し、**ビューを追加**からボタンのSurfaceを選んで保存します。**Run** を押すとActionがツールに届き、コマンドの出力が同じビューに表示されます。
+4. ツールをCtrl+Cで停止すると、保存したボードのビューが利用不可になります。同じコマンドで再起動すると、同じサービスIDを使ってビューが再接続します。
+
+別のマシンで公開する場合、サービス提供者はそのマシンにCLIを導入し、サービスと一緒に `omochi-ui gateway --remote --pair` を起動します。ボードの管理者は招待を使ってHubを登録します。利用中は両方を起動しておいてください。登録と失効の手順は[リモート接続](../remote/)を参照してください。
+
+## 既存のボードを開く
+
+共有リンクをブラウザーで開くと、管理者が許可した範囲でボードを利用できます。**Omochi Flutterアプリ**では、**Hub接続**に共有リンクを貼り付けてボードを開きます。個々のサービスのSurfaceを表示するには、アプリの内蔵Hubをサービス提供元のGatewayに登録します。[ネイティブクライアントのガイド](../mobile/)も参照してください。
+
+導入済みの場合は、従来のCLIコマンドでHubを起動します。これまでと同じ設定ディレクトリを使うと、保存したボード、接続先の識別情報、共有権限を引き継げます。
+
+## ひとつの画面を開発・組み込みする
+
+- 標準入出力で通信するSDKアプリは[開発プレビュー](../../reference/cli/#dev)で確認できます。
+- SDKとRendererを直接接続するには[ブラウザー内・WebSocketのサンプル](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer)を使います。**Increment** を押すとActionが返り、カウントが更新されます。どちらの構成もHub・Gatewayを起動せずに動きます。
+- [Webhook](https://github.com/omochi-ui/omochi/tree/main/exporters/webhook)・[PyTorch](https://github.com/omochi-ui/omochi/tree/main/exporters/pytorch)のExporterは提供側のマシンに個別に導入できます。各手順に対応するA2UIの版、Catalog、Surface、単体接続の方法を記載しています。
 
 ## 複数のプロセスをまとめて起動する
 
