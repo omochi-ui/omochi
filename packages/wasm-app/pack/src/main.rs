@@ -233,7 +233,6 @@ fn pack(
     let bytes = fs::read(component)?;
     omochi_app_host::validate_component(&bytes)
         .context("component is incompatible with the omochi:app application host")?;
-    target.check_host(host)?;
 
     let parent = output
         .parent()
@@ -244,6 +243,7 @@ fn pack(
     let binary_dir = binary.parent().context("missing binary directory")?;
     fs::create_dir_all(binary_dir)?;
     fs::copy(host, &binary)?;
+    target.check_host(&binary)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
