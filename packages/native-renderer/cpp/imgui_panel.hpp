@@ -277,12 +277,14 @@ class ImGuiTree {
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
     if (!asset.decode_task && !input.empty()) {
-      asset.decoded = ImageDecoder::instance().decode(asset.decode_task, [=] {
-        return icon ? load_icon(input, rgba >> IM_COL32_R_SHIFT,
-                                rgba >> IM_COL32_G_SHIFT,
-                                rgba >> IM_COL32_B_SHIFT, 24)
-                    : load_image(input);
-      });
+      asset.decoded = ImageDecoder::instance().decode(
+          asset.decode_task, [=](const MediaRequest *request) {
+            return icon ? load_icon(input, rgba >> IM_COL32_R_SHIFT,
+                                    rgba >> IM_COL32_G_SHIFT,
+                                    rgba >> IM_COL32_B_SHIFT, 24)
+                        : own(omochi_image_decode_request(
+                              request, {input.data(), input.size()}));
+          });
     }
     asset.seen = frame;
     if (asset.decoded.valid() && asset.decoded.wait_for(std::chrono::seconds(

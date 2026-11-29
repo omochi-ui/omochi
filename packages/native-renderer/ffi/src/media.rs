@@ -3,9 +3,29 @@
 //! for one call and must be valid pointers to the documented types.
 #![allow(clippy::missing_safety_doc)]
 use super::Bytes;
-use omochi_renderer_media::{Player, RgbaImage};
+use omochi_renderer_media::{MediaRequest, Player, RgbaImage};
 use std::ptr;
 
+#[unsafe(no_mangle)]
+pub extern "C" fn omochi_media_request_new() -> Box<MediaRequest> {
+    Box::default()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn omochi_media_request_cancel(request: &MediaRequest) {
+    request.cancel();
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn omochi_media_request_free(_request: Box<MediaRequest>) {}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_image_decode_request(
+    request: &MediaRequest,
+    url: Bytes,
+) -> *mut RgbaImage {
+    unsafe { url.text() }
+        .ok()
+        .and_then(|url| request.load_image(url).ok())
+        .map_or(ptr::null_mut(), |image| Box::into_raw(Box::new(image)))
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_image_decode(url: Bytes) -> *mut RgbaImage {
     unsafe { url.text() }

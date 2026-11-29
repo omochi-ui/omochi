@@ -7,6 +7,11 @@ namespace omochi {
 extern "C" {
 struct Pixels;
 struct MediaPlayer;
+struct MediaRequest;
+MediaRequest *omochi_media_request_new();
+void omochi_media_request_cancel(const MediaRequest *);
+void omochi_media_request_free(MediaRequest *);
+Pixels *omochi_image_decode_request(const MediaRequest *, Bytes url);
 Pixels *omochi_image_decode(Bytes url);
 Pixels *omochi_icon_decode(Bytes name, uint8_t r, uint8_t g, uint8_t b,
                            uint32_t size);

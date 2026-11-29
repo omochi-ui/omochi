@@ -2759,6 +2759,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "tokio",
+ "tokio-util",
  "url",
 ]
 

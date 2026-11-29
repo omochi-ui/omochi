@@ -48,13 +48,15 @@ inline ImGuiTextures gl_textures() {
 // requests and pending jobs. Removing an asset releases its queued task.
 class ImageDecoder {
 public:
-  using Task = std::packaged_task<std::shared_ptr<Image>()>;
+  using Task = std::packaged_task<std::shared_ptr<Image>(const MediaRequest *)>;
 
 private:
   std::mutex lock;
   std::condition_variable ready;
   std::queue<std::weak_ptr<Task>> tasks;
   bool done = false;
+  std::unique_ptr<MediaRequest, decltype(&omochi_media_request_free)> request{
+      omochi_media_request_new(), omochi_media_request_free};
   std::thread worker;
   ImageDecoder()
       : worker([this] {
@@ -68,7 +70,7 @@ private:
             guard.unlock();
             if (next) {
               Task run(std::move(*next));
-              run();
+              run(request.get());
             }
           }
         }) {}
@@ -84,6 +86,7 @@ public:
       done = true;
     }
     ready.notify_one();
+    omochi_media_request_cancel(request.get());
     worker.join();
   }
   template <class F>

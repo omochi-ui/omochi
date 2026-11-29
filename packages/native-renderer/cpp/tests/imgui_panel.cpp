@@ -1,6 +1,7 @@
 #include "imgui_panel.hpp"
 #include "fixture.hpp"
 #include <array>
+#include <cstdio>
 
 // Render one A2UI button at a time, recording the actual ID from ImGui.
 static ImGuiID button_id(omochi::Panel &panel, std::string surface,
@@ -58,14 +59,14 @@ static bool decoder_skips_removed_assets_and_retries_after_saturation() {
   auto &decoder = omochi::ImageDecoder::instance();
   std::promise<void> running, resume;
   std::shared_ptr<omochi::ImageDecoder::Task> active;
-  auto worker = decoder.decode(active, [&] {
+  auto worker = decoder.decode(active, [&](const omochi::MediaRequest *) {
     running.set_value();
     resume.get_future().wait();
     return std::shared_ptr<omochi::Image>{};
   });
   running.get_future().wait();
   int obsolete = 0;
-  auto job = [&] {
+  auto job = [&](const omochi::MediaRequest *) {
     ++obsolete;
     return std::shared_ptr<omochi::Image>{};
   };
@@ -84,7 +85,19 @@ static bool decoder_skips_removed_assets_and_retries_after_saturation() {
   return full && obsolete == 2;
 }
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc == 2) {
+    std::string url = argv[1];
+    std::shared_ptr<omochi::ImageDecoder::Task> active;
+    auto decoded = omochi::ImageDecoder::instance().decode(
+        active, [url](const omochi::MediaRequest *request) {
+          return omochi::own(omochi::omochi_image_decode_request(
+              request, {url.data(), url.size()}));
+        });
+    // The test server signals after accepting the request. Returning exercises
+    // the normal static decoder destructor while the response is outstanding.
+    return std::getchar() == '\n' ? 0 : 1;
+  }
   if (!decoder_skips_removed_assets_and_retries_after_saturation())
     return 1;
   ImGui::CreateContext();

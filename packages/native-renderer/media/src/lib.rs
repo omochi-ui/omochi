@@ -16,98 +16,106 @@ pub struct RgbaImage {
 const IMAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 
-fn fetch(
-    url: &str,
-    limit: usize,
-    cancel: Option<&async_channel::Receiver<()>>,
-) -> Result<Vec<u8>, String> {
-    if url
-        .get(..5)
-        .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
-    {
-        if url.len() > limit * 4 + 1024 {
-            return Err("data URI exceeds the media size limit".into());
+/// One host-owned cancellation signal for a decoder or player.
+#[derive(Default)]
+pub struct MediaRequest(tokio_util::sync::CancellationToken);
+
+impl MediaRequest {
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn load_image(&self, url: &str) -> Result<RgbaImage, String> {
+        decode_image(self.fetch(url, IMAGE_BYTES)?)
+    }
+
+    fn fetch(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        if self.0.is_cancelled() {
+            return Err("media request cancelled".into());
         }
-        let data = data_url::DataUrl::process(url).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        data.decode(|chunk| {
-            if cancel.is_some_and(|rx| rx.is_closed()) {
-                return Err("player closed");
+        if url
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+        {
+            if url.len() > limit * 4 + 1024 {
+                return Err("data URI exceeds the media size limit".into());
             }
-            if chunk.len() > limit - bytes.len() {
-                return Err("media is too large");
-            }
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })
-        .map_err(|_| "invalid or oversized data URI")?;
-        return Ok(bytes);
-    }
-    let parsed = url::Url::parse(url).map_err(|_| "media URL requires an HTTP(S) origin")?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !url
-            .get(parsed.scheme().len()..)
-            .is_some_and(|s| s.starts_with("://"))
-        || parsed.host().is_none()
-        || url.contains(['\r', '\n', '\t', '\\'])
-    {
-        return Err("unsupported media URL".into());
-    }
-    // Drive the request on the calling decoder/mpv thread. A dedicated reactor
-    // handles socket readiness even in hosts that already have their own runtime.
-    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-    let runtime = RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
+            let data = data_url::DataUrl::process(url).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            data.decode(|chunk| {
+                if self.0.is_cancelled() {
+                    return Err("media request cancelled");
+                }
+                if chunk.len() > limit - bytes.len() {
+                    return Err("media is too large");
+                }
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            })
+            .map_err(|_| "invalid or oversized data URI")?;
+            return Ok(bytes);
+        }
+        let parsed = url::Url::parse(url).map_err(|_| "media URL requires an HTTP(S) origin")?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !url
+                .get(parsed.scheme().len()..)
+                .is_some_and(|s| s.starts_with("://"))
+            || parsed.host().is_none()
+            || url.contains(['\r', '\n', '\t', '\\'])
+        {
+            return Err("unsupported media URL".into());
+        }
+        // Drive the request on the calling decoder/mpv thread. A dedicated reactor
+        // handles socket readiness even in hosts that already have their own runtime.
+        static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+        let runtime = RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let _runtime = runtime.enter();
+        let request = async {
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+            let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
+            // A separate client ensures cancelling a player also drops its connection.
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::limited(5))
                 .build()
-                .map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let _runtime = runtime.enter();
-    let request = async {
-        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-        let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
-        // A separate client ensures cancelling a player also drops its connection.
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut response = client.get(parsed).send().await.map_err(|e| e.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("media request returned {}", response.status()));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if chunk.len() > limit - bytes.len() {
-                return Err("media exceeds the size limit".into());
+                .map_err(|e| e.to_string())?;
+            let mut response = client.get(parsed).send().await.map_err(|e| e.to_string())?;
+            if !response.status().is_success() {
+                return Err(format!("media request returned {}", response.status()));
             }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    };
-    futures_lite::future::block_on(async {
-        match cancel {
-            Some(cancel) => {
-                futures_lite::future::or(
-                    async {
-                        let _ = cancel.recv().await;
-                        Err("player closed".into())
-                    },
-                    request,
-                )
-                .await
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+                if chunk.len() > limit - bytes.len() {
+                    return Err("media exceeds the size limit".into());
+                }
+                bytes.extend_from_slice(&chunk);
             }
-            None => request.await,
-        }
-    })
+            Ok(bytes)
+        };
+        futures_lite::future::block_on(futures_lite::future::or(
+            async {
+                self.0.cancelled().await;
+                Err("media request cancelled".into())
+            },
+            request,
+        ))
+    }
 }
 
 pub fn load_image(url: &str) -> Result<RgbaImage, String> {
-    let data = fetch(url, IMAGE_BYTES, None)?;
+    MediaRequest::default().load_image(url)
+}
+
+fn decode_image(data: Vec<u8>) -> Result<RgbaImage, String> {
     if data.iter().copied().find(|c| !c.is_ascii_whitespace()) == Some(b'<') {
         return svg(&data, None);
     }

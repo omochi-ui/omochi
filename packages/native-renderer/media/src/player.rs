@@ -150,7 +150,7 @@ unsafe extern "C" fn wakeup(source: Handle) {
 struct Source {
     updates: Option<async_channel::Sender<()>>,
     url: String,
-    cancelled: async_channel::Receiver<()>,
+    request: super::MediaRequest,
     error: Mutex<Option<String>>,
 }
 
@@ -162,7 +162,7 @@ unsafe extern "C" fn open_stream(
     info: *mut StreamInfo,
 ) -> c_int {
     let source = unsafe { &*source.cast::<Source>() };
-    match super::fetch(&source.url, 128 * 1024 * 1024, Some(&source.cancelled)) {
+    match source.request.fetch(&source.url, 128 * 1024 * 1024) {
         Ok(bytes) => {
             let cookie = Box::into_raw(Box::new(Cursor::new(bytes))).cast();
             unsafe {
@@ -219,7 +219,6 @@ pub struct Player {
     ctx: Handle,
     video: Handle,
     source: Box<Source>,
-    cancel: async_channel::Sender<()>,
     playback_ready: std::cell::Cell<bool>,
     last_size: (u32, u32),
 }
@@ -254,15 +253,13 @@ impl Player {
         if ctx.is_null() {
             return Err("mpv_create failed".into());
         }
-        let (cancel, cancelled) = async_channel::bounded(1);
         let mut player = Self {
-            cancel,
             api,
             ctx,
             video: ptr::null_mut(),
             source: Box::new(Source {
                 url: url.into(),
-                cancelled,
+                request: Default::default(),
                 updates,
                 error: Default::default(),
             }),
@@ -435,7 +432,7 @@ impl Player {
 }
 impl Drop for Player {
     fn drop(&mut self) {
-        self.cancel.close();
+        self.source.request.cancel();
         unsafe {
             if !self.video.is_null() {
                 (self.api.render_free)(self.video);
