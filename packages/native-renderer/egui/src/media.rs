@@ -220,6 +220,8 @@ pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
                     let duration = player.duration();
                     if duration > 0. {
                         let mut position = player.position();
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - 52.).clamp(16., 160.);
                         let slider =
                             ui.add(egui::Slider::new(&mut position, 0.0..=duration).suffix(" s"));
                         slider.ctx.accesskit_node_builder(slider.id, |a| {

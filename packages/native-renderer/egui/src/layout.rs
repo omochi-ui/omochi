@@ -18,7 +18,23 @@ impl View<'_> {
         let count = node.children.len();
         let justify = string(node, "justify");
         let align = string(node, "align");
-        let weight = |child: &Node| child.props["weight"].as_f64().unwrap_or(0.).max(0.) as f32;
+        let explicit_weight =
+            |child: &Node| child.props["weight"].as_f64().unwrap_or(0.).max(0.) as f32;
+        let has_weights = node.children.iter().any(|n| explicit_weight(n) > 0.);
+        let weight = |child: &Node| {
+            // Without explicit weights, responsive media share the row after its fixed children.
+            if row
+                && !scroll
+                && !has_weights
+                && (matches!(child.kind.as_str(), "AudioPlayer" | "Video")
+                    || child.kind == "Image"
+                        && !matches!(string(child, "variant"), "icon" | "avatar" | "smallFeature"))
+            {
+                1.
+            } else {
+                explicit_weight(child)
+            }
+        };
         let weights = node.children.iter().map(weight).sum::<f32>();
         let natural: Vec<_> = (0..count)
             .map(|i| previous.get(i).copied().unwrap_or_default())

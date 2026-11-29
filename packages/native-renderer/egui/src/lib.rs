@@ -35,17 +35,42 @@ pub fn show(ui: &mut Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
         actions: Vec::new(),
         mount: ui.unique_id(),
     };
-    if let Some(root) = panel.tree(surface_id) {
+    let root = panel.tree(surface_id);
+    let theme = panel.theme(surface_id);
+    if root.is_some() || theme["agentDisplayName"].is_string() || theme["iconUrl"].is_string() {
         ui.push_id(surface_id, |ui| {
             view.mount = ui.unique_id();
-            if let Some(color) = panel.theme(surface_id)["primaryColor"]
+            if let Some(color) = theme["primaryColor"]
                 .as_str()
                 .and_then(|s| Color32::from_hex(s).ok())
             {
                 ui.visuals_mut().selection.bg_fill = color;
                 ui.visuals_mut().hyperlink_color = color;
             }
-            view.draw(ui, &root);
+            let name = theme["agentDisplayName"].as_str().filter(|s| !s.is_empty());
+            let icon_url = theme["iconUrl"].as_str().filter(|s| !s.is_empty());
+            if name.is_some() || icon_url.is_some() {
+                ui.horizontal(|ui| {
+                    if let Some(url) = icon_url {
+                        let icon = Node {
+                            id: String::new(),
+                            key: String::new(),
+                            kind: "Image".into(),
+                            props: serde_json::json!({"url":url,"variant":"icon","fit":"contain"}),
+                            children: Vec::new(),
+                            enabled: true,
+                            errors: Vec::new(),
+                        };
+                        media::show(ui, &icon, view.mount.with("agent-icon"));
+                    }
+                    if let Some(name) = name {
+                        ui.strong(name);
+                    }
+                });
+            }
+            if let Some(root) = &root {
+                view.draw(ui, root);
+            }
         });
     }
     view.actions

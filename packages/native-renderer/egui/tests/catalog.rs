@@ -117,3 +117,45 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     assert!(!s.has("Close"));
     assert!(s.actions.is_empty(), "modal trigger emitted an action");
 }
+
+#[test]
+fn theme_identity_appears_before_the_first_component_batch() {
+    let url = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='24'%3E%3Crect%20width='24'%20height='24'%20fill='red'/%3E%3C/svg%3E";
+    for (theme, name, icon) in [
+        (
+            serde_json::json!({"agentDisplayName":"Directory agent"}),
+            true,
+            false,
+        ),
+        (serde_json::json!({"iconUrl":url}), false, true),
+        (
+            serde_json::json!({"agentDisplayName":"Directory agent","iconUrl":url}),
+            true,
+            true,
+        ),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":theme}})).unwrap();
+        let ctx = Context::default();
+        let start = std::time::Instant::now();
+        loop {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                show(ui, &panel, "main");
+            });
+            assert_eq!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Directory agent")),name);
+            // A decoded icon has a texture distinct from egui's font atlas.
+            let has_image=ctx.tessellate(output.shapes,output.pixels_per_point).iter().any(|p|
+                matches!(&p.primitive,egui::epaint::Primitive::Mesh(m) if m.texture_id!=egui::TextureId::default())
+            );
+            output.textures_delta.clear();
+            if has_image == icon {
+                break;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(3),
+                "theme icon never reached the screen"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
