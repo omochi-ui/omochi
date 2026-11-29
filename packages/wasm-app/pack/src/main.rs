@@ -243,12 +243,13 @@ fn pack(
     let binary_dir = binary.parent().context("missing binary directory")?;
     fs::create_dir_all(binary_dir)?;
     fs::copy(host, &binary)?;
-    target.check_host(&binary)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // A shared host may have granted us read access only through its group or other bits.
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
     }
+    target.check_host(&binary)?;
     fs::write(binary_dir.join("app.wasm"), &bytes)?;
     if let Some(plist) = plist {
         fs::write(staging.path().join("Contents/Info.plist"), plist)?;
