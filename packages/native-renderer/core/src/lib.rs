@@ -128,6 +128,29 @@ impl TextValue {
     }
 }
 
+fn validate_theme(value: &Value) -> Result<(), String> {
+    let theme = value.as_object().ok_or("expected theme object")?;
+    if let Some(color) = theme.get("primaryColor") {
+        let hex = color.as_str().and_then(|color| color.strip_prefix('#'));
+        if !hex.is_some_and(|digits| {
+            digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err("theme.primaryColor must be a six-digit hexadecimal color".into());
+        }
+    }
+    if let Some(icon) = theme.get("iconUrl") {
+        let uri = icon.as_str().ok_or("theme.iconUrl must be a string")?;
+        fluent_uri::Uri::parse(uri).map_err(|_| "theme.iconUrl must be an absolute URI")?;
+    }
+    if theme
+        .get("agentDisplayName")
+        .is_some_and(|name| !name.is_string())
+    {
+        return Err("theme.agentDisplayName must be a string".into());
+    }
+    Ok(())
+}
+
 // The renderer uses the layout, label and action fields. The Basic Catalog also
 // permits presentation attributes, whose wire types still apply when a host
 // uses its own presentation.
@@ -354,10 +377,11 @@ impl Panel {
             if body["catalogId"] != BASIC {
                 return Err("expected v0.9 Basic Catalog".into());
             }
-            if object.get("theme").is_some_and(|v| !v.is_object())
-                || object.get("sendDataModel").is_some_and(|v| !v.is_boolean())
-            {
-                return Err("expected an object theme and boolean sendDataModel".into());
+            if let Some(theme) = object.get("theme") {
+                validate_theme(theme)?;
+            }
+            if object.get("sendDataModel").is_some_and(|v| !v.is_boolean()) {
+                return Err("expected boolean sendDataModel".into());
             }
         }
         let mut components = HashMap::new();

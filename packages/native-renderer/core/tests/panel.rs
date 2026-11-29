@@ -364,3 +364,37 @@ fn surface_order_and_repeated_deletes_match_snapshot_replay() {
     panel.apply(&create("aux")).unwrap();
     assert_eq!(panel.surface_ids(), ["main", "last", "aux"]);
 }
+
+#[test]
+fn invalid_basic_theme_leaves_the_surface_id_available() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut create = fixture["initial"][0].clone();
+    let mut panel = Panel::default();
+    for invalid in [
+        json!(null),
+        json!({"primaryColor":1}),
+        json!({"primaryColor":"#123"}),
+        json!({"primaryColor":"#ffgg00"}),
+        json!({"iconUrl":false}),
+        json!({"iconUrl":"icons/logo.svg"}),
+        json!({"iconUrl":"https://example.org/a b"}),
+        json!({"agentDisplayName":null}),
+    ] {
+        create["createSurface"]["theme"] = invalid;
+        assert!(panel.apply(&create).is_err(), "accepted {create}");
+        assert!(panel.surface_ids().is_empty());
+    }
+    create["createSurface"]["theme"] = json!({
+        "primaryColor":"#aBc012","iconUrl":"data:image/png;base64,AQID",
+        "agentDisplayName":"Demo","customSetting":{"enabled":true}
+    });
+    panel.apply(&create).unwrap();
+    for msg in &fixture["initial"].as_array().unwrap()[1..] {
+        panel.apply(msg).unwrap();
+    }
+    assert!(matches!(&panel.items("main")[0], Item::Text { text } if text == "Ready"));
+    assert!(panel.can_activate("main", "run"));
+}
