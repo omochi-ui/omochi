@@ -12,7 +12,13 @@ concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  scope:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/ci-scope.yml
+
   native:
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.native != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +93,8 @@ jobs:
           if-no-files-found: error
 
   windows-transport:
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.native != 'false') }}
     name: Windows DNS-SD adapter
     runs-on: windows-latest
     timeout-minutes: 30

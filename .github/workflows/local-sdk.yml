@@ -11,8 +11,20 @@ on:
         default: ''
 permissions:
   contents: read
+# Do not cancel release callers or main builds. Superseded PRs cannot
+# contribute artifacts to the latest PR revision.
+concurrency:
+  group: local-sdk-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/ci-scope.yml
+
   adapters:
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.local_sdk != 'false') }}
     strategy:
       fail-fast: false
       matrix:

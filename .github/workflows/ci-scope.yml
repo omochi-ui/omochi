@@ -1,0 +1,32 @@
+name: CI scope
+
+on:
+  workflow_call:
+    outputs:
+      native:
+        value: ${{ jobs.classify.outputs.native }}
+      local_sdk:
+        value: ${{ jobs.classify.outputs.local_sdk }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+      local_sdk: ${{ steps.scope.outputs.local_sdk }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Classify PR changes
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
