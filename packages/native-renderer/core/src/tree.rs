@@ -1,0 +1,326 @@
+use super::{Item, Settings};
+use crate::expressions::{Context, absolute, resolve_url};
+use omochi_ui::A2uiSnapshot;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// A mounted occurrence. Use its key for input and action callbacks, including inside templates.
+#[derive(Clone, Debug, Serialize)]
+pub struct Node {
+    pub id: String,
+    pub key: String,
+    pub kind: String,
+    pub props: Value,
+    pub children: Vec<Node>,
+    pub enabled: bool,
+    pub errors: Vec<String>,
+}
+
+impl Node {
+    pub(super) fn items(&self, items: &mut Vec<Item>) {
+        match self.kind.as_str() {
+            "Text" => items.push(Item::Text {
+                text: self.props["text"].as_str().unwrap_or("").into(),
+            }),
+            "Button" => {
+                if let Some(child) = self.children.first().filter(|n| n.kind != "Missing") {
+                    items.push(Item::Button {
+                        id: self.id.clone(),
+                        label: child.props["text"].as_str().unwrap_or("").into(),
+                    })
+                }
+            }
+            _ => self.children.iter().for_each(|n| n.items(items)),
+        }
+    }
+}
+
+pub(super) enum Interaction {
+    Event {
+        id: String,
+        name: String,
+        context: Value,
+    },
+    Local {
+        url: Option<String>,
+    },
+    Input {
+        id: String,
+        kind: String,
+        path: Option<String>,
+        props: Value,
+    },
+}
+pub(super) struct Surface {
+    pub snapshot: A2uiSnapshot,
+    pub root: Option<Node>,
+    pub version: String,
+    pub theme: Value,
+    pub model: Option<Value>,
+    pub send_model: bool,
+    pub generation: u64,
+    pub local: HashMap<String, (String, Value)>,
+    interactions: HashMap<String, Interaction>,
+    aliases: HashMap<String, Option<String>>,
+}
+
+impl Surface {
+    pub fn find(&self, key: &str) -> Option<(&str, &Interaction)> {
+        self.interactions
+            .get_key_value(key)
+            .or_else(|| {
+                self.interactions
+                    .get_key_value(self.aliases.get(key)?.as_ref()?)
+            })
+            .map(|(k, v)| (k.as_str(), v))
+    }
+    pub fn compile(
+        snapshot: A2uiSnapshot,
+        generation: u64,
+        mut local: HashMap<String, (String, Value)>,
+        settings: &Settings,
+    ) -> Result<Self, String> {
+        let mut defs = HashMap::new();
+        let mut model = Some(json!({}));
+        let mut create = Value::Null;
+        for mut msg in snapshot.messages() {
+            if msg.get("createSurface").is_some() {
+                create = msg;
+            } else if let Some(update) = msg.get_mut("updateDataModel") {
+                model = update.get_mut("value").map(Value::take);
+            } else if let Some(batch) = msg
+                .pointer_mut("/updateComponents/components")
+                .and_then(Value::as_array_mut)
+            {
+                for wire in batch {
+                    defs.insert(wire["id"].as_str().unwrap().to_owned(), wire.take());
+                }
+            }
+        }
+        let mut builder = Builder {
+            defs: &defs,
+            model: model.as_ref(),
+            settings,
+            local: &local,
+            interactions: HashMap::new(),
+            aliases: HashMap::new(),
+            ancestors: HashSet::new(),
+            remaining: 100_000,
+        };
+        let root = if defs.contains_key("root") {
+            Some(builder.visit("root", format!("@{generation}/root"), "")?)
+        } else {
+            None
+        };
+        let Builder {
+            interactions,
+            aliases,
+            ..
+        } = builder;
+        local.retain(|k, _| interactions.contains_key(k));
+        let body = &create["createSurface"];
+        let mut theme = body.get("theme").cloned().unwrap_or_else(|| json!({}));
+        if let Some(icon) = theme.get_mut("iconUrl") {
+            *icon = icon
+                .as_str()
+                .and_then(|s| resolve_url(s, settings.base.as_ref(), true))
+                .map(Value::String)
+                .unwrap_or_default();
+        }
+        Ok(Self {
+            snapshot,
+            root,
+            version: create["version"].as_str().unwrap_or("v0.9.1").into(),
+            theme,
+            send_model: body["sendDataModel"] == true,
+            model,
+            generation,
+            local,
+            interactions,
+            aliases,
+        })
+    }
+}
+
+struct Builder<'a> {
+    defs: &'a HashMap<String, Value>,
+    model: Option<&'a Value>,
+    settings: &'a Settings,
+    local: &'a HashMap<String, (String, Value)>,
+    interactions: HashMap<String, Interaction>,
+    aliases: HashMap<String, Option<String>>,
+    ancestors: HashSet<String>,
+    remaining: usize,
+}
+
+impl Builder<'_> {
+    fn visit(&mut self, id: &str, key: String, scope: &str) -> Result<Node, String> {
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or("expanded panel exceeds component limit")?;
+        if self.ancestors.len() >= 128 || key.len() > 16384 {
+            return Err("expanded panel exceeds nesting limit".into());
+        }
+        let mut node = Node {
+            id: id.into(),
+            key,
+            kind: "Missing".into(),
+            props: json!({}),
+            children: Vec::new(),
+            enabled: false,
+            errors: Vec::new(),
+        };
+        let Some(wire) = self.defs.get(id) else {
+            return Ok(node);
+        };
+        if !self.ancestors.insert(id.into()) {
+            return Err(format!("cycle in component tree: {id}"));
+        }
+        node.kind = wire["component"].as_str().unwrap().into();
+        let ctx = Context {
+            model: self.model,
+            scope,
+            settings: self.settings,
+        };
+        for (field, expr) in wire.as_object().unwrap() {
+            if matches!(
+                field.as_str(),
+                "id" | "component"
+                    | "child"
+                    | "children"
+                    | "trigger"
+                    | "content"
+                    | "action"
+                    | "checks"
+            ) {
+                continue;
+            }
+            node.props[field] = ctx.property(expr);
+        }
+        if let Some((_, v)) = self.local.get(&node.key) {
+            node.props["value"] = v.clone();
+        }
+        if let Some(url) = node.props.get_mut("url") {
+            *url = url
+                .as_str()
+                .and_then(|u| resolve_url(u, self.settings.base.as_ref(), true))
+                .map(Value::String)
+                .unwrap_or_default();
+        }
+        if let Some(checks) = wire["checks"].as_array() {
+            for check in checks {
+                if ctx.eval(&check["condition"]) != Some(Value::Bool(true)) {
+                    node.errors
+                        .push(check["message"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        if let Some(pattern) = wire["validationRegexp"].as_str() {
+            let text = node.props["value"].as_str().unwrap_or("");
+            if !crate::expressions::matches_pattern(pattern, text) {
+                node.errors
+                    .push("Value does not match the required format".into());
+            }
+        }
+        let mut occurrences = HashMap::new();
+        let mut add = |this: &mut Self, child: &str, scope: &str| -> Result<(), String> {
+            let count = occurrences.entry(child.to_owned()).or_insert(0usize);
+            let escaped = child
+                .replace('~', "~0")
+                .replace('/', "~1")
+                .replace('#', "~2");
+            let key = format!("{}/{escaped}#{}", node.key, *count);
+            *count += 1;
+            node.children.push(this.visit(child, key, scope)?);
+            Ok(())
+        };
+        match node.kind.as_str() {
+            "Column" | "Row" | "List" => {
+                let children = &wire["children"];
+                if let Some(array) = children.as_array() {
+                    for child in array {
+                        add(self, child.as_str().unwrap(), scope)?;
+                    }
+                } else {
+                    let path = absolute(scope, children["path"].as_str().unwrap());
+                    let len = ctx
+                        .lookup(&path)
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    for i in 0..len {
+                        add(
+                            self,
+                            children["componentId"].as_str().unwrap(),
+                            &format!("{path}/{i}"),
+                        )?;
+                    }
+                }
+            }
+            "Tabs" => {
+                for tab in wire["tabs"].as_array().unwrap() {
+                    add(self, tab["child"].as_str().unwrap(), scope)?;
+                }
+            }
+            "Modal" => {
+                for field in ["trigger", "content"] {
+                    add(self, wire[field].as_str().unwrap(), scope)?;
+                }
+            }
+            "Card" | "Button" => add(self, wire["child"].as_str().unwrap(), scope)?,
+            _ => {}
+        }
+        node.enabled = true;
+        let interaction = match node.kind.as_str() {
+            "Button" => {
+                let action = &wire["action"];
+                let interaction = if !node.errors.is_empty() || node.children[0].kind == "Missing" {
+                    None
+                } else if let Some(event) = action.get("event") {
+                    event
+                        .get("context")
+                        .map_or_else(|| Some(json!({})), |v| ctx.fields(v))
+                        .map(|context| Interaction::Event {
+                            id: id.into(),
+                            name: event["name"].as_str().unwrap().into(),
+                            context,
+                        })
+                } else {
+                    let f = &action["functionCall"];
+                    if f["call"] == "openUrl" {
+                        ctx.eval(&f["args"]["url"])
+                            .and_then(|v| {
+                                resolve_url(v.as_str()?, self.settings.base.as_ref(), false)
+                            })
+                            .map(|url| Interaction::Local { url: Some(url) })
+                    } else {
+                        ctx.eval(f).map(|_| Interaction::Local { url: None })
+                    }
+                };
+                node.enabled = interaction.is_some();
+                interaction
+            }
+            "CheckBox" | "Slider" | "TextField" | "ChoicePicker" | "DateTimeInput" => {
+                let value = &wire["value"];
+                node.enabled = value.get("call").is_none();
+                node.enabled.then(|| Interaction::Input {
+                    id: id.into(),
+                    kind: node.kind.clone(),
+                    props: node.props.clone(),
+                    path: value["path"].as_str().map(|p| absolute(scope, p)),
+                })
+            }
+            _ => None,
+        };
+        self.aliases
+            .entry(id.into())
+            .and_modify(|key| *key = None)
+            .or_insert_with(|| Some(node.key.clone()));
+        if let Some(interaction) = interaction {
+            self.interactions.insert(node.key.clone(), interaction);
+        }
+        self.ancestors.remove(id);
+        Ok(node)
+    }
+}
