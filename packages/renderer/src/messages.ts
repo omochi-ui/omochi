@@ -4,7 +4,11 @@ import {
   type A2uiMessage,
 } from '@a2ui/web_core/v0_9';
 import type { Processor } from './a2ui.js';
-import { mergeObjectsFunction, nullInputFunction } from './expressions.js';
+import {
+  mergeObjectsFunction,
+  nullInputFunction,
+  objectFromEntriesFunction,
+} from './expressions.js';
 
 export function isA2uiMessage(value: unknown): value is A2uiMessage {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -43,6 +47,42 @@ export function prepareRendererMessage(message: A2uiMessage): A2uiMessage {
   return prepareSurfaceMessage(message);
 }
 
+/** Web Core assigns dynamic object fields into plain objects during evaluation. */
+function preserveActionKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(preserveActionKeys);
+  if (!value || typeof value !== 'object') return value;
+  const entries = Object.entries(value).map(([key, item]) => [
+    key,
+    preserveActionKeys(item),
+  ]);
+  if (Object.hasOwn(value, '__proto__')) {
+    return {
+      call: objectFromEntriesFunction.name,
+      args: { entries },
+      returnType: 'object',
+    };
+  }
+  return Object.fromEntries(entries);
+}
+
+function prepareContextValue(value: unknown) {
+  if (value === null)
+    return { call: 'omochiNull', args: {}, returnType: 'any' };
+  if (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !Object.hasOwn(value, 'path') &&
+    !Object.hasOwn(value, 'call')
+  )
+    return {
+      call: 'omochiMergeObjects',
+      args: { objects: [value] },
+      returnType: 'object',
+    };
+  return value;
+}
+
 export function prepareSurfaceMessage(
   message: A2uiMessage,
   model?: Processor['model'],
@@ -57,6 +97,7 @@ export function prepareSurfaceMessage(
         const action = component.action as
           { event?: { context?: Record<string, unknown> } } | undefined;
         if (!action?.event?.context) return component;
+        let supportsEntries = true;
         if (surface) {
           const existing = surface.componentsModel.get(component.id);
           if ((component.component ?? existing?.type) !== 'Button')
@@ -74,23 +115,18 @@ export function prepareSurfaceMessage(
             catalog.functions.get(nullInputFunction.name) !== nullInputFunction
           )
             return component;
+          supportsEntries =
+            catalog.functions.get(objectFromEntriesFunction.name) ===
+            objectFromEntriesFunction;
         }
         const context = Object.fromEntries(
           Object.entries(action.event.context).map(([name, value]) => [
             name,
-            value === null
-              ? { call: 'omochiNull', args: {}, returnType: 'any' }
-              : value &&
-                  typeof value === 'object' &&
-                  !Array.isArray(value) &&
-                  !('path' in value) &&
-                  !('call' in value)
-                ? {
-                    call: 'omochiMergeObjects',
-                    args: { objects: [value] },
-                    returnType: 'object',
-                  }
+            prepareContextValue(
+              name === 'input' && supportsEntries
+                ? preserveActionKeys(value)
                 : value,
+            ),
           ]),
         );
         return {

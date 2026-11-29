@@ -108,6 +108,16 @@ export const mergeObjectsFunction = createFunctionImplementation(
   },
 );
 
+/** Rebuild own JSON properties after Web Core has resolved the entry values. */
+export const objectFromEntriesFunction = createFunctionImplementation(
+  {
+    name: 'omochiObjectFromEntries',
+    returnType: 'object',
+    schema: z.object({ entries: z.array(z.tuple([z.string(), z.unknown()])) }),
+  },
+  ({ entries }) => Object.fromEntries(entries),
+);
+
 export function assertResolvedInput(value: unknown): void {
   if (value === undefined)
     throw new Error('action input could not be resolved');

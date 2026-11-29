@@ -1,4 +1,8 @@
-import { mergeObjectsFunction, nullInputFunction } from './expressions.js';
+import {
+  mergeObjectsFunction,
+  nullInputFunction,
+  objectFromEntriesFunction,
+} from './expressions.js';
 import {
   createContext,
   createElement,
@@ -293,6 +297,7 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
       ...basicCatalog.functions.values(),
       mergeObjectsFunction,
       nullInputFunction,
+      objectFromEntriesFunction,
     ],
     basicCatalog.themeSchema,
   );

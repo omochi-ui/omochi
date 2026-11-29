@@ -1,5 +1,5 @@
 import { A2uiSnapshot } from '@omochi-ui/core';
-import { App } from '@omochi-ui/sdk';
+import { App, schema } from '@omochi-ui/sdk';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { Catalog, type A2uiMessage } from '@a2ui/web_core/v0_9';
@@ -566,4 +566,70 @@ test('SDK text fields with literal JSON keys bind, update, and delete their own 
     expect(inputs[name]).toBe('edited');
     expect(Object.getPrototypeOf(inputs)).toBe(Object.prototype);
   }
+});
+
+test('submitting a field preserves literal action input keys through SDK validation', async (t) => {
+  const { ButtonApi, ComponentContext, GenericBinder, TextFieldApi } =
+    await import('@a2ui/web_core/v0_9');
+  const key = '__proto__';
+  const app = new App({});
+  const handled: unknown[] = [];
+  const submit = app.action(
+    'submit',
+    schema.object({
+      [key]: schema.string(),
+      rows: schema.array(schema.object({ [key]: schema.string() })),
+      ordinary: schema.string(),
+    }),
+    (input) => {
+      handled.push(input);
+    },
+  );
+  app.surface('main', (ui) => {
+    const field = ui.local(key, 'initial');
+    ui.textField(key, { label: 'Name', bind: field.bind() });
+    ui.button(
+      'Submit',
+      submit.call({
+        [key]: field.value(),
+        rows: [{ [key]: field.value() }],
+        ordinary: 'control',
+      }),
+    );
+  });
+  const runtime = app.build();
+  t.after(() => runtime.shutdown());
+  const messages: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage: (message) => messages.push(message),
+  });
+  t.after(() => renderer.close());
+  for (const message of runtime.surface('main')) {
+    if (!isA2uiMessage(message))
+      throw new Error('Expected an SDK surface message');
+    renderer.apply([message]);
+  }
+  const surface = renderer.processor.model.getSurface('main')!;
+  const field = new GenericBinder<{ setValue(value: string): void }>(
+    new ComponentContext(surface, `input:${key}`),
+    TextFieldApi.schema,
+  );
+  const button = new GenericBinder<{ action(): Promise<void> }>(
+    new ComponentContext(surface, 'action:submit'),
+    ButtonApi.schema,
+  );
+  t.after(() => field.dispose());
+  t.after(() => button.dispose());
+  field.snapshot.setValue('edited');
+  await button.snapshot.action();
+  expect(messages).toHaveLength(1);
+  await runtime.handle(JSON.parse(JSON.stringify(messages[0])));
+  expect(handled).toStrictEqual([
+    {
+      [key]: 'edited',
+      rows: [{ [key]: 'edited' }],
+      ordinary: 'control',
+    },
+  ]);
 });
