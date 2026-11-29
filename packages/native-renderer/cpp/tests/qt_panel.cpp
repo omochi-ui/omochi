@@ -30,6 +30,13 @@ static void tab_to(const char *label) {
 
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
+  if (argc == 2) {
+    omochi::QtImage image;
+    Json::Value props;
+    props["url"] = argv[1];
+    image.configure(props, false);
+    return std::cin.get() == '\n' ? 0 : 1;
+  }
   try {
     omochi::Panel panel;
     QWidget window;

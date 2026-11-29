@@ -1,4 +1,4 @@
-"""Hold an HTTP request open while the ImGui host exits."""
+"""Hold an HTTP request open while the native host exits."""
 
 import socket
 import subprocess

@@ -19,9 +19,14 @@ namespace omochi {
 class QtImage : public QWidget {
   QString source, fit, variant;
   QImage image;
+  std::shared_ptr<MediaRequest> request;
 
 public:
   using QWidget::QWidget;
+  ~QtImage() override {
+    if (request)
+      omochi_media_request_cancel(request.get());
+  }
   void configure(const Json::Value &props, bool isIcon) {
     auto color = palette().color(QPalette::WindowText);
     const auto input = isIcon ? json_wire(props["name"]) : str(props, "url");
@@ -48,6 +53,10 @@ public:
       update();
       return;
     }
+    if (request) {
+      omochi_media_request_cancel(request.get());
+      request.reset();
+    }
     source = identity;
     image = {};
     update();
@@ -62,10 +71,13 @@ public:
               }
               watcher->deleteLater();
             });
-    watcher->setFuture(QtConcurrent::run([=] {
+    if (!isIcon)
+      request = {omochi_media_request_new(), omochi_media_request_free};
+    watcher->setFuture(QtConcurrent::run([=, pending = request] {
       auto pixels =
           isIcon ? load_icon(input, color.red(), color.green(), color.blue(), h)
-                 : load_image(input);
+                 : own(omochi_image_decode_request(
+                       pending.get(), {input.data(), input.size()}));
       if (!pixels)
         return QImage();
       return QImage(pixels->data(), pixels->width(), pixels->height(),
