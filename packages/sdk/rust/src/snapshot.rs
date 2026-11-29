@@ -61,17 +61,29 @@ fn parse_index(part: &str) -> Result<usize> {
 }
 
 /// A write past the end leaves JSON nulls, matching a sparse array on the wire.
-fn grow(items: &mut Vec<Value>, index: usize) {
+fn grow(items: &mut Vec<Value>, index: usize, remaining: &mut usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(index.saturating_sub(items.len()))
+        .filter(|_| index < u32::MAX as usize)
+        .ok_or_else(|| {
+            Error::Protocol("data model array growth exceeds allocation limit".into())
+        })?;
     while items.len() <= index {
         items.push(Value::Null);
     }
+    Ok(())
 }
 
 fn is_container(value: &Value) -> bool {
     value.is_object() || value.is_array()
 }
 
-fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Result<&'a mut Value> {
+fn descend<'a>(
+    current: &'a mut Value,
+    part: &str,
+    next_is_index: bool,
+    remaining: &mut usize,
+) -> Result<&'a mut Value> {
     let placeholder = if next_is_index {
         Value::Array(Vec::new())
     } else {
@@ -80,7 +92,7 @@ fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Resul
     match current {
         Value::Array(items) => {
             let index = parse_index(part)?;
-            grow(items, index);
+            grow(items, index, remaining)?;
             let slot = &mut items[index];
             if !is_container(slot) {
                 *slot = placeholder;
@@ -100,13 +112,18 @@ fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Resul
     }
 }
 
-fn assign(current: &mut Value, last: &str, value: Option<Value>) -> Result<()> {
+fn assign(
+    current: &mut Value,
+    last: &str,
+    value: Option<Value>,
+    remaining: &mut usize,
+) -> Result<()> {
     match current {
         Value::Array(items) => {
             let index = parse_index(last)?;
             match value {
                 Some(next) => {
-                    grow(items, index);
+                    grow(items, index, remaining)?;
                     items[index] = next;
                 }
                 None => {
@@ -148,12 +165,13 @@ fn update_at_pointer(
         _ => Value::Object(Map::new()),
     };
     {
+        let mut remaining = 100_000;
         let mut current = &mut result;
         for index in 0..parts.len() - 1 {
             let next_is_index = is_array_index(&parts[index + 1]);
-            current = descend(current, &parts[index], next_is_index)?;
+            current = descend(current, &parts[index], next_is_index, &mut remaining)?;
         }
-        assign(current, &parts[parts.len() - 1], value)?;
+        assign(current, &parts[parts.len() - 1], value, &mut remaining)?;
     }
     Ok(Some(result))
 }

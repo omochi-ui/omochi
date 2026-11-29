@@ -5,6 +5,8 @@
     { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "Old" }] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 0, "obsolete": true, "nested": { "list": [1, 2] } } } },
     { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "New" }] } },
+    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list/50002/50000", "value": true } },
+    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list", "value": [1, 2] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/count", "value": 5 } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/obsolete" } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list/1", "value": 9 } },
@@ -33,6 +35,8 @@
       { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "items": [1, 2], "keep": "retained" } } }
     ],
     "cases": [
+      { "name": "non-ASCII digit in array index", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/items/1٢", "value": true } } },
+      { "name": "one over cumulative array gap limit", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/items/50002/50001", "value": true } } },
       { "name": "create with an empty surface ID", "message": { "version": "v0.9", "createSurface": { "surfaceId": "", "catalogId": "test" } } },
       { "name": "components with an empty surface ID", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "", "components": [{ "id": "root", "component": "Text" }] } } },
       { "name": "data with an empty surface ID", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "", "value": 1 } } },
