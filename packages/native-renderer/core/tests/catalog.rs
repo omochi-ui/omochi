@@ -391,3 +391,13 @@ fn footnotes_keep_matching_markers_and_styled_definitions() {
             .any(|run| run.text == "second" && run.style.italic)
     );
 }
+
+#[test]
+fn markdown_separates_visible_blocks_and_keeps_horizontal_rules() {
+    let runs =
+        omochi_renderer_core::text_runs("[url]: https://example.org\n\n[Open][url]\n\n---\n\nNext");
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+        "Open\n───\nNext"
+    );
+}

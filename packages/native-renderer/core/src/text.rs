@@ -48,13 +48,18 @@ fn visit(node: &Node, mut style: TextStyle, runs: &mut Vec<TextRun>) {
         Node::FootnoteDefinition(note) => {
             append(runs, &format!("[^{}]: ", note.identifier), style);
         }
+        Node::ThematicBreak(_) => return append(runs, "───", style),
         Node::Break(_) => return append(runs, "\n", style),
         Node::Image(image) => return append(runs, &image.alt, style),
         Node::ImageReference(image) => return append(runs, &image.alt, style),
         _ => {}
     }
     if let Some(children) = node.children() {
-        for (i, child) in children.iter().enumerate() {
+        for (i, child) in children
+            .iter()
+            .filter(|child| !matches!(child, Node::Definition(_)))
+            .enumerate()
+        {
             if i > 0
                 && matches!(
                     node,
