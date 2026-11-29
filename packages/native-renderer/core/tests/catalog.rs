@@ -401,3 +401,22 @@ fn markdown_separates_visible_blocks_and_keeps_horizontal_rules() {
         "Open\n───\nNext"
     );
 }
+
+#[test]
+fn date_input_enforces_literal_and_bound_limits_on_zoned_minute_edits() {
+    let mut panel = fixture();
+    panel.apply(&json!({"version":"v0.9.1","updateDataModel":{"surfaceId":"main","path":"/latest","value":"2026-05-01T10:30Z"}})).unwrap();
+    for max in [json!("2026-05-01T10:30:00Z"), json!({"path":"/latest"})] {
+        panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+            {"component":"DateTimeInput","id":"root","value":"2026-05-01T12:29+02:00","enableDate":true,"enableTime":true,"max":max}
+        ]}})).unwrap();
+        panel
+            .edit("main", "root", json!("2026-05-01T12:30+02:00"))
+            .unwrap();
+        assert!(
+            panel
+                .edit("main", "root", json!("2026-05-01T12:31+02:00"))
+                .is_err()
+        );
+    }
+}

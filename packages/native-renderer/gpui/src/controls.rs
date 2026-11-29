@@ -534,7 +534,7 @@ mod tests {
     fn minute_precision_clock_preserves_offsets_during_bounded_edits() {
         let day = chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
         assert_eq!(
-            bounded_time(Some(day), "12:31+02:00", "", "2026-05-01T10:30Z"),
+            bounded_time(Some(day), "12:31+02:00", "", "2026-05-01T10:30:00Z"),
             "2026-05-01T12:30:00+02:00"
         );
         assert_eq!(bounded_time(None, "12:31+02:00", "", "10:30Z"), "10:30Z");
