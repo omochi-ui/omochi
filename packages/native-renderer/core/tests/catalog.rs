@@ -189,6 +189,9 @@ fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
     let mut panel = fixture();
     for values in [
         json!([[{"call":"formatDate"}]]),
+        json!([[{"call":"omochiMergeObjects","args":{"objects":[{"a":1}],"entries":[["b",2]]}}]]),
+        json!([[{"call":"omochiMergeObjects","args":{}}]]),
+        json!([[{"call":"omochiMergeObjects","args":{"entries":[],"extra":true}}]]),
         json!({"call":"omochiObjectFromEntries","args":{"entries":{"call":"formatDate","args":{}}}}),
     ] {
         let update = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[

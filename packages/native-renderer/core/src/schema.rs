@@ -51,16 +51,22 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     // alternative would also accept malformed expressions inside SDK helpers.
     common["$defs"]["FunctionCall"]["properties"]["args"]["additionalProperties"] =
         json!({"$ref":"#/$defs/common/$defs/DynamicValue"});
-    for (name, fields) in [
-        ("omochiNull", vec![]),
-        ("omochiObjectFromEntries", vec!["entries"]),
-        ("omochiMergeObjects", vec![]),
+    for (name, args) in [
+        ("omochiNull", json!({"type":"object"})),
+        (
+            "omochiObjectFromEntries",
+            json!({"type":"object","required":["entries"]}),
+        ),
+        (
+            "omochiMergeObjects",
+            json!({"type":"object","maxProperties":1,"oneOf":[{"required":["entries"]},{"required":["objects"]}]}),
+        ),
     ] {
         basic["$defs"]["anyFunction"]["oneOf"]
             .as_array_mut()
             .unwrap()
             .push(json!({
-                "properties":{"call":{"const":name},"args":{"type":"object","required":fields}},
+                "properties":{"call":{"const":name},"args":args},
                 "required":["call","args"]
             }));
     }

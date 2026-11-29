@@ -83,6 +83,17 @@ int main(int argc, char **argv) {
     require(omochi::visible_text(styled) == "日 月 and code" &&
                 ImGui::GetDrawData()->TotalVtxCount > plain_vertices,
             "ImGui did not paint the formatted runs");
+    auto saved_style = ImGui::GetStyle();
+    ImGui::StyleColorsLight();
+    root(R"({"id":"root","component":"Button","variant":"primary","child":"code","action":{"event":{"name":"submit"}}},{"id":"code","component":"Text","text":"`Go`"})");
+    frame();
+    bool has_code_background = false;
+    auto code_background = ImGui::ColorConvertFloat4ToU32({1, 1, 1, .12f});
+    for (auto *list : ImGui::GetDrawData()->CmdLists)
+      for (const auto &vertex : list->VtxBuffer)
+        has_code_background |= vertex.col == code_background;
+    require(has_code_background, "primary inline code lost its contrasting background");
+    ImGui::GetStyle() = saved_style;
     frame();
     root(
         R"({"id":"root","component":"Tabs","tabs":[{"title":"Contacts","child":"list"},{"title":"Media","child":"media"}]})");

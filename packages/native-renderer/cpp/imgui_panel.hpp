@@ -375,7 +375,14 @@ class ImGuiTree {
     auto origin = shifted(pos, std::max(0.f, (size.x - sz.x) / 2),
                           std::max(0.f, (size.y - sz.y) / 2));
     if (child["kind"] == "Text") {
+      if (variant == "primary") {
+        auto tint = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        tint.w = .12f;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, tint);
+      }
       styled_text(child, origin, std::max(1.f, size.x - 8));
+      if (variant == "primary")
+        ImGui::PopStyleColor();
     } else {
       ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.f);
       ImGui::BeginDisabled();
