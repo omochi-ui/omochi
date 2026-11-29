@@ -228,3 +228,14 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
     );
     assert!(label.sections.last().unwrap().format.background.intensity() > 0.6);
 }
+
+#[test]
+fn set_empty_time_clamps_to_minute_precision_minimum() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"DateTimeInput","label":"Time","value":{"path":"/time"},"enableTime":true,"min":"09:30"}
+    ]}})).unwrap();
+    s.frame(vec![]);
+    s.click("Set");
+    assert_eq!(s.panel.tree("main").unwrap().props["value"], "09:30");
+}

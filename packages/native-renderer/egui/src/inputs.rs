@@ -1,7 +1,7 @@
 use super::{View, accessible, string};
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Id, Response, Ui};
-use omochi_renderer_core::Node;
+use omochi_renderer_core::{Node, parse_input_datetime};
 use serde_json::{Value, json};
 
 impl View<'_> {
@@ -199,29 +199,9 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
             (true, false) => day,
             _ => time_str,
         };
-        // Compare valid ISO values, using absolute time when offsets are present.
-        let timestamp = |v: &str| -> Option<i64> {
-            if let Ok(t) = chrono::DateTime::parse_from_rfc3339(v) {
-                Some(t.timestamp())
-            } else if let Ok(d) = chrono::NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S") {
-                Some(d.and_utc().timestamp())
-            } else if let Ok(d) = NaiveDate::parse_from_str(v, "%Y-%m-%d") {
-                Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
-            } else {
-                let t = format!("1970-01-01T{v}");
-                chrono::DateTime::parse_from_rfc3339(&t)
-                    .ok()
-                    .map(|d| d.timestamp())
-                    .or_else(|| {
-                        NaiveTime::parse_from_str(v, "%H:%M:%S")
-                            .ok()
-                            .map(|t| i64::from(t.num_seconds_from_midnight()))
-                    })
-            }
-        };
         for (bound, min) in [("min", true), ("max", false)] {
             let limit = string(node, bound);
-            if let (Some(a), Some(b)) = (timestamp(&result), timestamp(limit))
+            if let (Some(a), Some(b)) = (parse_input_datetime(&result), parse_input_datetime(limit))
                 && ((min && a < b) || (!min && a > b))
             {
                 result = limit.to_owned();
