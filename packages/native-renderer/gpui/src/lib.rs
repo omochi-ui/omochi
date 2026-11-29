@@ -27,7 +27,10 @@ struct Surface {
 impl Surface {
     fn activate(&self, key: &str, id: &str, window: &mut Window, cx: &mut App) {
         match self.panel.activate(&self.id, key) {
-            Ok(Some(message)) => (self.send)(id, message, window, cx),
+            Ok(Some(message)) => {
+                let reference = button_reference(&self.panel, &self.id, id, key);
+                (self.send)(reference, message, window, cx)
+            }
             Ok(None) => {}
             Err(error) => (self.send)(
                 id,
@@ -53,6 +56,14 @@ impl Surface {
     }
 }
 
+fn button_reference<'a>(panel: &PanelHandle, surface: &str, id: &'a str, key: &'a str) -> &'a str {
+    if panel.can_activate(surface, id) {
+        id
+    } else {
+        key
+    }
+}
+
 /// Embed a surface. Each mount needs a stable ID unique among its siblings.
 /// The callback receives the complete action with the originating instance's
 /// resolved template context. Local function calls and input edits stay local.
@@ -70,8 +81,9 @@ pub fn show(
     )
 }
 
-/// Compatibility entry point for hosts handling button IDs. Use [`show`]
-/// when dispatching template-scoped actions to receive their resolved context.
+/// Embed a surface with a button callback. A unique button passes its component
+/// ID. A repeated button passes its occurrence key so `panel.action(surface, key)`
+/// resolves the clicked row. [`show`] passes the complete action directly.
 pub fn view(
     panel: &Panel,
     surface: &str,
@@ -113,6 +125,41 @@ fn mount(
 mod tests {
     use super::*;
     use gpui::Element;
+    #[test]
+    fn button_references_preserve_unique_ids_and_resolve_each_repeated_action() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+        ))
+        .unwrap();
+        let mut panel = Panel::default();
+        for message in fixture["initial"].as_array().unwrap() {
+            panel.apply(message).unwrap();
+        }
+        let tree = panel.tree("main").unwrap();
+        let mut nodes = vec![&tree];
+        let mut contacts = Vec::new();
+        while let Some(node) = nodes.pop() {
+            nodes.extend(node.children.iter().rev());
+            if node.kind != "Button" {
+                continue;
+            }
+            let reference = button_reference(&panel, "main", &node.id, &node.key);
+            let action = panel.action("main", reference).unwrap();
+            if node.id == "save" {
+                assert_eq!(reference, node.key);
+                contacts.push(
+                    action["action"]["context"]["contact"]["name"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                );
+            } else {
+                assert_eq!(reference, node.id);
+            }
+        }
+        assert_eq!(contacts, ["Aki", "Ren"]);
+    }
+
     #[test]
     fn sibling_mounts_of_the_same_surface_have_independent_id_scopes() {
         let panel = Panel::default();
