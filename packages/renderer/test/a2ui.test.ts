@@ -375,6 +375,8 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
       expect(outputs).toEqual([]);
       const root = model.getSignal('/');
       renderer.apply([update('/', null)]);
+      model.delete('/missing');
+      expect(model.get('/')).toBeNull();
       expect(getValue(root)).toBeNull();
       expect(renderer.processor.getClientDataModel()).toMatchObject({
         surfaces: { main: null },
@@ -414,6 +416,7 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
   snapshot.apply(create);
   live.apply([create]);
   const model = live.processor.model.getSurface('main')!.dataModel;
+  model.delete('/missing');
   expect(model.get('/')).toBeUndefined();
   const edits: [string, unknown?][] = [
     ['/0', 'first'],

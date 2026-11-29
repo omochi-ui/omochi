@@ -22,11 +22,12 @@ export function preserveDataRoot(model: DataModel): void {
       ? ((path === '/' || path === '' ? root : undefined) as T)
       : get<T>(path);
   model.set = (path, value, preserveNull) => {
+    const isRoot = path === '/' || path === '';
+    const removes = value === undefined || (value === null && !preserveNull);
+    if (!isRoot && root !== useModel && removes)
+      return set(path, value, preserveNull);
     const previous = root;
-    root =
-      (path === '/' || path === '') && (value === null || value === undefined)
-        ? value
-        : useModel;
+    root = isRoot && (value === null || value === undefined) ? value : useModel;
     try {
       return set(path, value, preserveNull);
     } catch (error) {
