@@ -141,8 +141,12 @@ class A2uiSnapshot:
                     raise ValueError("component must contain a string id")  # noqa: TRY004
                 replacement = copy.deepcopy(component)
                 if "component" not in replacement:
-                    previous = components.get(component_id, surface.components.get(component_id))
-                    if previous is not None and isinstance(previous.get("component"), str):
+                    previous = components.get(
+                        component_id, surface.components.get(component_id)
+                    )
+                    if previous is not None and isinstance(
+                        previous.get("component"), str
+                    ):
                         replacement["component"] = previous["component"]
                 components[component_id] = replacement
             surface.components.update(components)
