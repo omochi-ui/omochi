@@ -131,7 +131,7 @@ impl Surface {
         if let Some(icon) = theme.get_mut("iconUrl") {
             *icon = icon
                 .as_str()
-                .and_then(|s| resolve_url(s, settings.base.as_ref(), true))
+                .and_then(|s| settings.media_url(s))
                 .map(Value::String)
                 .unwrap_or_default();
         }
@@ -218,7 +218,7 @@ impl Builder<'_> {
         if let Some(url) = node.props.get_mut("url") {
             *url = url
                 .as_str()
-                .and_then(|u| resolve_url(u, self.settings.base.as_ref(), true))
+                .and_then(|u| self.settings.media_url(u))
                 .map(Value::String)
                 .unwrap_or_default();
         }

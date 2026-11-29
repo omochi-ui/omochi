@@ -74,6 +74,9 @@ fn main() -> Result<()> {
         error: None,
         trace: env::args_os().skip(1).any(|s| s == "--trace"),
     };
+    app.panel
+        .set_network_media(false)
+        .map_err(anyhow::Error::msg)?;
     app.apply(messages)?;
     let app: Box<dyn eframe::App> = Box::new(app);
     #[cfg(feature = "counter-smoke")]

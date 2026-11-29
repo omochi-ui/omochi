@@ -34,12 +34,14 @@ pub enum Item {
 
 #[derive(Clone)]
 struct Settings {
+    network_media: bool,
     base: Option<Url>,
     locale: icu_locale_core::Locale,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            network_media: true,
             base: None,
             locale: sys_locale::get_locale()
                 .and_then(|s| s.parse().ok())
@@ -88,6 +90,17 @@ fn validate_theme(value: &Value) -> Result<(), String> {
         return Err("theme.agentDisplayName must be a string".into());
     }
     Ok(())
+}
+
+impl Settings {
+    fn media_url(&self, raw: &str) -> Option<String> {
+        expressions::resolve_url(raw, self.base.as_ref(), true).filter(|url| {
+            self.network_media
+                || url
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+        })
+    }
 }
 
 impl Panel {
@@ -233,6 +246,10 @@ impl Panel {
     }
     pub fn capabilities() -> Value {
         json!({"v0.9":{"supportedCatalogIds":[BASIC]},"v0.9.1":{"supportedCatalogIds":[BASIC]}})
+    }
+    /// Configure whether resolved media and theme resources may use the network.
+    pub fn set_network_media(&mut self, allowed: bool) -> Result<(), String> {
+        self.configure(|s| s.network_media = allowed)
     }
     /// Set the origin for relative catalog URLs. Pass an empty string to clear it.
     pub fn set_base_url(&mut self, base: &str) -> Result<(), String> {

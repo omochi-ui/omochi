@@ -453,6 +453,29 @@ fn markdown_marks_each_quoted_line_and_keeps_nested_styles() {
 }
 
 #[test]
+fn embedded_media_policy_filters_theme_and_bound_resources() {
+    let mut p = Panel::default();
+    p.set_network_media(false).unwrap();
+    p.set_base_url("https://example.org/app/").unwrap();
+    p.apply(&json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,"theme":{"iconUrl":"https://example.org/icon.png"}}})).unwrap();
+    assert!(p.theme("main")["iconUrl"].is_null());
+    for kind in ["Image", "Video", "AudioPlayer"] {
+        p.apply(&json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":kind,"url":{"path":"/resource"}}]}})).unwrap();
+        for (url, expected) in [
+            ("assets/picture", None),
+            ("https://example.org/media", None),
+            (
+                "data:image/png;base64,AA==",
+                Some("data:image/png;base64,AA=="),
+            ),
+        ] {
+            p.apply(&json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/resource","value":url}})).unwrap();
+            assert_eq!(p.tree("main").unwrap().props["url"].as_str(), expected);
+        }
+    }
+}
+
+#[test]
 fn component_replacements_can_inherit_the_existing_type() {
     let mut p = fixture();
     let update = |entries: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":entries}});
