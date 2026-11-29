@@ -217,7 +217,8 @@ impl A2uiSnapshot {
         batch: &'a [Value],
     ) -> impl Iterator<Item = Cow<'a, Value>> {
         let mut types = HashMap::new();
-        if batch.iter().any(|c| c.get("component").is_none()) {
+        let needs_types = batch.iter().any(|c| c.get("component").is_none());
+        if needs_types {
             if let Some(index) = self.index_of(surface_id) {
                 for (id, value) in &self.surfaces[index].1.components {
                     if let Some(kind) = value["component"].as_str() {
@@ -227,6 +228,9 @@ impl A2uiSnapshot {
             }
         }
         batch.iter().map(move |component| {
+            if !needs_types {
+                return Cow::Borrowed(component);
+            }
             if let Some(id) = component["id"].as_str() {
                 match component.get("component") {
                     Some(kind) => {
