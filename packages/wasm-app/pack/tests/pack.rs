@@ -340,7 +340,7 @@ fn checks_windows_pe_subsystem() {
         (IMAGE_SUBSYSTEM_WINDOWS_CUI, true),
         (IMAGE_SUBSYSTEM_EFI_APPLICATION, false),
     ] {
-        bytes[offset..offset + 2].copy_from_slice(&subsystem.to_le_bytes());
+        bytes[offset..offset + 2].copy_from_slice(&subsystem.0.to_le_bytes());
         fs::write(&host, &bytes).unwrap();
         let output = temp.path().join(format!("Counter-{subsystem}"));
         let result = pack_with_host(APPLICATION, &output, "windows-x86-64", &[], &host);
