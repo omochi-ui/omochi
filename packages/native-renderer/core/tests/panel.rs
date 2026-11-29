@@ -48,6 +48,33 @@ fn shared_fixture_and_recovery() {
 }
 
 #[test]
+fn root_binding_resolves_on_create_and_becomes_missing_on_deletion() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let mut panel = Panel::default();
+    panel.apply(&fixture["initial"][0]).unwrap();
+    let mut components = fixture["initial"][1].clone();
+    let button = components["updateComponents"]["components"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|component| component["id"] == "run")
+        .unwrap();
+    button["action"]["event"]["context"] = json!({"root":{"path":"/"}});
+    panel.apply(&components).unwrap();
+    assert_eq!(
+        panel.action("main", "run").unwrap()["action"]["context"]["root"],
+        json!({})
+    );
+    panel
+        .apply(&json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/"}}))
+        .unwrap();
+    assert!(!panel.can_activate("main", "run"));
+}
+
+#[test]
 fn actions_share_current_models_from_opted_in_surfaces() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/native-renderer.json"

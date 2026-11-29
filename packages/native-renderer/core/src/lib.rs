@@ -131,14 +131,14 @@ impl Surface {
             ..Default::default()
         };
         let mut components = HashMap::new();
-        let mut model = None;
+        let mut model = Some(json!({}));
         let mut send_data_model = false;
         for msg in surface.snapshot.messages() {
             if msg["createSurface"]["sendDataModel"] == true {
                 send_data_model = true;
             }
-            if let Some(value) = msg.pointer("/updateDataModel/value") {
-                model = Some(value.clone());
+            if let Some(update) = msg.get("updateDataModel") {
+                model = update.get("value").cloned();
             }
             if let Some(batch) = msg
                 .pointer("/updateComponents/components")
