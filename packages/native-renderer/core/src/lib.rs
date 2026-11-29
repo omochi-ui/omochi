@@ -368,7 +368,8 @@ impl Panel {
         }
         let id = body["surfaceId"]
             .as_str()
-            .ok_or("expected string surfaceId")?;
+            .filter(|id| !id.is_empty())
+            .ok_or("expected nonempty string surfaceId")?;
         if kind == "deleteSurface" {
             self.surfaces.shift_remove(id);
             return Ok(());

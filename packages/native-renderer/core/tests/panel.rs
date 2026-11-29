@@ -357,6 +357,11 @@ fn surface_order_and_repeated_deletes_match_snapshot_replay() {
         panel.apply(&create(id)).unwrap();
     }
     assert_eq!(panel.surface_ids(), ["main", "aux", "last"]);
+    assert!(
+        panel
+            .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":""}}))
+            .is_err()
+    );
     let delete = json!({"version":"v0.9","deleteSurface":{"surfaceId":"aux"}});
     panel.apply(&delete).unwrap();
     panel.apply(&delete).unwrap();
