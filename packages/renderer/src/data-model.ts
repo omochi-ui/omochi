@@ -36,20 +36,22 @@ export function preserveDataRoot(model: DataModel): void {
   };
 }
 
-function hasEmptySegment(path: string): boolean {
-  return (
-    path.startsWith('/') &&
-    path !== '/' &&
-    (path.endsWith('/') || path.includes('//'))
-  );
+/** Web Core collapses empty segments and rejects these literal JSON keys. */
+function literalPointer(path: string): string | undefined {
+  if (!path || path === '/') return;
+  if (
+    path.endsWith('/') ||
+    path.includes('//') ||
+    /(?:^|\/)(?:__proto__|constructor|prototype)(?:\/|$)/.test(path)
+  )
+    return path.startsWith('/') ? path : `/${path}`;
 }
 
 /** Initialize standalone surfaces with the same missing root as the SDK snapshot. */
 export function initializeWireModel(model: DataModel): void {
   preserveDataRoot(model);
   model.set('/', undefined);
-  // Web Core collapses empty pointer segments when it indexes signals. Resolve
-  // these bindings against the root signal so /a/b and /a//b remain distinct.
+  // Resolve literal JSON keys against owned data and subscribe via the root.
   const get = model.get.bind(model);
   const getSignal = model.getSignal.bind(model);
   const set = model.set.bind(model);
@@ -65,31 +67,36 @@ export function initializeWireModel(model: DataModel): void {
     }
     return root;
   };
-  model.get = <T>(path: string): T =>
-    hasEmptySegment(path) ? (read(get('/'), path) as T) : get<T>(path);
+  model.get = <T>(path: string): T => {
+    const pointer = literalPointer(path);
+    return pointer ? (read(get('/'), pointer) as T) : get<T>(path);
+  };
   const signals = new Map<string, Signal<unknown>>();
   model.getSignal = <T>(path: string) => {
-    if (!hasEmptySegment(path)) return getSignal<T>(path);
-    let signal = signals.get(path);
+    const pointer = literalPointer(path);
+    if (!pointer) return getSignal<T>(path);
+    let signal = signals.get(pointer);
     if (!signal) {
       const root = getSignal('/');
-      signal = computed(() => read(getValue(root), path));
-      signals.set(path, signal);
+      signal = computed(() => read(getValue(root), pointer));
+      signals.set(pointer, signal);
     }
     return signal as Signal<T | undefined>;
   };
-  model.set = (path, value, preserveNull) =>
-    hasEmptySegment(path)
+  model.set = (path, value, preserveNull) => {
+    const pointer = literalPointer(path);
+    return pointer
       ? set(
           '/',
           updateAtPointer(
             get('/'),
-            path,
+            pointer,
             value !== undefined && (value !== null || !!preserveNull),
             value,
           ),
         )
       : set(path, value, preserveNull);
+  };
 }
 
 /** Validate the original wire message, then commit its edit to the current live root. */

@@ -1,10 +1,12 @@
 import { A2uiSnapshot } from '@omochi-ui/core';
+import { App } from '@omochi-ui/sdk';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { Catalog, type A2uiMessage } from '@a2ui/web_core/v0_9';
 import { createComponentImplementation } from '@a2ui/react/v0_9';
 import { z } from 'zod';
 import { createA2uiRenderer } from '../src/a2ui.js';
+import { isA2uiMessage } from '../src/messages.js';
 import { resourceCatalog } from '../src/resources.js';
 
 test('each update uses the active catalog for its component, including after surface recreation', (t) => {
@@ -515,4 +517,53 @@ test('wire edits preserve live drafts and notify bindings with escaped and empty
   expect(changes).toEqual([3, 4, null, undefined]);
   expect(model.get('/a~1b/answer')).toBe('ordinary');
   expect(model.get('/$local/form/name')).toBe('edited');
+});
+
+test('SDK text fields with literal JSON keys bind, update, and delete their own values', async (t) => {
+  const { ComponentContext, GenericBinder, TextFieldApi } =
+    await import('@a2ui/web_core/v0_9');
+  const names = ['constructor', '__proto__', 'prototype', 'ordinary'];
+  const app = new App({});
+  app.surface('main', (ui) => {
+    for (const name of names)
+      ui.textField(name, { label: name, default: name });
+  });
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => renderer.close());
+  for (const message of app.build().surface('main')) {
+    if (!isA2uiMessage(message))
+      throw new Error('Expected an SDK surface message');
+    renderer.apply([message]);
+  }
+
+  const surface = renderer.processor.model.getSurface('main')!;
+  for (const name of names) {
+    const binder = new GenericBinder<{
+      value?: string;
+      setValue(value: string): void;
+    }>(new ComponentContext(surface, `input:${name}`), TextFieldApi.schema);
+    t.after(() => binder.dispose());
+    const changes: (string | undefined)[] = [];
+    const subscription = binder.subscribe((props) => changes.push(props.value));
+    t.after(() => subscription.unsubscribe());
+    expect(binder.snapshot.value).toBe(name);
+    renderer.apply([
+      {
+        version: 'v0.9',
+        updateDataModel: { surfaceId: 'main', path: `/inputs/${name}` },
+      },
+    ]);
+    expect(surface.dataModel.hasPath(`/inputs/${name}`)).toBe(false);
+    expect(binder.snapshot.value).toBeUndefined();
+    binder.snapshot.setValue('edited');
+    expect(changes).toContain(undefined);
+    expect(changes.at(-1)).toBe('edited');
+    const inputs = surface.dataModel.get<Record<string, unknown>>('/inputs');
+    expect(Object.hasOwn(inputs, name)).toBe(true);
+    expect(inputs[name]).toBe('edited');
+    expect(Object.getPrototypeOf(inputs)).toBe(Object.prototype);
+  }
 });
