@@ -1,3 +1,5 @@
+export const MAX_PATH_INDICES = 100000;
+
 export function pointerParts(path: string): string[] {
   if (path === '' || path === '/') return [];
   if (!path.startsWith('/'))
@@ -10,7 +12,7 @@ export function pointerParts(path: string): string[] {
     .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
 }
 
-function isArrayIndex(value: string): boolean {
+export function isArrayIndex(value: string): boolean {
   return /^(0|[1-9]\d*)$/.test(value);
 }
 
@@ -29,12 +31,23 @@ export function updateAtPointer(
   path: string,
   present: boolean,
   value: unknown,
-  prepareArrayWrite?: (array: unknown[], index: number) => void,
 ): unknown {
   if (path === '' || path === '/')
     return present ? structuredClone(value) : undefined;
 
   const parts = pointerParts(path);
+  let remainingGaps = MAX_PATH_INDICES;
+  // Every skipped array slot becomes null on the JSON wire. Charge only gaps
+  // introduced by this edit, including those in intermediate arrays.
+  function writeArrayEntry(array: unknown[], index: number, entry: unknown) {
+    const gaps = Math.max(index - array.length, 0);
+    if (gaps > remainingGaps || index >= 0xffff_ffff)
+      throw new RangeError('Data model array growth exceeds allocation limit');
+    remainingGaps -= gaps;
+    for (let slot = array.length; slot < index; slot++)
+      setOwn(array, slot, null);
+    setOwn(array, index, entry);
+  }
   let result: unknown = structuredClone(root);
   if (result === null || typeof result !== 'object')
     result = isArrayIndex(parts[0]!) ? [] : {};
@@ -51,8 +64,7 @@ export function updateAtPointer(
       child = Object.hasOwn(current, part) ? current[Number(part)] : undefined;
       if (child === null || typeof child !== 'object') {
         child = isArrayIndex(nextPart) ? [] : {};
-        prepareArrayWrite?.(current, Number(part));
-        setOwn(current, part, child);
+        writeArrayEntry(current, Number(part), child);
       }
     } else {
       child = Object.hasOwn(current, part) ? current[part] : undefined;
@@ -72,8 +84,7 @@ export function updateAtPointer(
       );
     const position = Number(last);
     if (present) {
-      prepareArrayWrite?.(current, position);
-      setOwn(current, position, structuredClone(value));
+      writeArrayEntry(current, position, structuredClone(value));
     } else if (position < current.length) {
       // Shift only own indices: splice() would copy inherited entries into the model.
       for (let index = position; index < current.length - 1; index++) {

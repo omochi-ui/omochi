@@ -22,8 +22,13 @@ reset after a failed replay before accepting interactions. Surface IDs are
 opaque and are never interpreted as service or gateway addresses.
 
 A v0.9 data update with an explicit `null` stores that value. Omitting
-`value` removes the entry, shifting subsequent array items. Hosts that already
-handle data patches can select `dataModelUpdates: 'processor'` to delegate those
+`value` removes the entry, shifting subsequent array items. A pointer edit can
+create up to 100,000 skipped array slots across its path. Each receives JSON
+`null`. Editing or appending to a dense array uses no skipped slots. The
+TypeScript SDK's local and WebSocket servers apply the same limit before
+broadcasting an update.
+Hosts that already handle data patches can select
+`dataModelUpdates: 'processor'` to delegate those
 messages to Web Core unchanged.
 
 The supplied resource catalog supports Omochi object and null inputs on Basic

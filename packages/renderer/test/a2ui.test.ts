@@ -357,6 +357,12 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
     ['/a//b'],
     ['/'],
     ['/0', 'first'],
+    ['/10001', 'sparse'],
+    ['/', { rows: Array(100003).fill(0) }],
+    ['/rows/100001/name', 'updated'],
+    ['/rows/100002', 'last'],
+    ['/rows/100003', 'appended'],
+    ['/rows/100002'],
   ];
   for (const [path, value] of edits) {
     const edit: A2uiMessage = {
@@ -370,7 +376,6 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
     snapshot.apply(edit);
     live.apply([edit]);
     replay.reset();
-    // JSON serializes holes in SDK snapshot arrays as null.
     replay.apply(JSON.parse(JSON.stringify(snapshot.messages())));
     const replayModel = replay.processor.model.getSurface('main')!.dataModel;
     expect(model.get('/')).toStrictEqual(replayModel.get('/'));
@@ -378,6 +383,26 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
       replay.processor.getClientDataModel(),
     );
   }
+
+  const rejected: A2uiMessage = {
+    version: 'v0.9',
+    updateDataModel: {
+      surfaceId: 'main',
+      path: '/extra/50000/50001',
+      value: 'over budget',
+    },
+  };
+  expect(() => snapshot.apply(rejected)).toThrow(RangeError);
+  expect(() => live.apply([rejected])).toThrow(RangeError);
+  expect(model.get('/extra')).toBeUndefined();
+  expect(model.get('/rows/100001/name')).toBe('updated');
+  expect(model.get('/rows/100002')).toBe('appended');
+  expect(model.get('/rows/100003')).toBeUndefined();
+  replay.reset();
+  replay.apply(JSON.parse(JSON.stringify(snapshot.messages())));
+  expect(
+    replay.processor.model.getSurface('main')!.dataModel.get('/'),
+  ).toStrictEqual(model.get('/'));
 });
 
 test('wire edits preserve live drafts and notify bindings with escaped and empty pointer segments', (t) => {

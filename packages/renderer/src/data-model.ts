@@ -2,7 +2,6 @@ import { pointerParts, updateAtPointer } from '@omochi-ui/core/data-model';
 import {
   computed,
   getValue,
-  MAX_ARRAY_INDEX,
   type A2uiMessage,
   type DataModel,
   type Signal,
@@ -35,18 +34,6 @@ export function preserveDataRoot(model: DataModel): void {
       throw error;
     }
   };
-}
-
-// JSON replay encodes newly created array gaps as null. Keep Web Core's limit
-// when realizing those slots in the live model.
-function prepareArrayWrite(array: unknown[], index: number): void {
-  if (index > MAX_ARRAY_INDEX)
-    throw new RangeError(`Data model array index exceeds ${MAX_ARRAY_INDEX}`);
-  if (index > array.length) {
-    const start = array.length;
-    array.length = index;
-    array.fill(null, start);
-  }
 }
 
 function hasEmptySegment(path: string): boolean {
@@ -100,7 +87,6 @@ export function initializeWireModel(model: DataModel): void {
             path,
             value !== undefined && (value !== null || !!preserveNull),
             value,
-            prepareArrayWrite,
           ),
         )
       : set(path, value, preserveNull);
@@ -127,7 +113,6 @@ export function applyDataModelUpdate(
       path,
       Object.hasOwn(message.updateDataModel, 'value'),
       value,
-      prepareArrayWrite,
     );
     return model.set('/', next);
   };

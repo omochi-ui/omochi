@@ -1,14 +1,13 @@
 import { SessionFault } from './browser-session.js';
+import { isArrayIndex, MAX_PATH_INDICES } from './data-model.js';
 
+export { isArrayIndex, MAX_PATH_INDICES };
 export const MAX_JSON_DEPTH = 128;
-export const MAX_PATH_INDICES = 100000;
 export const PROHIBITED_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
   'prototype',
   'constructor',
 ]);
-export const isArrayIndex = (part: string): boolean =>
-  /^(0|[1-9]\d*)$/.test(part);
 
 /** Preserve empty pointer segments; only the whole '' and '/' denote the root. */
 export function dataPath(path: string): readonly string[] {

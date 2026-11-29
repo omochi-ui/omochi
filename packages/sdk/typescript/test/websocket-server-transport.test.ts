@@ -223,6 +223,53 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
   await running;
 });
 
+test('rejects excessive array growth before broadcasting or retaining it for replay', async (t) => {
+  const transport = new WebSocketServerTransport({ port: 0 });
+  t.after(() => transport.close());
+  await transport.ready;
+  const first = new WebSocket(transport.url!);
+  const next = messages(first);
+  t.after(() => first.close());
+  await opened(first);
+
+  const create = {
+    version: 'v0.9' as const,
+    createSurface: { surfaceId: 'main', catalogId: 'test' },
+  };
+  await transport.send(create);
+  assert.deepEqual(await next(), create);
+  await assert.rejects(
+    transport.send({
+      version: 'v0.9',
+      updateDataModel: {
+        surfaceId: 'main',
+        path: '/extra/50000/50001',
+        value: 1,
+      },
+    }),
+    RangeError,
+  );
+  const update = {
+    version: 'v0.9' as const,
+    updateDataModel: { surfaceId: 'main', path: '/rows/100000', value: 'ok' },
+  };
+  await transport.send(update);
+  assert.deepEqual(await next(), update);
+
+  const late = new WebSocket(transport.url!);
+  const replay = messages(late);
+  t.after(() => late.close());
+  await opened(late);
+  assert.deepEqual(await replay(), create);
+  const data = (await replay()).updateDataModel as JsonObject;
+  const root = data.value as JsonObject;
+  assert.deepEqual(Object.keys(root), ['rows']);
+  const rows = root.rows as unknown[];
+  assert.equal(rows.length, 100001);
+  assert.equal(rows[99999], null);
+  assert.equal(rows[100000], 'ok');
+});
+
 test('rejects invalid input without disconnecting other clients', async (t) => {
   const transport = new WebSocketServerTransport({ port: 0 });
   const app = new App({});
