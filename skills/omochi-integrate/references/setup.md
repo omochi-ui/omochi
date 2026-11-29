@@ -64,7 +64,7 @@ checkout path):
 
 Start the program with `LocalServerTransport` as shown in the language
 reference. Those examples explicitly read `OMOCHI_SERVICE`; setting that
-variable alone does not change the SDK's default transport. Choose a stable,
+variable selects local publication only when the program uses it to choose a transport. Choose a stable,
 unique lowercase service ID such as `my-tool`. Set `OMOCHI_RUNTIME_DIR` consistently
 when the app and Hub need a custom runtime directory.
 
@@ -76,7 +76,8 @@ program. A project composition can launch services with `omochi-ui up`; see
 
 ### Single-app development preview: stdio
 
-`app.start()` defaults to protocol JSONL over stdin/stdout. Reserve stdout for
+Python and Rust use stdio JSONL by default. In TypeScript, import `StdioTransport`
+from `@omochi-ui/sdk/node` and call `await app.start(new StdioTransport())`. Reserve stdout for
 protocol messages and send application logs, including libraries' output, to
 stderr. Programs that require interactive stdin need a different transport or
 an adapted input path.

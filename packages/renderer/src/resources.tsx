@@ -1,11 +1,14 @@
-import { mergeObjectsFunction, nullInputFunction } from './expressions.js';
+import {
+  mergeObjectsFunction,
+  nullInputFunction,
+  objectFromEntriesFunction,
+} from './expressions.js';
 import {
   createContext,
   createElement,
   useContext,
   type CSSProperties,
 } from 'react';
-import { splitRouteId, type ImagePolicy } from '@omochi-ui/core/browser';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -47,47 +50,13 @@ function BasicView({
 }
 
 export const ResourceContext = createContext({
-  endpoint: '',
-  surfaceId: '',
-  baseUrl: undefined as string | undefined,
+  resolve: (value: string): string => value,
   scopedImages: false,
   imageScope: undefined as BrowserImageScope | undefined,
 });
-export function resolveResourceUrl(
-  value: string,
-  endpoint: string,
-  surfaceId: string,
-  baseUrl?: string,
-): string {
-  if (typeof value !== 'string') return '';
-  if (!value.startsWith('omochi:')) return value;
-  const id = /^omochi:\/\/resources\/([a-f0-9]{32})$/.exec(value)?.[1];
-  if (!id) return '';
-  const url = new URL(
-    baseUrl ?? endpoint,
-    globalThis.location?.href ?? 'http://localhost',
-  );
-  url.protocol =
-    url.protocol === 'wss:'
-      ? 'https:'
-      : url.protocol === 'ws:'
-        ? 'http:'
-        : url.protocol;
-  const channel = surfaceId.split('/')[0]!;
-  const route = splitRouteId(channel) ? channel : '_';
-  url.pathname = `/resources/${encodeURIComponent(route)}/${id}`;
-  url.search = '';
-  url.hash = '';
-  return url.href;
-}
 function useResource(value: string) {
   const context = useContext(ResourceContext);
-  return resolveResourceUrl(
-    value,
-    context.endpoint,
-    context.surfaceId,
-    context.baseUrl,
-  );
+  return context.resolve(value);
 }
 const Text = createComponentImplementation(TextApi, ({ props, context }) => {
   const { scopedImages, imageScope } = useContext(ResourceContext);
@@ -165,7 +134,7 @@ const Image = createComponentImplementation(ImageApi, ({ props, context }) => {
         style={style}
       />
     );
-  if (!(typeof props.url === 'string' && props.url.startsWith('omochi:')))
+  if (src === props.url)
     return <BasicView implementation={ImageApi} context={context} />;
   return (
     <img src={src || undefined} alt={props.description ?? ''} style={style} />
@@ -173,7 +142,7 @@ const Image = createComponentImplementation(ImageApi, ({ props, context }) => {
 });
 const Video = createComponentImplementation(VideoApi, ({ props, context }) => {
   const src = useResource(props.url);
-  return typeof props.url === 'string' && props.url.startsWith('omochi:') ? (
+  return src !== props.url ? (
     <video src={src || undefined} controls style={{ maxWidth: '100%' }} />
   ) : (
     <BasicView implementation={VideoApi} context={context} />
@@ -183,7 +152,7 @@ const AudioPlayer = createComponentImplementation(
   AudioPlayerApi,
   ({ props, context }) => {
     const src = useResource(props.url);
-    return typeof props.url === 'string' && props.url.startsWith('omochi:') ? (
+    return src !== props.url ? (
       <div>
         <audio src={src || undefined} controls />
         {props.description && <p>{props.description}</p>}
@@ -303,10 +272,10 @@ const DirectImage = createComponentImplementation(ImageApi, ({ props }) => {
   );
 });
 const DirectVideo = createComponentImplementation(VideoApi, () => (
-  <span role="status">Video unavailable in direct mode</span>
+  <span role="status">Video unavailable</span>
 ));
 const DirectAudio = createComponentImplementation(AudioPlayerApi, () => (
-  <span role="status">Audio unavailable in direct mode</span>
+  <span role="status">Audio unavailable</span>
 ));
 const directReplacements = new Map([
   ...layoutReplacements,
@@ -316,24 +285,8 @@ const directReplacements = new Map([
   ['AudioPlayer', DirectAudio],
 ]);
 
-const HubVideo = createComponentImplementation(VideoApi, () => (
-  <span role="status">Video unavailable for shared dashboards</span>
-));
-const HubAudio = createComponentImplementation(AudioPlayerApi, () => (
-  <span role="status">Audio unavailable for shared dashboards</span>
-));
-const hubReplacements = new Map([
-  ...directReplacements,
-  ['Video', HubVideo],
-  ['AudioPlayer', HubAudio],
-]);
-export function createResourceCatalog(policy: ImagePolicy) {
-  const selected =
-    policy === 'native'
-      ? replacements
-      : policy === 'hub'
-        ? hubReplacements
-        : directReplacements;
+export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
+  const selected = policy === 'url' ? replacements : directReplacements;
   return new Catalog<ReactCatalogComponent>(
     basicCatalog.id,
     basicCatalog.protocolVersion,
@@ -344,8 +297,9 @@ export function createResourceCatalog(policy: ImagePolicy) {
       ...basicCatalog.functions.values(),
       mergeObjectsFunction,
       nullInputFunction,
+      objectFromEntriesFunction,
     ],
     basicCatalog.themeSchema,
   );
 }
-export const resourceCatalog = createResourceCatalog('native');
+export const resourceCatalog = createResourceCatalog('url');

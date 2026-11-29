@@ -9,6 +9,7 @@ import {
   CallbackTransport,
   DeclarationError,
   ProtocolError,
+  WebSocketTransport,
   type JsonObject,
 } from '../src/index.js';
 
@@ -39,6 +40,29 @@ function messagesTransport(messages: JsonObject[], sent: JsonObject[] = []) {
     },
   );
 }
+
+test('manual sends reject empty surface IDs before writing', async () => {
+  const { StdioTransport } = await import('../src/node/index.js');
+  const sent: JsonObject[] = [];
+  const writes: string[] = [];
+  const transports = [
+    messagesTransport([], sent),
+    new WebSocketTransport({
+      send: (text) => writes.push(text),
+      async *[Symbol.asyncIterator]() {},
+    }),
+    new StdioTransport(),
+  ];
+  for (const transport of transports) {
+    await assert.rejects(
+      transport.send({ version: 'v0.9', deleteSurface: { surfaceId: '' } }),
+      /nonempty string/,
+    );
+    transport.stopReceiving();
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(writes, []);
+});
 
 function makeRuntime() {
   const state = { temperature: 50, result: null as string | null };

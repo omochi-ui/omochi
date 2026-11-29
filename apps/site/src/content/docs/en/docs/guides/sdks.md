@@ -5,13 +5,9 @@ sidebar:
   order: 1
 ---
 
-Build an app that receives a slider value in Python, TypeScript, or Rust. On Linux, macOS or Windows 11, [start the Hub](../../start/installation/) first:
+Build an app that receives a slider value in Python, TypeScript, or Rust. Choose a language below to publish the example as a local service. To display it in Omochi Dashboard, start the [Web app](../dashboards/) under the same OS user.
 
-```sh
-npx @omochi-ui/cli hub
-```
-
-Choose a language and create the following file in your own project. Each app publishes a local endpoint that the Hub discovers.
+For single-app development, use the [stdio preview](../../reference/cli/#dev) with a stdio transport. To embed a Surface in your own application, see [Embed an A2UI renderer](../renderers/).
 
 ## Python
 

@@ -1,128 +1,54 @@
-import { createPrivateDirectory } from './node/native-local.js';
 import { ReceiveQueue, ReceiveQueueOverflowError } from './receive-queue.js';
-import { randomBytes } from 'node:crypto';
-import {
-  openSync,
-  readSync,
-  writeSync,
-  closeSync,
-  unlinkSync,
-  rmdirSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import {
   isResourceFrame,
   validResourceRequest,
   RESOURCE_PROTOCOL,
   type ResourceFrame,
-} from '@omochi-ui/core';
+} from '@omochi-ui/core/browser';
 
-export const RESOURCE_MIME: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.avif': 'image/avif',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.m4a': 'audio/mp4',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-};
-export class ResourceRegistry {
-  private directory: string | null = null;
-  private entries = new Map<
-    string,
-    { filename: string; size: number; mime: string }
-  >();
+export interface ResourceStore {
+  bytes(data: Uint8Array, mimeType: string): string;
+  release(uri: string): void;
+  respond(frame: ResourceFrame): ResourceFrame;
+  close(): void;
+}
+
+/** Immutable, bounded byte resources for browser and server runtimes. */
+export class ResourceRegistry implements ResourceStore {
+  private entries = new Map<string, { data: Uint8Array; mime: string }>();
   private total = 0;
   private closed = false;
   constructor(
     readonly maxFileBytes = 1024 ** 3,
     readonly maxTotalBytes = 4 * 1024 ** 3,
   ) {}
-  file(
-    filename: string,
-    mimeType = RESOURCE_MIME[path.extname(filename).toLowerCase()],
-  ): string {
-    const fd = openSync(filename, 'r');
-    try {
-      return this.register(mimeType, (buffer) => readSync(fd, buffer));
-    } finally {
-      closeSync(fd);
-    }
-  }
-  bytes(data: Uint8Array, mimeType: string): string {
-    let offset = 0;
-    return this.register(mimeType, (buffer) => {
-      const length = Math.min(buffer.length, data.length - offset);
-      buffer.set(data.subarray(offset, offset + length));
-      offset += length;
-      return length;
-    });
-  }
-  private register(
-    mime: string | undefined,
-    read: (buffer: Buffer) => number,
-  ): string {
+  bytes(data: Uint8Array, mime: string): string {
     if (this.closed) throw new Error('resource registry closed');
-    if (!mime || !/^(image|audio|video)\/[a-zA-Z0-9.+-]+$/.test(mime))
+    if (!/^(image|audio|video)\/[a-zA-Z0-9.+-]+$/.test(mime))
       throw new Error('explicit media MIME type required');
-    if (!this.directory) {
-      const directory = path.join(
-        tmpdir(),
-        `omochi-resources-${randomBytes(16).toString('hex')}`,
-      );
-      createPrivateDirectory(directory);
-      this.directory = directory;
-    }
-    const id = randomBytes(16).toString('hex'),
-      filename = path.join(this.directory, id);
-    const fd = openSync(filename, 'wx', 0o600);
-    let size = 0;
-    try {
-      const buffer = Buffer.alloc(64 * 1024);
-      for (;;) {
-        const count = read(buffer);
-        if (!count) break;
-        size += count;
-        if (size > this.maxFileBytes || this.total + size > this.maxTotalBytes)
-          throw new Error('resource storage limit exceeded');
-        let offset = 0;
-        while (offset < count)
-          offset += writeSync(fd, buffer, offset, count - offset);
-      }
-    } catch (error) {
-      closeSync(fd);
-      unlinkSync(filename);
-      throw error;
-    }
-    closeSync(fd);
-    this.total += size;
-    this.entries.set(id, { filename, size, mime });
+    if (
+      data.byteLength > this.maxFileBytes ||
+      this.total + data.byteLength > this.maxTotalBytes
+    )
+      throw new Error('resource storage limit exceeded');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    this.entries.set(id, { data: new Uint8Array(data), mime });
+    this.total += data.byteLength;
     return `omochi://resources/${id}`;
   }
   release(uri: string): void {
     const id = /^omochi:\/\/resources\/([a-f0-9]{32})$/.exec(uri)?.[1];
     const entry = id ? this.entries.get(id) : undefined;
     if (entry && id) {
+      this.total -= entry.data.byteLength;
       this.entries.delete(id);
-      this.total -= entry.size;
-      unlinkSync(entry.filename);
     }
   }
   close(): void {
-    for (const id of this.entries.keys())
-      this.release(`omochi://resources/${id}`);
-    if (this.directory) {
-      rmdirSync(this.directory);
-      this.directory = null;
-    }
+    this.entries.clear();
+    this.total = 0;
     this.closed = true;
   }
   respond(frame: ResourceFrame): ResourceFrame {
@@ -138,35 +64,27 @@ export class ResourceRegistry {
     if (frame.op === 'stat')
       return {
         ...response,
-        size: entry.size,
+        size: entry.data.byteLength,
         mime: entry.mime,
         etag: `"${frame.resource}"`,
       };
     const offset = Number(frame.offset),
       length = Number(frame.length);
-    if (offset + length > entry.size) return { ...response, status: 416 };
-    try {
-      const fd = openSync(entry.filename, 'r'),
-        buffer = Buffer.alloc(length);
-      try {
-        const count = readSync(fd, buffer, 0, length, offset);
-        return {
-          ...response,
-          data: buffer.subarray(0, count).toString('base64'),
-        };
-      } finally {
-        closeSync(fd);
-      }
-    } catch {
-      return { ...response, status: 500 };
-    }
+    if (offset + length > entry.data.byteLength)
+      return { ...response, status: 416 };
+    return {
+      ...response,
+      data: btoa(
+        String.fromCharCode(...entry.data.subarray(offset, offset + length)),
+      ),
+    };
   }
 }
 /** Keep reading while an action executes, serving resource RPC independently. */
 export async function* resourceMessages<T>(
   input: AsyncIterable<T>,
   send: (frame: ResourceFrame) => Promise<void>,
-  registry?: ResourceRegistry,
+  registry?: ResourceStore,
   signal?: AbortSignal,
 ): AsyncIterable<T> {
   const queue = new ReceiveQueue<T>();

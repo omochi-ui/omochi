@@ -19,7 +19,7 @@ export class ReceiveQueue<T> {
   }
 
   push(value: T): void {
-    const bytes = Buffer.byteLength(JSON.stringify(value));
+    const bytes = new TextEncoder().encode(JSON.stringify(value)).byteLength;
     if (
       this.entries.length >= MAX_PENDING_MESSAGES ||
       this.bytes + bytes > MAX_PENDING_BYTES

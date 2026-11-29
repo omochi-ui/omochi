@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "omochi-agent-approval hook claude-code",
+            "timeout": 360
+          }
+        ]
+      }
+    ]
+  }
+}

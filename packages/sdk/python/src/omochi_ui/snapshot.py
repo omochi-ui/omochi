@@ -4,10 +4,24 @@ import copy
 import re
 from typing import Any
 
-_ARRAY_INDEX = re.compile(r"^(0|[1-9]\d*)$")
+_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 
 # `None` is a valid JSON value, so absence needs a distinct sentinel.
 _MISSING = object()
+
+
+def validate_message_surface_id(message: dict[str, Any]) -> None:
+    for key in (
+        "createSurface",
+        "updateComponents",
+        "updateDataModel",
+        "deleteSurface",
+    ):
+        if key in message:
+            body = message[key]
+            surface_id = body.get("surfaceId") if isinstance(body, dict) else None
+            if not isinstance(surface_id, str) or not surface_id:
+                raise ValueError("Surface ID must be a nonempty string")
 
 
 def _pointer_parts(path: str) -> list[str]:
@@ -17,23 +31,30 @@ def _pointer_parts(path: str) -> list[str]:
 
 
 def _is_array_index(value: str) -> bool:
-    return bool(_ARRAY_INDEX.match(value))
+    return bool(_ARRAY_INDEX.fullmatch(value))
 
 
 def _is_container(value: Any) -> bool:
     return isinstance(value, (dict, list))
 
 
-def _set_index(target: list[Any], index: int, value: Any) -> None:
-    # A write past the end leaves JSON nulls, matching a sparse array on the wire.
-    while len(target) <= index:
-        target.append(None)
-    target[index] = value
-
-
 def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
     if path in ("", "/"):
         return copy.deepcopy(value) if present else _MISSING
+
+    remaining_gaps = 100_000
+
+    def set_index(target: list[Any], index: int, entry: Any) -> None:
+        nonlocal remaining_gaps
+        gaps = max(index - len(target), 0)
+        if gaps > remaining_gaps or index >= 0xFFFF_FFFF:
+            raise ValueError("data model array growth exceeds allocation limit")
+        remaining_gaps -= gaps
+        if index >= len(target):
+            target.extend([None] * gaps)
+            target.append(entry)
+        else:
+            target[index] = entry
 
     parts = _pointer_parts(path)
     result: Any = copy.deepcopy(root) if root is not _MISSING else None
@@ -52,7 +73,7 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
             child = current[position] if position < len(current) else None
             if not _is_container(child):
                 child = [] if _is_array_index(next_part) else {}
-                _set_index(current, position, child)
+                set_index(current, position, child)
         else:
             child = current.get(part)
             if not _is_container(child):
@@ -68,7 +89,7 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
             )
         position = int(last)
         if present:
-            _set_index(current, position, copy.deepcopy(value))
+            set_index(current, position, copy.deepcopy(value))
         elif position < len(current):
             del current[position]
     elif present:
@@ -102,6 +123,7 @@ class A2uiSnapshot:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
 
     def apply(self, message: dict[str, Any]) -> None:
+        validate_message_surface_id(message)
         if "createSurface" in message:
             surface_id = message["createSurface"]["surfaceId"]
             if surface_id in self._surfaces:
@@ -117,7 +139,16 @@ class A2uiSnapshot:
                 if not isinstance(component_id, str):
                     # Malformed wire messages consistently raise ValueError.
                     raise ValueError("component must contain a string id")  # noqa: TRY004
-                components[component_id] = copy.deepcopy(component)
+                replacement = copy.deepcopy(component)
+                if "component" not in replacement:
+                    previous = components.get(
+                        component_id, surface.components.get(component_id)
+                    )
+                    if previous is not None and isinstance(
+                        previous.get("component"), str
+                    ):
+                        replacement["component"] = previous["component"]
+                components[component_id] = replacement
             surface.components.update(components)
         elif "updateDataModel" in message:
             update = message["updateDataModel"]

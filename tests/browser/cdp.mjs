@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { once } from 'node:events';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 /** Real Chromium, with an isolated private profile supplied by the caller. */
 export async function chromium(directory, extraArgs = []) {
@@ -21,38 +23,36 @@ export async function chromium(directory, extraArgs = []) {
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  let endpoint = '';
   let startupError;
-  const announced = new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            'Chromium startup timed out; set CHROMIUM_BIN to Chromium 156+.',
-          ),
-        ),
-      15000,
-    );
-    child.once('error', (error) => {
-      clearTimeout(timer);
-      startupError = error;
-      reject(new Error('Chromium unavailable; set CHROMIUM_BIN.'));
-    });
-    child.once('exit', () => {
-      clearTimeout(timer);
-      if (!endpoint) reject(new Error('Chromium exited before startup.'));
-    });
-    child.stderr.on('data', (chunk) => {
-      const match = chunk
-        .toString()
-        .match(/DevTools listening on (ws:\/\/\S+)/);
-      if (match && !endpoint) {
-        endpoint = match[1];
-        clearTimeout(timer);
-        resolve(endpoint);
-      }
-    });
+  child.once('error', (error) => {
+    startupError = error;
   });
+  let diagnostics = '';
+  const recordDiagnostic = (chunk) => {
+    diagnostics = (diagnostics + chunk).slice(-2048);
+  };
+  child.stderr.setEncoding('utf8').on('data', recordDiagnostic);
+  async function debuggerPort() {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      if (startupError) throw startupError;
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error(`Chromium exited before startup: ${diagnostics}`);
+      try {
+        const contents = await readFile(
+          join(directory, 'DevToolsActivePort'),
+          'utf8',
+        );
+        const [port, endpoint] = contents.split('\n');
+        if (/^\d+$/.test(port) && endpoint?.startsWith('/devtools/browser/'))
+          return port;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      await delay(50);
+    }
+    throw new Error(`Chromium startup timed out: ${diagnostics}`);
+  }
   let socket;
   let sequence = 0;
   let ended = false;
@@ -79,9 +79,11 @@ export async function chromium(directory, extraArgs = []) {
     }
   }
   try {
-    const address = new URL(await announced);
+    const port = await debuggerPort();
+    child.stderr.off('data', recordDiagnostic);
+    child.stderr.resume();
     const targets = await (
-      await fetch(`http://${address.host}/json/list`)
+      await fetch(`http://127.0.0.1:${port}/json/list`)
     ).json();
     socket = new WebSocket(
       targets.find((target) => target.type === 'page').webSocketDebuggerUrl,

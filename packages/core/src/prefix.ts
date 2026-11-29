@@ -12,13 +12,7 @@ import {
   joinRouteId,
 } from './service-id.js';
 
-/** Surface id carriers in the four A2UI v0.9 server messages. */
-const SERVER_SURFACE_KEYS = [
-  'createSurface',
-  'updateComponents',
-  'updateDataModel',
-  'deleteSurface',
-] as const;
+import { SERVER_SURFACE_KEYS } from './surface-message.js';
 
 /**
  * Surface id carriers in A2UI v0.9 client messages. `A2uiClientMessageSchema` is

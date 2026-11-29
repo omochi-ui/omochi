@@ -93,7 +93,7 @@ Apps からサービスの Surface を選んで操作できます。Connections 
 
 native catalog の Column は表示領域を超える内容を縦にスクロールし、weight を持つ子と暗黙の flex には有限の高さを配分します。ネストと Modal 内も同じ実装です。Modal の bottom sheet は Surface のレンダラー世代が所有し、削除・置換・切断・forget・休止・画面離脱で、その Surface の route だけを閉じます。
 
-iOS 向けに `../../vendor` の netdev / netwatch に限定的なパッチがあります。macOS 専用の libc 型を使用せず、iOS のアドレス一覧と5秒間隔の foreground 監視を使用します。default route / home router / IPv6 付加フラグの取得には制限があります。詳細は vendor の README を参照してください。
+iOS 向けに `../../vendor` の netwatch に限定的なパッチがあります。macOS 専用の libc 型を使用せず、iOS のアドレス一覧と5秒間隔の foreground 監視を使用します。default route / home router / IPv6 付加フラグの取得には制限があります。詳細は vendor の README を参照してください。
 
 本番の LAN discovery は共通 Rust transport 層で選択します。iOS / macOS は OS Bonjour、Windows は OS DNS-SD、Linux は Avahi があれば D-Bus 経由、なければ Rust mDNS、Android は既存の Rust mDNS を使います。multicast entitlement は追加していません。iOS はビルド確認のみで、実機の許可ダイアログ・復帰・再発見の完了判定は引き続き未達です。[検証記録](docs/validation.md) を参照してください。
 

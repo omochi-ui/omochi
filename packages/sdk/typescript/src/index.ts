@@ -10,11 +10,7 @@ export {
   ProtocolError,
 } from './errors.js';
 export { Reconciler } from './reconcile.js';
-export {
-  CallbackTransport,
-  StdioTransport,
-  WebSocketTransport,
-} from './transport.js';
+export { CallbackTransport, WebSocketTransport } from './transport.js';
 export type {
   A2UIMessage,
   ActionCall,
@@ -42,3 +38,5 @@ export { Expr, mergeObjects, MERGE_OBJECTS_CAPABILITY } from './expression.js';
 export type { InputExpr } from './expression.js';
 
 export type { ModelBinding as Binding } from './builder.js';
+
+export type { ResourceStore } from './resources.js';

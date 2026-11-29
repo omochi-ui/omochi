@@ -1,0 +1,94 @@
+name: Wasm GUI app
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/wasm-app.yml'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - 'examples/wasm-counter/**'
+      - 'packages/wasm-app/**'
+      - 'packages/native-renderer/**'
+      # The Wasm host links core and egui. Keep shared workspace manifests in scope.
+      - '!packages/native-renderer/cpp/**'
+      - '!packages/native-renderer/ffi/src/**'
+      - '!packages/native-renderer/gpui/src/**'
+      - '!packages/native-renderer/gpui/examples/**'
+      - '!packages/native-renderer/evidence/**'
+      - 'packages/sdk/rust/**'
+      - 'spec/wit/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-app-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  component:
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.component.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+      - name: Build the shared component once
+        id: component
+        run: |
+          cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/wasm-counter/Cargo.toml
+          cp examples/wasm-counter/target/wasm32-wasip2/release/omochi_wasm_counter.wasm counter.wasm
+          echo "sha256=$(sha256sum counter.wasm | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: counter-component
+          path: counter.wasm
+
+  window:
+    needs: component
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/wasm-app -> target
+      - uses: actions/download-artifact@v8
+        with:
+          name: counter-component
+      - name: Install Linux display libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev xvfb xauth
+      - name: Build the native host and packaging command
+        run: cargo build --locked --workspace --features counter-smoke --manifest-path packages/wasm-app/Cargo.toml
+      - name: Test packaging and component validation
+        run: cargo test --locked --manifest-path packages/wasm-app/Cargo.toml -p omochi
+      - name: Exercise WIT without a window
+        run: cargo run --locked --no-default-features --manifest-path packages/wasm-app/host/Cargo.toml --example check_counter -- counter.wasm
+      - name: Verify the packaged window
+        shell: bash
+        env:
+          COMPONENT_SHA256: ${{ needs.component.outputs.sha256 }}
+        run: |
+          run=(python packages/wasm-app/verify_pack.py counter.wasm "$COMPONENT_SHA256" packages/wasm-app/target/debug evidence)
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packaged-counter-${{ matrix.os }}
+          path: |
+            evidence/*.tar.gz
+            evidence/*.sha256
+            evidence/*.jsonl
+            evidence/*.png

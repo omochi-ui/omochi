@@ -22,6 +22,7 @@ from .catalog import BASIC_CATALOG, Catalog
 from .errors import DeclarationError, ProtocolError
 from .expression import Expr, encode_input, references
 from .inputs import compose
+from .ir import validate_declaration_surface_id
 from .reconcile import Reconciler
 from .references import compatible_type
 from .resources import ResourceRegistry, hello
@@ -147,6 +148,7 @@ class App(Generic[StateType, UIType]):
         def register(view: ViewType) -> ViewType:
             if self._built:
                 raise DeclarationError("app is already built")
+            validate_declaration_surface_id(surface_id)
             if surface_id in self._views:
                 raise DeclarationError(f"surface already registered: {surface_id!r}")
             self._views[surface_id] = view

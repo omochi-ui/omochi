@@ -5,6 +5,15 @@ use serde_json::{Map, Value};
 
 pub type JsonObject = Map<String, Value>;
 
+pub(crate) fn validate_declaration_surface_id(id: &str) -> crate::Result<()> {
+    if id.is_empty() {
+        return Err(crate::Error::Declaration(
+            "Surface ID must be a nonempty string".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Slot {

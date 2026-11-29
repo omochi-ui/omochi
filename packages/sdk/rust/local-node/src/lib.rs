@@ -16,7 +16,7 @@ pub struct LocalContext {
 #[napi]
 impl LocalContext {
     #[napi(constructor)]
-    pub fn new(mut env: Env) -> Result<Self> {
+    pub fn new(env: Env) -> Result<Self> {
         let inner = Arc::new(omochi_local::binding::Context::default());
         env.add_env_cleanup_hook(inner.clone(), |inner| {
             let _ = std::thread::spawn(move || {

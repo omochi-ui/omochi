@@ -12,9 +12,11 @@ sidebar:
 | App | `App(state)` | `new App(state)` | `App::new(state)` |
 | Action登録 | `@app.action`または`@app.action(name)` | `app.action(name, schema, handler)` | `app.action::<Input, _, _>(name, handler)?` |
 | ビュー登録 | `app.mount(view)`または`@app.surface(name)` | `app.surface(name, view)` | `app.surface(name, view)?` |
-| stdio起動 | `await app.start()` | `await app.start()` | `app.start().await` |
+| stdio起動 | `await app.start()` | `await app.start(new StdioTransport())` | `app.start().await` |
 | Transport指定 | `await app.start(transport)` | `await app.start(transport)` | `app.start_with(transport).await` |
 | 状態更新 | `await ctx.update(mutator)` | `await ctx.update(mutator)` | `ctx.update(mutator).await?` |
+
+TypeScriptでは `StdioTransport` を `@omochi-ui/sdk/node` からimportします。
 
 Pythonはハンドラーの第1引数の型注釈から入力スキーマを推論します。明示する場合は`schema=`を使います。状態更新には`async with ctx.update() as state:`も使えます。TypeScriptはスキーマ引数が必須です。Rustはハンドラーの入力型へデシリアライズし、型付きの入力式とフィールド参照には`ActionInput`をderiveします。
 

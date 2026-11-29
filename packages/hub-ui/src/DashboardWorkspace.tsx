@@ -14,7 +14,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { SurfaceView, useA2uiSource } from '@omochi-ui/renderer';
+import { SurfaceView, useA2uiSource } from './renderer/surface.js';
 import { Button } from './Button.js';
 import { Icon } from './Icon.js';
 import { PanelGrid } from './PanelGrid.js';
@@ -70,7 +70,7 @@ export function DashboardWorkspace({
   const { t } = useTranslation();
   const session = useA2uiSource(environment.session);
   const services: readonly ServiceView[] = session.services;
-  const direct = environment.session.imagePolicy === 'sdk-png';
+  const direct = environment.serviceSelection === 'selected-service';
   const shared =
     environment.authority.kind === 'share'
       ? environment.authority.permissions
@@ -210,7 +210,7 @@ export function DashboardWorkspace({
     }
   }, [selected, board, onLocationChange]);
   useEffect(() => {
-    document.title = `${active?.name ?? t('workspace.title')} · omochi`;
+    document.title = `${active?.name ?? t('workspace.title')} · Omochi Dashboard`;
   }, [active?.name, t]);
   useEffect(() => {
     if (confirmation) confirmDialog.current?.showModal();
@@ -575,7 +575,7 @@ export function DashboardWorkspace({
               d="M32 12h20q24 0 24 24v-2h1a13 13 0 0 1 13 13v2a13 13 0 0 1-13 13h-1q-1 22-24 22H32Q8 84 8 60V36Q8 12 32 12Zm27 36a17 17 0 1 0-34 0 17 17 0 0 0 34 0Z"
             />
           </svg>{' '}
-          omochi <span className="brand-tag">hub</span>
+          Omochi <span className="brand-tag">Dashboard</span>
         </a>
         {connectionSidebar}
         {!connectionSidebar && connectionUi && (

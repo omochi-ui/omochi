@@ -1,0 +1,13 @@
+[package]
+name = "omochi-renderer-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+omochi-renderer-core.workspace = true
+omochi-renderer-media = { path = "../media" }
+
+[lib]
+crate-type = ["cdylib"]

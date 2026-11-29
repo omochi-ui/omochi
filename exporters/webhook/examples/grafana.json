@@ -1,0 +1,19 @@
+{
+  "receiver": "On-call",
+  "status": "firing",
+  "title": "Kitchen temperatures",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": { "alertname": "Oven hot", "zone": "east" },
+      "annotations": {
+        "description": "Oven above threshold\n\n---\n\nInspect sensor"
+      }
+    },
+    {
+      "status": "resolved",
+      "labels": { "alertname": "Fridge warm", "zone": "west" },
+      "annotations": { "description": "Fridge back in range" }
+    }
+  ]
+}

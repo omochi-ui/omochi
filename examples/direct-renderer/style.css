@@ -1,0 +1,22 @@
+body {
+  max-width: 48rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  font-family: system-ui, sans-serif;
+  color: #282521;
+}
+#root {
+  margin-top: 2rem;
+}
+.omochi-surface,
+.omochi-surface * {
+  box-sizing: border-box;
+}
+.omochi-surface {
+  --a2ui-spacing-m: 1rem;
+}
+.omochi-surface input[type='range'] {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}

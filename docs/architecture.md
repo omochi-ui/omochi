@@ -4,17 +4,30 @@
 
 This document describes the current implementation for contributors: runtime
 semantics, module responsibilities, connection boundaries, persistence and
-verification. It covers the three SDKs, native services, browser renderer,
-dashboard, Flutter client and distribution tooling. Detailed wire contracts are
+verification. It covers SDKs, renderers, plugin and Wasm hosts, exporters,
+Omochi Dashboard and distribution tooling. Detailed wire contracts are
 linked where they apply. User instructions live in the bilingual documentation
 site; dated acceptance records and archived designs have their own scope.
 
 Omochi attaches declarative UIs to running programs. Applications own state and
 action handlers, SDKs emit A2UI v0.9, and clients render and return concrete action
-input. The server implementation is Rust. React and Flutter are separate
-rendering adapters. npm CLI packages launch native executables.
+input. Renderers keep a local representation of each Surface. A host chooses how
+to deliver messages to the renderer and route an Action back to the application
+that owns the Surface.
 
 ## System paths
+
+| Application or integration | Who owns the work | Entry point |
+| --- | --- | --- |
+| SDK and Web Renderer | The app declares its UI and handles Actions. The React renderer consumes messages in the browser, over an in-memory callback or WebSocket. | [Direct SDK and renderer example](../examples/direct-renderer/README.md) |
+| Native Renderer | An egui, GPUI, Qt Widgets or Dear ImGui host supplies the window and event loop. A shared Rust core applies JSON updates and resolves Actions. | [Embedding examples and Basic Catalog support](../packages/native-renderer/README.md) |
+| Plugin | The host chooses the process, connection, permissions and isolation. The plugin supplies SDK Surfaces and can push progress independently of user input. The host renders incoming updates and routes each Action to its live producer. | [Rust host and plugin guide](../packages/plugin/README.md) |
+| Exporter | A publisher translates external state into A2UI. For example, a Webhook receipt has a selection Action, while a training update can arrive without one. Both support stdio for direct use and service publication for Dashboard. | [Webhook](../exporters/webhook/README.md) · [PyTorch](../exporters/pytorch/README.md) |
+| Wasm GUI app | One component owns the app state. Each OS host calls it using Wasmtime and WASI Preview 2 and presents its Surfaces using egui. `omochi pack` combines the component with the target's host. | [Counter build and pack guide](../examples/wasm-counter/README.md) · [WIT interface](../spec/wit/app.wit) |
+| Omochi Dashboard | The provider's Gateway makes services available to authorized Hubs. A Hub aggregates those services and owns boards and sharing. Users view and operate the Surfaces through the Web or Flutter client. | [Viewer and provider guide](../apps/site/src/content/docs/en/docs/guides/dashboards.md) · [Flutter](../apps/mobile/README.md) |
+
+For single-app development, the Rust dev bridge connects the browser preview to a stdio app.
+For Dashboard, the Hub and Gateway add discovery, routing and board ownership.
 
 ```text
 TypeScript / Python / Rust app
@@ -34,6 +47,24 @@ Single app ── stdio JSONL ── Rust dev bridge ── WebSocket / HTTP res
 The hosted dashboard's web server supplies static assets. Application traffic
 flows between the client and the selected native Hub. Direct browser-to-Gateway
 aggregation is an opt-in implementation under `experiments/browser-dashboard`.
+
+### Implementation dependencies
+
+The following dependencies drive integration and testing. The linear PR stack
+orders changes for review. Adjacent PRs can implement independent paths.
+
+| Work | Required handoff |
+| --- | --- |
+| Native Renderer [#15](https://github.com/omochi-ui/omochi/issues/15) | The typed SDK and reconciliation fixtures from [#10](https://github.com/omochi-ui/omochi/issues/10) supply the producer. For the egui handoff, **Run** emits one `run` Action from SDK component `action:run` with `context.input` resolved to `"Done"`. The SDK updates the same Surface from Ready to Done. The four-host check also uses a smaller shared input. [SDK round trip](../spec/fixtures/native-renderer-sdk.json) · [Four-host fixture](../spec/fixtures/native-renderer.json) |
+| Plugin [#16](https://github.com/omochi-ui/omochi/issues/16) | Uses the egui handoff from #15 for the subprocess example. Test both the Action round trip and progress pushed by the child, including cleanup when it exits. |
+| Wasm [#19](https://github.com/omochi-ui/omochi/issues/19) | The Rust SDK's `embedded` feature supplies the UI runtime without native IPC. The headless WIT test runs without compiling egui. Cargo still resolves the optional renderer path, so the checkout must contain the #15 manifest. GUI integration also needs the working egui handoff. The OS matrix packs the same component digest and checks that a click advances the counter from 0 to 1. [Platform verification](../.github/workflows/wasm-app.yml) |
+| Exporter [#17](https://github.com/omochi-ui/omochi/issues/17) | Follows the independently packaged Agent Approval example from [PR #20](https://github.com/omochi-ui/omochi/pull/20). The existing Dashboard and standalone Web Renderer replay the same messages and emit the same receipt-selection Action. [Compatibility fixture and checks](../exporters/README.md#compatibility-checks) |
+| Dashboard [#18](https://github.com/omochi-ui/omochi/issues/18) | Builds on PR #20's SDK/Web Renderer separation and direct example. The existing Gateway/Hub path accepts compatible publishers, including the #17 exporters. [Migration guide](migrations/sdk-renderer-separation.md) |
+
+The four native renderers implement the A2UI v0.9.1 Basic Catalog and accept the
+v0.9 messages used by the Plugin and Wasm examples. See the [native panel
+integration guide](../packages/native-renderer/README.md) for host dependencies,
+bindings and media playback.
 
 ## Domain objects and ownership
 
@@ -81,6 +112,9 @@ domains. None promotes a peer into another role implicitly.
 | `crates/utils` | `omochi-utils` publishers, command/process/watch/stream/tail/HTTP modes and MCP server |
 | `crates/native-bridge` | C ABI v2 for Flutter's embedded Hub and external-Hub client |
 | `packages/renderer` | React A2UI session/model application, Surface rendering, input expressions and media adapters |
+| `packages/native-renderer` | Shared v0.9.1 and v0.9 panel state and Rust/C++ embedding adapters |
+| `packages/plugin` | Host-owned plugin connections and the subprocess host/worker example |
+| `packages/wasm-app` | Wasmtime host and the `omochi pack` command |
 | `packages/hub-ui` | Local/hosted dashboard entries, board repositories, layout editor, owner/share UI and client identity/recovery |
 | `packages/dev-server` | Vite single-application preview using the shared renderer |
 | `packages/hub-transport` | Hosted client's WASM iroh transport to a native Hub; independent Cargo workspace |
@@ -88,7 +122,8 @@ domains. None promotes a peer into another role implicitly.
 | `apps/dashboard` | Static hosted dashboard Worker and HTTP header policy |
 | `apps/mobile` | Flutter/GenUI, native library build, OS storage, deep links and lifecycle adapters |
 | `apps/site`, `apps/mobile-site` | Bilingual documentation and mobile landing page |
-| `examples` | SDK programs, media, quickstart compositions and agent-approval integration |
+| `examples` | SDK programs, media, quickstart compositions and direct-renderer and Wasm counter examples |
+| `exporters` | Independently installable Agent Approval, Webhook and PyTorch publishers |
 | `spec` | Protocol contracts, normalized IR/board schemas and conformance fixtures |
 | `tests`, `scripts`, `.github/workflows` | Cross-process/browser checks, build/package/release automation and CI |
 | `deploy` | Native container, relay and static-site deployment configuration |
@@ -171,7 +206,8 @@ cross-language ordering.
 
 ## Local publication, discovery and Gateway
 
-SDK transports default to stdio JSONL for a single child-process integration.
+For a single child process, Python and Rust use stdio JSONL by default.
+TypeScript applications pass a `StdioTransport` from `@omochi-ui/sdk/node`.
 All three SDKs expose `LocalServerTransport` for discovery. TypeScript also
 supplies callback/WebSocket transports and a Node/Bun WebSocket server.
 The shared `omochi-local` module owns local publication and byte streams;
@@ -218,6 +254,10 @@ has a generation. Losing/replacing it retracts its Surfaces; reconnect requires 
 fresh snapshot. Resource announcements/replies are excluded from UI snapshots.
 One service exceeding replay bounds is retracted without invalidating unrelated
 services. Roster admission is bounded by both service count and encoded bytes.
+Component updates replace the stored definition in place. When a replacement
+omits `component`, the snapshot retains its preceding type and replays it with
+the replacement's properties. See [Gateway v4](../spec/gateway-v4.md) for replay
+ordering.
 
 Gateway v4 uses a nonempty UTF-8 JSON body with a four-byte big-endian length,
 bounded to 4 MiB, on both local IPC streams and remote iroh. Control streams
@@ -341,12 +381,19 @@ grant records and live application state. See the
 [schema](../spec/board-export.schema.json) and
 [codec](../packages/hub-ui/src/board-codec.ts).
 
-[`packages/renderer`](../packages/renderer/src/session.ts) connects a `LiveSession`
-to one authoritative A2UI processor sink. It applies source messages synchronously,
-tracks leases and exposes snapshots for React observers. Observers do not apply
-messages or acknowledge delivery independently. Closing a session stops its
-source, retracts Surfaces and releases model/image state. Layout and media
-overrides adapt the Basic Catalog while preserving A2UI actions and data paths.
+[`packages/renderer`](../packages/renderer/src/a2ui.tsx) consumes A2UI messages
+synchronously and emits client messages without knowing the SDK, Hub, or service
+addresses. Catalogs and media resolution are supplied by the consuming app.
+Its standalone controller stores explicit `null` in v0.9 data model updates and
+deletes an entry when `value` is omitted. Array deletion shifts later items.
+A pointer edit can fill up to 100,000 skipped array slots with JSON `null`.
+See the [shared snapshot fixture](../spec/fixtures/snapshot.json) for replay
+examples and boundary cases.
+
+The [dashboard adapter](../packages/hub-ui/src/renderer/session.ts) connects a
+LiveSession to this sink, owns leases and image lifetimes, and exposes dashboard
+snapshots. Observers do not apply messages or acknowledge delivery independently.
+Closing the adapter stops its source, retracts surfaces and releases state.
 
 The dashboard editor keeps a draft, detects conflicting saves and supports grid
 drag/resize plus keyboard/button layout adjustments. Board view hides navigation
@@ -379,12 +426,15 @@ capacity details live in the [mobile guide](../apps/mobile/README.md).
 ## Resources, image policy and capacity
 
 [`resources/1`](../spec/resources.md) is separate control traffic on SDK
-stdio/local IPC/WebSocket connections. Registries copy immutable bytes into
-private temporary storage and allocate opaque IDs. `stat` returns size/MIME/ETag;
-`read` pulls at most 24 KiB. Gateway v4 carries one exchange per resource stream,
-and local HTTP adapters retain HEAD, ETag and single-range semantics. Resource
-frames/bytes never become A2UI snapshot state. Normal shutdown removes owned
-temporary storage; abrupt termination may leave files.
+stdio/local IPC/WebSocket connections. Registries copy bytes at registration
+and allocate opaque IDs. TypeScript's default `ResourceRegistry` keeps the copy
+in memory. Node applications can select `FileResourceRegistry` for private
+temporary files, which the Python and Rust registries also use. `stat` returns
+the size, MIME type and ETag. `read` pulls at most 24 KiB. Gateway v4 carries
+one exchange per resource stream, and local HTTP adapters retain HEAD, ETag
+and single-range semantics. Resource frames/bytes never become A2UI snapshot
+state. Normal shutdown releases owned storage. Abrupt termination may leave
+temporary files in disk-backed registries.
 
 Images have an additional subscription policy. Local browsers opt into
 [`images/1`](../spec/hub-browser-images.md); hosted and native clients use scoped
@@ -438,8 +488,9 @@ periodic command watch, managed process, stdin stream, file tail and HTTP monito
 Its stdio MCP server exposes `publish_messages`, `list_surfaces` and `read_events`.
 Events are cursor-based observations; publishing an action event does not execute
 code by itself. The shared publisher validates ordered A2UI batches and maintains
-replay state. The agent-approval example is an application built on these
-boundaries, not a separate authorization mechanism in the Hub.
+replay state. The [Agent Approval exporter](../exporters/agent-approval/README.md)
+receives hook requests on a separate `approval.sock` and publishes their surfaces
+through the TypeScript SDK’s `LocalServerTransport`.
 
 ## Build, distribution and verification
 

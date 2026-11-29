@@ -1,0 +1,20 @@
+[package]
+name = "omochi-renderer-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+omochi-renderer-core.workspace = true
+omochi-renderer-media = { path = "../media" }
+gpui = "=0.2.2"
+gpui-component = "=0.5.1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+gpui-component-assets = "=0.5.1"
+# GPUI 0.2.2's zed-async-tar uses xattr 0.2, which references the removed Linux ENOATTR alias.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.177"

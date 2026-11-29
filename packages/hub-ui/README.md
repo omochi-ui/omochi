@@ -1,4 +1,8 @@
-# Dashboard UI
+# Omochi Dashboard for the Web
+
+Start with the [Dashboard guide](https://omochi.fyi/en/docs/guides/dashboards/) to connect a service, place its surface on a board and send an Action back to it. The [Flutter app](../../apps/mobile/README.md) provides a native client for the same services.
+
+![Omochi Dashboard showing the version reported after the Node version action](docs/dashboard.webp)
 
 The local entry connects to native Hub HTTP/WS/SSE. The hosted entry connects to
 that Hub over iroh with owner or share grants, using `@omochi-ui/hub-transport`.
@@ -7,6 +11,11 @@ aggregation remains an [opt-in experiment](../../experiments/browser-dashboard/R
 
 See [architecture](../../docs/architecture.md), [sharing and recovery](../../docs/dashboard-sharing.md),
 [UI behavior](../../docs/dashboard-ui.md) and [hosted deployment](../../apps/dashboard/README.md).
+
+`@omochi-ui/hub-ui/preview` exports `useA2uiSession(url)` and `SurfaceView` for
+the development preview. This application adapter owns the native connection,
+image negotiation, acknowledgements, revocable image scopes and service resource
+routes; the standalone renderer remains independent of the Hub.
 
 ## Localization
 
@@ -60,3 +69,12 @@ cold share startup, remembered dashboards, explicit share persistence, cross-tab
 endpoint ownership, and narrow Japanese layouts. It uses Chromium with real
 IndexedDB/Web Locks and controlled transport responses. Screenshots are written
 to `/tmp/omochi-connections-screenshots` (or `SCREENSHOT_DIR`).
+
+## Application boundary
+
+This package implements the dashboard application and builds its local and hosted
+assets. `apps/dashboard` hosts those assets; it is not the renderer library.
+The dashboard owns service discovery, connection state, sharing, boards, and
+resource authorization. Its `src/renderer` adapters feed A2UI into the public
+renderer package. The renderer can also be used without this application or a
+Hub, as demonstrated by `examples/direct-renderer`.

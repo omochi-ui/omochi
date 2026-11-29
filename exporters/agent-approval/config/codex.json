@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "omochi-agent-approval hook codex",
+            "timeout": 360,
+            "statusMessage": "Waiting for Omochi approval"
+          }
+        ]
+      }
+    ]
+  }
+}

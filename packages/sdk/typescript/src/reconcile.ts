@@ -1,5 +1,5 @@
 import { setOwn } from './json.js';
-import { CapabilityError } from './errors.js';
+import { assertDeclarationSurfaceId, CapabilityError } from './errors.js';
 import type {
   A2UIMessage,
   Declaration,
@@ -168,6 +168,7 @@ export class Reconciler {
       );
 
     const surfaceId = declaration.surfaceId;
+    assertDeclarationSurfaceId(surfaceId);
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
       Object.entries(declaration.locals).map(([key, local]) => [

@@ -1,8 +1,8 @@
 import { Schema } from './schema.js';
 import { A2uiClientErrorSchema } from '@a2ui/web_core/v0_9';
 import { encodeInput, type InputExpr } from './expression.js';
-import { resourceHello } from '@omochi-ui/core';
-import { ResourceRegistry } from './resources.js';
+import { resourceHello } from '@omochi-ui/core/browser';
+import { ResourceRegistry, type ResourceStore } from './resources.js';
 import { UI } from './builder.js';
 import {
   BASIC_CATALOG,
@@ -10,9 +10,13 @@ import {
   type CatalogDefinition,
   type ComponentMap,
 } from './catalog.js';
-import { DeclarationError, ProtocolError } from './errors.js';
+import {
+  assertDeclarationSurfaceId,
+  DeclarationError,
+  ProtocolError,
+} from './errors.js';
 import { Reconciler } from './reconcile.js';
-import { StdioTransport, type Transport } from './transport.js';
+import { type Transport } from './transport.js';
 import type {
   A2UIMessage,
   ActionCall,
@@ -48,10 +52,11 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
   constructor(
     readonly state: State,
     readonly catalog: CatalogDefinition<Components> = BASIC_CATALOG as CatalogDefinition<Components>,
-    readonly resources = new ResourceRegistry(),
+    readonly resources: ResourceStore = new ResourceRegistry(),
   ) {}
   surface(surfaceId: string, view: View<State, Components>): this {
     if (this.built) throw new DeclarationError('app is already built');
+    assertDeclarationSurfaceId(surfaceId);
     if (this.views.has(surfaceId))
       throw new DeclarationError(
         `surface already registered: ${JSON.stringify(surfaceId)}`,
@@ -93,7 +98,7 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
       this.resources,
     );
   }
-  async start(transport: Transport = new StdioTransport()): Promise<void> {
+  async start(transport: Transport): Promise<void> {
     await this.build().start(transport);
   }
 }
@@ -131,7 +136,7 @@ export class Runtime<
     private readonly catalog: CatalogDefinition<Components>,
     private readonly views: Map<string, View<State, Components>>,
     private readonly actions: Map<string, RegisteredAction<State>>,
-    readonly resources = new ResourceRegistry(),
+    readonly resources: ResourceStore = new ResourceRegistry(),
   ) {}
   get appRevision(): number {
     return this.revision;
@@ -320,7 +325,7 @@ export class Runtime<
     await this.closedPromise;
     await this.shutdownPromise;
   }
-  async start(transport: Transport = new StdioTransport()): Promise<void> {
+  async start(transport: Transport): Promise<void> {
     if (this.started)
       throw new DeclarationError('runtime has already been started');
     if (this.closed)

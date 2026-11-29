@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "command": "omochi-agent-approval hook cursor",
+        "matcher": ".*",
+        "timeout": 360,
+        "failClosed": false
+      }
+    ]
+  }
+}

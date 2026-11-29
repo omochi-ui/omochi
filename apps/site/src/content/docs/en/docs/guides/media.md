@@ -15,7 +15,19 @@ ui.image(photo)
 ui.video(clip)
 ```
 
-TypeScript uses `app.resources.file(path, mimeType?)` and `app.resources.bytes(data, mimeType)`. Rust uses `app.resources.file(path, Option<&str>)?` and `app.resources.bytes(&data, mime)?`. All return `omochi://resources/<id>` URIs. The browser does not need access to the app's filesystem.
+In TypeScript, `app.resources.bytes(data, mimeType)` works in the browser and on the server. The default registry keeps a copy in memory. To register files or use disk-backed byte storage in Node.js or Bun, create a `FileResourceRegistry`:
+
+```ts
+import { App } from "@omochi-ui/sdk";
+import { FileResourceRegistry } from "@omochi-ui/sdk/node";
+
+const resources = new FileResourceRegistry();
+const app = new App({}, undefined, resources);
+const photo = resources.file("photo.png");
+app.surface("main", (ui) => ui.image(photo));
+```
+
+Rust uses `app.resources.file(path, Option<&str>)?` and `app.resources.bytes(&data, mime)?`. Each SDK returns an `omochi://resources/<id>` URI.
 
 ## Registration and release
 
@@ -29,4 +41,4 @@ Local Hubs and the development bridge deliver images, audio, and video, supporti
 
 To publish a remote image, include its complete URI in Surface state, as in `ui.image(photo)`. URLs constructed later by a component or embedded only in Markdown destinations do not publish images. Clients have delivery and decode limits separate from SDK registration limits.
 
-The [mobile and desktop app](../mobile/) has platform-specific support. See the [media samples](https://github.com/omochi-ui/omochi/tree/main/examples/media) and [custom transport delivery](../../reference/transports/#custom-resource-delivery).
+The [mobile and desktop app](../mobile/) has platform-specific support. If you [embed your own renderer](../renderers/), the host handles resource resolution. See the [media samples](https://github.com/omochi-ui/omochi/tree/main/examples/media) and [custom transport delivery](../../reference/transports/#custom-resource-delivery).

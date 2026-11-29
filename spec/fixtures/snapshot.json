@@ -2,9 +2,9 @@
   "description": "Materializing a shared A2UI v0.9 stream into the compact replay a late renderer receives.",
   "messages": [
     { "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test", "sendDataModel": true } },
-    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "Old" }] } },
+    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "Old", "variant": "h1" }, { "id": "root", "text": "Intermediate" }] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 0, "obsolete": true, "nested": { "list": [1, 2] } } } },
-    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "New" }] } },
+    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "text": "New" }] } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/count", "value": 5 } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/obsolete" } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/nested/list/1", "value": 9 } },
@@ -26,6 +26,7 @@
     { "version": "v0.9", "createSurface": { "surfaceId": "aux", "catalogId": "second" } },
     { "version": "v0.9", "updateDataModel": { "surfaceId": "aux", "path": "/", "value": { "rows": [{ "label": "first row" }] } } }
   ],
+  "acceptedGapBoundary": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/50000/50000", "value": true } },
   "rejectedUpdates": {
     "messages": [
       { "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } },
@@ -33,6 +34,12 @@
       { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "items": [1, 2], "keep": "retained" } } }
     ],
     "cases": [
+      { "name": "non-ASCII digit in array index", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/items/1٢", "value": true } } },
+      { "name": "one over cumulative array gap limit", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/items/50002/50001", "value": true } } },
+      { "name": "create with an empty surface ID", "message": { "version": "v0.9", "createSurface": { "surfaceId": "", "catalogId": "test" } } },
+      { "name": "components with an empty surface ID", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "", "components": [{ "id": "root", "component": "Text" }] } } },
+      { "name": "data with an empty surface ID", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "", "value": 1 } } },
+      { "name": "delete with an empty surface ID", "message": { "version": "v0.9", "deleteSurface": { "surfaceId": "" } } },
       { "name": "missing component id", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "changed" }, { "id": "new", "component": "Text", "text": "added" }, { "component": "Text", "text": "invalid" }] } } },
       { "name": "non-string component id", "message": { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [{ "id": "root", "component": "Text", "text": "changed" }, { "id": 7, "component": "Text", "text": "invalid" }] } } },
       { "name": "invalid pointer", "message": { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "items/0", "value": 9 } } },

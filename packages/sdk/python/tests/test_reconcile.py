@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from omochi_ui import App
+from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import STANDARD_CATALOG, Reconciler
 
@@ -27,6 +28,22 @@ def declaration(value):
 
 
 class ReconcileTests(unittest.TestCase):
+    def test_nonempty_surface_ids_are_preserved(self) -> None:
+        app = App({})
+        with self.assertRaises(DeclarationError):
+            app.surface("")(lambda _ui, _state: None)
+        model = declaration(1)
+        model.surface_id = ""
+        with self.assertRaises(DeclarationError):
+            Reconciler().render(model)
+        for surface_id in (" ", "__proto__", " draft/a "):
+            app.surface(surface_id)(lambda _ui, _state: None)
+        runtime = app.build()
+        for surface_id in (" ", "__proto__", " draft/a "):
+            self.assertEqual(
+                runtime.render(surface_id)[0]["createSurface"]["surfaceId"], surface_id
+            )
+
     def test_shared_local_reset_key_presence(self):
         fixture = json.loads(
             (

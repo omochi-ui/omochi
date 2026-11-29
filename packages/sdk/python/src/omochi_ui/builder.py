@@ -51,7 +51,7 @@ from .catalog import (
 )
 from .errors import DeclarationError, ProtocolError
 from .expression import MERGE_OBJECTS_CAPABILITY, Expr, encode_input, uses_object_merge
-from .ir import Declaration, Node, Slot
+from .ir import Declaration, Node, Slot, validate_declaration_surface_id
 from .references import DynamicLocal, Local, ModelBinding, same_type
 from .schema import from_type
 
@@ -88,6 +88,7 @@ class UI:
         register_action: Callable[..., str],
         previous_data: dict[str, Any] | None = None,
     ):
+        validate_declaration_surface_id(surface_id)
         self.surface_id = surface_id
         self.catalog = catalog
         root_slot = Slot(path="/children", kind="list")

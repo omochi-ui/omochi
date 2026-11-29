@@ -20,6 +20,26 @@ fn declaration(value: &Value) -> Declaration {
     .unwrap()
 }
 
+#[tokio::test]
+async fn nonempty_surface_ids_are_preserved() {
+    let mut app = App::new(());
+    assert!(app.surface("", |_, _| Ok(())).is_err());
+    let mut model = declaration(&json!(1));
+    model.surface_id.clear();
+    assert!(Reconciler::default().render(model).is_err());
+    let ids = [" ", "__proto__", " draft/a "];
+    for id in ids {
+        app.surface(id, |_, _| Ok(())).unwrap();
+    }
+    let mut runtime = app.build();
+    for id in ids {
+        assert_eq!(
+            runtime.render(id).await.unwrap()[0]["createSurface"]["surfaceId"],
+            id
+        );
+    }
+}
+
 fn local_declaration(local: &Value) -> LocalDeclaration {
     let declaration: LocalDeclaration = serde_json::from_value(local.clone()).unwrap();
     assert_eq!(serde_json::to_value(&declaration).unwrap(), *local);

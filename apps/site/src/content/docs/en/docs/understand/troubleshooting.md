@@ -7,7 +7,7 @@ sidebar:
 
 ## The app prints JSON instead of opening a browser
 
-`app.start()` defaults to stdin/stdout. To display it in a Hub, select `LocalServerTransport` as shown in the [SDK guide](../../guides/sdks/). See [Transports](../../reference/transports/) for custom clients and stdio previews.
+Python and Rust use stdio by default. TypeScript writes JSONL when you pass `new StdioTransport()` to `app.start`. To display it in a Hub, select `LocalServerTransport` as shown in the [SDK guide](../../guides/sdks/). See [Transports](../../reference/transports/) for custom clients and stdio previews.
 
 ## Port 5555 is already occupied
 

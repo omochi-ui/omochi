@@ -1,0 +1,286 @@
+{
+  "initial": [
+    {
+      "version": "v0.9.1",
+      "createSurface": {
+        "surfaceId": "main",
+        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "sendDataModel": true,
+        "theme": {
+          "primaryColor": "#24568A"
+        }
+      }
+    },
+    {
+      "version": "v0.9.1",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "align": "stretch",
+            "children": [
+              "heading",
+              "divider",
+              "tabs",
+              "modal"
+            ]
+          },
+          {
+            "id": "heading",
+            "component": "Row",
+            "align": "center",
+            "justify": "spaceBetween",
+            "children": [
+              "icon",
+              "title"
+            ]
+          },
+          {
+            "id": "icon",
+            "component": "Icon",
+            "name": "home"
+          },
+          {
+            "id": "title",
+            "component": "Text",
+            "text": "Contact directory",
+            "variant": "h2",
+            "weight": 1
+          },
+          {
+            "id": "divider",
+            "component": "Divider",
+            "axis": "horizontal"
+          },
+          {
+            "id": "tabs",
+            "component": "Tabs",
+            "tabs": [
+              {
+                "title": "Contacts",
+                "child": "list"
+              },
+              {
+                "title": "Media",
+                "child": "media"
+              }
+            ]
+          },
+          {
+            "id": "list",
+            "component": "List",
+            "direction": "vertical",
+            "children": {
+              "componentId": "card",
+              "path": "/users"
+            }
+          },
+          {
+            "id": "card",
+            "component": "Card",
+            "child": "fields"
+          },
+          {
+            "id": "fields",
+            "component": "Column",
+            "children": [
+              "label",
+              "name",
+              "opt",
+              "choices",
+              "slider",
+              "date",
+              "save"
+            ]
+          },
+          {
+            "id": "label",
+            "component": "Text",
+            "text": {
+              "call": "formatString",
+              "args": {
+                "value": "Name: ${name}"
+              }
+            }
+          },
+          {
+            "id": "name",
+            "component": "TextField",
+            "label": "Name",
+            "value": {
+              "path": "name"
+            },
+            "checks": [
+              {
+                "condition": {
+                  "call": "required",
+                  "args": {
+                    "value": {
+                      "path": "name"
+                    }
+                  }
+                },
+                "message": "Enter a name"
+              }
+            ]
+          },
+          {
+            "id": "opt",
+            "component": "CheckBox",
+            "label": "Subscribe",
+            "value": {
+              "path": "subscribed"
+            }
+          },
+          {
+            "id": "choices",
+            "component": "ChoicePicker",
+            "label": "Channels",
+            "options": [
+              {
+                "label": "Email",
+                "value": "mail"
+              },
+              {
+                "label": "Phone",
+                "value": "phone"
+              }
+            ],
+            "value": {
+              "path": "channels"
+            },
+            "variant": "multipleSelection",
+            "displayStyle": "chips",
+            "filterable": true
+          },
+          {
+            "id": "slider",
+            "component": "Slider",
+            "label": "Volume",
+            "min": 0,
+            "max": 1,
+            "value": {
+              "path": "volume"
+            }
+          },
+          {
+            "id": "date",
+            "component": "DateTimeInput",
+            "label": "Date",
+            "enableDate": true,
+            "value": {
+              "path": "date"
+            }
+          },
+          {
+            "id": "save",
+            "component": "Button",
+            "child": "saveLabel",
+            "checks": [
+              {
+                "condition": {
+                  "call": "required",
+                  "args": {
+                    "value": {
+                      "path": "name"
+                    }
+                  }
+                },
+                "message": "Enter a name"
+              }
+            ],
+            "action": {
+              "event": {
+                "name": "save",
+                "context": {
+                  "contact": {
+                    "path": ""
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "saveLabel",
+            "component": "Text",
+            "text": "Save"
+          },
+          {
+            "id": "media",
+            "component": "Row",
+            "children": [
+              "image",
+              "video",
+              "audio"
+            ]
+          },
+          {
+            "id": "image",
+            "component": "Image",
+            "url": "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2216%22%20height=%2216%22%3E%3Ccircle%20cx=%228%22%20cy=%228%22%20r=%227%22%20fill=%22blue%22/%3E%3C/svg%3E",
+            "description": "Blue circle",
+            "fit": "contain"
+          },
+          {
+            "id": "video",
+            "component": "Video",
+            "url": "assets/demo.mp4"
+          },
+          {
+            "id": "audio",
+            "component": "AudioPlayer",
+            "url": "assets/demo.ogg",
+            "description": "Sample recording"
+          },
+          {
+            "id": "modal",
+            "component": "Modal",
+            "trigger": "details",
+            "content": "title"
+          },
+          {
+            "id": "details",
+            "component": "Button",
+            "child": "detailsLabel",
+            "action": {
+              "event": {
+                "name": "details"
+              }
+            }
+          },
+          {
+            "id": "detailsLabel",
+            "component": "Text",
+            "text": "Details"
+          }
+        ]
+      }
+    },
+    {
+      "version": "v0.9.1",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "value": {
+          "users": [
+            {
+              "name": "Aki",
+              "subscribed": false,
+              "channels": [],
+              "volume": 0.5,
+              "date": "2026-01-16"
+            },
+            {
+              "name": "Ren",
+              "subscribed": false,
+              "channels": [],
+              "volume": 0.5,
+              "date": "2026-01-16"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -7,7 +7,7 @@ sidebar:
 
 ## アプリが画面を開かずJSONを出力する
 
-`app.start()`の既定は標準入出力です。Hubで表示するには[SDKガイド](../../guides/sdks/)の`LocalServerTransport`を指定してください。独自クライアントや標準入出力のプレビューには[Transportリファレンス](../../reference/transports/)を参照します。
+PythonとRustの既定は標準入出力です。TypeScriptでは`app.start`に`new StdioTransport()`を渡すとJSONLを出力します。Hubで表示するには[SDKガイド](../../guides/sdks/)の`LocalServerTransport`を指定してください。独自クライアントや標準入出力のプレビューには[Transportリファレンス](../../reference/transports/)を参照します。
 
 ## 5555が使用中
 

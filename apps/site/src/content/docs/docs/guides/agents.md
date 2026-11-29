@@ -30,6 +30,6 @@ SurfaceはMCPサーバーの実行中だけ利用できます。ボタン操作�
 
 ## ツール実行の承認画面を作る
 
-[agent approvalの例](https://github.com/omochi-ui/omochi/tree/main/examples/agent-approval)には、Codex・Claude Code・Cursor・OpenCode向けのApprove/Reject画面があります。フックの設定とデモの起動は例のREADMEに従ってください。この例はソースチェックアウトから実行します。
+[Agent Approval Exporter](../exporters/#agent-approval)には、Codex・Claude Code・Cursor・OpenCode向けのApprove/Reject画面があります。エージェントのフックを設定する前に、デモで操作を試せます。
 
 承認画面は各エージェントの権限制御に従います。利用できるフックと、サービス停止時の動作を確認してから使ってください。

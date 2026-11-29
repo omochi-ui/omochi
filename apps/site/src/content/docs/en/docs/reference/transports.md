@@ -10,7 +10,7 @@ Choose the connection between an SDK app and its clients.
 | Transport | Use | Availability |
 | --- | --- | --- |
 | `LocalServerTransport` | Publish an app for discovery by a Hub | Python, Node.js/Bun, Rust |
-| `StdioTransport` | JSONL stdin/stdout for a bridge or custom client | All SDKs; default for `app.start()` |
+| `StdioTransport` | JSONL stdin/stdout for a bridge or custom client | All SDKs; TypeScript imports from `/node` and passes an explicit transport |
 | `WebSocketTransport` | Attach a caller-owned WebSocket-like connection | Python, TypeScript |
 | `WebSocketServerTransport` | Host browser clients directly | Node.js/Bun |
 | `CallbackTransport` | Integrate with another message channel | All SDKs |
@@ -37,7 +37,15 @@ For the v2 upgrade, stop all publishers, Gateway and Hub together. Use `LocalSer
 
 ## Stdio and custom clients
 
-`await app.start()` selects stdio in Python and TypeScript; Rust uses `app.start().await`. Logging must go to stderr because stdout carries JSONL. A stdio app needs a bridge or a client to display its UI. The source-based Vite preview is described in [Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application).
+In TypeScript, pass an explicit stdio transport to the app.
+
+```ts
+import { StdioTransport } from "@omochi-ui/sdk/node";
+
+await app.start(new StdioTransport());
+```
+
+Python uses `await app.start()` and Rust uses `app.start().await`. Logging must go to stderr because stdout carries JSONL. A stdio app needs a bridge or a client to display its UI. The source-based Vite preview is described in [Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application).
 
 For an explicit transport, use `await app.start(transport)` in Python/TypeScript and `app.start_with(transport).await` in Rust. Each transport carries one app. Configure renderer capabilities before the first Surface is rendered; enable a capability only when the client implements it.
 
@@ -99,6 +107,6 @@ shutdown does not call an arbitrary custom transport's `close()` method.
 
 ## Custom resource delivery
 
-Custom transports must preserve resource frames separately from A2UI snapshots and reply to the originating connection. Built-in transports handle this. The browser renderer's `useA2uiSession(wsUrl, resourceBaseUrl?)` accepts an HTTP resource base override; otherwise it uses the WebSocket origin.
+Custom transports must keep resource frames separate from A2UI snapshots and reply to the originating connection. Built-in transports handle this. When embedding a standalone renderer, pass a `resolveResource` callback to `RendererSurface` to map resource URIs to URLs. The development preview imports `useA2uiSession(wsUrl, resourceBaseUrl?)` from `@omochi-ui/hub-ui/preview`. Its optional second argument overrides the default HTTP resource base derived from the WebSocket origin.
 
 See the [resource wire contract](https://github.com/omochi-ui/omochi/blob/main/spec/resources.md) when implementing an adapter.

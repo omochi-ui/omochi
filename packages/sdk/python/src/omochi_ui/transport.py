@@ -10,6 +10,7 @@ from typing import Any
 
 from .receive_queue import ReceiveQueue, ReceiveQueueOverflowError
 from .resources import is_resource
+from .snapshot import validate_message_surface_id
 
 # Matches the native stdio LinesCodec limit: UTF-8 bytes before the LF delimiter.
 MAX_FRAME_BYTES = 4 * 1024 * 1024
@@ -68,6 +69,7 @@ class StdioTransport(Transport):
         self.capabilities = capabilities or set()
 
     async def send(self, message: dict[str, Any]) -> None:
+        validate_message_surface_id(message)
         line = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
         # A JSONL write is small and stdout's text wrapper is not reliably safe
         # to drive from multiple executor threads while stdin is also blocked.
@@ -112,6 +114,7 @@ class CallbackTransport(Transport):
         self.capabilities = capabilities or set()
 
     async def send(self, message: dict[str, Any]) -> None:
+        validate_message_surface_id(message)
         await self._send(message)
 
     def receive(self) -> AsyncIterator[dict[str, Any]]:

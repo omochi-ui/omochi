@@ -49,7 +49,7 @@ function Connections(props: ConnectionScreenProps) {
     return () => cancelAnimationFrame(frame);
   }, [active?.id]);
   useEffect(() => {
-    if (!active) document.title = `${t('connection.title')} · omochi`;
+    if (!active) document.title = `${t('connection.title')} · Omochi Dashboard`;
   }, [active, t]);
 
   const controls = (
@@ -118,6 +118,7 @@ function Connections(props: ConnectionScreenProps) {
           key={active.id}
           environment={{
             session: active.session,
+            serviceSelection: 'all-surfaces',
             boards: active.boards,
             authority: active.owner
               ? { kind: 'owner' }

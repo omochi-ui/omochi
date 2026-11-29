@@ -9,7 +9,7 @@ import {
   GenericBinder,
   MessageProcessor,
 } from '@a2ui/web_core/v0_9';
-import { createActionMessage } from '../src/client.js';
+import { createActionMessage } from '../src/messages.js';
 import { resourceCatalog } from '../src/resources.js';
 import { assertResolvedInput } from '../src/expressions.js';
 

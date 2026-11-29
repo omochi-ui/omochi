@@ -2,7 +2,7 @@
 
 This isolated experiment asks whether a browser can perform the gateway-client
 part of a hub without running `omochi-hub`. It uses the unchanged gateway v4 and
-pairing contracts, the real Rust SDK and gateway crates, iroh 1.4.1 compiled to
+pairing contracts, the real Rust SDK and gateway crates, iroh 1.5.0 compiled to
 WASM, and the existing React A2UI renderer.
 
 ```text

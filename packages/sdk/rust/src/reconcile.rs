@@ -33,6 +33,7 @@ impl Reconciler {
     }
 
     pub fn render(&mut self, declaration: Declaration) -> Result<Vec<Value>> {
+        crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let missing: Vec<_> = declaration
             .required_capabilities
             .difference(&self.capabilities)

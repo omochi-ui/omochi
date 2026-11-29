@@ -83,6 +83,12 @@ The reverse direction carries A2UI client actions/errors. Hub browser surface ID
 are `<nodeId>~<serviceId>/<surfaceId>`; SDK-facing IDs remain unchanged. Client
 model metadata is restricted to the target service before forwarding.
 
+The snapshot retains one component definition per ID in first-insertion order.
+Replacements apply in wire order, including repeated IDs in a single batch.
+A replacement that omits `component` inherits the preceding type for that ID.
+Its other properties come from the replacement alone. A reconnecting client
+therefore receives the effective type with the latest properties.
+
 A resource stream carries one existing `resources/1` request and response. It is
 separate from snapshot state. The browser boundary preserves resource GET/HEAD,
 ETag and byte-range semantics; remote resources require a live authorized peer.

@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
@@ -61,17 +62,29 @@ fn parse_index(part: &str) -> Result<usize> {
 }
 
 /// A write past the end leaves JSON nulls, matching a sparse array on the wire.
-fn grow(items: &mut Vec<Value>, index: usize) {
+fn grow(items: &mut Vec<Value>, index: usize, remaining: &mut usize) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(index.saturating_sub(items.len()))
+        .filter(|_| index < u32::MAX as usize)
+        .ok_or_else(|| {
+            Error::Protocol("data model array growth exceeds allocation limit".into())
+        })?;
     while items.len() <= index {
         items.push(Value::Null);
     }
+    Ok(())
 }
 
 fn is_container(value: &Value) -> bool {
     value.is_object() || value.is_array()
 }
 
-fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Result<&'a mut Value> {
+fn descend<'a>(
+    current: &'a mut Value,
+    part: &str,
+    next_is_index: bool,
+    remaining: &mut usize,
+) -> Result<&'a mut Value> {
     let placeholder = if next_is_index {
         Value::Array(Vec::new())
     } else {
@@ -80,7 +93,7 @@ fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Resul
     match current {
         Value::Array(items) => {
             let index = parse_index(part)?;
-            grow(items, index);
+            grow(items, index, remaining)?;
             let slot = &mut items[index];
             if !is_container(slot) {
                 *slot = placeholder;
@@ -100,13 +113,18 @@ fn descend<'a>(current: &'a mut Value, part: &str, next_is_index: bool) -> Resul
     }
 }
 
-fn assign(current: &mut Value, last: &str, value: Option<Value>) -> Result<()> {
+fn assign(
+    current: &mut Value,
+    last: &str,
+    value: Option<Value>,
+    remaining: &mut usize,
+) -> Result<()> {
     match current {
         Value::Array(items) => {
             let index = parse_index(last)?;
             match value {
                 Some(next) => {
-                    grow(items, index);
+                    grow(items, index, remaining)?;
                     items[index] = next;
                 }
                 None => {
@@ -148,12 +166,13 @@ fn update_at_pointer(
         _ => Value::Object(Map::new()),
     };
     {
+        let mut remaining = 100_000;
         let mut current = &mut result;
         for index in 0..parts.len() - 1 {
             let next_is_index = is_array_index(&parts[index + 1]);
-            current = descend(current, &parts[index], next_is_index)?;
+            current = descend(current, &parts[index], next_is_index, &mut remaining)?;
         }
-        assign(current, &parts[parts.len() - 1], value)?;
+        assign(current, &parts[parts.len() - 1], value, &mut remaining)?;
     }
     Ok(Some(result))
 }
@@ -162,12 +181,27 @@ fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
 }
 
-fn surface_id(message: &Value, key: &str) -> Result<String> {
+#[cfg(feature = "runtime")]
+pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
+    for key in [
+        "createSurface",
+        "updateComponents",
+        "updateDataModel",
+        "deleteSurface",
+    ] {
+        if message.get(key).is_some() {
+            surface_id(message, key)?;
+        }
+    }
+    Ok(())
+}
+
+fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
     body(message, key)
         .and_then(|object| object.get("surfaceId"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| Error::Protocol(format!("{key} must contain a string surfaceId")))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::Protocol(format!("{key} must contain a nonempty string surfaceId")))
 }
 
 impl A2uiSnapshot {
@@ -175,14 +209,29 @@ impl A2uiSnapshot {
         Self::default()
     }
 
+    /// Validate each effective definition in wire order and return an updated
+    /// snapshot. A rejected batch never clones the retained surface model.
+    pub fn with_validated_components(
+        &self,
+        surface_id: &str,
+        batch: &[Value],
+        validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+    ) -> Result<Self> {
+        let index = self.surface_index(surface_id)?;
+        let updates = self.surfaces[index].1.prepare_components(batch, validate)?;
+        let mut next = self.clone();
+        next.surfaces[index].1.commit_components(updates);
+        Ok(next)
+    }
+
     pub fn apply(&mut self, message: &Value) -> Result<()> {
         if message.get("createSurface").is_some() {
             let id = surface_id(message, "createSurface")?;
-            if self.index_of(&id).is_some() {
+            if self.index_of(id).is_some() {
                 return Err(Error::Protocol(format!("surface already exists: {id:?}")));
             }
             self.surfaces.push((
-                id,
+                id.to_owned(),
                 SurfaceSnapshot {
                     create: message.clone(),
                     components: Vec::new(),
@@ -198,27 +247,9 @@ impl A2uiSnapshot {
                 .ok_or_else(|| {
                     Error::Protocol("updateComponents must contain components".into())
                 })?;
-            let surface = self.surface_mut(&id)?;
-            // Prepare the whole batch before changing the replay retained for new clients.
-            let components = components
-                .iter()
-                .map(|component| {
-                    let id = component.get("id").and_then(Value::as_str).ok_or_else(|| {
-                        Error::Protocol("component must contain a string id".into())
-                    })?;
-                    Ok((id.to_owned(), component.clone()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            for (component_id, component) in components {
-                match surface
-                    .components
-                    .iter_mut()
-                    .find(|(existing, _)| existing == &component_id)
-                {
-                    Some(slot) => slot.1 = component,
-                    None => surface.components.push((component_id, component)),
-                }
-            }
+            let surface = self.surface_mut(id)?;
+            let updates = surface.prepare_components(components, |_, _| Ok(()))?;
+            surface.commit_components(updates);
         } else if message.get("updateDataModel").is_some() {
             let id = surface_id(message, "updateDataModel")?;
             let update = body(message, "updateDataModel")
@@ -230,12 +261,12 @@ impl A2uiSnapshot {
                 .unwrap_or("/")
                 .to_owned();
             let value = update.get("value").cloned();
-            let surface = self.surface_mut(&id)?;
+            let surface = self.surface_mut(id)?;
             surface.data = update_at_pointer(surface.data.as_ref(), &path, value)?;
             surface.has_data = true;
         } else if message.get("deleteSurface").is_some() {
             let id = surface_id(message, "deleteSurface")?;
-            self.surfaces.retain(|(existing, _)| existing != &id);
+            self.surfaces.retain(|(existing, _)| existing != id);
         } else {
             return Err(Error::Protocol(
                 "expected an A2UI v0.9 server message".into(),
@@ -315,10 +346,95 @@ impl A2uiSnapshot {
             .position(|(existing, _)| existing == id)
     }
 
+    fn surface_index(&self, id: &str) -> Result<usize> {
+        self.index_of(id)
+            .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))
+    }
+
     fn surface_mut(&mut self, id: &str) -> Result<&mut SurfaceSnapshot> {
-        let index = self
-            .index_of(id)
-            .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))?;
+        let index = self.surface_index(id)?;
         Ok(&mut self.surfaces[index].1)
+    }
+}
+
+impl SurfaceSnapshot {
+    fn prepare_components(
+        &self,
+        batch: &[Value],
+        mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+    ) -> Result<Vec<(String, Value)>> {
+        // Only the first definition of an ID in this batch can inherit from the
+        // retained surface. Later replacements inherit from the staged entry.
+        let mut needed = HashSet::new();
+        for input in batch.iter().rev() {
+            if let Some(id) = input["id"].as_str() {
+                if input.get("component").is_none() {
+                    needed.insert(id);
+                } else {
+                    needed.remove(id);
+                }
+            }
+        }
+        let mut retained_types = HashMap::new();
+        for (id, wire) in &self.components {
+            if needed.is_empty() {
+                break;
+            }
+            if needed.remove(id.as_str()) {
+                if let Some(kind) = wire["component"].as_str() {
+                    retained_types.insert(id.as_str(), kind);
+                }
+            }
+        }
+
+        let mut updates: Vec<(String, Value)> = Vec::new();
+        let mut positions = HashMap::new();
+        for (i, input) in batch.iter().enumerate() {
+            let id = match input["id"].as_str() {
+                Some(id) => id,
+                None => {
+                    validate(i, input).map_err(Error::Protocol)?;
+                    return Err(Error::Protocol("component must contain a string id".into()));
+                }
+            };
+            let index = *positions.entry(id).or_insert(updates.len());
+            let mut wire = input.clone();
+            let mut previous = updates.get_mut(index);
+            if wire.get("component").is_none() {
+                // Move the type from a superseded entry. Even a long inherited
+                // type is copied from retained state at most once for this ID.
+                let kind = match previous.as_deref_mut() {
+                    Some((_, prior)) => prior
+                        .get_mut("component")
+                        .filter(|v| v.is_string())
+                        .map(Value::take),
+                    None => retained_types
+                        .get(id)
+                        .map(|&kind| Value::String(kind.into())),
+                };
+                if let Some(kind) = kind {
+                    wire["component"] = kind;
+                }
+            }
+            validate(i, &wire).map_err(Error::Protocol)?;
+            match previous {
+                Some(slot) => slot.1 = wire,
+                None => updates.push((id.into(), wire)),
+            }
+        }
+        Ok(updates)
+    }
+
+    fn commit_components(&mut self, updates: Vec<(String, Value)>) {
+        for (component_id, component) in updates {
+            match self
+                .components
+                .iter_mut()
+                .find(|(id, _)| id == &component_id)
+            {
+                Some(slot) => slot.1 = component,
+                None => self.components.push((component_id, component)),
+            }
+        }
     }
 }

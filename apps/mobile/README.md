@@ -173,8 +173,7 @@ use the same implementation. A Modal bottom sheet belongs to its Surface's
 renderer generation. Deletion, replacement, disconnection, forgetting, suspension,
 and navigation away close only that Surface's route.
 
-The netdev/netwatch dependencies in `../../vendor` have limited iOS compatibility
-patches. They avoid macOS-only libc types and use the iOS address list with
+The netwatch patch in `../../vendor` provides iOS compatibility. It avoids macOS-only libc types and uses the iOS address list with
 foreground polling every 5 seconds. Default-route, home-router, and additional
 IPv6 flag detection have limitations. See the vendor README for details.
 

@@ -1,8 +1,9 @@
+import { StdioTransport } from '@omochi-ui/sdk/node';
 // Use strict Node rejection handling to check detached receive and cleanup work.
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
-import { App, CallbackTransport, StdioTransport, schema } from '@omochi-ui/sdk';
+import { App, CallbackTransport, schema } from '@omochi-ui/sdk';
 
 const mode = process.argv[2];
 const failure = new Error('handler failed');

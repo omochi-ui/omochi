@@ -5,7 +5,7 @@ import {
   SessionFault,
   type RenderEvent,
 } from '@omochi-ui/core/browser';
-import { createA2uiSession } from '@omochi-ui/renderer';
+import { createA2uiSession } from '../src/renderer/session.js';
 import type {
   BrowserTransport,
   Stream,

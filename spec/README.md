@@ -17,6 +17,7 @@ the connection paths and the [documentation map](../docs/README.md) for guides.
 | Contract | Boundary / implementation |
 | --- | --- |
 | [IR schema](ir.schema.json), [basic fixture](fixtures/basic.json) | Shared declarative runtime behavior across TypeScript, Python and Rust SDKs |
+| [Wasm application WIT](wit/app.wit) | Native GUI host and portable application component initialization and Actions |
 | [Action input](action-input.md) | Client input expressions, object composition and Rust Serde behavior |
 | [Resources v1](resources.md) | SDK resource registration and request/reply transport |
 | [Local service ownership](local-service-ownership.md) | Private runtime directories and cross-process Unix publisher exclusion |

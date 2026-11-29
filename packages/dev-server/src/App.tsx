@@ -1,10 +1,11 @@
-import { SurfaceView, useA2uiSession } from '@omochi-ui/renderer';
+import { SurfaceView } from '@omochi-ui/hub-ui/preview';
 import '@omochi-ui/renderer/styles.css';
 import { resolveWebSocketUrl } from './a2ui-websocket-client.js';
 import './App.css';
+import { usePreview } from './use-preview.js';
 
-function Preview({ url }: { url: string }) {
-  const session = useA2uiSession(url);
+export function Preview({ url }: { url: string }) {
+  const session = usePreview(url);
   return (
     <main className="dev-shell">
       <header className="dev-header">

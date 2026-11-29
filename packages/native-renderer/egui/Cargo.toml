@@ -1,0 +1,17 @@
+[package]
+name = "omochi-renderer-egui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+omochi-renderer-core.workspace = true
+egui = "0.37"
+omochi-renderer-media = { path = "../media" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+omochi-ui = { path = "../../sdk/rust" }
+tokio = { version = "1", features = ["rt-multi-thread"] }

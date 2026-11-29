@@ -1,0 +1,8 @@
+package omochi:app@0.1.0;
+
+/// A fresh instance is initialized once. Each list item is one A2UI v0.9
+/// server message. action receives one A2UI client Action as JSON.
+world application {
+    export initialize: func() -> result<list<string>, string>;
+    export action: func(message: string) -> result<list<string>, string>;
+}

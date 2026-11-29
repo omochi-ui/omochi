@@ -1,9 +1,9 @@
 import React from '../../../packages/hub-ui/node_modules/react';
 import { createRoot } from '../../../packages/hub-ui/node_modules/react-dom/client.js';
 import { MessageProcessor } from '../../../packages/renderer/node_modules/@a2ui/web_core/src/v0_9/index.js';
-import { SurfaceView } from '../../../packages/renderer/src/surface';
+import { SurfaceView } from '../../../packages/renderer/src/a2ui';
 import { resourceCatalog } from '../../../packages/renderer/src/resources';
-import { BrowserImages } from '../../../packages/renderer/src/images';
+import { BrowserImages } from '../../../packages/hub-ui/src/renderer/images';
 import {
   createActionMessage,
   prepareRendererMessage,
@@ -284,16 +284,10 @@ class Client {
         evidence.frames++;
         root.render(
           <SurfaceView
-            session={{
-              processor: this.processor,
-              surfaceIds: [this.surface],
-              status: 'Connected',
-              error: null,
-              images: this.images,
-              endpoint: 'ws://unused.invalid',
-              resourceBaseUrl: undefined,
-            }}
+            processor={this.processor}
             surfaceId={this.surface}
+            scopedImages
+            imageScope={this.images.scope(this.surface)}
           />,
         );
       }

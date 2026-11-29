@@ -13,8 +13,9 @@ documentation = "https://github.com/omochi-ui/omochi/blob/main/docs/sdk.md"
 
 [features]
 default = ["runtime"]
-# Embedded renderers only need the transport-independent snapshot materializer.
-runtime = ["dep:omochi-ui-macros", "dep:async-trait", "dep:futures", "dep:serde", "dep:tokio", "dep:libc", "dep:omochi-local", "dep:getrandom"]
+# Screen declarations, state and Action dispatch without native IPC or stdio.
+embedded = ["dep:omochi-ui-macros", "dep:serde", "dep:tokio"]
+runtime = ["embedded", "dep:async-trait", "dep:futures", "dep:libc", "dep:omochi-local", "dep:getrandom", "tokio/io-std", "tokio/io-util", "tokio/net", "tokio/rt-multi-thread"]
 
 [dependencies]
 omochi-local = { version = "=0.2.2", path = "local", optional = true }
@@ -22,11 +23,11 @@ libc = { version = "0.2", optional = true }
 omochi-ui-macros = { version = "=0.2.2", path = "macros", optional = true }
 async-trait = { version = "0.1", optional = true }
 futures = { version = "0.3", optional = true }
-getrandom = { version = "0.3", optional = true }
+getrandom = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "sync"], optional = true }
+tokio = { version = "1", features = ["macros", "sync"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

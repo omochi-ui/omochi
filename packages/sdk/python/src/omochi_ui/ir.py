@@ -3,6 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .errors import DeclarationError
+
+
+def validate_declaration_surface_id(surface_id: str) -> None:
+    if not isinstance(surface_id, str) or not surface_id:
+        raise DeclarationError("Surface ID must be a nonempty string")
+
 
 @dataclass(slots=True)
 class Slot:

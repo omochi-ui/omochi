@@ -71,7 +71,7 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/crates/target
       - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test tests/native/mcp.test.ts
-      - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/renderer/test/native.test.ts
+      - run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/hub-ui/test/renderer-native.test.ts
       # Linux Clippy runs in lint.yml; retain coverage of the Apple backends.
       - if: runner.os == 'macOS'
         run: bun run lint:rust:server
@@ -81,9 +81,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/relay-tool
-          key: iroh-relay-${{ matrix.os }}-${{ runner.arch }}-1.4.1-server-v1
+          key: iroh-relay-${{ matrix.os }}-${{ runner.arch }}-1.5.0-server-v1
       - if: runner.os == 'Linux' && steps.relay-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked iroh-relay --version '=1.4.1' --features server --root "$RUNNER_TEMP/relay-tool"
+        run: cargo install --locked iroh-relay --version '=1.5.0' --features server --root "$RUNNER_TEMP/relay-tool"
       - if: runner.os == 'Linux'
         run: python3 scripts/smoke-relay.py "$RUNNER_TEMP/relay-tool/bin/iroh-relay"
       - uses: actions/upload-artifact@v7

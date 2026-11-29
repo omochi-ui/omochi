@@ -1,0 +1,6 @@
+#pragma once
+namespace fixture {
+inline constexpr const char *initial[] = {@initial@};
+inline constexpr const char *catalog = R"fixture(@catalog@)fixture";
+inline constexpr const char *update = R"fixture(@update@)fixture";
+}

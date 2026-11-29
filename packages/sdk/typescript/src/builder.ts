@@ -27,7 +27,7 @@ import type {
 } from './catalog.js';
 import { BASIC_CATALOG } from './catalog.js';
 import { setOwn } from './json.js';
-import { DeclarationError } from './errors.js';
+import { assertDeclarationSurfaceId, DeclarationError } from './errors.js';
 import type {
   ActionCall,
   Declaration,
@@ -84,6 +84,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
     private readonly catalog: CatalogDefinition<Components>,
     previousData: JsonObject = {},
   ) {
+    assertDeclarationSurfaceId(surfaceId);
     const inputs = previousData.inputs;
     this.data = {
       inputs:

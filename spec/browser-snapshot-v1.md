@@ -75,7 +75,7 @@ A2uiSnapshot rules: duplicate create and update of unknown Surface reject;
 deleting an unknown Surface is a no-op; a deleted ID can be created again.
 Component updates replace the complete stored component by ID and preserve its
 map position; sequential duplicate IDs in one update leave the last value.
-Components are not deep-merged. create-only, components, and data replay order
+A replacement that omits its type inherits the preceding type for that ID, including within the same batch. Components are not deep-merged. create-only, components, and data replay order
 is per Surface: create, at most one updateComponents if nonempty, then root
 updateDataModel if hasData. No delete messages are retained.
 

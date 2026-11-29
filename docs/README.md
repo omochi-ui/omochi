@@ -18,6 +18,10 @@ is maintained separately.
 | --- | --- |
 | Repository setup and verification | [Contributing](../CONTRIBUTING.md) |
 | Whole-codebase implementation specification: runtime, modules, protocols, storage and verification | [Architecture and implementation specification](architecture.md) |
+| SDK and Web Renderer integration | [Direct integration example](../examples/direct-renderer/README.md), [SDK and renderer migration](migrations/sdk-renderer-separation.md) |
+| Native panels and plugins | [Native renderer](../packages/native-renderer/README.md), [Plugin host](../packages/plugin/README.md) |
+| Wasm GUI packaging | [Wasm counter](../examples/wasm-counter/README.md), [WIT contract](../spec/wit/app.wit) |
+| Standalone service integrations | [Exporters](../exporters/README.md) |
 | Gateway, owner and shared-client connections | [Remote access overview](dashboard-remote-access.md) |
 | Hosted dashboard sharing and recovery | [Sharing guide](dashboard-sharing.md) |
 | Dashboard layout and board view | [Dashboard UI](dashboard-ui.md) |

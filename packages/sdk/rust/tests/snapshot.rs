@@ -30,6 +30,18 @@ fn materializes_the_shared_snapshot_fixture() {
 }
 
 #[test]
+fn materializes_gap_boundary_leaf() {
+    let fixture = fixture();
+    let mut snapshot = A2uiSnapshot::new();
+    snapshot.apply(&fixture["messages"][0]).unwrap();
+    snapshot.apply(&fixture["acceptedGapBoundary"]).unwrap();
+    assert_eq!(
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"][50_000][50_000],
+        true
+    );
+}
+
+#[test]
 fn rejects_duplicate_and_unknown_surfaces() {
     let mut snapshot = A2uiSnapshot::new();
     let create =
@@ -64,13 +76,11 @@ fn keeps_a_root_deletion_visible_in_the_replay() {
     );
 }
 
-fn assert_rejected_updates_preserve_replay(kind: &str) {
+#[test]
+fn rejected_updates_preserve_replay() {
     let fixture = fixture();
     let fixture = &fixture["rejectedUpdates"];
     for rejected in fixture["cases"].as_array().unwrap() {
-        if rejected["message"].get(kind).is_none() {
-            continue;
-        }
         let mut snapshot = A2uiSnapshot::new();
         for message in fixture["messages"].as_array().unwrap() {
             snapshot.apply(message).unwrap();
@@ -96,11 +106,47 @@ fn assert_rejected_updates_preserve_replay(kind: &str) {
 }
 
 #[test]
-fn rejected_component_updates_preserve_replay() {
-    assert_rejected_updates_preserve_replay("updateComponents");
-}
-
-#[test]
-fn rejected_data_updates_preserve_replay() {
-    assert_rejected_updates_preserve_replay("updateDataModel");
+fn validated_replacements_check_every_entry_and_keep_first_id_order() {
+    let mut snapshot = A2uiSnapshot::new();
+    snapshot.apply(&fixture()["messages"][0]).unwrap();
+    let batch = [
+        json!({"id":"a","component":"First"}),
+        json!({"id":"b","component":"Second"}),
+        json!({"id":"a","value":1}),
+        json!({"id":"a","value":2}),
+    ];
+    let mut seen = Vec::new();
+    let updated = snapshot
+        .with_validated_components("main", &batch, |index, wire| {
+            seen.push((index, wire["component"].clone()));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        seen,
+        [
+            (0, json!("First")),
+            (1, json!("Second")),
+            (2, json!("First")),
+            (3, json!("First"))
+        ]
+    );
+    assert_eq!(
+        updated.messages()[1]["updateComponents"]["components"],
+        json!([
+            {"id":"a","component":"First","value":2}, {"id":"b","component":"Second"}
+        ])
+    );
+    assert!(
+        snapshot
+            .with_validated_components("main", &batch, |index, _| {
+                if index == 2 {
+                    Err("invalid superseded replacement".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+    );
+    assert_eq!(snapshot.messages().len(), 1);
 }

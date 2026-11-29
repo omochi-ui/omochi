@@ -169,6 +169,7 @@ impl Transport for StdioTransport {
         self.capabilities.clone()
     }
     async fn send(&mut self, message: &Value) -> Result<()> {
+        crate::snapshot::validate_message_surface_id(message)?;
         let mut stdout = self.stdout.lock().await;
         stdout
             .write_all(serde_json::to_string(message)?.as_bytes())
@@ -272,6 +273,7 @@ where
         self.capabilities.clone()
     }
     async fn send(&mut self, message: &Value) -> Result<()> {
+        crate::snapshot::validate_message_surface_id(message)?;
         let mut send = self.sender.lock().await;
         send(message.clone()).await
     }

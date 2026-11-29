@@ -10,7 +10,7 @@ SDKアプリとクライアントの接続方法を選びます。
 | Transport | 用途 | 対応 |
 | --- | --- | --- |
 | `LocalServerTransport` | Hubが検出できるアプリを公開 | Python・Node.js/Bun・Rust |
-| `StdioTransport` | ブリッジや独自クライアントへ標準入出力のJSONLを渡す | 全SDK。`app.start()`の既定 |
+| `StdioTransport` | ブリッジや独自クライアントへ標準入出力のJSONLを渡す | 全SDK。TypeScriptは`/node`からimportし、transportを明示 |
 | `WebSocketTransport` | 呼び出し元が持つWebSocket相当の接続を使う | Python・TypeScript |
 | `WebSocketServerTransport` | ブラウザーを直接接続するサーバー | Node.js/Bun |
 | `CallbackTransport` | 別のメッセージ経路に組み込む | 全SDK |
@@ -37,7 +37,15 @@ v2への更新ではpublisher・Gateway・Hubをまとめて停止してくだ�
 
 ## 標準入出力と独自クライアント
 
-Python・TypeScriptの`await app.start()`、Rustの`app.start().await`は標準入出力を使います。標準出力はJSONL用なので、ログは標準エラーへ出します。表示にはブリッジかクライアントが必要です。ソースからViteプレビューを使う手順は[Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application)を参照してください。
+TypeScriptでは標準入出力のTransportを明示します。
+
+```ts
+import { StdioTransport } from "@omochi-ui/sdk/node";
+
+await app.start(new StdioTransport());
+```
+
+Pythonの`await app.start()`とRustの`app.start().await`は標準入出力を使います。標準出力はJSONL用なので、ログは標準エラーへ出します。表示にはブリッジかクライアントが必要です。ソースからViteプレビューを使う手順は[Contributing](https://github.com/omochi-ui/omochi/blob/main/CONTRIBUTING.md#preview-a-stdio-application)を参照してください。
 
 Transportを明示する場合はPython・TypeScriptで`await app.start(transport)`、Rustで`app.start_with(transport).await`を使います。Transportはひとつのアプリを扱います。レンダラーのcapabilityは最初のSurfaceを描画する前に設定し、クライアントが実装しているものだけを有効にしてください。
 
@@ -69,6 +77,6 @@ TypeScriptの`shutdown()`は初回も停止を要求した時点で解決済み�
 
 ## 独自のリソース配信
 
-独自TransportはA2UIスナップショットとリソースフレームを分けて保持し、要求元接続へ応答してください。組み込みTransportはこれに対応します。ブラウザーレンダラーの`useA2uiSession(wsUrl, resourceBaseUrl?)`はHTTPリソースのベースURLを指定でき、未指定ならWebSocketと同じオリジンを使います。
+独自のトランスポートでは、リソースフレームをA2UIスナップショットと分け、要求元の接続に応答します。組み込みのトランスポートはこれを処理します。単体のレンダラーを組み込む場合は、`RendererSurface` に `resolveResource` コールバックを渡してリソースURIをURLに変換します。開発プレビューでは `@omochi-ui/hub-ui/preview` から `useA2uiSession(wsUrl, resourceBaseUrl?)` をインポートします。HTTPリソースの配信元は既定でWebSocketのオリジンから決まり、第2引数で変更できます。
 
 アダプターを実装する場合は[リソース通信仕様](https://github.com/omochi-ui/omochi/blob/main/spec/resources.md)を参照してください。

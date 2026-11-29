@@ -104,7 +104,8 @@ flattenしたフィールドの参照は`Local<T, FieldsOnly>`を返します。
 TypeScriptは結果の型を推論します。
 
 ```ts
-import { mergeObjects, MERGE_OBJECTS_CAPABILITY, StdioTransport } from "@omochi-ui/sdk";
+import { mergeObjects, MERGE_OBJECTS_CAPABILITY } from "@omochi-ui/sdk";
+import { StdioTransport } from "@omochi-ui/sdk/node";
 // Surface内。runは{ title: string; count: number }を受け取る。
 const counts = ui.local("counts", { count: 1 });
 ui.button("Run", run.call(mergeObjects({ title: "x" }, counts.value())));

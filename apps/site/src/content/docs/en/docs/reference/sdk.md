@@ -12,9 +12,11 @@ sidebar:
 | App | `App(state)` | `new App(state)` | `App::new(state)` |
 | Register action | `@app.action` or `@app.action(name)` | `app.action(name, schema, handler)` | `app.action::<Input, _, _>(name, handler)?` |
 | Register view | `app.mount(view)` or `@app.surface(name)` | `app.surface(name, view)` | `app.surface(name, view)?` |
-| Start stdio | `await app.start()` | `await app.start()` | `app.start().await` |
+| Start stdio | `await app.start()` | `await app.start(new StdioTransport())` | `app.start().await` |
 | Explicit transport | `await app.start(transport)` | `await app.start(transport)` | `app.start_with(transport).await` |
 | Transaction | `await ctx.update(mutator)` | `await ctx.update(mutator)` | `ctx.update(mutator).await?` |
+
+In TypeScript, import `StdioTransport` from `@omochi-ui/sdk/node`.
 
 Python infers the action input schema from the handler's first parameter annotation;
 use `schema=` for an explicit schema. Python also supports `async with ctx.update() as state:`.

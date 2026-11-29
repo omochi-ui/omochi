@@ -111,7 +111,7 @@ jobs:
         env:
           OMOCHI_NATIVE_PROFILE: release
       - if: runner.os != 'Windows'
-        run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/renderer/test/native.test.ts tests/native/mcp.test.ts
+        run: OMOCHI_NATIVE_TEST=1 OMOCHI_NATIVE_PROFILE=release bun test packages/hub-ui/test/renderer-native.test.ts tests/native/mcp.test.ts
       - shell: bash
         run: python3 scripts/package-native-npm.py --partial artifacts/native/*.tar.gz
       - run: bun run release:native:smoke:npm

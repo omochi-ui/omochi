@@ -28,7 +28,7 @@ def main():
     binary = parser.parse_args().binary.resolve()
     assert (
         subprocess.check_output([binary, "--version"], text=True).strip()
-        == "iroh-relay 1.4.1"
+        == "iroh-relay 1.5.0"
     )
     template = Path("deploy/relay/relay.toml.example").read_text()
     production = tomllib.loads(template)

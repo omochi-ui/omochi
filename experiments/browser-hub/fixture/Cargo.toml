@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 tokio = { version = "1", features = ["full"] }
-iroh = "=1.4.1"
+iroh = "=1.5.0"
 omochi-gateway = { path = "../../../crates/gateway" }
 omochi-transport = { path = "../../../crates/transport" }
 omochi-protocol = { path = "../../../crates/protocol" }

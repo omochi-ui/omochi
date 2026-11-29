@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Omochi brings views published by your apps into a Hub, where you can use them from a browser or the Omochi app.
+Omochi apps publish A2UI updates and handle Actions. In Omochi Dashboard, a Hub gathers views that you can use from a browser or the Omochi app.
 
 ```text
 App → Gateway → Hub → Browser / Omochi app
@@ -22,6 +22,10 @@ App → Gateway → Hub → Browser / Omochi app
 | Browser / Omochi app | Renders Surfaces and sends input and actions to apps |
 
 On one computer, `omochi-ui hub` also starts the Gateway it needs. Start your apps separately. To use apps on another machine, [register its Gateway using an invitation](../../guides/remote/).
+
+## Direct rendering
+
+A React app or native window can receive A2UI updates directly from a producer and send Actions back on the same connection. The host owns the connection and the lifetime of its renderer. See [Embed an A2UI renderer](../../guides/renderers/) for WebSocket, plugin, and Wasm examples.
 
 ## State and storage
 
