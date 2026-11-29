@@ -21,7 +21,7 @@ fn shared_fixture_and_recovery() {
         json!({"version":"v0.9","action":{},"deleteSurface":{"surfaceId":"main"}}).to_string(),
         json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
             {"id":"run","component":"Button","child":"label","action":{"event":{"name":"guarded"}},
-             "checks":[{"condition":false,"message":"Unavailable"}]}
+             "checks":[{"condition":"invalid","message":"Unavailable"}]}
         ]}}).to_string(),
         json!({"version":"v1.0","deleteSurface":{"surfaceId":"main"}}).to_string(),
         json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
@@ -143,7 +143,7 @@ fn malformed_expressions_in_pending_components_reject_their_own_batch() {
     }
     let batch = |components: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":components}});
     for malformed in [
-        json!({"id":"pending","component":"Text","text":{"path":"relative"}}),
+        json!({"id":"pending","component":"Text","text":{"path":"bad~2escape"}}),
         json!({"id":"pending","component":"Button","child":"later","action":{
             "event":{"name":"run","context":{"bad":{"path":12}}}
         }}),

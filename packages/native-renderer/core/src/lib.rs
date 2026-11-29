@@ -1,130 +1,69 @@
-//! Transport-independent, embeddable v0.9 Basic Catalog panel.
+//! Transport-independent A2UI v0.9 and v0.9.1 Basic Catalog client.
+mod expressions;
+mod inputs;
+pub use inputs::{parse_input_datetime, parse_zoned_datetime};
+mod intl;
+mod schema;
+mod text;
+mod tree;
+pub use text::{TextRun, TextStyle, text_runs};
+
 use chrono::{SecondsFormat, Utc};
 use indexmap::IndexMap;
-use omochi_ui::{A2uiSnapshot, data_path};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use omochi_ui::data_path;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Deref,
+    sync::{Arc, RwLock},
+};
+pub use tree::Node;
+use tree::{Interaction, Surface};
+use url::Url;
 
-// Shared subtrees can expand into many rows from a small component list.
-const MAX_COMPONENT_VISITS: usize = 100_000;
-const BASIC: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+const BASIC: &str = BASIC_CATALOG;
+pub const MIME_TYPE: &str = "application/a2ui+json";
 
-#[derive(Deserialize)]
-#[serde(tag = "component")]
-enum Component {
-    Column {
-        children: Vec<String>,
-    },
-    Text {
-        text: TextValue,
-    },
-    Button {
-        child: String,
-        action: EventAction,
-        #[serde(default)]
-        checks: Vec<Value>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum TextValue {
-    Literal(String),
-    Reference { path: String },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EventAction {
-    event: Event,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Event {
-    name: String,
-    #[serde(default)]
-    context: Map<String, Value>,
-}
-
-/// Ordered leaves of nested vertical Columns, with data references resolved.
+/// Legacy text/button projection. New hosts should consume the hierarchical tree.
 #[derive(Debug)]
 pub enum Item {
     Text { text: String },
     Button { id: String, label: String },
 }
 
-#[derive(Default)]
-struct Surface {
-    snapshot: A2uiSnapshot,
-    items: Vec<Item>,
-    events: HashMap<String, (String, Value)>,
-    action_model: Option<Value>,
+#[derive(Clone)]
+struct Settings {
+    base: Option<Url>,
+    locale: icu_locale_core::Locale,
 }
-
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            base: None,
+            locale: sys_locale::get_locale()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_else(|| "en-US".parse().unwrap()),
+        }
+    }
+}
+#[derive(Default)]
+struct State {
+    surfaces: IndexMap<String, Surface>,
+    settings: Settings,
+    next_generation: u64,
+}
+#[derive(Clone, Default)]
+pub struct PanelHandle(Arc<RwLock<State>>);
 #[derive(Default)]
 pub struct Panel {
-    surfaces: IndexMap<String, Surface>,
+    handle: PanelHandle,
+    items: HashMap<String, Vec<Item>>,
 }
-
-fn lookup<'a>(model: Option<&'a Value>, path: &str) -> Result<Option<&'a Value>, String> {
-    if path.is_empty() || path == "/" {
-        return Ok(model);
-    }
-    if !path.starts_with('/') {
-        return Err(format!("expected absolute data reference: {path}"));
-    }
-    Ok(model.and_then(|root| root.pointer(path)))
-}
-
-/// Resolve each expression even if a sibling is pending, so syntax errors still reject the update.
-fn resolve_values<'a>(
-    values: impl IntoIterator<Item = &'a mut Value>,
-    model: Option<&Value>,
-) -> Result<bool, String> {
-    let mut ready = true;
-    for value in values {
-        ready &= resolve(value, model)?;
-    }
-    Ok(ready)
-}
-
-fn resolve(expr: &mut Value, model: Option<&Value>) -> Result<bool, String> {
-    match expr {
-        Value::Object(object) if object.contains_key("call") => {
-            Err("function expressions are outside the native panel subset".into())
-        }
-        Value::Object(object) if object.contains_key("path") => {
-            if object.len() != 1 {
-                return Err("unexpected field in data reference".into());
-            }
-            let path = object["path"]
-                .as_str()
-                .ok_or("expected string data reference")?;
-            if let Some(value) = lookup(model, path)? {
-                *expr = value.clone();
-                Ok(true)
-            } else {
-                Ok(false)
-            }
-        }
-        Value::Object(object) => resolve_values(object.values_mut(), model),
-        Value::Array(array) => resolve_values(array, model),
-        _ => Ok(true),
-    }
-}
-
-impl TextValue {
-    fn display(&self, model: Option<&Value>) -> Result<String, String> {
-        match self {
-            Self::Literal(s) => Ok(s.clone()),
-            // Component and model deltas can arrive in separate messages.
-            Self::Reference { path } => Ok(lookup(model, path)?
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()),
-        }
+impl Deref for Panel {
+    type Target = PanelHandle;
+    fn deref(&self) -> &PanelHandle {
+        &self.handle
     }
 }
 
@@ -151,186 +90,6 @@ fn validate_theme(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-// The renderer uses the layout, label and action fields. The Basic Catalog also
-// permits presentation attributes, whose wire types still apply when a host
-// uses its own presentation.
-fn validate_attributes(value: &Value) -> Result<(), String> {
-    let object = value.as_object().ok_or("expected component object")?;
-    let kind = value["component"]
-        .as_str()
-        .ok_or("expected component type")?;
-    for (key, value) in object {
-        let valid = match (kind, key.as_str()) {
-            (_, "id" | "component")
-            | ("Column", "children")
-            | ("Text", "text")
-            | ("Button", "child" | "action" | "checks") => true,
-            (_, "weight") => value.is_number(),
-            (_, "accessibility") => {
-                let attributes = value.as_object().ok_or("expected accessibility object")?;
-                // AccessibilityAttributes allows extensions in addition to these two fields.
-                for key in ["label", "description"] {
-                    if let Some(value) = attributes.get(key) {
-                        let text: TextValue =
-                            serde_json::from_value(value.clone()).map_err(|_| {
-                                format!("expected string or data reference in accessibility.{key}")
-                            })?;
-                        if let TextValue::Reference { path } = text {
-                            lookup(None, &path)?;
-                        }
-                    }
-                }
-                true
-            }
-            ("Column", "align") => {
-                matches!(value.as_str(), Some("center" | "end" | "start" | "stretch"))
-            }
-            ("Column", "justify") => matches!(
-                value.as_str(),
-                Some(
-                    "center"
-                        | "end"
-                        | "start"
-                        | "stretch"
-                        | "spaceBetween"
-                        | "spaceAround"
-                        | "spaceEvenly"
-                )
-            ),
-            ("Text", "variant") => matches!(
-                value.as_str(),
-                Some("h1" | "h2" | "h3" | "h4" | "h5" | "caption" | "body")
-            ),
-            ("Button", "variant") => {
-                matches!(value.as_str(), Some("default" | "primary" | "borderless"))
-            }
-            _ => return Err(format!("unexpected {kind} field: {key}")),
-        };
-        if !valid {
-            return Err(format!("invalid {kind}.{key}"));
-        }
-    }
-    Ok(())
-}
-
-impl Component {
-    fn from_wire(value: &Value) -> Result<Self, String> {
-        validate_attributes(value)?;
-        let mut component: Self =
-            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        // An absent model leaves expressions intact while checking their syntax.
-        match &mut component {
-            Self::Text {
-                text: TextValue::Reference { path },
-            } => {
-                lookup(None, path)?;
-            }
-            Self::Button { action, checks, .. } => {
-                if !checks.is_empty() {
-                    return Err("button checks are outside the native panel subset".into());
-                }
-                resolve_values(action.event.context.values_mut(), None)?;
-            }
-            _ => {}
-        }
-        Ok(component)
-    }
-}
-
-impl Surface {
-    fn compile(
-        snapshot: A2uiSnapshot,
-        mut components: HashMap<String, Component>,
-    ) -> Result<Self, String> {
-        let mut surface = Self {
-            snapshot,
-            ..Default::default()
-        };
-        let mut model = Some(json!({}));
-        let mut send_data_model = false;
-        for msg in surface.snapshot.messages() {
-            if msg["createSurface"]["sendDataModel"] == true {
-                send_data_model = true;
-            }
-            if let Some(update) = msg.get("updateDataModel") {
-                model = update.get("value").cloned();
-            }
-            if let Some(batch) = msg
-                .pointer("/updateComponents/components")
-                .and_then(Value::as_array)
-            {
-                for value in batch {
-                    let id = value["id"].as_str().ok_or("missing component id")?;
-                    if !components.contains_key(id) {
-                        // Previously accepted definitions are already validated.
-                        let component = serde_json::from_value(value.clone())
-                            .map_err(|e| format!("component {id}: {e}"))?;
-                        components.insert(id.to_owned(), component);
-                    }
-                }
-            }
-        }
-        enum Visit<'a> {
-            Enter(&'a str),
-            LeaveColumn(&'a str),
-        }
-        let mut pending = vec![Visit::Enter("root")];
-        let mut ancestors = HashSet::new();
-        let mut remaining = MAX_COMPONENT_VISITS - 1;
-        while let Some(visit) = pending.pop() {
-            let id = match visit {
-                Visit::Enter(id) => id,
-                Visit::LeaveColumn(id) => {
-                    ancestors.remove(id);
-                    continue;
-                }
-            };
-            let Some(component) = components.get(id) else {
-                // The definition can arrive in a later updateComponents message.
-                continue;
-            };
-            match component {
-                Component::Column { children } => {
-                    if !ancestors.insert(id) {
-                        return Err(format!("cycle in component tree: {id}"));
-                    }
-                    remaining = remaining
-                        .checked_sub(children.len())
-                        .ok_or("expanded panel exceeds component limit")?;
-                    pending.push(Visit::LeaveColumn(id));
-                    pending.extend(children.iter().rev().map(|id| Visit::Enter(id)));
-                }
-                Component::Text { text } => surface.items.push(Item::Text {
-                    text: text.display(model.as_ref())?,
-                }),
-                Component::Button { child, action, .. } => {
-                    let Some(label) = components.get(child) else {
-                        continue;
-                    };
-                    let Component::Text { text } = label else {
-                        return Err(format!("button {id} needs a Text child"));
-                    };
-                    let event = &action.event;
-                    let mut context = event.context.clone();
-                    if resolve_values(context.values_mut(), model.as_ref())? {
-                        surface
-                            .events
-                            .insert(id.to_owned(), (event.name.clone(), Value::Object(context)));
-                    }
-                    surface.items.push(Item::Button {
-                        id: id.to_owned(),
-                        label: text.display(model.as_ref())?,
-                    });
-                }
-            }
-        }
-        if send_data_model {
-            surface.action_model = Some(model.unwrap_or_else(|| json!({})));
-        }
-        Ok(surface)
-    }
-}
-
 impl Panel {
     pub fn apply_json(&mut self, message: &str) -> Result<(), String> {
         let value = serde_json::from_str(message).map_err(|e| e.to_string())?;
@@ -339,8 +98,8 @@ impl Panel {
 
     /// Validate and materialize a single message atomically. On error keep the last usable panel.
     pub fn apply(&mut self, message: &Value) -> Result<(), String> {
-        if message["version"] != "v0.9" {
-            return Err("expected A2UI v0.9".into());
+        if !matches!(message["version"].as_str(), Some("v0.9" | "v0.9.1")) {
+            return Err("expected A2UI v0.9 or v0.9.1".into());
         }
         let kinds: [(&str, &[&str]); 4] = [
             (
@@ -370,8 +129,10 @@ impl Panel {
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or("expected nonempty string surfaceId")?;
+        let mut state = self.handle.0.write().unwrap();
         if kind == "deleteSurface" {
-            self.surfaces.shift_remove(id);
+            self.items.remove(id);
+            state.surfaces.shift_remove(id);
             return Ok(());
         }
         if kind == "createSurface" {
@@ -385,7 +146,7 @@ impl Panel {
                 return Err("expected boolean sendDataModel".into());
             }
         }
-        let mut components = HashMap::new();
+
         if kind == "updateComponents" {
             let batch = body["components"]
                 .as_array()
@@ -395,54 +156,266 @@ impl Panel {
             }
             for value in batch {
                 let id = value["id"].as_str().ok_or("expected string component id")?;
-                let component =
-                    Component::from_wire(value).map_err(|e| format!("component {id}: {e}"))?;
-                components.insert(id.to_owned(), component);
+                schema::validate(value).map_err(|e| format!("component {id}: {e}"))?;
             }
         }
         data_path::validate(message).map_err(|e| e.to_string())?;
-        let mut snapshot = self
-            .surfaces
-            .get(id)
-            .map(|s| s.snapshot.clone())
-            .unwrap_or_default();
+        let existing = state.surfaces.get(id);
+        let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
         snapshot.apply(message).map_err(|e| e.to_string())?;
-        self.surfaces
-            .insert(id.to_owned(), Surface::compile(snapshot, components)?);
+        let mut local = existing.map(|s| s.local.clone()).unwrap_or_default();
+        if let Some(batch) = body["components"].as_array() {
+            local.retain(|_, (component, _)| {
+                !batch
+                    .iter()
+                    .any(|wire| wire["id"].as_str() == Some(component))
+            });
+        }
+        let generation = existing
+            .map(|s| s.generation)
+            .unwrap_or(state.next_generation);
+        let surface = Surface::compile(snapshot, generation, local, &state.settings)?;
+        if kind == "createSurface" {
+            state.next_generation += 1;
+        }
+        let mut items = Vec::new();
+        if let Some(root) = &surface.root {
+            root.items(&mut items);
+        }
+        self.items.insert(id.into(), items);
+        state.surfaces.insert(id.into(), surface);
         Ok(())
     }
 
-    pub fn surface_ids(&self) -> Vec<String> {
-        self.surfaces.keys().cloned().collect()
+    /// Return a protocol error suitable for a producer when a server update fails.
+    pub fn apply_with_feedback(&mut self, message: &Value) -> Result<(), Value> {
+        self.apply(message).map_err(|error| {
+            let kind = [
+                "createSurface",
+                "updateComponents",
+                "updateDataModel",
+                "deleteSurface",
+            ]
+            .into_iter()
+            .find(|k| message.get(k).is_some());
+            let body = kind.and_then(|k| message.get(k));
+            let surface = body.and_then(|b| b["surfaceId"].as_str()).unwrap_or("");
+            let mut path = String::new();
+            if let Some(batch) = body.and_then(|b| b["components"].as_array()) {
+                for (i, component) in batch.iter().enumerate() {
+                    if let Err((field, _)) = schema::diagnose(component) {
+                        path = format!("/components/{i}{field}");
+                        break;
+                    }
+                }
+            }
+            let mut feedback = self.client_error(surface, "VALIDATION_FAILED", &path, &error);
+            if let Some(version @ ("v0.9" | "v0.9.1")) = message["version"].as_str() {
+                feedback["version"] = json!(version);
+                if let Some(meta) = feedback.pointer_mut("/metadata/a2uiClientDataModel/version") {
+                    *meta = json!(version);
+                }
+            }
+            feedback
+        })
     }
-
+    pub fn handle(&self) -> PanelHandle {
+        self.handle.clone()
+    }
     pub fn items(&self, surface: &str) -> &[Item] {
-        self.surfaces
+        self.items
             .get(surface)
-            .map(|s| s.items.as_slice())
+            .map(Vec::as_slice)
             .unwrap_or_default()
     }
-
-    /// A button is enabled when all action context references exist in the current model.
-    pub fn can_activate(&self, surface: &str, id: &str) -> bool {
-        self.surfaces
-            .get(surface)
-            .is_some_and(|s| s.events.contains_key(id))
+    pub fn capabilities() -> Value {
+        json!({"v0.9":{"supportedCatalogIds":[BASIC]},"v0.9.1":{"supportedCatalogIds":[BASIC]}})
     }
-
-    pub fn action(&self, surface: &str, id: &str) -> Option<Value> {
-        let (name, context) = self.surfaces.get(surface)?.events.get(id)?;
-        let mut message = json!({"version":"v0.9","action":{"name":name,"surfaceId":surface,"sourceComponentId":id,
-            "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),"context":context}});
+    /// Set the origin for relative catalog URLs. Pass an empty string to clear it.
+    pub fn set_base_url(&mut self, base: &str) -> Result<(), String> {
+        let base = if base.is_empty() {
+            None
+        } else {
+            Some(
+                expressions::resolve_url(base, None, false)
+                    .ok_or("expected an absolute HTTP(S) base URL")?
+                    .parse()
+                    .map_err(|_| "invalid base URL")?,
+            )
+        };
+        self.configure(|s| s.base = base)
+    }
+    pub fn set_locale(&mut self, locale: &str) -> Result<(), String> {
+        let locale = locale.parse().map_err(|_| "invalid BCP 47 locale")?;
+        self.configure(|s| s.locale = locale)
+    }
+    fn configure(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let mut state = self.handle.0.write().unwrap();
+        let mut settings = state.settings.clone();
+        change(&mut settings);
+        let rebuilt = state
+            .surfaces
+            .iter()
+            .map(|(id, s)| {
+                Ok((
+                    id.clone(),
+                    Surface::compile(s.snapshot.clone(), s.generation, s.local.clone(), &settings)?,
+                ))
+            })
+            .collect::<Result<IndexMap<_, _>, String>>()?;
+        self.items = rebuilt
+            .iter()
+            .map(|(id, s)| {
+                let mut items = Vec::new();
+                if let Some(n) = &s.root {
+                    n.items(&mut items);
+                }
+                (id.clone(), items)
+            })
+            .collect();
+        state.surfaces = rebuilt;
+        state.settings = settings;
+        Ok(())
+    }
+}
+impl State {
+    fn attach_models(&self, message: &mut Value, version: &str) {
         let models: BTreeMap<_, _> = self
             .surfaces
             .iter()
-            .filter_map(|(id, surface)| surface.action_model.as_ref().map(|model| (id, model)))
+            .filter(|(_, s)| s.send_model)
+            .map(|(id, s)| (id, s.model.clone().unwrap_or_else(|| json!({}))))
             .collect();
         if !models.is_empty() {
             message["metadata"] =
-                json!({"a2uiClientDataModel":{"version":"v0.9","surfaces":models}});
+                json!({"a2uiClientDataModel":{"version":version,"surfaces":models}});
         }
-        Some(message)
+    }
+}
+impl PanelHandle {
+    pub fn tree(&self, surface: &str) -> Option<Node> {
+        self.0.read().unwrap().surfaces.get(surface)?.root.clone()
+    }
+    pub fn theme(&self, surface: &str) -> Value {
+        self.0
+            .read()
+            .unwrap()
+            .surfaces
+            .get(surface)
+            .map(|s| s.theme.clone())
+            .unwrap_or_else(|| json!({}))
+    }
+    pub fn surface_ids(&self) -> Vec<String> {
+        self.0.read().unwrap().surfaces.keys().cloned().collect()
+    }
+    pub fn edit(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, false)
+    }
+    /// Edit the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
+    pub fn edit_instance(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, true)
+    }
+    fn edit_target(
+        &self,
+        surface: &str,
+        key: &str,
+        value: Value,
+        instance_only: bool,
+    ) -> Result<(), String> {
+        let mut state = self.0.write().unwrap();
+        let s = state.surfaces.get(surface).ok_or("unknown surface")?;
+        let (key, binding) = s
+            .find(key, instance_only)
+            .ok_or("unknown or ambiguous component instance")?;
+        let Interaction::Input {
+            kind,
+            path,
+            id,
+            props,
+        } = binding
+        else {
+            return Err("component is not editable".into());
+        };
+        inputs::validate(kind, props, &value)?;
+        let mut snapshot = s.snapshot.clone();
+        let mut local = s.local.clone();
+        if let Some(path) = path {
+            let message = json!({"version":s.version,"updateDataModel":{"surfaceId":surface,"path":path,"value":value}});
+            data_path::validate(&message).map_err(|e| e.to_string())?;
+            snapshot.apply(&message).map_err(|e| e.to_string())?;
+        } else {
+            local.insert(key.to_owned(), (id.clone(), value));
+        }
+        let updated = Surface::compile(snapshot, s.generation, local, &state.settings)?;
+        state.surfaces.insert(surface.into(), updated);
+        Ok(())
+    }
+    pub fn can_activate(&self, surface: &str, key: &str) -> bool {
+        let state = self.0.read().unwrap();
+        matches!(
+            state.surfaces.get(surface).and_then(|s| s.find(key, false)),
+            Some((_, Interaction::Event { .. } | Interaction::Local { .. }))
+        )
+    }
+    pub fn action(&self, surface: &str, key: &str) -> Option<Value> {
+        self.activate(surface, key).ok().flatten()
+    }
+    pub fn activate(&self, surface: &str, key: &str) -> Result<Option<Value>, String> {
+        self.activate_target(surface, key, false)
+    }
+    /// Activate the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
+    pub fn activate_instance(&self, surface: &str, key: &str) -> Result<Option<Value>, String> {
+        self.activate_target(surface, key, true)
+    }
+    fn activate_target(
+        &self,
+        surface: &str,
+        key: &str,
+        instance_only: bool,
+    ) -> Result<Option<Value>, String> {
+        let state = self.0.read().unwrap();
+        let s = state.surfaces.get(surface).ok_or("unknown surface")?;
+        let (_, interaction) = s
+            .find(key, instance_only)
+            .ok_or("button unavailable or instance ambiguous")?;
+        match interaction {
+            Interaction::Event { id, name, context } => {
+                let mut message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
+                    "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}});
+                state.attach_models(&mut message, &s.version);
+                Ok(Some(message))
+            }
+            Interaction::Local { url, .. } => {
+                let url = url.clone();
+                drop(state);
+                if let Some(url) = url {
+                    open::that_detached(url).map_err(|e| e.to_string())?;
+                }
+                Ok(None)
+            }
+            _ => Err("component has no action".into()),
+        }
+    }
+    pub fn client_error(&self, surface: &str, code: &str, path: &str, message: &str) -> Value {
+        let state = self.0.read().unwrap();
+        let version = state
+            .surfaces
+            .get(surface)
+            .map_or("v0.9.1", |s| s.version.as_str());
+        let mut e = Self::error(surface, code, message);
+        e["version"] = json!(version);
+        if code == "VALIDATION_FAILED" {
+            e["error"]["path"] = json!(path);
+        }
+        state.attach_models(&mut e, version);
+        e
+    }
+    pub fn error(surface: &str, code: &str, message: &str) -> Value {
+        let mut error =
+            json!({"version":"v0.9.1","error":{"code":code,"surfaceId":surface,"message":message}});
+        if code == "VALIDATION_FAILED" {
+            error["error"]["path"] = json!("");
+        }
+        error
     }
 }

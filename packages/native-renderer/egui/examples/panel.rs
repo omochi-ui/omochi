@@ -18,19 +18,33 @@ impl eframe::App for Host {
             }
             for action in show(ui, &self.panel, "main") {
                 println!("{action}");
-                self.panel.apply(&self.update).unwrap();
+                if !self.update.is_null() {
+                    self.panel.apply(&self.update).unwrap();
+                }
             }
         });
     }
 }
 
 fn main() -> eframe::Result {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/native-renderer.json"
-    ))
-    .unwrap();
+    let mut args = std::env::args().skip(1);
+    let input = match args.next().as_deref() {
+        Some("--catalog") => {
+            include_str!("../../../../spec/fixtures/native-renderer-v0.9.1.json").to_owned()
+        }
+        Some(path) => std::fs::read_to_string(path).expect("read fixture"),
+        None => include_str!("../../../../spec/fixtures/native-renderer.json").to_owned(),
+    };
+    let fixture: Value = serde_json::from_str(&input).unwrap();
     let mut panel = Panel::default();
-    for message in fixture["initial"].as_array().unwrap() {
+    if let Some(base) = args.next() {
+        panel.set_base_url(&base).expect("valid media base URL");
+    }
+    for message in fixture["initial"]
+        .as_array()
+        .or_else(|| fixture.as_array())
+        .expect("fixture message array")
+    {
         panel.apply(message).unwrap();
     }
     eframe::run_native(

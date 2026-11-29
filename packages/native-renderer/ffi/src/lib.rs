@@ -148,3 +148,158 @@ pub unsafe extern "C" fn omochi_panel_row(
     };
     true
 }
+
+impl Handle {
+    fn save(&mut self, value: Result<String, String>) -> bool {
+        match value {
+            Ok(value) => {
+                self.result = value;
+                true
+            }
+            Err(error) => {
+                self.result = error;
+                false
+            }
+        }
+    }
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_tree(handle: &mut Handle, surface: Bytes) -> bool {
+    let value = unsafe { surface.text() }.and_then(|surface| {
+        let mut tree =
+            serde_json::to_value(handle.panel.tree(surface)).map_err(|e| e.to_string())?;
+        fn format_text(node: &mut serde_json::Value) {
+            if node["kind"] == "Text" {
+                let runs =
+                    omochi_renderer_core::text_runs(node["props"]["text"].as_str().unwrap_or(""));
+                node["textRuns"] = serde_json::json!(runs);
+            }
+            if let Some(children) = node.get_mut("children").and_then(|v| v.as_array_mut()) {
+                children.iter_mut().for_each(format_text);
+            }
+        }
+        format_text(&mut tree);
+        Ok(tree.to_string())
+    });
+    handle.save(value)
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_theme(handle: &mut Handle, surface: Bytes) -> bool {
+    let value = unsafe { surface.text() }.map(|surface| handle.panel.theme(surface).to_string());
+    handle.save(value)
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_edit(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    json: Bytes,
+) -> bool {
+    unsafe { edit_target(handle, surface, key, json, false) }
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_edit_instance(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    json: Bytes,
+) -> bool {
+    unsafe { edit_target(handle, surface, key, json, true) }
+}
+
+unsafe fn edit_target(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    json: Bytes,
+    instance_only: bool,
+) -> bool {
+    let value = (|| {
+        let (surface, key, json) = unsafe { (surface.text()?, key.text()?, json.text()?) };
+        let value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if instance_only {
+            handle.panel.edit_instance(surface, key, value)
+        } else {
+            handle.panel.edit(surface, key, value)
+        }?;
+        Ok(String::new())
+    })();
+    handle.save(value)
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+/// A successful local action returns an empty result (no server message).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_activate(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+) -> bool {
+    unsafe { activate_target(handle, surface, key, false) }
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_activate_instance(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+) -> bool {
+    unsafe { activate_target(handle, surface, key, true) }
+}
+
+unsafe fn activate_target(
+    handle: &mut Handle,
+    surface: Bytes,
+    key: Bytes,
+    instance_only: bool,
+) -> bool {
+    let value = (|| {
+        let (surface, key) = unsafe { (surface.text()?, key.text()?) };
+        let action = if instance_only {
+            handle.panel.activate_instance(surface, key)
+        } else {
+            handle.panel.activate(surface, key)
+        }?;
+        Ok(action.map(|v| v.to_string()).unwrap_or_default())
+    })();
+    handle.save(value)
+}
+
+mod media;
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_base_url(handle: &mut Handle, url: Bytes) -> bool {
+    let result = unsafe { url.text() }.and_then(|url| handle.panel.set_base_url(url));
+    handle.save(result.map(|_| String::new()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn omochi_panel_capabilities(handle: &mut Handle) -> bool {
+    handle.result = Panel::capabilities().to_string();
+    true
+}
+
+/// # Safety
+/// The exclusive handle and UTF-8 locale tag are borrowed for this call only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_locale(handle: &mut Handle, locale: Bytes) -> bool {
+    let result = unsafe { locale.text() }.and_then(|locale| handle.panel.set_locale(locale));
+    handle.save(result.map(|_| String::new()))
+}
