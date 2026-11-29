@@ -28,10 +28,7 @@ pub unsafe extern "C" fn omochi_image_decode_request(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_image_decode(url: Bytes) -> *mut RgbaImage {
-    unsafe { url.text() }
-        .ok()
-        .and_then(|url| omochi_renderer_media::load_image(url).ok())
-        .map_or(ptr::null_mut(), |v| Box::into_raw(Box::new(v)))
+    unsafe { omochi_image_decode_request(&MediaRequest::default(), url) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_icon_decode(
