@@ -277,6 +277,47 @@ fn rejects_relocatable_and_shared_elf_hosts() {
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 #[test]
+fn preserves_readonly_hosts_and_removes_their_failed_staging_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("host.exe");
+    fs::copy(std::env::current_exe().unwrap(), &host).unwrap();
+    let original = host.metadata().unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&host, readonly).unwrap();
+
+    let dist = temp.path().join("dist");
+    fs::create_dir(&dist).unwrap();
+    let output = dist.join("Counter");
+    let run = |target| pack_with_host(APPLICATION, &output, target, &[], &host);
+    let rejected = run("linux-x86-64");
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("requested OS and architecture"));
+    // pack_with_host writes Counter.wasm alongside the requested output.
+    assert!(output.with_extension("wasm").is_file());
+    assert_eq!(fs::read_dir(&dist).unwrap().count(), 1);
+
+    let accepted = run("windows-x86-64");
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    let executable = output.join("omochi-app.exe");
+    assert!(executable.metadata().unwrap().permissions().readonly());
+    let collision = run("windows-x86-64");
+    assert!(!collision.status.success());
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("output already exists"));
+    assert_eq!(fs::read_dir(&dist).unwrap().count(), 2);
+    assert!(host.metadata().unwrap().permissions().readonly());
+    assert!(executable.metadata().unwrap().permissions().readonly());
+
+    fs::set_permissions(&host, original.clone()).unwrap();
+    fs::set_permissions(&executable, original).unwrap();
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[test]
 fn checks_windows_pe_subsystem() {
     use object::pe::{
         IMAGE_SUBSYSTEM_EFI_APPLICATION, IMAGE_SUBSYSTEM_WINDOWS_CUI, IMAGE_SUBSYSTEM_WINDOWS_GUI,

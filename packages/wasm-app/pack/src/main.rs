@@ -242,21 +242,40 @@ fn pack(
     let binary = staging.path().join(target.executable());
     let binary_dir = binary.parent().context("missing binary directory")?;
     fs::create_dir_all(binary_dir)?;
-    fs::copy(host, &binary)?;
-    #[cfg(unix)]
+    let publish = || -> Result<()> {
+        fs::copy(host, &binary)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // A shared host may have granted us read access only through its group or other bits.
+            fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+        }
+        target.check_host(&binary)?;
+        fs::write(binary_dir.join("app.wasm"), &bytes)?;
+        if let Some(plist) = plist {
+            fs::write(staging.path().join("Contents/Info.plist"), plist)?;
+        }
+        ensure!(!output.try_exists()?, "output already exists");
+        fs::rename(staging.path(), output)?;
+        Ok(())
+    };
+    let result = publish();
+    #[cfg(windows)]
+    if let Err(error) = &result
+        && let Ok(metadata) = binary.metadata()
     {
-        use std::os::unix::fs::PermissionsExt;
-        // A shared host may have granted us read access only through its group or other bits.
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+        let mut permissions = metadata.permissions();
+        if permissions.readonly() {
+            // Windows filesystems such as FAT require this before TempDir can remove the copy.
+            permissions.set_readonly(false);
+            fs::set_permissions(&binary, permissions).with_context(|| {
+                format!(
+                    "{error:#}; could not clear the staged host's read-only attribute for cleanup"
+                )
+            })?;
+        }
     }
-    target.check_host(&binary)?;
-    fs::write(binary_dir.join("app.wasm"), &bytes)?;
-    if let Some(plist) = plist {
-        fs::write(staging.path().join("Contents/Info.plist"), plist)?;
-    }
-    ensure!(!output.try_exists()?, "output already exists");
-    fs::rename(staging.path(), output)?;
-    Ok(())
+    result
 }
 
 fn main() -> Result<()> {
