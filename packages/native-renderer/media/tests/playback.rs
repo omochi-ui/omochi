@@ -25,9 +25,9 @@ fn wait_for(mut ready: impl FnMut() -> bool) {
 #[ignore = "requires the native libmpv playback runtime"]
 fn decode_video_play_pause_and_seek() {
     let mut clip = b"YUV4MPEG2 W16 H16 F10:1 Ip A1:1 C420jpeg\n".to_vec();
-    for _ in 0..30 {
+    for index in 0..30 {
         clip.extend_from_slice(b"FRAME\n");
-        clip.extend_from_slice(&[180; 256]);
+        clip.extend_from_slice(&[if index < 10 { 80 } else { 200 }; 256]);
         clip.extend_from_slice(&[128; 128]);
     }
     let (mut player, updates) =
@@ -37,14 +37,14 @@ fn decode_video_play_pause_and_seek() {
             return false;
         }
         assert_eq!(player.error(), None);
-        player.playback_ready() && player.dimensions() == Some((16, 16))
+        player.playback_ready()
+            && player.dimensions() == Some((16, 16))
+            && player.frame(32, 32).is_some_and(|pixels| {
+                let center = &pixels[(16 * 32 + 16) * 4..][..4];
+                (40..120).contains(&center[0]) && center[3] == 255
+            })
     });
     assert!(player.paused());
-    wait_for(|| {
-        player
-            .frame(32, 32)
-            .is_some_and(|p| p.chunks_exact(4).any(|c| c[0] > 50 && c[3] == 255))
-    });
     assert!((player.duration() - 3.).abs() < 0.2);
     player.set_paused(false).unwrap();
     wait_for(|| player.position() > 0.1);
@@ -55,7 +55,11 @@ fn decode_video_play_pause_and_seek() {
             return false;
         }
         assert_eq!(player.error(), None);
-        (player.position() - 1.5).abs() < 0.2 && player.frame(32, 32).is_some()
+        (player.position() - 1.5).abs() < 0.2
+            && player.frame(32, 32).is_some_and(|pixels| {
+                let center = &pixels[(16 * 32 + 16) * 4..][..4];
+                center[0] > 160 && center[3] == 255
+            })
     });
 }
 
