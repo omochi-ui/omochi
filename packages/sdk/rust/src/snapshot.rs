@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use std::{borrow::Cow, collections::HashMap};
+use std::collections::HashMap;
 
 use crate::{Error, Result};
 
@@ -209,48 +209,19 @@ impl A2uiSnapshot {
         Self::default()
     }
 
-    /// Resolve replacement types in wire order without mutating the snapshot.
-    /// Validators can inspect each effective definition before committing a batch.
-    pub fn resolved_components<'a>(
-        &'a self,
+    /// Validate each effective definition in wire order and return an updated
+    /// snapshot. A rejected batch never clones the retained surface model.
+    pub fn with_validated_components(
+        &self,
         surface_id: &str,
-        batch: &'a [Value],
-    ) -> impl Iterator<Item = Cow<'a, Value>> {
-        let mut types = HashMap::new();
-        let needs_types = batch.iter().any(|c| c.get("component").is_none());
-        if needs_types {
-            if let Some(index) = self.index_of(surface_id) {
-                for (id, value) in &self.surfaces[index].1.components {
-                    if let Some(kind) = value["component"].as_str() {
-                        types.insert(id.as_str(), kind);
-                    }
-                }
-            }
-        }
-        batch.iter().map(move |component| {
-            if !needs_types {
-                return Cow::Borrowed(component);
-            }
-            if let Some(id) = component["id"].as_str() {
-                match component.get("component") {
-                    Some(kind) => {
-                        if let Some(kind) = kind.as_str() {
-                            types.insert(id, kind);
-                        } else {
-                            types.remove(id);
-                        }
-                    }
-                    None => {
-                        if let Some(&kind) = types.get(id) {
-                            let mut replacement = component.clone();
-                            replacement["component"] = Value::String(kind.into());
-                            return Cow::Owned(replacement);
-                        }
-                    }
-                }
-            }
-            Cow::Borrowed(component)
-        })
+        batch: &[Value],
+        validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+    ) -> Result<Self> {
+        let index = self.surface_index(surface_id)?;
+        let updates = self.surfaces[index].1.prepare_components(batch, validate)?;
+        let mut next = self.clone();
+        next.surfaces[index].1.commit_components(updates);
+        Ok(next)
     }
 
     pub fn apply(&mut self, message: &Value) -> Result<()> {
@@ -276,30 +247,9 @@ impl A2uiSnapshot {
                 .ok_or_else(|| {
                     Error::Protocol("updateComponents must contain components".into())
                 })?;
-            let surface_index = self
-                .index_of(id)
-                .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))?;
-            // Prepare the whole batch before changing the replay retained for new clients.
-            let components = self
-                .resolved_components(id, components)
-                .map(|component| {
-                    let id = component.get("id").and_then(Value::as_str).ok_or_else(|| {
-                        Error::Protocol("component must contain a string id".into())
-                    })?;
-                    Ok((id.to_owned(), component.into_owned()))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let surface = &mut self.surfaces[surface_index].1;
-            for (component_id, component) in components {
-                match surface
-                    .components
-                    .iter_mut()
-                    .find(|(existing, _)| existing == &component_id)
-                {
-                    Some(slot) => slot.1 = component,
-                    None => surface.components.push((component_id, component)),
-                }
-            }
+            let surface = self.surface_mut(id)?;
+            let updates = surface.prepare_components(components, |_, _| Ok(()))?;
+            surface.commit_components(updates);
         } else if message.get("updateDataModel").is_some() {
             let id = surface_id(message, "updateDataModel")?;
             let update = body(message, "updateDataModel")
@@ -396,10 +346,80 @@ impl A2uiSnapshot {
             .position(|(existing, _)| existing == id)
     }
 
+    fn surface_index(&self, id: &str) -> Result<usize> {
+        self.index_of(id)
+            .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))
+    }
+
     fn surface_mut(&mut self, id: &str) -> Result<&mut SurfaceSnapshot> {
-        let index = self
-            .index_of(id)
-            .ok_or_else(|| Error::Protocol(format!("unknown surface: {id:?}")))?;
+        let index = self.surface_index(id)?;
         Ok(&mut self.surfaces[index].1)
+    }
+}
+
+impl SurfaceSnapshot {
+    fn prepare_components(
+        &self,
+        batch: &[Value],
+        mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+    ) -> Result<Vec<(String, Value)>> {
+        let mut retained_types = HashMap::new();
+        if batch.iter().any(|c| c.get("component").is_none()) {
+            for (id, wire) in &self.components {
+                if let Some(kind) = wire["component"].as_str() {
+                    retained_types.insert(id.as_str(), kind);
+                }
+            }
+        }
+
+        let mut updates: Vec<(String, Value)> = Vec::new();
+        let mut positions = HashMap::new();
+        for (i, input) in batch.iter().enumerate() {
+            let id = match input["id"].as_str() {
+                Some(id) => id,
+                None => {
+                    validate(i, input).map_err(Error::Protocol)?;
+                    return Err(Error::Protocol("component must contain a string id".into()));
+                }
+            };
+            let index = *positions.entry(id).or_insert(updates.len());
+            let mut wire = input.clone();
+            let mut previous = updates.get_mut(index);
+            if wire.get("component").is_none() {
+                // Move the type from a superseded entry. Even a long inherited
+                // type is copied from retained state at most once for this ID.
+                let kind = match previous.as_deref_mut() {
+                    Some((_, prior)) => prior
+                        .get_mut("component")
+                        .filter(|v| v.is_string())
+                        .map(Value::take),
+                    None => retained_types
+                        .get(id)
+                        .map(|&kind| Value::String(kind.into())),
+                };
+                if let Some(kind) = kind {
+                    wire["component"] = kind;
+                }
+            }
+            validate(i, &wire).map_err(Error::Protocol)?;
+            match previous {
+                Some(slot) => slot.1 = wire,
+                None => updates.push((id.into(), wire)),
+            }
+        }
+        Ok(updates)
+    }
+
+    fn commit_components(&mut self, updates: Vec<(String, Value)>) {
+        for (component_id, component) in updates {
+            match self
+                .components
+                .iter_mut()
+                .find(|(id, _)| id == &component_id)
+            {
+                Some(slot) => slot.1 = component,
+                None => self.components.push((component_id, component)),
+            }
+        }
     }
 }

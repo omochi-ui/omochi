@@ -104,3 +104,49 @@ fn rejected_updates_preserve_replay() {
         assert_eq!(Value::Array(snapshot.messages()), fixture["snapshot"]);
     }
 }
+
+#[test]
+fn validated_replacements_check_every_entry_and_keep_first_id_order() {
+    let mut snapshot = A2uiSnapshot::new();
+    snapshot.apply(&fixture()["messages"][0]).unwrap();
+    let batch = [
+        json!({"id":"a","component":"First"}),
+        json!({"id":"b","component":"Second"}),
+        json!({"id":"a","value":1}),
+        json!({"id":"a","value":2}),
+    ];
+    let mut seen = Vec::new();
+    let updated = snapshot
+        .with_validated_components("main", &batch, |index, wire| {
+            seen.push((index, wire["component"].clone()));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        seen,
+        [
+            (0, json!("First")),
+            (1, json!("Second")),
+            (2, json!("First")),
+            (3, json!("First"))
+        ]
+    );
+    assert_eq!(
+        updated.messages()[1]["updateComponents"]["components"],
+        json!([
+            {"id":"a","component":"First","value":2}, {"id":"b","component":"Second"}
+        ])
+    );
+    assert!(
+        snapshot
+            .with_validated_components("main", &batch, |index, _| {
+                if index == 2 {
+                    Err("invalid superseded replacement".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+    );
+    assert_eq!(snapshot.messages().len(), 1);
+}

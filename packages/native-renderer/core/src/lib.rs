@@ -111,6 +111,9 @@ impl Panel {
 
     /// Validate and materialize a single message atomically. On error keep the last usable panel.
     pub fn apply(&mut self, message: &Value) -> Result<(), String> {
+        self.apply_message(message, &mut String::new())
+    }
+    fn apply_message(&mut self, message: &Value, error_path: &mut String) -> Result<(), String> {
         if !matches!(message["version"].as_str(), Some("v0.9" | "v0.9.1")) {
             return Err("expected A2UI v0.9 or v0.9.1".into());
         }
@@ -161,23 +164,32 @@ impl Panel {
         }
 
         let existing = state.surfaces.get(id);
-        if kind == "updateComponents" {
+        data_path::validate(message).map_err(|e| e.to_string())?;
+        let snapshot = if kind == "updateComponents" {
             let batch = body["components"]
                 .as_array()
                 .ok_or("expected component array")?;
             if batch.is_empty() {
                 return Err("expected at least one component".into());
             }
-            let empty = Default::default();
-            let snapshot = existing.map_or(&empty, |s| &s.snapshot);
-            for value in snapshot.resolved_components(id, batch) {
-                let id = value["id"].as_str().ok_or("expected string component id")?;
-                schema::validate(&value).map_err(|e| format!("component {id}: {e}"))?;
-            }
-        }
-        data_path::validate(message).map_err(|e| e.to_string())?;
-        let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
-        snapshot.apply(message).map_err(|e| e.to_string())?;
+            let surface = existing.ok_or_else(|| format!("unknown surface: {id:?}"))?;
+            surface
+                .snapshot
+                .with_validated_components(id, batch, |i, component| {
+                    schema::validate(component).map_err(|(field, message)| {
+                        *error_path = format!("/components/{i}{field}");
+                        format!(
+                            "component {}{field}: {message}",
+                            component["id"].as_str().unwrap_or("?")
+                        )
+                    })
+                })
+                .map_err(|e| e.to_string())?
+        } else {
+            let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
+            snapshot.apply(message).map_err(|e| e.to_string())?;
+            snapshot
+        };
         let mut local = existing.map(|s| s.local.clone()).unwrap_or_default();
         if let Some(batch) = body["components"].as_array() {
             local.retain(|_, (component, _)| {
@@ -204,7 +216,8 @@ impl Panel {
 
     /// Return a protocol error suitable for a producer when a server update fails.
     pub fn apply_with_feedback(&mut self, message: &Value) -> Result<(), Value> {
-        self.apply(message).map_err(|error| {
+        let mut path = String::new();
+        self.apply_message(message, &mut path).map_err(|error| {
             let kind = [
                 "createSurface",
                 "updateComponents",
@@ -215,18 +228,6 @@ impl Panel {
             .find(|k| message.get(k).is_some());
             let body = kind.and_then(|k| message.get(k));
             let surface = body.and_then(|b| b["surfaceId"].as_str()).unwrap_or("");
-            let mut path = String::new();
-            if let Some(batch) = body.and_then(|b| b["components"].as_array()) {
-                let state = self.handle.0.read().unwrap();
-                let empty = Default::default();
-                let snapshot = state.surfaces.get(surface).map_or(&empty, |s| &s.snapshot);
-                for (i, component) in snapshot.resolved_components(surface, batch).enumerate() {
-                    if let Err((field, _)) = schema::diagnose(&component) {
-                        path = format!("/components/{i}{field}");
-                        break;
-                    }
-                }
-            }
             let mut feedback = self.client_error(surface, "VALIDATION_FAILED", &path, &error);
             if let Some(version @ ("v0.9" | "v0.9.1")) = message["version"].as_str() {
                 feedback["version"] = json!(version);

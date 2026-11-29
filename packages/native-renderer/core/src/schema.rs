@@ -107,8 +107,7 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
         .collect()
 });
 
-pub fn validate(component: &Value) -> Result<(), String> {
-    diagnose(component).map_err(|(path, message)| format!("{path}: {message}"))?;
+fn validate_paths(component: &Value) -> Result<(), String> {
     fn paths(value: &Value) -> Result<(), String> {
         if let Some(map) = value.as_object() {
             if let Some(p) = map.get("path") {
@@ -153,7 +152,7 @@ pub fn validate(component: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn diagnose(component: &Value) -> Result<(), (String, String)> {
+pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
     let kind = component["component"].as_str().unwrap_or("");
     let validator = VALIDATORS.get(kind).ok_or_else(|| {
         (
@@ -163,5 +162,6 @@ pub(super) fn diagnose(component: &Value) -> Result<(), (String, String)> {
     })?;
     validator
         .validate(component)
-        .map_err(|e| (e.instance_path().to_string(), e.to_string()))
+        .map_err(|e| (e.instance_path().to_string(), e.to_string()))?;
+    validate_paths(component).map_err(|message| (String::new(), message))
 }
