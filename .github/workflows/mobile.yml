@@ -29,36 +29,56 @@ jobs:
     name: Flutter tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      mobile: ${{ steps.scope.outputs.mobile }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Classify PR changes
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        working-directory: ${{ github.workspace }}
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
+        if: steps.scope.outputs.mobile != 'false'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.mobile != 'false'
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.mobile != 'false'
         with:
           workspaces: crates -> target
           key: mobile-check
       - run: flutter pub get --enforce-lockfile
+        if: steps.scope.outputs.mobile != 'false'
       - name: Verify Android identity ownership
+        if: steps.scope.outputs.mobile != 'false'
         run: python3 test_driver/android/identity_lease_test.py
       - name: Verify portable snapshot materialization
+        if: steps.scope.outputs.mobile != 'false'
         run: cargo test --locked --manifest-path ../../packages/sdk/rust/Cargo.toml --no-default-features --test snapshot --target-dir ../../crates/target
       - name: Build shared Hub for FFI tests
+        if: steps.scope.outputs.mobile != 'false'
         run: |
           python3 tool/build_shared_hub.py --platform linux --output build/shared-hub/linux
           test -s build/shared-hub/linux/libomochi_native_bridge.so
       - run: flutter test --no-pub
+        if: steps.scope.outputs.mobile != 'false'
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/apps/mobile/build/shared-hub/linux
 
   android:
     name: Android release APK
     needs: check
+    if: needs.check.outputs.mobile != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -100,6 +120,7 @@ jobs:
   macos:
     name: macOS release app
     needs: check
+    if: needs.check.outputs.mobile != 'false'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -135,6 +156,7 @@ jobs:
   ios:
     name: iOS unsigned release IPA
     needs: check
+    if: needs.check.outputs.mobile != 'false'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -175,6 +197,7 @@ jobs:
   desktop:
     name: ${{ matrix.name }} release bundle
     needs: check
+    if: needs.check.outputs.mobile != 'false'
     env:
       CARGO_BUILD_JOBS: '2'
     strategy:

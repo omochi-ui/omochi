@@ -20,7 +20,7 @@ permissions:
   contents: read
 concurrency:
   group: docker-${{ github.event.release.tag_name || inputs.tag || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   prepare:
     if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'native-v') && !github.event.release.prerelease)
@@ -28,13 +28,22 @@ jobs:
     outputs:
       commit: ${{ steps.metadata.outputs.commit }}
       version: ${{ steps.metadata.outputs.version }}
+      docker: ${{ steps.scope.outputs.docker }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Classify PR changes
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 scripts/ci_scope.py >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
+        if: steps.scope.outputs.docker != 'false'
         with:
           bun-version-file: .bun-version
       - if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -42,11 +51,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
       - id: metadata
+        if: steps.scope.outputs.docker != 'false'
         run: |
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           bun -e 'console.log("version=" + Bun.TOML.parse(await Bun.file("crates/Cargo.toml").text()).workspace.package.version)' >> "$GITHUB_OUTPUT"
   build:
     needs: prepare
+    if: needs.prepare.outputs.docker != 'false'
     strategy:
       fail-fast: false
       matrix:

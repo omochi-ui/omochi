@@ -62,10 +62,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: packages/hub-transport -> target
+      - name: Cache WASM bindings tool
+        id: wasm-bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-0.2.130
       - name: Install WASM bindings tool
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        if: steps.wasm-bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked --root "$RUNNER_TEMP/wasm-bindgen"
       - run: bun run check:dashboard-app
       - run: bun run build:hosted
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wasm-bindgen/bin/wasm-bindgen
       - name: Check Worker deployment bundle
         working-directory: apps/dashboard
         run: bunx --no-install wrangler deploy --dry-run
