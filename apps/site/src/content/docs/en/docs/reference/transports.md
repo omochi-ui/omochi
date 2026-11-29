@@ -107,6 +107,6 @@ shutdown does not call an arbitrary custom transport's `close()` method.
 
 ## Custom resource delivery
 
-Custom transports must preserve resource frames separately from A2UI snapshots and reply to the originating connection. Built-in transports handle this. The browser renderer's `useA2uiSession(wsUrl, resourceBaseUrl?)` accepts an HTTP resource base override; otherwise it uses the WebSocket origin.
+Custom transports must keep resource frames separate from A2UI snapshots and reply to the originating connection. Built-in transports handle this. When embedding a standalone renderer, pass a `resolveResource` callback to `RendererSurface` to map resource URIs to URLs. The development preview imports `useA2uiSession(wsUrl, resourceBaseUrl?)` from `@omochi-ui/hub-ui/preview`. Its optional second argument overrides the default HTTP resource base derived from the WebSocket origin.
 
 See the [resource wire contract](https://github.com/omochi-ui/omochi/blob/main/spec/resources.md) when implementing an adapter.

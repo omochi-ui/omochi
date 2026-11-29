@@ -77,6 +77,6 @@ TypeScriptの`shutdown()`は初回も停止を要求した時点で解決済み�
 
 ## 独自のリソース配信
 
-独自TransportはA2UIスナップショットとリソースフレームを分けて保持し、要求元接続へ応答してください。組み込みTransportはこれに対応します。ブラウザーレンダラーの`useA2uiSession(wsUrl, resourceBaseUrl?)`はHTTPリソースのベースURLを指定でき、未指定ならWebSocketと同じオリジンを使います。
+独自のトランスポートでは、リソースフレームをA2UIスナップショットと分け、要求元の接続に応答します。組み込みのトランスポートはこれを処理します。単体のレンダラーを組み込む場合は、`RendererSurface` に `resolveResource` コールバックを渡してリソースURIをURLに変換します。開発プレビューでは `@omochi-ui/hub-ui/preview` から `useA2uiSession(wsUrl, resourceBaseUrl?)` をインポートします。HTTPリソースの配信元は既定でWebSocketのオリジンから決まり、第2引数で変更できます。
 
 アダプターを実装する場合は[リソース通信仕様](https://github.com/omochi-ui/omochi/blob/main/spec/resources.md)を参照してください。
