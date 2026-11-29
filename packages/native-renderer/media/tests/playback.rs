@@ -104,6 +104,24 @@ fn drop_interrupts_a_pending_media_open() {
         thread,
     };
 
+    // Isolate proxy configuration from the other tests and libmpv threads.
+    if ["NO_PROXY", "no_proxy"]
+        .iter()
+        .any(|key| std::env::var(key).as_deref() != Ok("127.0.0.1"))
+    {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                stringify!(drop_interrupts_a_pending_media_open),
+            ])
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}/clip", listener.local_addr().unwrap());
