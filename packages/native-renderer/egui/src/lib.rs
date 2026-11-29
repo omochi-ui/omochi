@@ -109,7 +109,7 @@ impl View<'_> {
     fn widget(&mut self, ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
         let children = &node.children;
         match node.kind.as_str() {
-            "Text" => return Some(ui.label(text(ui, node))),
+            "Text" => return Some(text_widget(ui, node, |ui, label| ui.label(label))),
             "Button" => {
                 let r = self.button(ui, node, node.enabled);
                 if r.clicked()
@@ -222,12 +222,14 @@ impl View<'_> {
             }
             if let Some(child) = node.children.first() {
                 if child.kind == "Text" {
-                    let mut button = egui::Button::new(text(ui, child))
-                        .frame(string(node, "variant") != "borderless");
-                    if primary {
-                        button = button.fill(fill);
-                    }
-                    ui.add(button)
+                    text_widget(ui, child, |ui, label| {
+                        let mut button =
+                            egui::Button::new(label).frame(string(node, "variant") != "borderless");
+                        if primary {
+                            button = button.fill(fill);
+                        }
+                        ui.add(button)
+                    })
                 } else {
                     let frame = match string(node, "variant") {
                         "primary" => Frame::group(ui.style()).fill(fill),
@@ -262,7 +264,11 @@ impl View<'_> {
     }
 }
 
-fn text(ui: &Ui, node: &Node) -> egui::WidgetText {
+fn text_widget(
+    ui: &mut Ui,
+    node: &Node,
+    widget: impl FnOnce(&mut Ui, egui::WidgetText) -> Response,
+) -> Response {
     let scale = match string(node, "variant") {
         "h1" => 2.5,
         "h2" => 2.0,
@@ -273,25 +279,74 @@ fn text(ui: &Ui, node: &Node) -> egui::WidgetText {
         _ => 1.0,
     };
     let size = egui::TextStyle::Body.resolve(ui.style()).size * scale;
-    egui::WidgetText::concat(
+    let runs = omochi_renderer_core::text_runs(string(node, "text"));
+    let bold = runs.iter().any(|r| r.style.bold).then(|| {
+        runs.iter()
+            .flat_map(|r| r.text.chars().map(|_| r.style.bold))
+            .collect::<Vec<_>>()
+    });
+    let label = egui::WidgetText::concat(
         ui,
-        omochi_renderer_core::text_runs(string(node, "text"))
-            .into_iter()
-            .map(|run| {
-                let mut text = RichText::new(run.text).size(size);
-                if scale > 1.0 || run.style.bold {
-                    text = text.strong();
+        runs.into_iter().map(|run| {
+            let mut text = RichText::new(run.text).size(size);
+            if scale > 1.0 || run.style.bold {
+                text = text.strong();
+            }
+            if scale < 1.0 || run.style.italic {
+                text = text.italics();
+            }
+            if run.style.strike {
+                text = text.strikethrough();
+            }
+            if run.style.code {
+                text = text.code();
+            }
+            text
+        }),
+    );
+    let Some(bold) = bold else {
+        return widget(ui, label);
+    };
+    let layer = ui.layer_id();
+    let first = ui
+        .ctx()
+        .graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+    let response = widget(ui, label);
+    // egui's default fonts are static. Paint a second copy of the emphasized
+    // glyphs, using the native widget's exact wrapping, colors and clipping.
+    let pixel = ui.ctx().pixels_per_point().recip();
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        let overlay = list.all_entries().skip(first).find_map(|entry| {
+            let egui::Shape::Text(text) = &entry.shape else {
+                return None;
+            };
+            let mut overlay = text.clone();
+            overlay.pos.x += pixel;
+            let galley = std::sync::Arc::make_mut(&mut overlay.galley);
+            let mut styles = bold.iter().copied();
+            galley.num_indices = 0;
+            for placed in &mut galley.rows {
+                let row = std::sync::Arc::make_mut(&mut placed.row);
+                let mesh = &mut row.visuals.mesh;
+                let mut keep = vec![false; mesh.vertices.len()];
+                for glyph in &row.glyphs {
+                    if styles.next() == Some(true) && !glyph.uv_rect.is_nothing() {
+                        let start = glyph.first_vertex as usize;
+                        keep[start..start + 4].fill(true);
+                    }
                 }
-                if scale < 1.0 || run.style.italic {
-                    text = text.italics();
+                if placed.ends_with_newline {
+                    styles.next();
                 }
-                if run.style.strike {
-                    text = text.strikethrough();
-                }
-                if run.style.code {
-                    text = text.code();
-                }
-                text
-            }),
-    )
+                mesh.indices.retain(|&i| keep[i as usize]);
+                galley.num_indices += mesh.indices.len();
+            }
+            Some((entry.clip_rect, egui::Shape::Text(overlay)))
+        });
+        if let Some((clip, shape)) = overlay {
+            list.add(clip, shape);
+        }
+    });
+    response
 }

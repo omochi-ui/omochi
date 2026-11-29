@@ -171,3 +171,29 @@ fn formatted_button_renders_the_visible_markdown_label() {
     s.click("日 月 and code");
     assert_eq!(s.actions.last().unwrap()["action"]["name"], "confirm");
 }
+
+#[test]
+fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Text","text":"one **two** three"}
+    ]}})).unwrap();
+    let mut output = s.ctx.run_ui(Default::default(), |ui| {
+        show(ui, &s.panel, "main");
+    });
+    output.textures_delta.clear();
+    let ink: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "one two three" => {
+                Some((text.pos, text.galley.num_indices))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ink.len(), 2);
+    assert!(ink[1].0.x > ink[0].0.x);
+    assert_eq!(ink[1].1, 3 * 6);
+    assert!(ink[0].1 > ink[1].1);
+}

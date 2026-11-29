@@ -23,6 +23,21 @@ struct Field {
     _subscriptions: Vec<Subscription>,
 }
 
+// Keep a single digit as a draft until the second digit, Enter, or blur.
+// Clear the cached model on commit so even a clamp to its old value repaints.
+fn commit_clock_draft(
+    text: &str,
+    changed: bool,
+    finished: bool,
+    last_model: &mut Option<String>,
+) -> bool {
+    let commit = (changed && text.len() == 2) || (finished && last_model.as_deref() != Some(text));
+    if commit {
+        *last_model = None;
+    }
+    commit
+}
+
 /// Keep the platform editor and its selection across model updates and route
 /// events through the callback from the most recent rendering of this node.
 fn editor(
@@ -32,7 +47,8 @@ fn editor(
     w: &mut Window,
     cx: &mut App,
 ) -> Entity<InputState> {
-    let number = variant == "number";
+    let clock = variant == "clock";
+    let number = clock || variant == "number";
     let state = w.use_keyed_state(
         SharedString::from(format!("editor/{variant}")),
         cx,
@@ -47,7 +63,11 @@ fn editor(
                     .masked(variant == "obscured")
                     .multi_line(variant == "longText")
                     .default_value(value.unwrap_or("").to_owned());
-                if number {
+                if clock {
+                    field = field.validate(|text, _| {
+                        text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit())
+                    });
+                } else if number {
                     field = field.validate(|text, _| {
                         text.is_empty()
                             || matches!(text, "-" | "+" | "." | "-.")
@@ -59,15 +79,23 @@ fn editor(
             let typing = cx.subscribe_in(
                 &input,
                 w,
-                |field: &mut Field, input, event: &InputEvent, w, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let next = input.read(cx).value().to_string();
-                        if next != field.last_value {
-                            field.last_value = next.clone();
-                            (field.change)(next, w, cx);
-                            cx.notify();
-                        }
+                move |field: &mut Field, input, event: &InputEvent, w, cx| {
+                    let next = input.read(cx).value().to_string();
+                    let changed = matches!(event, InputEvent::Change) && next != field.last_value;
+                    if changed {
+                        field.last_value = next.clone();
                     }
+                    if clock {
+                        let finish =
+                            matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. });
+                        if !commit_clock_draft(&next, changed, finish, &mut field.last_model) {
+                            return;
+                        }
+                    } else if !changed {
+                        return;
+                    }
+                    (field.change)(next, w, cx);
+                    cx.notify();
                 },
             );
             let mut subs = vec![typing];
@@ -75,7 +103,7 @@ fn editor(
                 subs.push(cx.subscribe_in(
                     &input,
                     w,
-                    |_, input, event: &NumberInputEvent, w, cx| {
+                    move |_, input, event: &NumberInputEvent, w, cx| {
                         let NumberInputEvent::Step(step) = event;
                         let value = input.read(cx).value().parse::<f64>().unwrap_or(0.)
                             + if *step == StepAction::Increment {
@@ -83,7 +111,12 @@ fn editor(
                             } else {
                                 -1.
                             };
-                        input.update(cx, |input, cx| input.set_value(value.to_string(), w, cx));
+                        let value = if clock {
+                            format!("{:02}", (value as i32).clamp(0, 99))
+                        } else {
+                            value.to_string()
+                        };
+                        input.update(cx, |input, cx| input.set_value(value, w, cx));
                     },
                 ));
             }
@@ -326,17 +359,41 @@ fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> Str
         if let Some(limit) = calendar_bound(bound, time)
             && ((lower && selected < limit.naive_utc()) || (!lower && selected > limit.naive_utc()))
         {
-            // Keep the wire offset on a time-only bound. Changing the offset
-            // could change its UTC day when the core anchors it to 1970-01-01.
-            if day.is_none() && !bound.contains('T') && bound.contains(':') {
+            if day.is_some() {
+                return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+            }
+            if !bound.contains('T') && bound.contains(':') {
                 return bound.to_owned();
             }
-            let stamp = limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-            return if day.is_some() {
-                stamp
+            // A time-only wire value is always anchored on the epoch's local
+            // date. Choose an offset which keeps that date when removing it.
+            let epoch = chrono::DateTime::UNIX_EPOCH.date_naive();
+            let original = chrono::DateTime::parse_from_rfc3339(bound).ok();
+            let edge = if limit.date_naive() < epoch {
+                23 * 60 + 59
             } else {
-                stamp.split_once('T').unwrap().1.to_owned()
+                -(23 * 60 + 59)
             };
+            for zone in [
+                Some(*limit.offset()),
+                original.map(|v| *v.offset()),
+                chrono::FixedOffset::east_opt(edge * 60),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let local = limit.with_timezone(&zone);
+                if local.date_naive() == epoch {
+                    return local
+                        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+                        .split_once('T')
+                        .unwrap()
+                        .1
+                        .to_owned();
+                }
+            }
+            // No time on the protocol's anchor date can satisfy this bound.
+            return value;
         }
     }
     value
@@ -449,13 +506,11 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
             };
             group = group.child(w.with_id(part, |w| {
                 let input = editor(
-                    "number",
+                    "clock",
                     Some(&format!("{value:02}")),
                     Rc::new(move |v, w, cx| {
-                        if let Ok(v) = v.parse::<i32>()
-                            && (0..=limit).contains(&v)
-                        {
-                            write(v, w, cx);
+                        if let Ok(v) = v.parse::<i32>() {
+                            write(v.clamp(0, limit), w, cx);
                         }
                     }),
                     w,
@@ -473,10 +528,29 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded_time, calendar_bound, calendar_bound_day};
+    use super::{bounded_time, calendar_bound, calendar_bound_day, commit_clock_draft};
     use chrono::NaiveDate;
     #[test]
+    fn clock_drafts_resync_when_the_committed_minute_is_unchanged() {
+        let mut displayed_model = Some("30".to_owned());
+        assert!(!commit_clock_draft("2", true, false, &mut displayed_model));
+        assert!(commit_clock_draft("20", true, false, &mut displayed_model));
+        assert_eq!(bounded_time(None, "09:20", "09:30", ""), "09:30");
+        assert_ne!(displayed_model.as_deref(), Some("30"));
+        assert!(commit_clock_draft(
+            "4",
+            false,
+            true,
+            &mut Some("30".to_owned())
+        ));
+    }
+
+    #[test]
     fn either_clock_field_can_make_the_first_time_only_selection() {
+        assert_eq!(
+            bounded_time(None, "00:45", "", "1970-01-01T00:30:00+01:00"),
+            "00:30:00+01:00"
+        );
         for first in ["09:00", "00:30"] {
             assert_eq!(bounded_time(None, first, "09:30", "09:45"), "09:30");
         }
