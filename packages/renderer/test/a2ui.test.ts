@@ -568,6 +568,30 @@ test('SDK text fields with literal JSON keys bind, update, and delete their own 
   }
 });
 
+test('deleting a missing local binding preserves its scalar parent', (t) => {
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => renderer.close());
+  renderer.apply([
+    {
+      version: 'v0.9',
+      createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
+    },
+  ]);
+  const model = renderer.processor.model.getSurface('main')!.dataModel;
+  model.set('/', { inputs: 'retained' });
+  for (const path of [
+    '/inputs/ordinary',
+    '/inputs/constructor',
+    '/inputs//x',
+  ]) {
+    model.delete(path);
+    expect(model.get('/')).toEqual({ inputs: 'retained' });
+  }
+});
+
 test('submitting a field preserves literal action input keys through SDK validation', async (t) => {
   const { ButtonApi, ComponentContext, GenericBinder, TextFieldApi } =
     await import('@a2ui/web_core/v0_9');

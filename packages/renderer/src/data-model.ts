@@ -85,17 +85,11 @@ export function initializeWireModel(model: DataModel): void {
   };
   model.set = (path, value, preserveNull) => {
     const pointer = literalPointer(path);
-    return pointer
-      ? set(
-          '/',
-          updateAtPointer(
-            get('/'),
-            pointer,
-            value !== undefined && (value !== null || !!preserveNull),
-            value,
-          ),
-        )
-      : set(path, value, preserveNull);
+    if (!pointer) return set(path, value, preserveNull);
+    const root = get('/');
+    const hasValue = value !== undefined && (value !== null || !!preserveNull);
+    if (!hasValue && read(root, pointer) === undefined) return model;
+    return set('/', updateAtPointer(root, pointer, hasValue, value));
   };
 }
 
