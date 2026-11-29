@@ -161,7 +161,7 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
 
 ## Wasm GUI アプリのパッケージ化
 
-リポジトリのルートで Rust 製のパッケージコマンドをインストールし、対象の OS でネイティブホストをビルドします。
+[Wasmカウンターの手順](../../guides/renderers/#wasmのguiアプリをパッケージ化する)でコンポーネントをビルドし、リポジトリのルートへ `counter.wasm` としてコピーします。チェックアウトからパッケージ用の `omochi` コマンドをインストールし、対象OSでネイティブホストをビルドします。
 
 ```sh
 cargo install --locked --path packages/wasm-app/pack

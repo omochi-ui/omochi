@@ -27,11 +27,11 @@ Omochi Dashboardは、実行中のサービスが公開するA2UIの画面（Sur
 
 導入済みの場合は、従来のCLIコマンドでHubを起動します。これまでと同じ設定ディレクトリを使うと、保存したボード、接続先の識別情報、共有権限を引き継げます。
 
-## ひとつの画面を開発・組み込みする
+## アプリやツールを接続する
 
 - 標準入出力で通信するSDKアプリは[開発プレビュー](../../reference/cli/#dev)で確認できます。
-- SDKとRendererを直接接続するには[ブラウザー内・WebSocketのサンプル](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer)を使います。**Increment** を押すとActionが返り、カウントが更新されます。どちらの構成もHub・Gatewayを起動せずに動きます。
-- [Webhook](https://github.com/omochi-ui/omochi/tree/main/exporters/webhook)・[PyTorch](https://github.com/omochi-ui/omochi/tree/main/exporters/pytorch)のExporterは提供側のマシンに個別に導入できます。各手順に対応するA2UIの版、Catalog、Surface、単体接続の方法を記載しています。
+- 自分のアプリに[レンダラーを組み込んで](../renderers/)、公開元に直接接続できます。
+- [Exporter](../exporters/)を起動すると、Webhookの受信履歴、PyTorchの学習指標、エージェントの承認画面をボードに追加できます。
 
 ## 複数のプロセスをまとめて起動する
 

@@ -7,7 +7,7 @@ sidebar:
 
 Build an app that receives a slider value in Python, TypeScript, or Rust. Choose a language below to publish the example as a local service. To display it in Omochi Dashboard, start the [Web app](../dashboards/) under the same OS user.
 
-For single-app development, use the [stdio preview](../../reference/cli/#dev) with a stdio transport. To embed a renderer in your own application, run the [direct SDK and renderer example](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer). It exchanges A2UI updates and Actions inside the browser or over WebSocket.
+For single-app development, use the [stdio preview](../../reference/cli/#dev) with a stdio transport. To embed a Surface in your own application, see [Embed an A2UI renderer](../renderers/).
 
 ## Python
 

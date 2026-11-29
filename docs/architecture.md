@@ -20,7 +20,7 @@ that owns the Surface.
 | Application or integration | Who owns the work | Entry point |
 | --- | --- | --- |
 | SDK and Web Renderer | The app declares its UI and handles Actions. The React renderer consumes messages in the browser, over an in-memory callback or WebSocket. | [Direct SDK and renderer example](../examples/direct-renderer/README.md) |
-| Native Renderer | An egui, GPUI, Qt Widgets or Dear ImGui host supplies the window and event loop. A shared Rust core applies JSON updates and resolves Actions. | [Embedding examples and supported catalog subset](../packages/native-renderer/README.md) |
+| Native Renderer | An egui, GPUI, Qt Widgets or Dear ImGui host supplies the window and event loop. A shared Rust core applies JSON updates and resolves Actions. | [Embedding examples and Basic Catalog support](../packages/native-renderer/README.md) |
 | Plugin | The host chooses the process, connection, permissions and isolation. The plugin supplies SDK Surfaces and can push progress independently of user input. The host renders incoming updates and routes each Action to its live producer. | [Rust host and plugin guide](../packages/plugin/README.md) |
 | Exporter | A publisher translates external state into A2UI. For example, a Webhook receipt has a selection Action, while a training update can arrive without one. Both support stdio for direct use and service publication for Dashboard. | [Webhook](../exporters/webhook/README.md) · [PyTorch](../exporters/pytorch/README.md) |
 | Wasm GUI app | One component owns the app state. Each OS host calls it using Wasmtime and WASI Preview 2 and presents its Surfaces using egui. `omochi pack` combines the component with the target's host. | [Counter build and pack guide](../examples/wasm-counter/README.md) · [WIT interface](../spec/wit/app.wit) |
@@ -112,7 +112,7 @@ domains. None promotes a peer into another role implicitly.
 | `crates/utils` | `omochi-utils` publishers, command/process/watch/stream/tail/HTTP modes and MCP server |
 | `crates/native-bridge` | C ABI v2 for Flutter's embedded Hub and external-Hub client |
 | `packages/renderer` | React A2UI session/model application, Surface rendering, input expressions and media adapters |
-| `packages/native-renderer` | Shared v0.9 panel state and Rust/C++ embedding adapters |
+| `packages/native-renderer` | Shared v0.9.1 and v0.9 panel state and Rust/C++ embedding adapters |
 | `packages/plugin` | Host-owned plugin connections and the subprocess host/worker example |
 | `packages/wasm-app` | Wasmtime host and the `omochi pack` command |
 | `packages/hub-ui` | Local/hosted dashboard entries, board repositories, layout editor, owner/share UI and client identity/recovery |
@@ -254,6 +254,10 @@ has a generation. Losing/replacing it retracts its Surfaces; reconnect requires 
 fresh snapshot. Resource announcements/replies are excluded from UI snapshots.
 One service exceeding replay bounds is retracted without invalidating unrelated
 services. Roster admission is bounded by both service count and encoded bytes.
+Component updates replace the stored definition in place. When a replacement
+omits `component`, the snapshot retains its preceding type and replays it with
+the replacement's properties. See [Gateway v4](../spec/gateway-v4.md) for replay
+ordering.
 
 Gateway v4 uses a nonempty UTF-8 JSON body with a four-byte big-endian length,
 bounded to 4 MiB, on both local IPC streams and remote iroh. Control streams
@@ -380,6 +384,12 @@ grant records and live application state. See the
 [`packages/renderer`](../packages/renderer/src/a2ui.tsx) consumes A2UI messages
 synchronously and emits client messages without knowing the SDK, Hub, or service
 addresses. Catalogs and media resolution are supplied by the consuming app.
+Its standalone controller stores explicit `null` in v0.9 data model updates and
+deletes an entry when `value` is omitted. Array deletion shifts later items.
+A pointer edit can fill up to 100,000 skipped array slots with JSON `null`.
+See the [shared snapshot fixture](../spec/fixtures/snapshot.json) for replay
+examples and boundary cases.
+
 The [dashboard adapter](../packages/hub-ui/src/renderer/session.ts) connects a
 LiveSession to this sink, owns leases and image lifetimes, and exposes dashboard
 snapshots. Observers do not apply messages or acknowledge delivery independently.

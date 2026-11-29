@@ -27,11 +27,11 @@ Recipients can open a shared board in a browser with the permissions granted by 
 
 Existing installations keep the same CLI commands, Hub storage and client connections. Start the Hub with its existing configuration directory to reuse boards, identities and grants.
 
-## Develop or embed a single surface
+## Connect apps and tools
 
 - Preview an SDK program that speaks stdio with the [development preview](../../reference/cli/#dev).
-- Connect an SDK to a renderer directly with the [browser-local and WebSocket example](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer). Press **Increment** to return an Action and see the updated count. Both modes work without starting a Hub or Gateway.
-- Install the [Webhook](https://github.com/omochi-ui/omochi/tree/main/exporters/webhook) or [PyTorch](https://github.com/omochi-ui/omochi/tree/main/exporters/pytorch) Exporter on the producer's machine. Each guide specifies its A2UI version, catalog, surfaces and standalone connection.
+- [Embed a renderer](../renderers/) in your own app and connect directly to the producer.
+- Run [Exporters](../exporters/) to add Webhook inbox, PyTorch training, or agent approval views to a board.
 
 ## Start multiple processes together
 

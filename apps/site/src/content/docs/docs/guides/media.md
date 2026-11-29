@@ -15,7 +15,19 @@ ui.image(photo)
 ui.video(clip)
 ```
 
-TypeScriptの`ResourceRegistry.bytes(data, mimeType)`はブラウザーでも使えます。ファイルは`@omochi-ui/sdk/node`の`FileResourceRegistry`を`App`の第3引数へ渡し、`resources.file(path, mimeType?)`で登録します。Rustは`app.resources.file(path, Option<&str>)?`・`app.resources.bytes(&data, mime)?`です。いずれも`omochi://resources/<id>`のURIを返します。ブラウザーがアプリのファイルシステムへアクセスする必要はありません。
+TypeScriptの `app.resources.bytes(data, mimeType)` はブラウザーでもサーバーでも使えます。既定のレジストリはコピーをメモリに保持します。Node.jsやBunでファイルを登録する場合や、バイト列をディスクに保存する場合は `FileResourceRegistry` を使います。
+
+```ts
+import { App } from "@omochi-ui/sdk";
+import { FileResourceRegistry } from "@omochi-ui/sdk/node";
+
+const resources = new FileResourceRegistry();
+const app = new App({}, undefined, resources);
+const photo = resources.file("photo.png");
+app.surface("main", (ui) => ui.image(photo));
+```
+
+Rustでは `app.resources.file(path, Option<&str>)?` と `app.resources.bytes(&data, mime)?` を使います。どのSDKも `omochi://resources/<id>` のURIを返します。
 
 ## 登録と解放
 
@@ -29,4 +41,4 @@ TypeScriptの`ResourceRegistry.bytes(data, mimeType)`はブラウザーでも使
 
 リモートへ画像を公開するには、`ui.image(photo)`のように完全な画像URIをSurfaceの状態に含めます。部品が後から組み立てるURLやMarkdown内の宛先だけでは公開されません。SDKの登録上限とは別に、クライアントにも配信・デコードの上限があります。
 
-[モバイル・デスクトップアプリ](../mobile/)の対応にはプラットフォーム差があります。[メディアのサンプル](https://github.com/omochi-ui/omochi/tree/main/examples/media)と[独自Transportの配信方法](../../reference/transports/#独自のリソース配信)も参照してください。
+[モバイル・デスクトップアプリ](../mobile/)の対応にはプラットフォーム差があります。[自分のレンダラーを組み込む](../renderers/)場合は、ホストがリソースの解決を担当します。[メディアのサンプル](https://github.com/omochi-ui/omochi/tree/main/examples/media)と[独自Transportの配信方法](../../reference/transports/#独自のリソース配信)も参照してください。

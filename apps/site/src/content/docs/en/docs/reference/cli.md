@@ -161,7 +161,7 @@ See [configuration](../configuration/) for storage paths and [troubleshooting](.
 
 ## Package a standalone Wasm GUI application
 
-Install the separate Rust packaging command from the repository root and build the native host on the target platform.
+Build a component using the [Wasm counter guide](../../guides/renderers/#package-a-wasm-gui-app), and copy it to the repository root as `counter.wasm` for the example below. Install the `omochi` packaging command from the checkout and build the native host on the target platform.
 
 ```sh
 cargo install --locked --path packages/wasm-app/pack

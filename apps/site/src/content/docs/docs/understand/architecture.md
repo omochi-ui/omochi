@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Omochiは、アプリが公開するビューをHubに集め、ブラウザーやアプリで操作する仕組みです。
+OmochiのアプリはA2UIの更新を公開し、Actionを処理します。Omochi Dashboardでは、アプリが公開したビューをHubに集め、ブラウザーやOmochiアプリから操作します。
 
 ```text
 アプリ → Gateway → Hub → ブラウザー / Omochiアプリ
@@ -22,6 +22,10 @@ Omochiは、アプリが公開するビューをHubに集め、ブラウザー�
 | ブラウザー・Omochiアプリ | Surfaceを描画し、入力と操作をアプリへ送る |
 
 同じPCで使う場合は`omochi-ui hub`が必要なGatewayも起動します。アプリは別途起動してください。別のマシンのアプリには、[招待でGatewayを登録](../../guides/remote/)します。
+
+## 直接描画する
+
+Reactアプリやネイティブのウィンドウは、公開元からA2UIの更新を直接受け取り、同じ接続でActionを返せます。接続とレンダラーのライフサイクルはホストが管理します。WebSocket・プラグイン・Wasmの例は[A2UIレンダラーの組み込み](../../guides/renderers/)を参照してください。
 
 ## 状態と保存
 
