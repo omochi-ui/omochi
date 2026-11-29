@@ -56,7 +56,7 @@ async function wait(check, message) {
     await new Promise((resolve) => setTimeout(resolve, 30));
   }
 }
-const text = () => browser.evaluate('document.body.innerText');
+const text = () => browser.evaluate('document.body?.innerText ?? ""');
 async function contains(value) {
   await wait(async () => (await text()).includes(value), `Missing ${value}`);
 }
