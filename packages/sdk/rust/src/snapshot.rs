@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use std::{borrow::Cow, collections::HashMap};
 
 use crate::{Error, Result};
 
@@ -208,6 +209,46 @@ impl A2uiSnapshot {
         Self::default()
     }
 
+    /// Resolve replacement types in wire order without mutating the snapshot.
+    /// Validators can inspect each effective definition before committing a batch.
+    pub fn resolved_components<'a>(
+        &'a self,
+        surface_id: &str,
+        batch: &'a [Value],
+    ) -> impl Iterator<Item = Cow<'a, Value>> {
+        let mut types = HashMap::new();
+        if batch.iter().any(|c| c.get("component").is_none()) {
+            if let Some(index) = self.index_of(surface_id) {
+                for (id, value) in &self.surfaces[index].1.components {
+                    if let Some(kind) = value["component"].as_str() {
+                        types.insert(id.as_str(), kind);
+                    }
+                }
+            }
+        }
+        batch.iter().map(move |component| {
+            if let Some(id) = component["id"].as_str() {
+                match component.get("component") {
+                    Some(kind) => {
+                        if let Some(kind) = kind.as_str() {
+                            types.insert(id, kind);
+                        } else {
+                            types.remove(id);
+                        }
+                    }
+                    None => {
+                        if let Some(&kind) = types.get(id) {
+                            let mut replacement = component.clone();
+                            replacement["component"] = Value::String(kind.into());
+                            return Cow::Owned(replacement);
+                        }
+                    }
+                }
+            }
+            Cow::Borrowed(component)
+        })
+    }
+
     pub fn apply(&mut self, message: &Value) -> Result<()> {
         if message.get("createSurface").is_some() {
             let id = surface_id(message, "createSurface")?;
@@ -231,17 +272,17 @@ impl A2uiSnapshot {
                 .ok_or_else(|| {
                     Error::Protocol("updateComponents must contain components".into())
                 })?;
-            let surface = self.surface_mut(id)?;
             // Prepare the whole batch before changing the replay retained for new clients.
-            let components = components
-                .iter()
+            let components = self
+                .resolved_components(id, components)
                 .map(|component| {
                     let id = component.get("id").and_then(Value::as_str).ok_or_else(|| {
                         Error::Protocol("component must contain a string id".into())
                     })?;
-                    Ok((id.to_owned(), component.clone()))
+                    Ok((id.to_owned(), component.into_owned()))
                 })
                 .collect::<Result<Vec<_>>>()?;
+            let surface = self.surface_mut(id)?;
             for (component_id, component) in components {
                 match surface
                     .components

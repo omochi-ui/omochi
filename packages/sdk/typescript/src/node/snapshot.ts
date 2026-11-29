@@ -1,4 +1,7 @@
-import { assertMessageSurfaceId } from '@omochi-ui/core/browser';
+import {
+  assertMessageSurfaceId,
+  withComponentType,
+} from '@omochi-ui/core/browser';
 import { updateAtPointer } from '@omochi-ui/core/data-model';
 import { A2uiMessageSchema } from '@a2ui/web_core/v0_9';
 
@@ -52,7 +55,10 @@ export class A2uiSnapshot {
         },
       );
       for (const [id, component] of components)
-        surface.components.set(id, component);
+        surface.components.set(
+          id,
+          withComponentType(component, surface.components.get(id)),
+        );
     } else if ('updateDataModel' in message) {
       const update = message.updateDataModel as Record<string, unknown>;
       const surface = this.surface(update.surfaceId as string);

@@ -51,9 +51,9 @@ test('bounded replay matches native snapshot, with detached renderer root initia
       updateComponents: {
         surfaceId: 'main',
         components: [
-          { id: 'a', component: 'Text', text: 'replaced' },
+          { id: 'a', text: 'replaced' },
           { id: 'c', component: 'Text', text: 'third' },
-          { id: 'c', component: 'Text', text: 'last wins' },
+          { id: 'c', text: 'last wins' },
         ],
       },
     },

@@ -403,3 +403,33 @@ fn invalid_basic_theme_leaves_the_surface_id_available() {
     assert!(matches!(&panel.items("main")[0], Item::Text { text } if text == "Ready"));
     assert!(panel.can_activate("main", "run"));
 }
+
+#[test]
+fn shared_snapshot_replays_untyped_replacements_into_a_new_panel() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/snapshot.json")).unwrap();
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut live = Panel::default();
+    for mut message in fixture["messages"].as_array().unwrap().iter().cloned() {
+        if let Some(create) = message.get_mut("createSurface") {
+            create["catalogId"] = json!(omochi_renderer_core::BASIC_CATALOG);
+        } else if message.get("updateComponents").is_none() {
+            continue;
+        }
+        if message.pointer("/createSurface/surfaceId") == Some(&json!("aux")) {
+            continue;
+        }
+        snapshot.apply(&message).unwrap();
+        live.apply(&message).unwrap();
+    }
+    let mut replay = Panel::default();
+    for message in snapshot.messages() {
+        replay.apply(&message).unwrap();
+    }
+    for panel in [live, replay] {
+        let root = panel.tree("main").unwrap();
+        assert_eq!(root.kind, "Text");
+        assert_eq!(root.props["text"], "New");
+        assert!(root.props.get("variant").is_none());
+    }
+}

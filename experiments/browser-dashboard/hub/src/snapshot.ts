@@ -7,6 +7,7 @@ import {
   materializeJson,
   planDataPatch,
   splitRouteId,
+  withComponentType,
   type A2uiMessage,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
@@ -131,7 +132,13 @@ export class BoundedSnapshot {
         // Only this bounded input overlay is allocated before admission, not the merged map/list.
         const overlay = new Map<string, Record<string, unknown>>();
         for (const component of message.updateComponents.components)
-          overlay.set(component.id, component);
+          overlay.set(
+            component.id,
+            withComponentType(
+              component,
+              overlay.get(component.id) ?? old.components.get(component.id),
+            ),
+          );
         function* components() {
           for (const [key, value] of old!.components)
             yield overlay.get(key) ?? value;

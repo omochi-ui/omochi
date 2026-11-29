@@ -451,3 +451,23 @@ fn markdown_marks_each_quoted_line_and_keeps_nested_styles() {
             .any(|run| run.text == "first" && run.style.italic)
     );
 }
+
+#[test]
+fn component_replacements_can_inherit_the_existing_type() {
+    let mut p = fixture();
+    let update = |entries: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":entries}});
+    p.apply(&update(
+        json!([{"id":"root","component":"Text","text":"old","variant":"h1"}]),
+    ))
+    .unwrap();
+    p.apply(&update(json!([{"id":"root","component":"Column","children":[]}, {"id":"root","component":"Text","text":"intermediate"}, {"id":"root","text":"new"}])))
+        .unwrap();
+    let error = p
+        .apply_with_feedback(&update(
+            json!([{"id":"root","text":"discarded"},{"id":"unknown","text":"bad"}]),
+        ))
+        .unwrap_err();
+    assert_eq!(error["error"]["path"], "/components/1/component");
+    assert_eq!(p.tree("main").unwrap().props["text"], "new");
+    assert!(p.tree("main").unwrap().props["variant"].is_null());
+}

@@ -22,3 +22,14 @@ export function assertMessageSurfaceId(message: object): void {
       throw new Error('Surface ID must be a nonempty string');
   }
 }
+
+/** Retain the type needed to replay a v0.9 replacement as a new definition. */
+export function withComponentType(
+  component: Record<string, unknown>,
+  previous: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return !Object.hasOwn(component, 'component') &&
+    typeof previous?.component === 'string'
+    ? { ...component, component: previous.component }
+    : component;
+}

@@ -139,7 +139,12 @@ class A2uiSnapshot:
                 if not isinstance(component_id, str):
                     # Malformed wire messages consistently raise ValueError.
                     raise ValueError("component must contain a string id")  # noqa: TRY004
-                components[component_id] = copy.deepcopy(component)
+                replacement = copy.deepcopy(component)
+                if "component" not in replacement:
+                    previous = components.get(component_id, surface.components.get(component_id))
+                    if previous is not None and isinstance(previous.get("component"), str):
+                        replacement["component"] = previous["component"]
+                components[component_id] = replacement
             surface.components.update(components)
         elif "updateDataModel" in message:
             update = message["updateDataModel"]

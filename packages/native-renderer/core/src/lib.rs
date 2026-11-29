@@ -147,6 +147,8 @@ impl Panel {
             }
         }
 
+        let existing = state.surfaces.get(id);
+        let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
         if kind == "updateComponents" {
             let batch = body["components"]
                 .as_array()
@@ -154,14 +156,12 @@ impl Panel {
             if batch.is_empty() {
                 return Err("expected at least one component".into());
             }
-            for value in batch {
+            for value in snapshot.resolved_components(id, batch) {
                 let id = value["id"].as_str().ok_or("expected string component id")?;
-                schema::validate(value).map_err(|e| format!("component {id}: {e}"))?;
+                schema::validate(&value).map_err(|e| format!("component {id}: {e}"))?;
             }
         }
         data_path::validate(message).map_err(|e| e.to_string())?;
-        let existing = state.surfaces.get(id);
-        let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
         snapshot.apply(message).map_err(|e| e.to_string())?;
         let mut local = existing.map(|s| s.local.clone()).unwrap_or_default();
         if let Some(batch) = body["components"].as_array() {
@@ -202,8 +202,11 @@ impl Panel {
             let surface = body.and_then(|b| b["surfaceId"].as_str()).unwrap_or("");
             let mut path = String::new();
             if let Some(batch) = body.and_then(|b| b["components"].as_array()) {
-                for (i, component) in batch.iter().enumerate() {
-                    if let Err((field, _)) = schema::diagnose(component) {
+                let state = self.handle.0.read().unwrap();
+                let empty = Default::default();
+                let snapshot = state.surfaces.get(surface).map_or(&empty, |s| &s.snapshot);
+                for (i, component) in snapshot.resolved_components(surface, batch).enumerate() {
+                    if let Err((field, _)) = schema::diagnose(&component) {
                         path = format!("/components/{i}{field}");
                         break;
                     }

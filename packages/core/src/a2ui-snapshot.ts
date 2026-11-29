@@ -1,4 +1,7 @@
-import { assertMessageSurfaceId } from './surface-message.js';
+import {
+  assertMessageSurfaceId,
+  withComponentType,
+} from './surface-message.js';
 import { updateAtPointer } from './data-model.js';
 import {
   A2uiMessageSchema,
@@ -52,7 +55,10 @@ export class A2uiSnapshot {
         return [component.id, clone(component)] as const;
       });
       for (const [id, component] of updates)
-        surface.components.set(id, component);
+        surface.components.set(
+          id,
+          withComponentType(component, surface.components.get(id)),
+        );
     } else if ('updateDataModel' in message) {
       const update = message.updateDataModel;
       const surface = this.surface(update.surfaceId);
