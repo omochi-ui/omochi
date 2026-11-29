@@ -12,3 +12,4 @@ export {
 } from './messages.js';
 export { assertResolvedInput } from './expressions.js';
 export type { BrowserImage, BrowserImageScope } from './images.js';
+export { preserveDataRoot } from './data-model.js';

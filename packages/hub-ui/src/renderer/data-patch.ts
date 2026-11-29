@@ -1,3 +1,4 @@
+import { preserveDataRoot } from '@omochi-ui/renderer';
 import {
   SessionFault,
   jsonBytes,
@@ -6,32 +7,7 @@ import {
   type A2uiMessage,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
-import type {
-  MessageProcessor,
-  ComponentApi,
-  DataModel,
-} from '@a2ui/web_core/v0_9';
-
-const directModels = new WeakSet<DataModel>();
-/** Preserve Omochi's missing/null roots through the upstream model's public API. */
-export function preserveDirectRoot(model: DataModel): void {
-  if (directModels.has(model)) return;
-  directModels.add(model);
-  let root: null | undefined;
-  let hasRootOverride = false;
-  const get = model.get.bind(model);
-  const set = model.set.bind(model);
-  model.get = <T>(path: string): T =>
-    hasRootOverride
-      ? ((path === '/' || path === '' ? root : undefined) as T)
-      : get<T>(path);
-  model.set = (path, value, preserveNull) => {
-    hasRootOverride =
-      (path === '/' || path === '') && (value === null || value === undefined);
-    root = value;
-    return set(path, value, preserveNull);
-  };
-}
+import type { MessageProcessor, ComponentApi } from '@a2ui/web_core/v0_9';
 
 /** Normalize server patches against the live model, preserving unrelated form drafts. */
 export function applyDirectDataPatch<T extends ComponentApi>(
@@ -43,7 +19,7 @@ export function applyDirectDataPatch<T extends ComponentApi>(
   const update = message.updateDataModel;
   const surface = processor.model.surfacesMap.get(update.surfaceId);
   if (!surface) throw new SessionFault('RenderError');
-  preserveDirectRoot(surface.dataModel);
+  preserveDataRoot(surface.dataModel);
   const plan = planDataPatch(
     surface.dataModel.get('/'),
     update.path ?? '/',
@@ -91,7 +67,7 @@ export function applyDirectCreate<T extends ComponentApi>(
       message.createSurface.surfaceId,
     )?.dataModel;
     if (model) {
-      preserveDirectRoot(model);
+      preserveDataRoot(model);
       model.set('/', undefined);
     }
   } finally {

@@ -226,3 +226,90 @@ test('A2UI fixture round trips input and removes and recreates a surface without
   expect(renderer.getSnapshot()).toEqual(['main']);
   expect(renderer.processor.model.getSurface('main')).not.toBe(surface);
 });
+
+test('live v0.9 nulls and deletions resolve like a replayed model', async (t) => {
+  const { ButtonApi, ComponentContext, GenericBinder, getValue } =
+    await import('@a2ui/web_core/v0_9');
+  const outputs: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage(message) {
+      if ('action' in message) outputs.push(message.action.context.input);
+    },
+  });
+  t.after(() => renderer.close());
+  const surfaceId = 'main';
+  const create: A2uiMessage = {
+    version: 'v0.9',
+    createSurface: {
+      surfaceId,
+      catalogId: resourceCatalog.id,
+      sendDataModel: true,
+    },
+  };
+  const components: A2uiMessage = {
+    version: 'v0.9',
+    updateComponents: {
+      surfaceId,
+      components: [
+        {
+          id: 'root',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: {
+              name: 'choose',
+              context: { input: { path: '/form/selection' } },
+            },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Choose' },
+      ],
+    },
+  };
+  const update = (path: string, value?: unknown): A2uiMessage => ({
+    version: 'v0.9',
+    updateDataModel: {
+      surfaceId,
+      path,
+      ...(value === undefined ? {} : { value }),
+    },
+  });
+  const initial = { form: { selection: 5 }, list: [10, 20, 30] };
+  const replay = { form: { selection: null }, list: [10, 30] };
+  for (const edits of [
+    [update('/', initial), update('/form/selection', null), update('/list/1')],
+    [update('/', replay)],
+  ]) {
+    renderer.apply([create, components, ...edits]);
+    const surface = renderer.processor.model.getSurface(surfaceId)!;
+    const model = surface.dataModel;
+    expect(model.get('/')).toEqual(replay);
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      ButtonApi.schema,
+    );
+    try {
+      await binder.snapshot.action();
+      expect(outputs.pop()).toBeNull();
+      renderer.apply([update('/form/selection')]);
+      expect(model.hasPath('/form/selection')).toBe(false);
+      await binder.snapshot.action();
+      expect(outputs).toEqual([]);
+      const root = model.getSignal('/');
+      renderer.apply([update('/', null)]);
+      expect(getValue(root)).toBeNull();
+      expect(renderer.processor.getClientDataModel()).toMatchObject({
+        surfaces: { main: null },
+      });
+      renderer.apply([update('/')]);
+      expect(getValue(root)).toBeUndefined();
+      renderer.apply([update('/form/selection', 42)]);
+      await binder.snapshot.action();
+      expect(outputs.pop()).toBe(42);
+    } finally {
+      binder.dispose();
+      renderer.reset();
+    }
+  }
+});

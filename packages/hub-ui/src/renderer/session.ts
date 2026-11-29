@@ -13,13 +13,9 @@ import {
   type Unsubscribe,
 } from '@omochi-ui/core/browser';
 import { BrowserImages } from './images.js';
-import { createResourceCatalog } from '@omochi-ui/renderer';
+import { createResourceCatalog, preserveDataRoot } from '@omochi-ui/renderer';
 import { messageSurfaceId } from '@omochi-ui/renderer';
-import {
-  applyDirectCreate,
-  applyDirectDataPatch,
-  preserveDirectRoot,
-} from './data-patch.js';
+import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 
 export type { Processor } from '@omochi-ui/renderer';
 export interface A2uiSession {
@@ -61,6 +57,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
   );
   const renderer = createA2uiRenderer({
     catalogs: [catalog],
+    dataModelUpdates: 'processor',
     onMessage: (message) => {
       if (!('action' in message)) return;
       const action = message.action;
@@ -209,7 +206,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
   const created = processor.onSurfaceCreated((surface) => {
     // Commit replay already reserves its root initialization; preserve it before
     // the processor applies those messages without adding incremental scratch.
-    if (source.imagePolicy === 'sdk-png') preserveDirectRoot(surface.dataModel);
+    if (source.imagePolicy === 'sdk-png') preserveDataRoot(surface.dataModel);
     surface.onError.subscribe((failure) => {
       error = String(failure.message);
       publish();

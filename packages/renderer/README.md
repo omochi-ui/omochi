@@ -21,6 +21,11 @@ transactional rollback of a partially applied batch. The connection owner must
 reset after a failed replay before accepting interactions. Surface IDs are
 opaque and are never interpreted as service or gateway addresses.
 
+A v0.9 data update with an explicit `null` stores that value. Omitting
+`value` removes the entry, shifting subsequent array items. Hosts that already
+handle data patches can select `dataModelUpdates: 'processor'` to delegate those
+messages to Web Core unchanged.
+
 The supplied resource catalog supports Omochi object and null inputs on Basic
 Catalog buttons. Components in custom catalogs retain the action properties
 defined by their schemas.

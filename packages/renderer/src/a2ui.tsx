@@ -1,4 +1,5 @@
 import { createActionMessage, prepareSurfaceMessage } from './messages.js';
+import { applyDataModelUpdate } from './data-model.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -20,6 +21,8 @@ export type Processor = MessageProcessor<ReactCatalogComponent>;
 
 export interface A2uiRendererOptions {
   catalogs: Catalog<ReactCatalogComponent>[];
+  /** Delegate data edits unchanged when the connection owns its model semantics. */
+  dataModelUpdates?: 'v0.9' | 'processor';
   onMessage(message: A2uiClientMessage): void;
 }
 
@@ -71,9 +74,15 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       applying = true;
       try {
         for (const message of messages) {
-          processor.processMessages([
-            prepareSurfaceMessage(message, processor.model),
-          ]);
+          if (
+            'updateDataModel' in message &&
+            options.dataModelUpdates !== 'processor'
+          )
+            applyDataModelUpdate(processor, message);
+          else
+            processor.processMessages([
+              prepareSurfaceMessage(message, processor.model),
+            ]);
         }
       } finally {
         applying = false;
