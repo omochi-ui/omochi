@@ -14,13 +14,19 @@ class QtPanel : public QWidget {
   std::string surface;
   std::function<void(std::string)> send;
   QVBoxLayout *rows;
+  QWidget *tabAnchor;
   std::unordered_map<std::string, std::vector<QPushButton *>> buttons;
 
 public:
   QtPanel(Panel &panel, std::string surface,
           std::function<void(std::string)> send, QWidget *parent = nullptr)
       : QWidget(parent), panel(panel), surface(std::move(surface)),
-        send(std::move(send)), rows(new QVBoxLayout(this)) {
+        send(std::move(send)), rows(new QVBoxLayout(this)),
+        tabAnchor(new QWidget(this)) {
+    // Reserve the panel's position in the window's focus chain, even when its
+    // first button arrives after the host has added its other controls.
+    tabAnchor->setFocusPolicy(Qt::TabFocus);
+    tabAnchor->hide();
     refresh();
   }
   void refresh() {
@@ -35,7 +41,7 @@ public:
       delete item;
     }
     std::unordered_map<std::string, std::size_t> occurrences;
-    QPushButton *previous = nullptr;
+    QWidget *previous = tabAnchor;
     for (const auto &item : panel.items(surface)) {
       auto text = QString::fromStdString(item.label);
       if (item.button) {
@@ -54,8 +60,7 @@ public:
         button->setText(text.replace("&", "&&"));
         button->setEnabled(panel.can_activate(surface, item.id));
         rows->addWidget(button);
-        if (previous)
-          setTabOrder(previous, button);
+        setTabOrder(previous, button);
         previous = button;
       } else {
         auto *label = new QLabel(this);
