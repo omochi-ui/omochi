@@ -1,4 +1,8 @@
-import { createActionMessage, prepareSurfaceMessage } from './messages.js';
+import {
+  createActionMessage,
+  messageSurfaceId,
+  prepareSurfaceMessage,
+} from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -26,6 +30,19 @@ export interface A2uiRendererOptions {
   onMessage(message: A2uiClientMessage): void;
 }
 
+function clientDataModel(processor: Processor) {
+  const metadata = processor.getClientDataModel();
+  const surface = processor.model.getSurface('__proto__');
+  if (metadata && surface?.sendDataModel) {
+    // Web Core 0.15 assigns IDs into a plain object, dropping this own key.
+    metadata.surfaces = {
+      ...(metadata.surfaces as Record<string, unknown>),
+      [surface.id]: surface.dataModel.get('/'),
+    };
+  }
+  return metadata;
+}
+
 /** A transport-independent A2UI sink. Surface IDs are opaque. */
 export function createA2uiRenderer(options: A2uiRendererOptions) {
   let closed = false;
@@ -45,7 +62,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
         return;
       }
       options.onMessage(
-        createActionMessage(action, processor.getClientDataModel()),
+        createActionMessage(action, clientDataModel(processor)),
       );
     },
   );
@@ -78,6 +95,8 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       applying = true;
       try {
         for (const message of messages) {
+          if (messageSurfaceId(message) === '')
+            throw new Error('Surface ID must be a nonempty string');
           if (
             'updateDataModel' in message &&
             options.dataModelUpdates !== 'processor'

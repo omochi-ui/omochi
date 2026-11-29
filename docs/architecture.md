@@ -381,12 +381,15 @@ capacity details live in the [mobile guide](../apps/mobile/README.md).
 ## Resources, image policy and capacity
 
 [`resources/1`](../spec/resources.md) is separate control traffic on SDK
-stdio/local IPC/WebSocket connections. Registries copy immutable bytes into
-private temporary storage and allocate opaque IDs. `stat` returns size/MIME/ETag;
-`read` pulls at most 24 KiB. Gateway v4 carries one exchange per resource stream,
-and local HTTP adapters retain HEAD, ETag and single-range semantics. Resource
-frames/bytes never become A2UI snapshot state. Normal shutdown removes owned
-temporary storage; abrupt termination may leave files.
+stdio/local IPC/WebSocket connections. Registries copy bytes at registration
+and allocate opaque IDs. TypeScript's default `ResourceRegistry` keeps the copy
+in memory. Node applications can select `FileResourceRegistry` for private
+temporary files, which the Python and Rust registries also use. `stat` returns
+the size, MIME type and ETag. `read` pulls at most 24 KiB. Gateway v4 carries
+one exchange per resource stream, and local HTTP adapters retain HEAD, ETag
+and single-range semantics. Resource frames/bytes never become A2UI snapshot
+state. Normal shutdown releases owned storage. Abrupt termination may leave
+temporary files in disk-backed registries.
 
 Images have an additional subscription policy. Local browsers opt into
 [`images/1`](../spec/hub-browser-images.md); hosted and native clients use scoped

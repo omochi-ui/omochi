@@ -193,6 +193,80 @@ test('standalone renderer accepts opaque surface IDs and disposes them', () => {
   }
 });
 
+test('action metadata preserves opaque surface IDs as own keys on the wire', async (t) => {
+  const messages: {
+    action: { name: string; surfaceId: string };
+    metadata: { a2uiClientDataModel: { surfaces: Record<string, unknown> } };
+  }[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage: (message) => messages.push(JSON.parse(JSON.stringify(message))),
+  });
+  t.after(() => renderer.close());
+
+  for (const [surfaceId, sendDataModel] of [
+    ['__proto__', true],
+    ['folder/ draft ', true],
+    ['hidden', false],
+  ] as const) {
+    renderer.apply([
+      {
+        version: 'v0.9',
+        createSurface: {
+          surfaceId,
+          catalogId: resourceCatalog.id,
+          sendDataModel,
+        },
+      },
+      {
+        version: 'v0.9',
+        updateDataModel: { surfaceId, value: { draft: surfaceId } },
+      },
+    ]);
+  }
+  const surface = renderer.processor.model.getSurface('__proto__')!;
+  await surface.dispatchAction(
+    { event: { name: 'save', context: {} } },
+    'root',
+  );
+  expect(messages).toHaveLength(1);
+  const { action, metadata } = messages[0]!;
+  expect(action).toMatchObject({ name: 'save', surfaceId: '__proto__' });
+  const surfaces = metadata.a2uiClientDataModel.surfaces;
+  expect(Object.keys(surfaces).sort()).toEqual(['__proto__', 'folder/ draft ']);
+  expect(surfaces['__proto__']).toEqual({ draft: '__proto__' });
+  expect(surfaces['folder/ draft ']).toEqual({ draft: 'folder/ draft ' });
+});
+
+test('rejects empty surface IDs before creating or mutating a surface', (t) => {
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => renderer.close());
+  const invalid: A2uiMessage[] = [
+    {
+      version: 'v0.9',
+      createSurface: { surfaceId: '', catalogId: resourceCatalog.id },
+    },
+    {
+      version: 'v0.9',
+      updateComponents: {
+        surfaceId: '',
+        components: [{ id: 'root', component: 'Text', text: 'Draft' }],
+      },
+    },
+    { version: 'v0.9', updateDataModel: { surfaceId: '', value: 1 } },
+    { version: 'v0.9', deleteSurface: { surfaceId: '' } },
+  ];
+  for (const message of invalid) {
+    expect(() => renderer.apply([message])).toThrow(
+      'Surface ID must be a nonempty string',
+    );
+    expect(renderer.getSnapshot()).toEqual([]);
+  }
+});
+
 test('A2UI fixture round trips input and removes and recreates a surface without an SDK', async (t) => {
   const { GenericBinder, ComponentContext, ButtonApi } =
     await import('@a2ui/web_core/v0_9');

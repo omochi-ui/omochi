@@ -18,8 +18,8 @@ connection.onMessages(messages => renderer.apply(messages));
 
 `apply` is synchronous and propagates processor errors. It does not guarantee
 transactional rollback of a partially applied batch. The connection owner must
-reset after a failed replay before accepting interactions. Surface IDs are
-opaque and are never interpreted as service or gateway addresses.
+reset after a failed replay before accepting interactions. The standalone
+renderer requires nonempty surface IDs and preserves each ID verbatim.
 
 A v0.9 data update with an explicit `null` stores that value. Omitting
 `value` removes the entry, shifting subsequent array items. A pointer edit can

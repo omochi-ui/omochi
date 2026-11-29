@@ -65,12 +65,18 @@ images may use the separate [images/1 subscription](hub-browser-images.md).
 See [dashboard sharing](dashboard-sharing-v1.md) and
 [owner connections](owner-connection-v1.md) for downstream authorization.
 
-Registries copy data into private temporary storage at registration. They default to
-1 GiB per resource and 4 GiB total. Registration rejects unknown MIME types unless
-an explicit image/audio/video MIME type is supplied. Release stops new reads; a chunk
-already read can finish, but subsequent reads fail. Close removes owned storage. The
-registry never reuses IDs, even for the same content. Abrupt process termination can
-leave temporary files; normal shutdown closes the registry.
+Registries take immutable copies at registration. The default TypeScript
+`ResourceRegistry` retains bytes in memory in both browsers and Node.js. For
+disk-backed storage in Node.js, pass a `FileResourceRegistry` from
+`@omochi-ui/sdk/node` to the app. This registry and the Python and Rust
+registries copy data into private temporary files.
+
+The default limits are 1 GiB per resource and 4 GiB total. Registration rejects
+unknown MIME types unless an explicit image/audio/video MIME type is supplied.
+Release stops new reads, while a chunk already read can finish. The registry
+never reuses IDs, even for the same content. Normal shutdown closes the registry
+and releases its storage. Abrupt termination can leave files in disk-backed
+registries.
 
 `fixtures/resources.json` defines shared range/base64/error conformance cases. The
 existing A2UI IR and its fixtures are unchanged.
