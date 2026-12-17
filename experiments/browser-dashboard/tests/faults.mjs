@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sendIncrement } from './action.mjs';
 
 /** Real QUIC framing faults from an explicitly adversarial fixture peer, with a normal native B gateway. */
 export async function faultChecks({
@@ -110,12 +111,10 @@ export async function faultChecks({
       false,
       'Uncommitted snapshot must not become visible',
     );
-    assert.equal(
-      await browser.evaluate(
-        `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(oldLease)},{version:'1.0',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
-      ),
-      true,
-    );
+    assert.deepEqual(await sendIncrement(browser, oldLease, first, 'expired'), {
+      ok: false,
+      code: 'ScopeExpired',
+    });
     await bUsable();
     if (kind !== 'interrupted-snapshot') {
       const lower = kind.startsWith('partial-')
