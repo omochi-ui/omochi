@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
+from . import v1
+from .errors import DeclarationError
 from .ir import Node
 
+WireVersion = Literal["v0.9", "1.0"]
 PROTOCOL_VERSION = "v0.9"
 STANDARD_CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
 
@@ -13,20 +16,23 @@ STANDARD_CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.j
 @dataclass(frozen=True, slots=True)
 class SurfaceWire:
     surface_id: str
+    version: WireVersion
 
     def create(self, catalog_id: str) -> dict[str, Any]:
         return {
-            "version": PROTOCOL_VERSION,
+            "version": self.version,
             "createSurface": {
                 "surfaceId": self.surface_id,
-                "catalogId": catalog_id,
-                "sendDataModel": True,
+                "catalogId": v1.BASIC_V1
+                if self.version == "1.0" and catalog_id == STANDARD_CATALOG
+                else catalog_id,
+                **({"sendDataModel": True} if self.version == "v0.9" else {}),
             },
         }
 
     def components(self, components: list[dict[str, Any]]) -> dict[str, Any]:
         return {
-            "version": PROTOCOL_VERSION,
+            "version": self.version,
             "updateComponents": {
                 "surfaceId": self.surface_id,
                 "components": components,
@@ -35,24 +41,42 @@ class SurfaceWire:
 
     def data(self, path: str, present: bool, value: Any) -> dict[str, Any]:
         update: dict[str, Any] = {"surfaceId": self.surface_id, "path": path}
-        if present:
+        if self.version == "1.0":
+            parts = path[1:].split("/")
+            if (
+                (present and value is None)
+                or (path == "/" and not isinstance(value, dict))
+                or len(path.encode()) > 8192
+                or len(parts) > 125
+                or (
+                    path != "/"
+                    and any(
+                        not part
+                        or len(part.replace("~1", "/").replace("~0", "~").encode())
+                        > 1024
+                        or part in {"__proto__", "constructor", "prototype"}
+                        for part in parts
+                    )
+                )
+            ):
+                raise DeclarationError("unrepresentable data patch")
+        if present or self.version == "1.0":
             update["value"] = value
-        return {"version": PROTOCOL_VERSION, "updateDataModel": update}
+        return {"version": self.version, "updateDataModel": update}
 
     def delete(self) -> dict[str, Any]:
         return {
-            "version": PROTOCOL_VERSION,
+            "version": self.version,
             "deleteSurface": {"surfaceId": self.surface_id},
         }
 
 
-def _component_id(surface_id: str, key: str) -> str:
-    # Component ids are scoped to a surface. A2UI requires the root id to be
-    # exactly "root", so keys are already the canonical wire ids.
-    return key
-
-
-def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
+def flatten(
+    version: WireVersion, root: Node, catalog_id: str
+) -> dict[str, dict[str, Any]]:
+    modern = version == "1.0"
+    if modern and root.key != "root":
+        raise DeclarationError("expected root component")
     result: dict[str, dict[str, Any]] = {}
 
     def set_pointer(target: dict[str, Any], pointer: str, value: Any) -> None:
@@ -60,6 +84,8 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             part.replace("~1", "/").replace("~0", "~")
             for part in pointer.split("/")[1:]
         ]
+        if modern and parts and parts[0] in {"id", "component", "@catalogId"}:
+            raise DeclarationError("reserved slot")
         if not parts:
             raise ValueError("slot path must be a non-root JSON Pointer")
         current: Any = target
@@ -84,11 +110,19 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             current[last] = value
 
     def visit(node: Node) -> str:
-        node_id = _component_id(surface_id, node.key)
+        node_id = v1.component_id(node.key) if modern else node.key
         value: dict[str, Any] = {
             "id": node_id,
             "component": node.component,
-            **deepcopy(node.props),
+            **(
+                v1.properties(
+                    node.props,
+                    node.component,
+                    v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
+                )
+                if modern
+                else deepcopy(node.props)
+            ),
         }
         for slot in node.slots:
             ids = [visit(child) for child in slot.nodes]
@@ -107,6 +141,8 @@ def flatten(surface_id: str, root: Node) -> dict[str, dict[str, Any]]:
             else:
                 slot_value = ids
             set_pointer(value, slot.path, slot_value)
+        if modern and node_id in result:
+            raise DeclarationError(f"duplicate component key {node.key}")
         result[node_id] = value
         return node_id
 

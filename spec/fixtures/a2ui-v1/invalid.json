@@ -92,5 +92,63 @@
         }
       }
     }
+  ],
+  "declarations": [
+    {
+      "props": {
+        "catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "accessibility": {
+          "label": {
+            "call": "formatString",
+            "args": {
+              "value": {
+                "call": "formatString",
+                "args": {},
+                "catalogId": "wrong"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "slots": [
+        {
+          "path": "/id",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "data": {
+        "a": null
+      }
+    },
+    {
+      "data": {
+        "": 1
+      }
+    },
+    {
+      "locals": {
+        "form": {
+          "initial": null,
+          "resetKey": "2"
+        }
+      }
+    }
   ]
 }

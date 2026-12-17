@@ -3,24 +3,64 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub const PROTOCOL_VERSION: &str = "v0.9";
-pub(crate) struct SurfaceWire<'a>(pub &'a str);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WireVersion {
+    #[default]
+    V0_9,
+    V1,
+}
+impl WireVersion {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::V0_9 => PROTOCOL_VERSION,
+            Self::V1 => "1.0",
+        }
+    }
+}
+
+pub(crate) struct SurfaceWire<'a>(pub &'a str, pub WireVersion);
 
 impl SurfaceWire<'_> {
     pub fn create(&self, catalog: &str) -> Value {
-        json!({"version": PROTOCOL_VERSION,"createSurface":{"surfaceId":self.0,"catalogId":catalog,"sendDataModel":true}})
+        let catalog = if self.1 == WireVersion::V1 && catalog == crate::STANDARD_CATALOG {
+            crate::v1::BASIC_V1
+        } else {
+            catalog
+        };
+        let mut create = json!({"surfaceId":self.0,"catalogId":catalog});
+        if self.1 == WireVersion::V0_9 {
+            create["sendDataModel"] = true.into();
+        }
+        json!({"version": self.1.as_str(),"createSurface":create})
     }
     pub fn components(&self, values: Vec<Value>) -> Value {
-        json!({"version": PROTOCOL_VERSION,"updateComponents":{"surfaceId":self.0,"components":values}})
+        json!({"version": self.1.as_str(),"updateComponents":{"surfaceId":self.0,"components":values}})
     }
-    pub fn data(&self, path: &str, value: Option<Value>) -> Value {
-        let mut update = json!({"surfaceId":self.0,"path":path});
-        if let Some(value) = value {
-            update["value"] = value;
+    pub fn data(&self, path: &str, value: Option<Value>) -> crate::Result<Value> {
+        let modern = self.1 == WireVersion::V1;
+        if modern
+            && (value.as_ref().is_some_and(Value::is_null)
+                || (path == "/" && !value.as_ref().is_some_and(Value::is_object))
+                || path.len() > 8192
+                || path.split('/').count() > 126
+                || (path != "/"
+                    && path.split('/').skip(1).any(|s| {
+                        matches!(s, "" | "__proto__" | "prototype" | "constructor")
+                            || s.replace("~1", "/").replace("~0", "~").len() > 1024
+                    })))
+        {
+            return Err(crate::Error::Declaration(
+                "unrepresentable data patch".into(),
+            ));
         }
-        json!({"version": PROTOCOL_VERSION,"updateDataModel":update})
+        let mut update = json!({"surfaceId":self.0,"path":path});
+        if modern || value.is_some() {
+            update["value"] = value.unwrap_or(Value::Null);
+        }
+        Ok(json!({"version": self.1.as_str(),"updateDataModel":update}))
     }
     pub fn delete(&self) -> Value {
-        json!({"version":PROTOCOL_VERSION,"deleteSurface":{"surfaceId":self.0}})
+        json!({"version":self.1.as_str(),"deleteSurface":{"surfaceId":self.0}})
     }
 }
 

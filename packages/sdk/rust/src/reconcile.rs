@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
-use crate::wire::{SurfaceWire, flatten};
+use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone)]
 struct Snapshot {
@@ -16,23 +16,31 @@ struct Snapshot {
 
 #[derive(Default)]
 pub struct Reconciler {
+    version: WireVersion,
     capabilities: BTreeSet<String>,
     surfaces: HashMap<String, Snapshot>,
 }
 
 impl Reconciler {
     pub(crate) fn fresh(&self) -> Self {
-        Self::new(self.capabilities.iter().cloned())
+        Self::with_version(self.capabilities.iter().cloned(), self.version)
     }
 
     pub fn new(capabilities: impl IntoIterator<Item = String>) -> Self {
+        Self::with_version(capabilities, WireVersion::V0_9)
+    }
+    pub fn with_version(
+        capabilities: impl IntoIterator<Item = String>,
+        version: WireVersion,
+    ) -> Self {
         Self {
+            version,
             capabilities: capabilities.into_iter().collect(),
             surfaces: HashMap::new(),
         }
     }
 
-    pub fn render(&mut self, declaration: Declaration) -> Result<Vec<Value>> {
+    pub fn render(&mut self, mut declaration: Declaration) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let missing: Vec<_> = declaration
             .required_capabilities
@@ -43,7 +51,17 @@ impl Reconciler {
             return Err(Error::Capability(missing.join(", ")));
         }
         let surface_id = declaration.surface_id.clone();
-        let wire = SurfaceWire(&surface_id);
+        let wire = SurfaceWire(&surface_id, self.version);
+        if self.version == WireVersion::V1 {
+            if declaration.root.key != "root" {
+                return Err(Error::Declaration("expected root component".into()));
+            }
+            crate::v1::encode_tree(
+                &mut declaration.root,
+                &mut BTreeSet::new(),
+                &declaration.catalog_id,
+            )?;
+        }
         let (component_values, components) = flatten(&declaration.root);
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
@@ -68,7 +86,7 @@ impl Reconciler {
                 &Value::Object(declaration.data.clone()),
                 "",
             ) {
-                messages.push(wire.data(&change.path, change.value));
+                messages.push(wire.data(&change.path, change.value)?);
             }
             let local_keys: BTreeSet<_> = previous
                 .locals
@@ -86,7 +104,7 @@ impl Reconciler {
                     continue;
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
-                messages.push(wire.data(&path, after.map(|local| local.initial.clone())));
+                messages.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
             }
         } else {
             let values: Vec<_> = component_values
@@ -107,7 +125,7 @@ impl Reconciler {
             messages.extend([
                 wire.create(&declaration.catalog_id),
                 wire.components(values),
-                wire.data("/", Some(Value::Object(initial_data))),
+                wire.data("/", Some(Value::Object(initial_data)))?,
             ]);
         }
         self.surfaces.insert(
@@ -125,7 +143,7 @@ impl Reconciler {
     pub fn close(&mut self, surface_id: &str) -> Vec<Value> {
         self.surfaces
             .remove(surface_id)
-            .map(|_| vec![SurfaceWire(surface_id).delete()])
+            .map(|_| vec![SurfaceWire(surface_id, self.version).delete()])
             .unwrap_or_default()
     }
 
