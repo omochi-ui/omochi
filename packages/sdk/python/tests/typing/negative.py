@@ -27,3 +27,8 @@ run.call(
         schema.map_(schema.string()).input({"temperature": "wrong"}),
     )
 )  # error: wrong merged input
+
+from omochi_ui.catalog import Accessibility, TextFieldProps
+
+bad_label: Accessibility = {"label": False}  # error: expected dynamic string
+missing_value: TextFieldProps = {"label": "A"}  # error: required value

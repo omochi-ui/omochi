@@ -1,4 +1,4 @@
-import { DeclarationError } from './errors.js';
+import { DeclarationError, ProtocolError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
 export const BASIC_V1 =
@@ -135,6 +135,8 @@ export function properties(
   }
   return Object.fromEntries(
     Object.entries(props).map(([name, value]) => {
+      if (name === '@checks' && !Object.hasOwn(props, 'checks'))
+        name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (name === 'catalogId' && value !== catalog)
@@ -147,4 +149,173 @@ export function properties(
       ];
     }),
   );
+}
+
+function record(v: JsonValue | undefined): v is JsonObject {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+function validMetadata(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    Object.keys(v).every((k) => k === 'extensions') &&
+    (!('extensions' in v) ||
+      (record(v.extensions) &&
+        Object.keys(v.extensions).every((k) =>
+          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
+        )))
+  );
+}
+function dynamicValue(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    (typeof v['@path'] === 'string' || typeof v['@call'] === 'string')
+  );
+}
+function validPattern(pattern: string) {
+  return (
+    [...pattern].length <= 256 &&
+    !/\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]/u.test(pattern)
+  );
+}
+
+export function validateClient(
+  message: JsonObject,
+  views: ReadonlyMap<string, unknown>,
+  catalog: string,
+): void {
+  const invalid = () => new ProtocolError('invalid A2UI 1.0 client message');
+  const payload = message.action ?? message.error;
+  if (
+    Object.keys(message).length !== 2 ||
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    typeof payload.surfaceId !== 'string'
+  )
+    throw invalid();
+  if (Object.hasOwn(message, 'error')) {
+    if (
+      typeof payload.code !== 'string' ||
+      typeof payload.message !== 'string' ||
+      'functionCallId' in payload
+    )
+      throw invalid();
+    if (
+      ['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD'].includes(
+        payload.code,
+      ) &&
+      (typeof payload.path !== 'string' || Object.keys(payload).length !== 4)
+    )
+      throw invalid();
+    return;
+  }
+  if (
+    !views.has(payload.surfaceId) ||
+    ['name', 'sourceComponentId', 'timestamp'].some(
+      (key) => typeof payload[key] !== 'string',
+    ) ||
+    !payload.context ||
+    typeof payload.context !== 'object' ||
+    Array.isArray(payload.context)
+  )
+    throw invalid();
+  if (
+    Object.keys(payload).some(
+      (key) =>
+        ![
+          'name',
+          'surfaceId',
+          'sourceComponentId',
+          'timestamp',
+          'context',
+          'userMessage',
+          'catalogId',
+          'metadata',
+        ].includes(key),
+    )
+  )
+    throw invalid();
+  if (
+    ('metadata' in payload && !validMetadata(payload.metadata)) ||
+    ('catalogId' in payload && payload.catalogId !== catalog) ||
+    ('userMessage' in payload && typeof payload.userMessage !== 'string')
+  )
+    throw invalid();
+}
+
+export function basic(component: string, props: JsonObject): void {
+  function extension(key: string, value: JsonValue) {
+    const metadata = (props['@metadata'] ??= {}) as JsonObject;
+    const extensions = (metadata.extensions ??= {}) as JsonObject;
+    if (Object.hasOwn(extensions, key))
+      throw new DeclarationError('duplicate extension ' + key);
+    extensions[key] = value;
+  }
+  if (
+    component === 'Text' &&
+    typeof props.variant === 'string' &&
+    /^h[1-5]$/.test(props.variant)
+  ) {
+    extension('omochiHeading', props.variant);
+    delete props.variant;
+  }
+  if (component === 'List' && props.listStyle !== undefined) {
+    extension('omochiListStyle', props.listStyle);
+    delete props.listStyle;
+  }
+  if (component === 'TextField') {
+    if (props.value == null)
+      throw new DeclarationError('TextField requires value');
+    if (props.validationRegexp !== undefined) {
+      const checks = (props['@checks'] ??= []);
+      if (
+        !Array.isArray(checks) ||
+        typeof props.validationRegexp !== 'string' ||
+        !validPattern(props.validationRegexp)
+      )
+        throw new DeclarationError('invalid TextField check');
+      checks.push({
+        condition: {
+          '@call': 'regex',
+          args: {
+            value: structuredClone(props.value),
+            pattern: props.validationRegexp,
+          },
+        },
+      });
+      delete props.validationRegexp;
+    }
+  }
+  delete props.isValid;
+  delete props.validationErrors;
+
+  const access = props['@accessibility'] ?? {};
+  if (
+    !record(access) ||
+    Object.entries(access).some(([k, v]) =>
+      k === 'live'
+        ? !['off', 'polite', 'assertive'].includes(String(v))
+        : !dynamicValue(v) &&
+          typeof v !== (k === 'hidden' ? 'boolean' : 'string'),
+    )
+  )
+    throw new DeclarationError('invalid accessibility');
+  for (const key of ['enableDate', 'enableTime', 'filterable'])
+    if (key in props && typeof props[key] !== 'boolean')
+      throw new DeclarationError('invalid boolean');
+}
+export function validateChecks(props: JsonObject): void {
+  const checks = props['@checks'];
+  if (
+    checks !== undefined &&
+    (!Array.isArray(checks) ||
+      checks.some(
+        (c) =>
+          !record(c) ||
+          !dynamicValue(c.condition) ||
+          ('message' in c && typeof c.message !== 'string') ||
+          Object.keys(c).some((k) => k !== 'message' && k !== 'condition'),
+      ))
+  )
+    throw new DeclarationError('invalid check');
 }

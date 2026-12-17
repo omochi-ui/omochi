@@ -16,12 +16,14 @@ export type DynamicStringList = string[] | DataBinding | FunctionCall;
 export type DynamicValue =
   string | number | boolean | JsonValue[] | DataBinding | FunctionCall;
 export interface Accessibility {
+  live?: 'polite' | 'assertive' | 'off';
+  hidden?: DynamicBoolean;
   label?: DynamicString;
   description?: DynamicString;
 }
 export interface CheckRule {
-  condition: DynamicBoolean;
-  message: string;
+  condition: DataBinding | FunctionCall;
+  message?: string;
 }
 export interface Checkable {
   checks?: CheckRule[];
@@ -164,7 +166,7 @@ export interface ButtonProps extends CommonProps, Checkable {
 }
 export interface TextFieldProps extends CommonProps, Checkable {
   label: DynamicString;
-  value?: DynamicString;
+  value: DynamicString;
   variant?: 'longText' | 'number' | 'shortText' | 'obscured';
   validationRegexp?: string;
 }

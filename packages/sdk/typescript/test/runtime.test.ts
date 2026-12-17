@@ -64,9 +64,9 @@ test('manual sends reject empty surface IDs before writing', async () => {
   assert.deepEqual(writes, []);
 });
 
-function makeRuntime() {
+function makeRuntime(version: 'v0.9' | '1.0' = 'v0.9') {
   const state = { temperature: 50, result: null as string | null };
-  const app = new App(state);
+  const app = new App(state, undefined, undefined, version);
   const run = app.action(
     'run',
     schema.object({ temperature: schema.number() }),
@@ -299,4 +299,51 @@ test('start sends a full snapshot even after pre-render and exposes lifecycle', 
   assert.equal(sent[1]!.createSurface !== undefined, true);
   await runtime.ready();
   await runtime.waitClosed();
+});
+
+test('1.0 App preserves version across startup, rejects cross-version actions and dispatches typed input', async () => {
+  const read = (file: string) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../../spec/fixtures/a2ui-v1/' + file + '.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    );
+  const { runtime, state } = makeRuntime('1.0');
+  const basic = read('basic');
+  const [action] = read('actions');
+  await assert.rejects(
+    runtime.handle({ action: action.action }),
+    ProtocolError,
+  );
+  for (const fields of [
+    { surfaceId: 'missing' },
+    { metadata: { extensions: [] } },
+    { metadata: { extensions: { '1': true } } },
+  ])
+    await assert.rejects(
+      runtime.handle({ ...action, action: { ...action.action, ...fields } }),
+      ProtocolError,
+    );
+  assert.equal(state.temperature, 50);
+  action.action.metadata = { extensions: { trace: 'abc' } };
+  assert.deepEqual(runtime.surface(), basic.initialMessages);
+  await assert.rejects(
+    runtime.handle({ ...action, version: 'v0.9' }),
+    ProtocolError,
+  );
+  await assert.rejects(
+    runtime.handle({ ...action, action: { ...action.action, unknown: true } }),
+    ProtocolError,
+  );
+  const sent: JsonObject[] = [];
+  await runtime.start(messagesTransport([action], sent));
+  assert.deepEqual(sent.slice(1), [
+    ...basic.initialMessages,
+    ...basic.afterActionMessages,
+  ]);
+  assert.equal(state.temperature, 75);
 });

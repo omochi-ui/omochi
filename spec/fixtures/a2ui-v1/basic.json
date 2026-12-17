@@ -192,7 +192,15 @@
   "references": {
     "key": "root",
     "component": "Column",
-    "props": {},
+    "props": {
+      "@checks": [
+        {
+          "condition": {
+            "path": "/allowed"
+          }
+        }
+      ]
+    },
     "slots": [
       {
         "path": "/children",
@@ -262,6 +270,13 @@
         "x61",
         "x783631",
         "x62"
+      ],
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/allowed"
+          }
+        }
       ]
     }
   ]

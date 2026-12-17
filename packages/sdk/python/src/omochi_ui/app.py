@@ -28,6 +28,8 @@ from .references import compatible_type
 from .resources import ResourceRegistry, hello
 from .schema import InputSchema, Schema, from_type
 from .transport import StdioTransport, Transport
+from .v1 import BASIC_V1, validate_client
+from .wire import WireVersion
 
 InputType = TypeVar("InputType")
 StateType = TypeVar("StateType")
@@ -118,6 +120,7 @@ class App(Generic[StateType, UIType]):
         state: StateType,
         *,
         resources: ResourceRegistry | None = None,
+        version: WireVersion = "v0.9",
     ) -> None: ...
     @overload
     def __init__(
@@ -126,6 +129,7 @@ class App(Generic[StateType, UIType]):
         *,
         catalog: Catalog[UIType],
         resources: ResourceRegistry | None = None,
+        version: WireVersion = "v0.9",
     ) -> None: ...
     def __init__(
         self,
@@ -133,7 +137,9 @@ class App(Generic[StateType, UIType]):
         *,
         catalog: Catalog[UIType] | None = None,
         resources: ResourceRegistry | None = None,
+        version: WireVersion = "v0.9",
     ):
+        self._version = version
         self.resources = resources or ResourceRegistry()
         self.state = state
         self.catalog = (
@@ -286,6 +292,7 @@ class App(Generic[StateType, UIType]):
             self._actions,
             self.resources,
             owner=self._owner,
+            version=self._version,
         )
 
     async def start(self, transport: Transport | None = None) -> None:
@@ -293,11 +300,22 @@ class App(Generic[StateType, UIType]):
 
 
 class Runtime(Generic[StateType, UIType]):
-    def __init__(self, state, catalog, views, actions, resources=None, *, owner=None):
+    def __init__(
+        self,
+        state,
+        catalog,
+        views,
+        actions,
+        resources=None,
+        *,
+        owner=None,
+        version: WireVersion = "v0.9",
+    ):
+        self._version = version
         self.resources = resources or ResourceRegistry()
         self.state, self.catalog = state, catalog
         self._views, self._actions = dict(views), dict(actions)
-        self._reconciler = Reconciler()
+        self._reconciler = Reconciler(version=version)
         self._transport: Transport | None = None
         self._lock = asyncio.Lock()
         self._revision = 0
@@ -343,9 +361,9 @@ class Runtime(Generic[StateType, UIType]):
         return self._reconciler.render(self.declaration(surface_id))
 
     def surface(self, surface_id: str = "main") -> list[dict[str, Any]]:
-        return Reconciler(set(self._reconciler.capabilities)).render(
-            self.declaration(surface_id)
-        )
+        return Reconciler(
+            set(self._reconciler.capabilities), version=self._version
+        ).render(self.declaration(surface_id))
 
     async def _render_all_and_send(self):
         messages = []
@@ -409,6 +427,16 @@ class Runtime(Generic[StateType, UIType]):
             return context._messages
 
     async def handle(self, message: dict[str, Any]):
+        if "version" in message and message["version"] != self._version:
+            raise ProtocolError("A2UI version mismatch")
+        if message.get("version") == "1.0":
+            validate_client(
+                message,
+                self._views,
+                BASIC_V1 if self.catalog.id == BASIC_CATALOG.id else self.catalog.id,
+            )
+            if "error" in message:
+                return []
         if message.get("type") == "getSurface":
             if not isinstance(message.get("surface"), str):
                 raise ProtocolError("getSurface must contain string surface")
@@ -438,7 +466,14 @@ class Runtime(Generic[StateType, UIType]):
                 raise ProtocolError("invalid client error report")
             # Client reports describe renderer failures; they do not invoke an action.
             return []
-        payload = message.get("action", message)
+        payload = message.get("action")
+        if (
+            message.get("version") != self._version
+            or not isinstance(payload, dict)
+            or not isinstance(payload.get("surfaceId"), str)
+            or payload["surfaceId"] not in self._views
+        ):
+            raise ProtocolError("invalid action surface or version")
         name = payload.get("name") if isinstance(payload, dict) else None
         if not isinstance(name, str):
             raise ProtocolError("action must contain string name")
@@ -504,7 +539,9 @@ class Runtime(Generic[StateType, UIType]):
             raise DeclarationError("runtime has already been shut down")
         self._started = True
         self._transport = transport or StdioTransport()
-        self._reconciler = Reconciler(set(self._transport.capabilities))
+        self._reconciler = Reconciler(
+            set(self._transport.capabilities), version=self._version
+        )
         self._transport.resources = self.resources
         failed = False
         try:

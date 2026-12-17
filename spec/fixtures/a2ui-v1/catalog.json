@@ -1,0 +1,101 @@
+[
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {
+        "listStyle": "ordered"
+      },
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "name"
+                },
+                "variant": "h2",
+                "accessibility": {
+                  "live": "polite",
+                  "hidden": false
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "id": "x61",
+        "component": "Text",
+        "text": {
+          "@path": "name"
+        },
+        "@metadata": {
+          "extensions": {
+            "omochiHeading": "h2"
+          }
+        },
+        "@accessibility": {
+          "live": "polite",
+          "hidden": false
+        }
+      },
+      {
+        "id": "root",
+        "component": "List",
+        "children": {
+          "componentId": "x61",
+          "path": "/items"
+        },
+        "@metadata": {
+          "extensions": {
+            "omochiListStyle": "ordered"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[a-z]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[a-z]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

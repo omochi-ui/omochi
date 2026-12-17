@@ -164,7 +164,11 @@ fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<Json
     props
         .iter()
         .map(|(name, v)| {
-            if matches!(name.as_str(), "id" | "component") || name.starts_with('@') {
+            let name = match name.as_str() {
+                "@checks" if !props.contains_key("checks") => "checks",
+                other => other,
+            };
+            if matches!(name, "id" | "component") || name.starts_with('@') {
                 return Err(Error::Declaration("reserved component property".into()));
             }
             if name == "catalogId" && v != catalog {
@@ -172,14 +176,112 @@ fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<Json
             }
             let mut value = v.clone();
             encode(name, &mut value, component, catalog)?;
-            let key = match name.as_str() {
+            let key = match name {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
-                _ => name.clone(),
+                _ => name.to_owned(),
             };
             Ok((key, value))
         })
         .collect()
 }
+
+fn valid_pattern(pattern: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]").unwrap()
+    });
+    pattern.chars().count() <= 256 && !RE.is_match(pattern)
+}
+fn dynamic(v: &Value) -> bool {
+    v["@path"].is_string() || v["@call"].is_string()
+}
+
+fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
+    let extension = match component {
+        "Text"
+            if matches!(
+                props.get("variant").and_then(Value::as_str),
+                Some("h1" | "h2" | "h3" | "h4" | "h5")
+            ) =>
+        {
+            Some(("omochiHeading", "variant"))
+        }
+        "List" if props.contains_key("listStyle") => Some(("omochiListStyle", "listStyle")),
+        _ => None,
+    };
+    if let Some((key, field)) = extension {
+        let value = props.remove(field).unwrap();
+        let extensions = props
+            .entry("@metadata")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .and_then(|map| {
+                map.entry("extensions")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+            })
+            .ok_or_else(|| Error::Declaration("invalid metadata".into()))?;
+        if extensions.insert(key.into(), value).is_some() {
+            return Err(Error::Declaration(format!("duplicate extension {key}")));
+        }
+    }
+    if component == "TextField" {
+        let value = props
+            .get("value")
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| Error::Declaration("TextField requires value".into()))?
+            .clone();
+        if let Some(pattern) = props.remove("validationRegexp") {
+            let checks = props
+                .entry("@checks")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .filter(|_| pattern.as_str().is_some_and(valid_pattern))
+                .ok_or_else(|| Error::Declaration("invalid TextField check".into()))?;
+            checks.push(
+                json!({"condition":{"@call":"regex","args":{"value":value,"pattern":pattern}}}),
+            );
+        }
+    }
+    props.remove("isValid");
+    props.remove("validationErrors");
+
+    if let Some(access) = props.get("@accessibility") {
+        if !access.as_object().is_some_and(|o| {
+            o.iter().all(|(k, v)| match k.as_str() {
+                "live" => matches!(v.as_str(), Some("off" | "polite" | "assertive")),
+                "hidden" => v.is_boolean() || dynamic(v),
+                _ => v.is_string() || dynamic(v),
+            })
+        }) {
+            return Err(Error::Declaration("invalid accessibility".into()));
+        }
+    }
+    for key in ["enableDate", "enableTime", "filterable"] {
+        if props.get(key).is_some_and(|v| !v.is_boolean()) {
+            return Err(Error::Declaration("invalid boolean".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_checks(props: &JsonObject) -> Result<()> {
+    if props.get("@checks").is_some_and(|v| {
+        !v.as_array().is_some_and(|a| {
+            a.iter().all(|c| {
+                dynamic(&c["condition"])
+                    && c.get("message").is_none_or(Value::is_string)
+                    && c.as_object().is_some_and(|o| {
+                        o.keys()
+                            .all(|k| matches!(k.as_str(), "condition" | "message"))
+                    })
+            })
+        })
+    }) {
+        return Err(Error::Declaration("invalid check".into()));
+    }
+    Ok(())
+}
+
 pub fn encode_tree(node: &mut Node, seen: &mut BTreeSet<String>, catalog: &str) -> Result<()> {
     if node.key.is_empty() || !seen.insert(node.key.clone()) {
         return Err(Error::Declaration(format!(
@@ -206,8 +308,76 @@ pub fn encode_tree(node: &mut Node, seen: &mut BTreeSet<String>, catalog: &str) 
         }
     }
     node.props = properties(&node.props, &node.component, catalog)?;
+    if catalog == BASIC_V1 {
+        basic(&node.component, &mut node.props)?;
+    }
+    validate_checks(&node.props)?;
     for child in node.slots.iter_mut().flat_map(|slot| &mut slot.nodes) {
         encode_tree(child, seen, catalog)?;
+    }
+    Ok(())
+}
+
+pub fn validate_client(
+    message: &JsonObject,
+    owns: impl Fn(&str) -> bool,
+    catalog: &str,
+) -> Result<()> {
+    let invalid = || Error::Protocol("invalid A2UI 1.0 client message".into());
+    if message.len() != 2 {
+        return Err(invalid());
+    }
+    if let Some(error) = message.get("error") {
+        let code = error["code"].as_str().ok_or_else(invalid)?;
+        if !error["message"].is_string()
+            || !error["surfaceId"].is_string()
+            || error.get("functionCallId").is_some()
+            || (matches!(
+                code,
+                "VALIDATION_FAILED" | "UNALLOWED_CHILD" | "UNALLOWED_PARENT"
+            ) && (!error["path"].is_string() || error.as_object().unwrap().len() != 4))
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    let action = message
+        .get("action")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let catalog = if catalog == crate::STANDARD_CATALOG {
+        BASIC_V1
+    } else {
+        catalog
+    };
+    if !action
+        .get("surfaceId")
+        .and_then(Value::as_str)
+        .is_some_and(owns)
+        || !action.get("context").is_some_and(Value::is_object)
+        || ["name", "sourceComponentId", "timestamp"]
+            .iter()
+            .any(|k| !action.get(*k).is_some_and(Value::is_string))
+        || action.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "name"
+                    | "sourceComponentId"
+                    | "surfaceId"
+                    | "context"
+                    | "timestamp"
+                    | "userMessage"
+                    | "catalogId"
+                    | "metadata"
+            )
+        })
+        || action
+            .get("metadata")
+            .is_some_and(|v| !crate::valid_metadata(v))
+        || action.get("userMessage").is_some_and(|v| !v.is_string())
+        || action.get("catalogId").is_some_and(|v| v != catalog)
+    {
+        return Err(invalid());
     }
     Ok(())
 }

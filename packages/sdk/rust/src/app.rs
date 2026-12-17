@@ -76,6 +76,7 @@ pub struct App<S> {
     #[cfg(feature = "runtime")]
     pub resources: ResourceRegistry,
     catalog_id: String,
+    version: crate::WireVersion,
     state: Arc<Mutex<S>>,
     views: HashMap<String, View<S>>,
     surface_order: Vec<String>,
@@ -90,11 +91,16 @@ impl<S: Send + Sync + 'static> App<S> {
             #[cfg(feature = "runtime")]
             resources: ResourceRegistry::default(),
             catalog_id: catalog_id.into(),
+            version: crate::WireVersion::default(),
             state: Arc::new(Mutex::new(state)),
             views: HashMap::new(),
             surface_order: vec![],
             actions: HashMap::new(),
         }
+    }
+    pub fn with_version(mut self, version: crate::WireVersion) -> Self {
+        self.version = version;
+        self
     }
     pub fn surface<F>(&mut self, surface_id: impl Into<String>, view: F) -> Result<&mut Self>
     where
@@ -154,6 +160,7 @@ pub struct Runtime<S> {
     #[cfg(feature = "runtime")]
     pub resources: ResourceRegistry,
     catalog_id: String,
+    version: crate::WireVersion,
     state: Arc<Mutex<S>>,
     views: HashMap<String, View<S>>,
     surface_order: Vec<String>,
@@ -175,11 +182,12 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             #[cfg(feature = "runtime")]
             resources: app.resources,
             catalog_id: app.catalog_id,
+            version: app.version,
             state: app.state,
             views: app.views,
             surface_order: app.surface_order,
             actions: app.actions,
-            reconciler: Reconciler::default(),
+            reconciler: Reconciler::with_version([], app.version),
             #[cfg(feature = "runtime")]
             transport: None,
             revision: Arc::new(AtomicU64::new(0)),
@@ -334,6 +342,21 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         let object = message
             .as_object()
             .ok_or_else(|| Error::Protocol("message must be an object".into()))?;
+        if let Some(version) = object.get("version") {
+            if version != self.version.as_str() {
+                return Err(Error::Protocol("A2UI version mismatch".into()));
+            }
+            if self.version == crate::WireVersion::V1 {
+                crate::v1::validate_client(
+                    object,
+                    |id| self.views.contains_key(id),
+                    &self.catalog_id,
+                )?;
+                if object.contains_key("error") {
+                    return Ok(vec![]);
+                }
+            }
+        }
         if object.get("type").and_then(Value::as_str) == Some("getSurface") {
             return self
                 .surface(string_field(object, "surface")?.as_str())
@@ -369,7 +392,13 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         let payload = object
             .get("action")
             .and_then(Value::as_object)
-            .unwrap_or(object);
+            .filter(|v| {
+                object.contains_key("version")
+                    && v.get("surfaceId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| self.views.contains_key(id))
+            })
+            .ok_or_else(|| Error::Protocol("invalid action surface or version".into()))?;
         let name = string_field(payload, "name")?;
         let input = payload
             .get("context")
@@ -396,7 +425,7 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             ));
         }
         self.started = true;
-        self.reconciler = Reconciler::new(transport.capabilities());
+        self.reconciler = Reconciler::with_version(transport.capabilities(), self.version);
         transport.set_resources(self.resources.clone());
         self.transport = Some(Box::new(transport));
         let result = async {

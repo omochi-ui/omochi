@@ -46,3 +46,25 @@ fn reconcile_v1() {
         vec![json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}})]
     );
 }
+
+#[test]
+fn v1_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration.root = serde_json::from_value(case["root"].clone()).unwrap();
+        let messages = Reconciler::with_version([], WireVersion::V1)
+            .render(declaration)
+            .unwrap();
+        assert_eq!(
+            messages[1]["updateComponents"]["components"],
+            case["expected"]
+        );
+    }
+}

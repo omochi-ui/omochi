@@ -13,8 +13,20 @@ DynamicBoolean = bool | DataBinding | FunctionCall
 DynamicStringList = list[str] | DataBinding | FunctionCall
 
 
+class Accessibility(TypedDict, total=False):
+    label: DynamicString
+    description: DynamicString
+    hidden: DynamicBoolean
+    live: Literal["off", "polite", "assertive"]
+
+
+class CheckRule(TypedDict, total=False):
+    condition: Required[DataBinding | FunctionCall]
+    message: str
+
+
 class CommonProps(TypedDict, total=False):
-    accessibility: dict[str, DynamicString]
+    accessibility: Accessibility
     weight: float
 
 
@@ -83,17 +95,17 @@ class ButtonProps(CommonProps, total=False):
     child: Required[str]
     variant: Literal["default", "primary", "borderless"]
     action: dict[str, Any]
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
 
 class TextFieldProps(CommonProps, total=False):
     label: Required[DynamicString]
-    value: DynamicString
+    value: Required[DynamicString]
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
@@ -165,7 +177,7 @@ class ListOptions(CommonProps, total=False):
 
 class ButtonOptions(CommonProps, total=False):
     variant: Literal["default", "primary", "borderless"]
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
@@ -173,13 +185,13 @@ class ButtonOptions(CommonProps, total=False):
 class TextFieldOptions(CommonProps, total=False):
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
 
 class CheckableOptions(CommonProps, total=False):
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 

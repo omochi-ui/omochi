@@ -149,6 +149,56 @@
           "resetKey": "2"
         }
       }
+    },
+    {
+      "props": {
+        "accessibility": {
+          "label": false
+        }
+      }
+    },
+    {
+      "props": {
+        "checks": [
+          {
+            "condition": false
+          }
+        ]
+      }
+    },
+    {
+      "props": {
+        "enableDate": {
+          "path": "/x"
+        }
+      }
+    },
+    {
+      "props": {
+        "filterable": {
+          "path": "/x"
+        }
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(?<=x)y"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "props": {
+        "checks": [],
+        "@checks": []
+      }
     }
   ]
 }
