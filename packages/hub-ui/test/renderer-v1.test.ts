@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from '@omochi-ui/core/testing';
+import { ComponentContext, GenericBinder } from '@a2ui/web_core/v1_0';
+import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
+import { A2uiWebSocketClient, type Processor } from '../src/renderer/client.js';
+
+function fixture(name: string) {
+  return JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../spec/fixtures/a2ui-v1/' + name + '.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+}
+
+test('mixed renderer dispatches a 1.0 form and replays inline data without losing siblings', async (t) => {
+  const sockets: Socket[] = [];
+  const sent: string[] = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    constructor() {
+      sockets.push(this);
+    }
+    send(text: string) {
+      sent.push(text);
+    }
+    push(message: unknown) {
+      this.onmessage!({ data: JSON.stringify(message) });
+    }
+    close() {}
+  }
+  const old = globalThis.WebSocket;
+  globalThis.WebSocket = Socket as unknown as typeof WebSocket;
+  t.after(() => {
+    globalThis.WebSocket = old;
+  });
+  const state: { processor: Processor | null; errors: string[] } = {
+    processor: null,
+    errors: [],
+  };
+  const client = new A2uiWebSocketClient('ws://localhost/ws', {
+    onProcessor(value) {
+      state.processor = value;
+    },
+    onStatus() {},
+    onError(value) {
+      if (value) state.errors.push(value);
+    },
+  });
+  t.after(() => client.close());
+  client.connect();
+  const socket = sockets[0]!;
+  socket.onopen!();
+  socket.push({
+    version: 'v0.9',
+    createSurface: {
+      surfaceId: 'legacy',
+      sendDataModel: true,
+      catalogId:
+        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+    },
+  });
+  const basic = fixture('basic');
+  for (const message of basic.initialMessages) socket.push(message);
+  assert.deepEqual(state.errors, []);
+  const model = state.processor!.model;
+  const surface = model.surfacesMap.get('main')!;
+  assert.equal(surface.protocolVersion, '1.0');
+  assert.equal(model.surfacesMap.get('legacy')?.protocolVersion, 'v0.9');
+  const [expected] = fixture('actions');
+  const binder = new GenericBinder<{ action: () => void }>(
+    new ComponentContext(surface, expected.action.sourceComponentId),
+    ButtonApi.schema,
+  );
+  surface.dataModel.set('/$local/form/secret', 'private');
+  surface.dataModel.set('/$local/form/temperature', 75);
+  binder.snapshot.action();
+  await Promise.resolve();
+  assert.deepEqual(state.errors, []);
+  assert.equal(sent.length, 1);
+  const action = JSON.parse(sent[0]!);
+  expected.action.timestamp = action.action.timestamp;
+  assert.deepEqual(action, expected);
+  binder.dispose();
+  const legacy = model.surfacesMap.get('legacy')!;
+  legacy.dataModel.set('/', { draft: 'old' });
+  await legacy.dispatchAction({ event: { name: 'save', context: {} } }, 'root');
+  const legacyFrame = JSON.parse(sent[1]!);
+  assert.deepEqual(legacyFrame.metadata.a2uiClientDataModel, {
+    version: 'v0.9',
+    surfaces: { legacy: { draft: 'old' } },
+  });
+  socket.push({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
+  const replay = fixture('snapshot');
+  for (const message of replay.messages) socket.push(message);
+  assert.deepEqual(state.errors, []);
+  assert.deepEqual(
+    model.surfacesMap.get('main')!.dataModel.get('/'),
+    replay.expectedData,
+  );
+  const live = model.surfacesMap.get('main')!;
+  for (const invalid of [...fixture('invalid').state, replay.messages[0]]) {
+    socket.push(invalid);
+    assert.equal(model.surfacesMap.get('main'), live);
+    assert.deepEqual(live.dataModel.get('/'), replay.expectedData);
+  }
+  socket.push({
+    version: '1.0',
+    updateDataModel: { surfaceId: 'main', path: '/rows/2', value: 3 },
+  });
+  assert.deepEqual(live.dataModel.get('/rows'), [null, null, 3]);
+  assert(model.surfacesMap.has('legacy'));
+});

@@ -1,7 +1,13 @@
+import { Fragment } from 'react';
+import type { ImagePolicy } from '@omochi-ui/core/browser';
+import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
+import { useSignalValue } from '@a2ui/react';
 import {
+  objectFromEntriesFunction,
+  legacyBooleans,
+  modernBooleans,
   mergeObjectsFunction,
   nullInputFunction,
-  objectFromEntriesFunction,
 } from './expressions.js';
 import {
   createContext,
@@ -54,9 +60,9 @@ export const ResourceContext = createContext({
   scopedImages: false,
   imageScope: undefined as BrowserImageScope | undefined,
 });
-function useResource(value: string) {
+function useResource(value: unknown) {
   const context = useContext(ResourceContext);
-  return context.resolve(value);
+  return typeof value === 'string' && value ? context.resolve(value) : '';
 }
 const Text = createComponentImplementation(TextApi, ({ props, context }) => {
   const { scopedImages, imageScope } = useContext(ResourceContext);
@@ -294,7 +300,11 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
       ([name, component]) => selected.get(name) ?? component,
     ),
     [
-      ...basicCatalog.functions.values(),
+      ...[...basicCatalog.functions.values()].filter(
+        (fn) =>
+          !legacyBooleans.some((replacement) => replacement.name === fn.name),
+      ),
+      ...legacyBooleans,
       mergeObjectsFunction,
       nullInputFunction,
       objectFromEntriesFunction,
@@ -303,3 +313,181 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
   );
 }
 export const resourceCatalog = createResourceCatalog('url');
+
+export function createV1Catalog(policy: ImagePolicy) {
+  const catalog = v1.basicCatalog;
+  const views = new Map<string, ReactCatalogComponent>();
+  views.set(
+    'Text',
+    createComponentImplementation(v1.A2uiText, ({ props, context }) => {
+      const extensions = useSignalValue(
+        context.componentModel.metadataSignal,
+      )?.extensions;
+      const images = useContext(ResourceContext);
+      const text = String(props.text ?? '');
+      const heading = extensions?.omochiHeading;
+      const tag =
+        typeof heading === 'string' && /^h[1-5]$/.test(heading)
+          ? heading
+          : 'span';
+      return createElement(
+        tag,
+        {
+          style: {
+            minWidth: 0,
+            whiteSpace: 'pre-wrap',
+            flexGrow: props.weight,
+            flexBasis: props.weight !== undefined ? 0 : undefined,
+          },
+          className: props.variant ?? 'body',
+          ...accessible(props.accessibility),
+        },
+        extensions?.omochiMarkdown === true ||
+          /!\[[^\]]*\]\([^)]+\)/.test(text) ? (
+          <ScopedMarkdown imageScope={images.imageScope} text={text} />
+        ) : (
+          text
+        ),
+      );
+    }),
+  );
+  views.set(
+    'Image',
+    createComponentImplementation(v1.A2uiImage, ({ props, context }) => {
+      const images = useContext(ResourceContext);
+      const src = useResource(props.url);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native' || images.scopedImages)
+        return (
+          <ScopedImage
+            scope={images.imageScope}
+            uri={props.url}
+            description={props.accessibility?.label ?? props.description ?? ''}
+            style={imageStyle(props)}
+          />
+        );
+      if (props.url.startsWith('omochi:') || props.accessibility?.label)
+        return (
+          <img
+            alt={props.accessibility?.label ?? props.description ?? ''}
+            src={src || undefined}
+            style={imageStyle(props)}
+          />
+        );
+      return <BasicView implementation={v1.A2uiImage} context={context} />;
+    }),
+  );
+  for (const api of [v1.A2uiRow, v1.A2uiColumn, v1.A2uiList] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(api, ({ props, context, buildChild }) => {
+        const extensions = useSignalValue(
+          context.componentModel.metadataSignal,
+        )?.extensions;
+        const list =
+          api.name === 'List' ? extensions?.omochiListStyle : undefined;
+        const tag =
+          list === 'ordered' ? 'ol' : list === 'unordered' ? 'ul' : 'div';
+        const direction =
+          api.name === 'Row' ||
+          ('direction' in props && props.direction === 'horizontal')
+            ? 'row'
+            : 'column';
+        const occurrences = new Map<string, number>();
+        return createElement(
+          tag,
+          {
+            role:
+              tag === 'div' && props.accessibility?.label ? 'group' : undefined,
+            ...accessible(props.accessibility),
+            style: layoutStyle(props, direction),
+          },
+          Array.isArray(props.children) &&
+            props.children.map((child) => {
+              const content =
+                typeof child === 'string'
+                  ? buildChild(child)
+                  : buildChild(child.id, child.basePath);
+              const identity =
+                typeof child === 'string'
+                  ? child
+                  : JSON.stringify([child.id, child.basePath]);
+              const occurrence = occurrences.get(identity) ?? 0;
+              occurrences.set(identity, occurrence + 1);
+              const key = JSON.stringify([identity, occurrence]);
+              return tag === 'div' ? (
+                <Fragment key={key}>{content}</Fragment>
+              ) : (
+                <li key={key}>{content}</li>
+              );
+            }),
+        );
+      }),
+    );
+  }
+  views.set(
+    'Video',
+    createComponentImplementation(v1.A2uiVideo, ({ props, context }) => {
+      const src = useResource(props.url);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return <span role="status">Video unavailable</span>;
+      return props.url.startsWith('omochi:') ? (
+        <video style={{ maxWidth: '100%' }} controls src={src || undefined} />
+      ) : (
+        <BasicView implementation={v1.A2uiVideo} context={context} />
+      );
+    }),
+  );
+  views.set(
+    'AudioPlayer',
+    createComponentImplementation(v1.A2uiAudioPlayer, ({ props, context }) => {
+      const src = useResource(props.url);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return <span role="status">Audio unavailable</span>;
+      return props.url.startsWith('omochi:') ? (
+        <div>
+          <audio
+            controls
+            aria-label={props.accessibility?.label ?? props.description}
+            src={src || undefined}
+          />
+          {props.description && <p>{props.description}</p>}
+        </div>
+      ) : (
+        <BasicView implementation={v1.A2uiAudioPlayer} context={context} />
+      );
+    }),
+  );
+  return new Catalog<ReactCatalogComponent>(
+    catalog.id,
+    catalog.protocolVersion,
+    [...catalog.components].map(
+      ([name, component]) => views.get(name) ?? component,
+    ),
+    [
+      ...[...catalog.functions.values()].filter(
+        (fn) => !modernBooleans.some((b) => b.name === fn.name),
+      ),
+      ...modernBooleans,
+      mergeObjectsFunction,
+      nullInputFunction,
+    ],
+    catalog.themeSchema,
+  );
+}
+
+function accessible(value?: {
+  label?: string;
+  description?: string;
+  live?: string;
+  hidden?: boolean;
+}) {
+  return {
+    'aria-label': value?.label,
+    'aria-description': value?.description,
+    'aria-live': value?.live,
+    'aria-hidden': value?.hidden,
+  };
+}

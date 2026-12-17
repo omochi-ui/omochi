@@ -275,7 +275,7 @@ test('A2UI fixture round trips input and removes and recreates a surface without
   const fixture = await Bun.file(
     new URL('../../../spec/fixtures/basic.json', import.meta.url),
   ).json();
-  const messages: import('@a2ui/web_core/v0_9').A2uiClientMessage[] = [];
+  const messages: import('@omochi-ui/core/browser').ClientMessage[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [resourceCatalog],
     onMessage: (message) => messages.push(message),
