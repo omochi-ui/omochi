@@ -106,8 +106,8 @@ impl Publisher {
     }
 }
 fn validate(message: &Value) -> Result<()> {
-    if message["version"] != "v0.9" {
-        bail!("expected A2UI v0.9");
+    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
+        bail!("expected A2UI 1.0 or v0.9");
     }
     let kinds = [
         "createSurface",

@@ -140,6 +140,11 @@ async fn connection(
             }
             let value: Value = serde_json::from_str(&line)?;
             if value.get("action").is_some() {
+                let state = state.lock().await;
+                if state.snapshot.is_expired_client(&value) {
+                    continue;
+                }
+                state.snapshot.check_client(&value, None)?;
                 input.try_send(value, line.len())?;
             }
         }
@@ -299,15 +304,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expired_action_keeps_sibling_surface_live() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let options = LocalServerOptions::new("demo").with_runtime_dir(dir.path().join("private"));
+        let mut transport = LocalTransport::bind(options).await.unwrap();
+        for id in ["a", "b"] {
+            transport
+                .send(&json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test"}}))
+                .await
+                .unwrap();
+        }
+        let stream = UnixStream::connect(transport.socket_path()).await.unwrap();
+        let mut client = Framed::new(stream, LinesCodec::new());
+        let read = async |client: &mut Framed<UnixStream, LinesCodec>| {
+            let line = tokio::time::timeout(Duration::from_secs(3), client.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        for _ in 0..2 {
+            read(&mut client).await;
+        }
+        transport
+            .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
+            .await
+            .unwrap();
+        assert_eq!(read(&mut client).await["deleteSurface"]["surfaceId"], "a");
+        for id in ["a", "b"] {
+            client.send(json!({"version":"1.0","action":{"name":"run","surfaceId":id,"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","context":{}}}).to_string()).await.unwrap();
+        }
+        let action = tokio::time::timeout(Duration::from_secs(3), transport.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(action["action"]["surfaceId"], "b");
+        let update =
+            json!({"version":"1.0","updateDataModel":{"surfaceId":"b","path":"/x","value":2}});
+        transport.send(&update).await.unwrap();
+        assert_eq!(read(&mut client).await, update);
+        transport.close().await;
+    }
+
+    #[tokio::test]
     async fn a_slow_reader_is_disconnected_after_exceeding_the_byte_budget() {
         let root = tempfile::tempdir().unwrap();
         let options = LocalServerOptions::new("slow").with_runtime_dir(root.path().join("private"));
         let mut transport = LocalTransport::bind(options).await.unwrap();
         let mut slow = UnixStream::connect(transport.socket_path()).await.unwrap();
         // Receiving an action proves the connection has taken its subscription.
-        slow.write_all(b"{\"action\":{\"name\":\"ready\"}}\n")
-            .await
-            .unwrap();
+        slow.write_all(
+            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"ready\"}}\n",
+        )
+        .await
+        .unwrap();
         transport.receive().await.unwrap().unwrap();
         transport.send(&serde_json::json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
         let message = serde_json::json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","value":{"text":"x".repeat(1024 * 1024)}}});
@@ -340,9 +393,11 @@ mod tests {
             .unwrap();
         assert!(matches!(result, Ok(0)) || result.is_err());
         let mut idle = UnixStream::connect(transport.socket_path()).await.unwrap();
-        idle.write_all(b"{\"action\":{\"surfaceId\":\"main\",\"name\":\"click\"}}\n")
-            .await
-            .unwrap();
+        idle.write_all(
+            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"click\"}}\n",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             transport.receive().await.unwrap().unwrap()["action"]["name"],
             "click"

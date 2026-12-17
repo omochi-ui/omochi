@@ -85,6 +85,7 @@ impl Reconciler {
                 &Value::Object(previous.data),
                 &Value::Object(declaration.data.clone()),
                 "",
+                self.version == WireVersion::V1,
             ) {
                 messages.push(wire.data(&change.path, change.value)?);
             }
@@ -159,11 +160,23 @@ struct Change {
     value: Option<Value>,
 }
 
-fn data_diff(before: &Value, after: &Value, path: &str) -> Vec<Change> {
+fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Change> {
     if before == after {
         return vec![];
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
+        if modern
+            && !path.is_empty()
+            && (left.get("") != right.get("")
+                || right
+                    .iter()
+                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value)))
+        {
+            return vec![Change {
+                path: path.into(),
+                value: Some(after.clone()),
+            }];
+        }
         let keys: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
         return keys
             .into_iter()
@@ -178,7 +191,7 @@ fn data_diff(before: &Value, after: &Value, path: &str) -> Vec<Change> {
                         path: child_path,
                         value: Some(value.clone()),
                     }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path),
+                    (Some(a), Some(b)) => data_diff(a, b, &child_path, modern),
                 }
             })
             .collect();

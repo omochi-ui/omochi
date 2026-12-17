@@ -2,15 +2,10 @@
   {
     "before": {
       "old": 1,
-      "items": [
-        0,
-        1
-      ]
+      "items": [0, 1]
     },
     "after": {
-      "items": [
-        1
-      ]
+      "items": [1]
     },
     "messages": [
       {
@@ -18,9 +13,7 @@
         "updateDataModel": {
           "surfaceId": "main",
           "path": "/items",
-          "value": [
-            1
-          ]
+          "value": [1]
         }
       },
       {
@@ -69,6 +62,108 @@
           "surfaceId": "main",
           "path": "/a~1b",
           "value": 2
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "inputs": {
+        "optional": 3
+      }
+    },
+    "after": {
+      "inputs": {
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs",
+          "value": {
+            "optional": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "": 1,
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "": 2,
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "": 2,
+            "keep": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "": null,
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "keep": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "": null,
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "": null,
+            "keep": 1
+          }
         }
       }
     ]

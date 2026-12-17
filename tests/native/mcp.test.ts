@@ -160,6 +160,53 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
         serviceId: 'agent',
         surfaceIds: ['main'],
       });
+      const fixture = async (file: string) =>
+        Bun.file(
+          resolve(
+            import.meta.dir,
+            '../../spec/fixtures/a2ui-v1',
+            file + '.json',
+          ),
+        ).json();
+      const modern = (await fixture('snapshot')).messages;
+      const rename = (value: unknown) =>
+        JSON.parse(
+          JSON.stringify(value, (key, field) =>
+            key === 'surfaceId' ? 'modern' : field,
+          ),
+        );
+      expect(
+        (
+          await call('publish_messages', {
+            messages: rename([
+              ...modern,
+              { version: 'v0.9', deleteSurface: { surfaceId: 'main' } },
+            ]),
+          })
+        ).isError,
+      ).toBe(true);
+      expect(
+        (await call('publish_messages', { messages: rename(modern) })).isError,
+      ).toBeUndefined();
+      await wait(() =>
+        messages.some((m) => m.createSurface?.surfaceId.endsWith('/modern')),
+      );
+      const modernId = messages.find((m) =>
+        m.createSurface?.surfaceId.endsWith('/modern'),
+      ).createSurface.surfaceId;
+      const [{ action }] = await fixture('actions');
+      socket.send(
+        JSON.stringify({
+          version: '1.0',
+          action: { ...action, sourceComponentId: 'item', surfaceId: modernId },
+        }),
+      );
+      const page = (await call('read_events', { after: 1, timeoutMs: 2000 }))
+        .structuredContent as any;
+      expect(page.events[0].message).toEqual({
+        version: '1.0',
+        action: { ...action, sourceComponentId: 'item', surfaceId: 'modern' },
+      });
       await call('publish_messages', {
         messages: [{ version: 'v0.9', deleteSurface: { surfaceId: 'main' } }],
       });
@@ -174,6 +221,11 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
         m.createSurface?.surfaceId.endsWith('/last'),
       ).createSurface.surfaceId;
       await client.close();
+      await wait(() =>
+        messages.some(
+          (m) => m.version === '1.0' && m.deleteSurface?.surfaceId === modernId,
+        ),
+      );
       await wait(() =>
         messages.some((m) => m.deleteSurface?.surfaceId === last),
       );

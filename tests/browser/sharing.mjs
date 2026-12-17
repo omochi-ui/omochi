@@ -89,22 +89,45 @@ async function warmNavigate(page, url) {
   );
 }
 async function language(page, value) {
-  await page.evaluate(
-    `(()=>{const select=document.querySelector('.language-switcher select');select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+  await page.evaluate("document.querySelector('.settings-button').click()");
+  await until(
+    () =>
+      page.evaluate(
+        "!!document.querySelector('.settings-dialog[open] .language-switcher select')",
+      ),
+    'language selector',
   );
+  const { result } = await page.command('Runtime.evaluate', {
+    expression:
+      "document.querySelector('.settings-dialog .language-switcher select')",
+  });
+  try {
+    const change = await page.command('Runtime.callFunctionOn', {
+      objectId: result.objectId,
+      functionDeclaration: `function (language) {
+        this.value = language;
+        this.dispatchEvent(new Event('change', { bubbles: true }));
+      }`,
+      arguments: [{ value }],
+    });
+    if (change.exceptionDetails) throw new Error('Language change failed');
+  } finally {
+    await page.command('Runtime.releaseObject', { objectId: result.objectId });
+  }
   await until(
     async () =>
-      await page.evaluate(
-        `document.documentElement.lang===${JSON.stringify(value)}`,
-      ),
+      (await page.evaluate('document.documentElement.lang')) === value,
     `language ${value}`,
+  );
+  await page.evaluate(
+    "document.querySelector('.settings-dialog .dialog-header button').click()",
   );
 }
 async function live(page, count = 2) {
   await until(
     async () =>
       await page.evaluate(
-        `document.querySelectorAll('[data-surface]').length===${count}&&document.querySelector('.connection-control')?.dataset.connectionState === 'Connected'`,
+        `document.querySelectorAll('[data-surface]').length===${count}&&document.querySelector('[data-connection-state]')?.dataset.connectionState === 'Connected'`,
       ),
     'live shared panels',
   );
@@ -273,7 +296,18 @@ try {
   passed(
     'public viewing does not create an enrolled browser profile',
     await viewer.evaluate(
-      `(async()=>!(await indexedDB.databases()).some(db=>db.name==='omochi.hub-client.v1'))()`,
+      `(async()=>{
+         const name='omochi.hub-client.v1';
+         if(!(await indexedDB.databases()).some(db=>db.name===name))return true;
+         // Listing saved connections opens the database even for a guest.
+         const result=req=>new Promise((ok,fail)=>{req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error)});
+         const db=await result(indexedDB.open(name));
+         try {
+           const stores=['identity','shares'];
+           const tx=db.transaction(stores,'readonly');
+           return (await Promise.all(stores.map(store=>result(tx.objectStore(store).count())))).every(count=>count===0);
+         }finally{db.close()}
+       })()`,
     ),
   );
   await viewer.evaluate(
@@ -433,7 +467,7 @@ try {
     await until(
       async () =>
         await recipient.evaluate(
-          'document.querySelectorAll("[data-surface]").length===2&&document.querySelector(".connection-control")?.dataset.connectionState === "Connected"',
+          'document.querySelectorAll("[data-surface]").length===2&&document.querySelector("[data-connection-state]")?.dataset.connectionState === "Connected"',
         ),
       'relay recovery',
       90000,
@@ -625,7 +659,7 @@ try {
   await until(
     async () =>
       await recipient.evaluate(
-        "document.querySelector('.connection-control')?.dataset.connectionState === 'Connected'&&Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Edit dashboard')",
+        "document.querySelector('[data-connection-state]')?.dataset.connectionState === 'Connected'&&Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='Edit dashboard')",
       ),
     'owner connection',
   );
@@ -657,35 +691,36 @@ try {
   passed('remote owner has the same share management screen');
   await warmNavigate(recipient, layoutLink.url);
   await live(recipient, 1);
-  await recipient.evaluate(
-    'document.querySelector(".connection-chip").click()',
-  );
+  const savedOwner =
+    '.connection-record[data-persistent="true"] .connection-select';
   await until(
     async () =>
       await recipient.evaluate(
-        '!!document.querySelector(".connection-popover:modal")',
+        `Array.from(document.querySelectorAll('${savedOwner}')).some(b=>!b.disabled && b.textContent.includes('Owner'))`,
       ),
     'saved connections over public share',
   );
-  await click(recipient, 'Connect');
+  await recipient.evaluate(
+    `Array.from(document.querySelectorAll('${savedOwner}')).find(b=>b.textContent.includes('Owner')).click()`,
+  );
   await until(
     async () =>
       await recipient.evaluate(
-        `document.querySelector('.connection-control')?.dataset.connectionState === 'Connected'&&!!${button('Create dashboard')}`,
+        `document.querySelector('[data-connection-state]')?.dataset.connectionState === 'Connected'&&!!${button('Create dashboard')}`,
       ),
     'saved owner connection restored',
   );
   passed(
     'switching from a public share to a saved owner clears its bearer and native handoff',
     await recipient.evaluate(
-      "sessionStorage.getItem('omochi.shared.public')===null&&!document.querySelector('.workspace-status .connection-open-app')",
+      "sessionStorage.getItem('omochi.shared.public')===null&&!document.querySelector('.connection-open-app')",
     ),
   );
   await recipient.command('Page.reload');
   await until(
     async () =>
       await recipient.evaluate(
-        `document.querySelector('.connection-control')?.dataset.connectionState === 'Connected'&&!!${button('Create dashboard')}`,
+        `document.querySelector('[data-connection-state]')?.dataset.connectionState === 'Connected'&&!!${button('Create dashboard')}`,
       ),
     'owner reload',
   );
@@ -701,7 +736,7 @@ try {
   await until(
     async () =>
       await recipient.evaluate(
-        "document.querySelector('.connection-control')?.dataset.connectionState !== 'Connected'",
+        "document.querySelector('[data-connection-state]')?.dataset.connectionState !== 'Connected'",
       ),
     'owner revocation',
   );
@@ -716,7 +751,7 @@ try {
   passed(
     'revoked owner access shows recovery instructions without claiming automatic reconnection',
     await recipient.evaluate(
-      `document.querySelector('.connection-chip').textContent.includes('Disconnected')&&!document.body.textContent.includes('Reconnecting automatically')&&document.querySelector('[data-error-code="NotAuthorized"]').textContent.includes('Ask the owner to check your access')`,
+      `document.querySelector('.connection-record.selected')?.textContent.includes('Disconnected')&&!document.body.textContent.includes('Reconnecting automatically')&&document.querySelector('[data-error-code="NotAuthorized"]').textContent.includes('Ask the owner to check your access')`,
     ),
   );
 
@@ -742,7 +777,7 @@ try {
   if (diagnosticPage) {
     report.diagnostics = await diagnosticPage
       .evaluate(
-        `({text:document.body.innerText,status:document.querySelector('.connection-control')?.textContent, codes:Array.from(document.querySelectorAll('[data-error-code]')).map(e=>e.dataset.errorCode), surfaces:document.querySelectorAll('[data-surface]').length, inputs:Array.from(document.querySelectorAll('input')).map(e=>({type:e.type,label:e.getAttribute('aria-label'),disabled:e.matches(':disabled')}))})`,
+        `({text:document.body.innerText,status:document.querySelector('[data-connection-state]')?.textContent, codes:Array.from(document.querySelectorAll('[data-error-code]')).map(e=>e.dataset.errorCode), surfaces:document.querySelectorAll('[data-surface]').length, inputs:Array.from(document.querySelectorAll('input')).map(e=>({type:e.type,label:e.getAttribute('aria-label'),disabled:e.matches(':disabled')}))})`,
       )
       .catch(() => ({}));
     const screenshot = await diagnosticPage

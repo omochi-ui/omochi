@@ -51,6 +51,7 @@ type DataChange = { path: string; value?: JsonValue };
 function dataDiff(
   before: JsonValue,
   after: JsonValue,
+  modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
@@ -61,6 +62,17 @@ function dataDiff(
   if (beforeObject && afterObject) {
     const left = before as JsonObject;
     const right = after as JsonObject;
+    // A null patch deletes a field. Keep nullable fields by replacing only
+    // their server-owned parent, never the root containing client drafts.
+    if (
+      modern &&
+      path &&
+      (!equal(left[''], right['']) ||
+        Object.keys(right).some(
+          (key) => right[key] === null && left[key] !== null,
+        ))
+    )
+      return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
     ].sort();
@@ -70,7 +82,7 @@ function dataDiff(
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
       if (!Object.hasOwn(left, key))
         return [{ path: childPath, value: clone(right[key]!) }];
-      return dataDiff(left[key]!, right[key]!, childPath);
+      return dataDiff(left[key]!, right[key]!, modern, childPath);
     });
   }
   return [{ path: path || '/', value: clone(after) }];
@@ -131,7 +143,11 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      for (const change of dataDiff(previous.data, declaration.data)) {
+      for (const change of dataDiff(
+        previous.data,
+        declaration.data,
+        this.version === '1.0',
+      )) {
         messages.push(wire.data(change.path, change.value));
       }
       const localKeys = [
