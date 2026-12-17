@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import 'support/renderer_fixture.dart';
 
@@ -125,9 +125,9 @@ void main() {
           home: Scaffold(
             body: ListenableBuilder(
               listenable: hub,
-              builder: (_, _) => Surface(
-                key: ValueKey(hub.contextForSurface(counterId).surfaceId),
-                surfaceContext: hub.contextForSurface(counterId),
+              builder: (_, _) => A2uiSurface(
+                key: ValueKey(hub.contextForSurface(counterId).id),
+                surface: hub.contextForSurface(counterId),
               ),
             ),
           ),
@@ -148,15 +148,10 @@ void main() {
       client.show(second);
       await tester.pumpAndSettle();
       expect(hub.surfaceIds, [counterId]);
-      expect(hub.contextForSurface(counterId).surfaceId, 'native:2');
-      oldContext.handleUiEvent(
-        UserActionEvent.fromMap({
-          'surfaceId': oldContext.surfaceId,
-          'name': 'run',
-          'sourceComponentId': 'button',
-          'timestamp': DateTime.now().toUtc().toIso8601String(),
-        }),
-      );
+      expect(hub.contextForSurface(counterId).id, 'native:2');
+      await oldContext.dispatchAction({
+        'event': {'name': 'run'},
+      }, 'button');
       await tester.pumpAndSettle();
       expect(first.actions, hasLength(1));
       expect(second.actions, isEmpty);
@@ -219,11 +214,9 @@ void main() {
                 listenable: hub,
                 builder: (_, _) => hub.surfaceIds.isEmpty
                     ? const SizedBox()
-                    : Surface(
-                        key: ValueKey(
-                          hub.contextForSurface(counterId).surfaceId,
-                        ),
-                        surfaceContext: hub.contextForSurface(counterId),
+                    : A2uiSurface(
+                        key: ValueKey(hub.contextForSurface(counterId).id),
+                        surface: hub.contextForSurface(counterId),
                       ),
               ),
             ),

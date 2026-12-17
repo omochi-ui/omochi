@@ -6,8 +6,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart';
-import 'package:genui/genui.dart';
+import 'package:flutter/material.dart' hide TextField, Slider;
+import 'package:material_ui/material_ui.dart' show TextField, Slider;
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:omochi_mobile/src/remote/board_layout.dart';
 import 'package:omochi_mobile/src/remote/board_models.dart';
 import 'package:omochi_mobile/src/remote/board_canvas.dart';
@@ -107,7 +108,7 @@ void main() {
         Size(viewport.width - 32, viewport.width > 760 ? 1056 : 552),
       );
       expect(slotSize.height, greaterThan(canvasRect.height));
-      expect(tester.getSize(find.byType(Surface).first), slotSize);
+      expect(tester.getSize(find.byType(A2uiSurface).first), slotSize);
       final state = tester.state(find.byType(TextField).first);
       final input = find.byElementPredicate(
         (element) => identical(element, state.context),
@@ -157,7 +158,7 @@ void main() {
         tester.widget<TextField>(input).controller!.text,
         'Retained bottom input',
       );
-      expect(tester.getSize(find.byType(Surface).first), slotSize);
+      expect(tester.getSize(find.byType(A2uiSurface).first), slotSize);
       expect(writes, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -277,7 +278,7 @@ void main() {
         );
         final surface = find.ancestor(
           of: input,
-          matching: find.byType(Surface),
+          matching: find.byType(A2uiSurface),
         );
         expect(tester.getSize(surface), tester.getSize(slot));
         await tester.tap(input);

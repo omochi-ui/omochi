@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:a2ui_core/a2ui_core.dart' as core;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import 'relative_weights.dart';
+import 'map_template.dart';
 
 /// Keeps flex allocation finite even when a Column is measured by another
 /// Column's scrollable content. Intrinsic sizing cannot measure scroll views.
@@ -17,123 +20,103 @@ class _ColumnViewport extends InheritedWidget {
       height != oldWidget.height;
 }
 
-final nativeColumn = CatalogItem(
-  name: BasicCatalogItems.column.name,
-  dataSchema: BasicCatalogItems.column.dataSchema,
-  widgetBuilder: (item) {
-    final data = item.data as Map;
-
-    bool needsBoundedHeight(String id) {
-      final pending = [id];
-      final visited = <String>{};
-      while (pending.isNotEmpty) {
-        final current = pending.removeLast();
-        if (!visited.add(current)) continue;
-        final component = item.getComponent(current);
-        if (component == null) continue;
-        final properties = component.properties;
-        switch (component.type) {
-          case 'Row':
-            if (properties['align'] == 'stretch') return true;
-            final children = properties['children'];
-            if (children is List) {
-              pending.addAll(children.cast<String>());
-            } else if (children is Map && children['componentId'] is String) {
-              pending.add(children['componentId'] as String);
-            }
-          case 'Card' || 'Button':
-            if (properties['child'] case final String child) pending.add(child);
-          case 'Modal':
-            if (properties['trigger'] case final String child) {
-              pending.add(child);
-            }
-          // Columns and scroll views establish their own height constraints.
-        }
+Widget nativeColumn(
+  BuildContext context,
+  core.ComponentNode<ComponentImplementation> node,
+  ComponentProps data,
+  ChildWidgetBuilder buildChild,
+) {
+  final item = node.context!;
+  final getComponent = item.surface.componentsModel.get;
+  bool needsBoundedHeight(String id) {
+    final pending = [id];
+    final visited = <String>{};
+    while (pending.isNotEmpty) {
+      final current = pending.removeLast();
+      if (!visited.add(current)) continue;
+      final component = getComponent(current);
+      if (component == null) continue;
+      final properties = component.properties;
+      switch (component.type) {
+        case 'Row':
+          if (properties['align'] == 'stretch') return true;
+          final children = properties['children'];
+          if (children is List) {
+            pending.addAll(children.cast<String>());
+          } else if (children is Map && children['componentId'] is String) {
+            pending.add(children['componentId'] as String);
+          }
+        case 'Card' || 'Button':
+          if (properties['child'] case final String child) pending.add(child);
+        case 'Modal':
+          if (properties['trigger'] case final String child) {
+            pending.add(child);
+          }
+        // Columns and scroll views establish their own height constraints.
       }
-      return false;
     }
+    return false;
+  }
 
-    Widget child(String id, DataContext context, {Key? key}) {
-      final component = item.getComponent(id);
-      final explicit = (component?.properties['weight'] as num?)?.toDouble();
-      final implicit =
-          item.getCatalogItem(component?.type ?? '')?.isImplicitlyFlexible ??
-          false;
-      return _ColumnChild(
-        key: key,
-        weight: math.max(0.0, explicit ?? (implicit ? 1 : 0)),
-        tight: explicit != null,
-        boundedHeight: needsBoundedHeight(id),
-        child: item.buildChild(id, context),
-      );
-    }
-
-    Widget layout(List<Widget> children, {required double spacing}) =>
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final inherited = context
-                .dependOnInheritedWidgetOfExactType<_ColumnViewport>();
-            final height = constraints.hasBoundedHeight
-                ? constraints.maxHeight
-                : inherited?.height ??
-                      math.max(
-                        0.0,
-                        MediaQuery.sizeOf(context).height -
-                            MediaQuery.viewInsetsOf(context).bottom -
-                            MediaQuery.paddingOf(context).vertical,
-                      );
-            return _ColumnViewport(
-              height: height,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: height),
-                child: SingleChildScrollView(
-                  primary: false,
-                  child: _ColumnLayout(
-                    viewportHeight: height,
-                    minHeight: constraints.minHeight,
-                    spacing: spacing,
-                    justify: data['justify'] as String? ?? 'start',
-                    align: data['align'] as String? ?? 'start',
-                    textDirection: Directionality.of(context),
-                    children: children,
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-
-    return ComponentChildrenBuilder(
-      childrenData: data['children'],
-      dataContext: item.dataContext,
-      buildChild: item.buildChild,
-      getComponent: item.getComponent,
-      explicitListBuilder: (ids, build, get, context) =>
-          layout([for (final id in ids) child(id, context)], spacing: 8),
-      templateListWidgetBuilder: (context, values, id, path) {
-        final keys = switch (values) {
-          List() => List.generate(values.length, (i) => '$i'),
-          Map() => values.keys.map((key) => key.toString()).toList(),
-          _ => <String>[],
-        };
-        // GenUI's template Columns have no inter-item spacing.
-        return layout([
-          for (final key in keys)
-            child(
-              id,
-              item.dataContext.nested(
-                // A map key is one JSON Pointer segment, even with / or ~.
-                DataPath(
-                  '$path/${key.replaceAll('~', '~0').replaceAll('/', '~1')}',
-                ),
-              ),
-              key: ValueKey(key),
-            ),
-        ], spacing: 0);
-      },
+  final children = layoutChildren(node, data).map((child) {
+    final id = child.componentId;
+    final explicit = (getComponent(id)?.properties['weight'] as num?)
+        ?.toDouble();
+    final implicit = const {
+      'TextField',
+      'List',
+      'CheckBox',
+      'ChoicePicker',
+      'DateTimeInput',
+    }.contains(child.type);
+    return _ColumnChild(
+      key: NodeKey(child.instanceId),
+      weight: math.max(0.0, explicit ?? (implicit ? 1 : 0)),
+      tight: explicit != null,
+      boundedHeight: needsBoundedHeight(id),
+      child: buildChild(child),
     );
-  },
-);
+  }).toList();
+  Widget layout(List<Widget> children, {required double spacing}) =>
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final inherited = context
+              .dependOnInheritedWidgetOfExactType<_ColumnViewport>();
+          final height = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : inherited?.height ??
+                    math.max(
+                      0.0,
+                      MediaQuery.sizeOf(context).height -
+                          MediaQuery.viewInsetsOf(context).bottom -
+                          MediaQuery.paddingOf(context).vertical,
+                    );
+          return _ColumnViewport(
+            height: height,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: height),
+              child: SingleChildScrollView(
+                primary: false,
+                child: _ColumnLayout(
+                  viewportHeight: height,
+                  minHeight: constraints.minHeight,
+                  spacing: spacing,
+                  justify: data['justify'] as String? ?? 'start',
+                  align: data['align'] as String? ?? 'start',
+                  textDirection: Directionality.of(context),
+                  children: children,
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  return layout(
+    children,
+    spacing: item.componentModel.properties['children'] is List ? 8 : 0,
+  );
+}
 
 class _ColumnData extends ContainerBoxParentData<RenderBox> {
   double weight = 0;

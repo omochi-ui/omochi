@@ -1,0 +1,412 @@
+import "package:material_ui/material_ui.dart" as modern;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omochi_mobile/src/hub_session.dart';
+import 'package:omochi_mobile/src/models.dart';
+
+import 'mobile_rendering_test.dart' show session;
+import 'scoped_renderer_test.dart' show TestClient, TestScope;
+import 'support/renderer_fixture.dart';
+
+dynamic fixture(String name) => jsonDecode(
+  File('../../spec/fixtures/a2ui-v1/$name.json').readAsStringSync(),
+);
+
+void main() {
+  final basic = fixture('basic');
+  final catalog = fixture('catalog');
+  for (final i in [0, 1]) {
+    testWidgets('shared catalog case $i renders metadata and checks', (
+      tester,
+    ) async {
+      final hub = HubSession();
+      hub.receive({
+        'version': '1.0',
+        'createSurface': {
+          ...basic['initialMessages'][0]['createSurface'],
+          'components': catalog[i]['expected'],
+          'dataModel': {
+            'items': [
+              {'name': '**plain**'},
+            ],
+            'name': 'BAD',
+          },
+        },
+      });
+      expect(hub.error, isNull);
+      final model = hub.contextForSurface('main');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: A2uiSurface(surface: model)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (i == 0) {
+        expect(find.text('**plain**'), findsOneWidget);
+        expect(find.text('1. '), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is Semantics && widget.properties.header == true,
+          ),
+          findsWidgets,
+        );
+      } else {
+        final input = find.byType(modern.TextField);
+        expect(
+          tester.widget<modern.TextField>(input).decoration?.errorText,
+          isNotNull,
+        );
+        await tester.enterText(input, 'valid');
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<modern.TextField>(input).decoration?.errorText,
+          isNull,
+        );
+        expect(model.dataModel.get('/name'), 'valid');
+      }
+      expect(hub.surfaceErrors, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      hub.dispose();
+    });
+  }
+  test(
+    'reject RPC and mismatched operations before changing a live surface',
+    () {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      hub.receive(basic['initialMessages'][0]);
+      final model = hub.contextForSurface('main');
+      for (final message in [
+        {
+          'version': 'v0.9',
+          'deleteSurface': {'surfaceId': 'main'},
+        },
+        {
+          'version': '1.0',
+          'callRendererFunction': {'surfaceId': 'main'},
+        },
+        {
+          'version': '1.0',
+          'updateDataModel': {'surfaceId': 'main', 'path': '/x'},
+        },
+      ]) {
+        final count = hub.log.where((e) => e.direction == 'ERROR').length;
+        hub.receive(message);
+        expect(
+          hub.log.where((e) => e.direction == 'ERROR'),
+          hasLength(count + 1),
+        );
+        expect(hub.contextForSurface('main'), same(model));
+      }
+    },
+  );
+  final snapshot = fixture('snapshot');
+  for (final (i, message) in (fixture('invalid')['state'] as List).indexed) {
+    test('reject invalid state $i before updating the live model', () {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      for (final m in snapshot['messages']) {
+        hub.receive(m);
+      }
+      expect(hub.error, isNull);
+      final model = hub.contextForSurface('main');
+      final root = model.componentsModel.get('root');
+      hub.receive(message);
+      expect(hub.error, isNotNull);
+      expect(model.dataModel.get('/'), snapshot['expectedData']);
+      expect(model.componentsModel.get('root'), same(root));
+    });
+  }
+  for (final style in ['ordered', 'unordered']) {
+    testWidgets(
+      '$style object rows preserve repeated children, indices and actions',
+      (tester) async {
+        final client = TestClient();
+        final hub = session(client);
+        await hub.startNative();
+        final scope = TestScope('rows');
+        client.scope = scope;
+        final rows = {
+          '42': {'name': 'Tea', 'offset': 3},
+          'a/b': {'name': 'Water'},
+        };
+        client.onMessage({
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': counterId,
+            'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+            'dataModel': {'items': rows},
+            'components': [
+              {
+                'id': 'root',
+                'component': 'List',
+                '@metadata': {
+                  'extensions': {'omochiListStyle': style},
+                },
+                'children': {'path': '/items', 'componentId': 'row'},
+              },
+              {
+                'id': 'row',
+                'component': 'Row',
+                'align': 'stretch',
+                'children': ['star', 'pick', 'star'],
+              },
+              {'id': 'star', 'component': 'Text', 'text': '★'},
+              {
+                'id': 'label',
+                'component': 'Text',
+                'text': {'@path': 'name'},
+              },
+              {
+                'id': 'pick',
+                'component': 'Button',
+                'child': 'label',
+                'action': {
+                  'event': {
+                    'name': 'choose',
+                    'userMessage': {'@path': 'name'},
+                    'context': {
+                      'position': {
+                        '@call': '@index',
+                        'args': {
+                          'offset': {'@path': 'offset'},
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        expect(hub.error, isNull);
+        final model = hub.contextForSurface(counterId);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(width: 360, child: A2uiSurface(surface: model)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('★'), findsNWidgets(4));
+        expect(find.text('Water'), findsOneWidget);
+        await tester.tap(find.text('Tea'));
+        await tester.pumpAndSettle();
+        expect(scope.actions.single['action']['context']['position'], 3);
+        expect(scope.actions.single['action']['userMessage'], 'Tea');
+        await tester.tap(find.text('Water'));
+        await tester.pumpAndSettle();
+        expect(scope.actions, hasLength(1));
+        model.dataModel.set('/items', {
+          'a/b': {'name': 'Water', 'offset': 1},
+          '42': rows['42'],
+        });
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Tea'));
+        await tester.pumpAndSettle();
+        expect(scope.actions.last['action']['context']['position'], 4);
+        await tester.pumpWidget(const SizedBox());
+        await hub.stopNative();
+        hub.dispose();
+      },
+    );
+  }
+
+  testWidgets('object templates resolve tab children in their own row', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    hub.receive({
+      'version': '1.0',
+      'createSurface': {
+        'surfaceId': 'main',
+        'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+        'components': [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': {'path': '/items', 'componentId': 'tabs'},
+          },
+          {
+            'id': 'tabs',
+            'component': 'Tabs',
+            'tabs': [
+              {'title': 'Name', 'child': 'name'},
+              {'title': 'Price', 'child': 'price'},
+            ],
+          },
+          {
+            'id': 'name',
+            'component': 'Text',
+            'text': {'@path': 'name'},
+          },
+          {
+            'id': 'price',
+            'component': 'Text',
+            'text': {'@path': 'price'},
+          },
+        ],
+        'dataModel': {
+          'items': {
+            'a/b': {'name': 'Tea', 'price': '120'},
+            'b': {'name': 'Water', 'price': '100'},
+          },
+        },
+      },
+    });
+    expect(hub.error, isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: A2uiSurface(surface: hub.contextForSurface('main')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Tea'), findsOneWidget);
+    await tester.tap(find.text('Price').last);
+    await tester.pumpAndSettle();
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('Tea'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+  testWidgets(
+    'Markdown images use the surface resolver and plain Text stays literal',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final scope = TestScope('markdown');
+      client.scope = scope;
+      const uri = 'omochi://resources/icon';
+      client.onMessage({
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': counterId,
+          'catalogId': snapshot['messages'][0]['createSurface']['catalogId'],
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['plain', 'icon'],
+            },
+            {'id': 'plain', 'component': 'Text', 'text': '**literal**'},
+            {
+              'id': 'icon',
+              'component': 'Text',
+              '@metadata': {
+                'extensions': {'omochiMarkdown': true},
+              },
+              'text': '![Icon]($uri)',
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: A2uiSurface(surface: hub.contextForSurface(counterId)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('**literal**'), findsOneWidget);
+      expect(scope.images, [uri]);
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
+  final actions = fixture('actions');
+  testWidgets('1.0 action uses the active lease and omits all model metadata', (
+    tester,
+  ) async {
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    client.show(TestScope('old'));
+    final old = hub.contextForSurface(counterId);
+    final scope = TestScope('new');
+    client.scope = scope;
+    for (final Json message in basic['initialMessages']) {
+      final key = message.keys.singleWhere((k) => k != 'version');
+      client.onMessage({
+        ...message,
+        key: {...message[key], 'surfaceId': counterId},
+      });
+    }
+    expect(old.isDisposed, isTrue);
+    final model = hub.contextForSurface(counterId);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: model)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hello'), findsOneWidget);
+    model.dataModel.set(r'/$local/form/temperature', 75);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Run'));
+    await tester.pumpAndSettle();
+    expect(hub.surfaceErrors, isEmpty);
+    final action = scope.actions.single;
+    expect(action, {
+      'version': '1.0',
+      'action': {
+        ...actions.single['action'],
+        'surfaceId': counterId,
+        'timestamp': action['action']['timestamp'],
+      },
+    });
+    client.onRetract(channelOf(counterId));
+    expect(hub.surfaceIds, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
+  testWidgets(
+    'inline 1.0 templates and null fields survive patches alongside v0.9',
+    (tester) async {
+      final hub = HubSession();
+      for (final m in surfaceMessages('legacy', [
+        textComponent('root', 'Legacy'),
+      ], {})) {
+        hub.receive(m);
+      }
+      for (final Json message in snapshot['messages']) {
+        hub.receive(message);
+        expect(hub.error, isNull);
+      }
+      final model = hub.contextForSurface('main');
+      expect(model.dataModel.get('/'), snapshot['expectedData']);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (final id in hub.surfaceIds)
+                  Expanded(
+                    child: A2uiSurface(surface: hub.contextForSurface(id)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('tea'), findsOneWidget);
+      expect(find.text('Legacy'), findsOneWidget);
+      expect(find.text('water'), findsNothing);
+      expect(hub.surfaceErrors, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      hub.dispose();
+    },
+  );
+}

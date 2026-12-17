@@ -45,7 +45,7 @@ class AppMessagesJa extends AppMessages {
   String get errorOversizedMessage => 'A2UIメッセージが4 MiBを超えています';
 
   @override
-  String get errorInvalidServerMessage => 'A2UI v0.9のサーバーメッセージが1件必要です';
+  String get errorInvalidServerMessage => 'A2UI 1.0 または v0.9 のサーバーメッセージが1件必要です';
 
   @override
   String get errorDisconnectedAction => '接続が切れたため、操作を送信できませんでした。';

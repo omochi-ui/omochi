@@ -1,133 +1,200 @@
+import 'package:material_ui/material_ui.dart' as modern;
+
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
-import '../action_input.dart';
+import 'package:a2ui_flutter/basic_catalog.dart' as current;
+import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as legacy;
+
 import '../messages.dart';
 import 'button.dart';
 import 'client_api.dart';
 import 'column.dart';
 import 'image_budget.dart';
+import 'map_template.dart';
 import 'modal.dart';
 import 'row.dart';
 
-Catalog nativeCatalog(
+List<CatalogImplementation> nativeCatalogs(
   GatewayImageRequest Function(String, String) read, {
   required bool Function() useHub,
   required NativeModalRegistry modals,
-}) => BasicCatalogItems.asCatalog().copyWith(
-  newFunctions: [const ActionInputFunction()],
-  newItems: [
-    nativeButton,
-    nativeColumn,
-    nativeRow,
-    modals.catalogItem,
-    CatalogItem(
-      name: BasicCatalogItems.text.name,
-      dataSchema: BasicCatalogItems.text.dataSchema,
-      widgetBuilder: (item) {
-        if (!useHub()) return BasicCatalogItems.text.widgetBuilder(item);
-        final data = item.data as Map;
-        return BoundString(
-          dataContext: item.dataContext,
-          value: data['text'] as Object,
-          builder: (context, text) {
-            final theme = Theme.of(context);
-            final style = switch (data['variant']) {
-              'h1' => theme.textTheme.headlineLarge,
-              'h2' => theme.textTheme.headlineMedium,
-              'h3' => theme.textTheme.headlineSmall,
-              'h4' => theme.textTheme.titleLarge,
-              'h5' => theme.textTheme.titleMedium,
-              'caption' => theme.textTheme.bodySmall,
-              _ => DefaultTextStyle.of(context).style,
-            };
-            final padding = switch (data['variant']) {
-              'h1' => 20.0,
-              'h2' => 16.0,
-              'h3' => 12.0,
-              'h4' => 8.0,
-              'h5' => 4.0,
-              _ => 0.0,
-            };
-            return Padding(
-              padding: EdgeInsets.symmetric(vertical: padding),
-              child: MarkdownBody(
-                data: text ?? '',
-                styleSheet: MarkdownStyleSheet.fromTheme(theme)
-                    .copyWith(p: style),
-                imageBuilder: (uri, title, alt) => _ResourceImage(
-                  key: ValueKey('${item.surfaceId}/$uri'),
-                  load: () => read(item.surfaceId, uri.toString()),
-                  description: alt ?? title ?? messagesFor(context).appImage,
-                  fit: BoxFit.contain,
+}) {
+  CatalogImplementation adapt(CatalogImplementation base, bool v1) {
+    final overrides = <String, ComponentWidgetBuilder>{
+      'Button': nativeButton(base),
+      'Column': nativeColumn,
+      'Row': nativeRow,
+      'Modal': modals.builder,
+      if (v1)
+        'List': (context, node, data, buildChild) {
+          final style =
+              node.context!.componentModel.extensions?['omochiListStyle'];
+          if (style != 'ordered' && style != 'unordered') {
+            return base.components['List']!.builder(
+              context,
+              node,
+              data,
+              buildChild,
+            );
+          }
+          final horizontal = data.string('direction') == 'horizontal';
+          final axis = horizontal ? Axis.horizontal : Axis.vertical;
+          return SingleChildScrollView(
+            primary: false,
+            scrollDirection: axis,
+            child: Flex(
+              direction: axis,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (index, child) in layoutChildren(node, data).indexed)
+                  Row(
+                    key: NodeKey(child.instanceId),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(style == 'ordered' ? '${index + 1}. ' : '• '),
+                      Flexible(child: buildChild(child)),
+                    ],
+                  ),
+              ],
+            ),
+          );
+        },
+      'Text': (context, node, data, buildChild) {
+        final surface = node.context!.surface.id;
+        final text = data.string('text') ?? '';
+        final heading =
+            node.context!.componentModel.extensions?['omochiHeading'];
+        final variant = heading ?? data.string('variant');
+        final theme = Theme.of(context);
+        final style = switch (variant) {
+          'h1' => theme.textTheme.headlineLarge,
+          'h2' => theme.textTheme.headlineMedium,
+          'h3' => theme.textTheme.headlineSmall,
+          'h4' => theme.textTheme.titleLarge,
+          'h5' => theme.textTheme.titleMedium,
+          'caption' => theme.textTheme.bodySmall,
+          _ => DefaultTextStyle.of(context).style,
+        };
+        final padding = switch (variant) {
+          'h1' => 20.0,
+          'h2' => 16.0,
+          'h3' => 12.0,
+          'h4' => 8.0,
+          'h5' => 4.0,
+          _ => 0.0,
+        };
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: padding),
+          child:
+              v1 &&
+                  node.context!.componentModel.extensions?['omochiMarkdown'] !=
+                      true &&
+                  !RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text)
+              ? Semantics(
+                  header: heading != null,
+                  child: Text(text, style: style),
+                )
+              : MarkdownBody(
+                  data: text,
+                  styleSheet: MarkdownStyleSheet.fromTheme(theme)
+                      .copyWith(p: style),
+                  imageBuilder: (uri, title, alt) => _ResourceImage(
+                    key: ValueKey('$surface/$uri'),
+                    load: () => read(surface, uri.toString()),
+                    description: alt ?? title ?? messagesFor(context).appImage,
+                    fit: BoxFit.contain,
+                  ),
                 ),
-              ),
-            );
-          },
         );
       },
-    ),
-    CatalogItem(
-      name: BasicCatalogItems.image.name,
-      dataSchema: BasicCatalogItems.image.dataSchema,
-      widgetBuilder: (item) {
-        final data = item.data as Map;
-        return BoundString(
-          dataContext: item.dataContext,
-          value: data['url'] as Object,
-          builder: (context, url) {
-            if (!useHub() &&
-                (url == null || !url.startsWith('omochi://resources/'))) {
-              return BasicCatalogItems.image.widgetBuilder(item);
-            }
-            if (url == null) return const SizedBox.shrink();
-            // item.surfaceId is a renderer-local generation ID. Capture it here;
-            // neither the URI nor later action payload chooses the service route.
-            final surface = item.surfaceId;
-            Widget child = _ResourceImage(
-              key: ValueKey('$surface/$url'),
-              load: () => read(surface, url),
-              fit:
-                  BoxFit.values
-                      .where((f) => f.name == data['fit'])
-                      .firstOrNull ??
-                  BoxFit.contain,
-            );
-            if (data['variant'] == 'avatar') {
-              child = ClipOval(child: child);
-            }
-            if (data['variant'] == 'header') {
-              child = SizedBox(width: double.infinity, child: child);
-            } else {
-              final size = switch (data['variant']) {
-                'icon' || 'avatar' => 32.0,
-                'smallFeature' => 50.0,
-                'largeFeature' => 400.0,
-                _ => 150.0,
-              };
-              child = SizedBox(width: size, height: size, child: child);
-            }
-            final image = child;
-            return BoundString(
-              dataContext: item.dataContext,
-              value: data['description'] ?? messagesFor(context).appImage,
-              builder: (context, label) => Semantics(
-                label: label == null || label.isEmpty
-                    ? messagesFor(context).appImage
-                    : label,
-                image: true,
-                child: image,
-              ),
-            );
-          },
+      'Image': (context, node, data, buildChild) {
+        final url = data.string('url');
+        if (!useHub() && !(url?.startsWith('omochi://resources/') ?? false)) {
+          return base.components['Image']!.builder(
+            context,
+            node,
+            data,
+            buildChild,
+          );
+        }
+        if (url == null) return const SizedBox.shrink();
+        final surface = node.context!.surface.id;
+        Widget child = _ResourceImage(
+          key: ValueKey('$surface/$url'),
+          load: () => read(surface, url),
+          fit:
+              BoxFit.values.where((f) => f.name == data['fit']).firstOrNull ??
+              BoxFit.contain,
+        );
+        if (data['variant'] == 'avatar') {
+          child = ClipOval(child: child);
+        }
+        if (data['variant'] == 'header') {
+          child = SizedBox(width: double.infinity, child: child);
+        } else {
+          final size = switch (data['variant']) {
+            'icon' || 'avatar' => 32.0,
+            'smallFeature' => 50.0,
+            'largeFeature' => 400.0,
+            _ => 150.0,
+          };
+          child = SizedBox(width: size, height: size, child: child);
+        }
+
+        final label = data.string('description');
+        return Semantics(
+          label: label == null || label.isEmpty
+              ? messagesFor(context).appImage
+              : label,
+          image: true,
+          child: child,
         );
       },
-    ),
-  ],
-);
+    };
+    return base.copyWith(
+      components: [
+        for (final component in base.components.values)
+          ComponentImplementation(
+            name: component.name,
+            schema: component.schema,
+            allowedParents: component.allowedParents,
+            allowedChildren: component.allowedChildren,
+            builder: (context, node, props, buildChild) {
+              final custom = overrides[component.name];
+              final body = custom != null
+                  ? custom(context, node, props, buildChild)
+                  : Localizations.override(
+                      context: context,
+                      delegates: const [
+                        modern.DefaultMaterialLocalizations.delegate,
+                      ],
+                      child: modern.Material(
+                        type: modern.MaterialType.transparency,
+                        child: component.builder(
+                          context,
+                          node,
+                          props,
+                          buildChild,
+                        ),
+                      ),
+                    );
+              return KeyedSubtree(key: ValueKey(node.componentId), child: body);
+            },
+          ),
+      ],
+    );
+  }
+
+  return [
+    adapt(legacy.basicCatalog(), false),
+    adapt(current.basicCatalog(), true),
+  ];
+}
 
 class _ResourceImage extends StatefulWidget {
   const _ResourceImage({

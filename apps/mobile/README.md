@@ -160,6 +160,7 @@ has no custom QR scanner; use the existing CLI QR → web → app flow.
   the device's registration; revoke access at the Gateway with its `trust forget`.
 - Suspension stops communication and subscriptions. Resume obtains fresh snapshots
   and action handles. Actions with unknown delivery outcomes are not replayed.
+- In 1.0, Text stays plain unless it contains Markdown image syntax or sets `@metadata.extensions.omochiMarkdown` to true.
 - Standard Image and Markdown raster images use the shared resolver. It supports
   public HTTPS:443 and authorized Omochi resources, with no direct-network fallback.
 - Limits are 2 Gateways / 8 services, 4 megapixels per image, 32 MiB of retained

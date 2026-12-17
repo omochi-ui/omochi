@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import '../l10n/generated/app_messages.dart';
 import 'hub_session.dart';
@@ -398,11 +398,11 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
                                     ignoring:
                                         hub.remoteClient != null &&
                                         !hub.remoteClient!.interact,
-                                    child: Surface(
+                                    child: A2uiSurface(
                                       key: ValueKey(
-                                        '${hub.rendererVersion}/${surfaceContext!.surfaceId}',
+                                        '${hub.rendererVersion}/${surfaceContext!.id}',
                                       ),
-                                      surfaceContext: surfaceContext,
+                                      surface: surfaceContext,
                                     ),
                                   ),
                                 ),

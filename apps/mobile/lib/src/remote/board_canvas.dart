@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:sliver_dashboard/sliver_dashboard.dart' as grid;
 
 import '../hub_session.dart';
@@ -558,9 +558,9 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                               excluding: !widget.interact,
                               child: IgnorePointer(
                                 ignoring: !widget.interact,
-                                child: Surface(
-                                  key: ValueKey(surface.surfaceId),
-                                  surfaceContext: surface,
+                                child: A2uiSurface(
+                                  key: ValueKey(surface.id),
+                                  surface: surface,
                                 ),
                               ),
                             );

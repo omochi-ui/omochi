@@ -1,73 +1,55 @@
 import 'dart:math' as math;
 
+import 'package:a2ui_core/a2ui_core.dart' as core;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import 'relative_weights.dart';
+import 'map_template.dart';
 
 /// Flutter's Flexible accepts integer flex, but A2UI weights are real numbers.
 /// Allocate widths directly so fractional weights retain their ratios.
-final nativeRow = CatalogItem(
-  name: BasicCatalogItems.row.name,
-  dataSchema: BasicCatalogItems.row.dataSchema,
-  widgetBuilder: (item) {
-    final data = item.data as Map;
-
-    Widget child(String id, DataContext context, {Key? key}) {
-      final component = item.getComponent(id);
-      final explicit = (component?.properties['weight'] as num?)?.toDouble();
-      final implicit =
-          item.getCatalogItem(component?.type ?? '')?.isImplicitlyFlexible ??
-          false;
-      return _RowChild(
-        key: key,
-        weight: math.max(0.0, explicit ?? (implicit ? 1 : 0)),
-        tight: explicit != null,
-        child: item.buildChild(id, context),
-      );
-    }
-
-    Widget layout(List<Widget> children, {required double spacing}) =>
-        _RowLayout(
-          spacing: spacing,
-          justify: data['justify'] as String? ?? 'start',
-          align: data['align'] as String? ?? 'start',
-          textDirection: Directionality.of(item.buildContext),
-          children: children,
-        );
-
-    return ComponentChildrenBuilder(
-      childrenData: data['children'],
-      dataContext: item.dataContext,
-      buildChild: item.buildChild,
-      getComponent: item.getComponent,
-      explicitListBuilder: (ids, build, get, context) =>
-          layout([for (final id in ids) child(id, context)], spacing: 16),
-      templateListWidgetBuilder: (context, values, id, path) {
-        final keys = switch (values) {
-          List() => List.generate(values.length, (i) => '$i'),
-          Map() => values.keys.map((key) => key.toString()).toList(),
-          _ => <String>[],
-        };
-        // Match GenUI's template Rows, which have no inter-item spacing.
-        return layout([
-          for (final key in keys)
-            child(
-              id,
-              item.dataContext.nested(
-                // A map key is one JSON Pointer segment, even with / or ~.
-                DataPath(
-                  '$path/${key.replaceAll('~', '~0').replaceAll('/', '~1')}',
-                ),
-              ),
-              key: ValueKey(key),
-            ),
-        ], spacing: 0);
-      },
+Widget nativeRow(
+  BuildContext context,
+  core.ComponentNode<ComponentImplementation> node,
+  ComponentProps data,
+  ChildWidgetBuilder buildChild,
+) {
+  final item = node.context!;
+  final getComponent = item.surface.componentsModel.get;
+  final children = layoutChildren(node, data).map((child) {
+    final id = child.componentId;
+    final explicit = (getComponent(id)?.properties['weight'] as num?)
+        ?.toDouble();
+    final implicit = const {
+      'TextField',
+      'List',
+      'CheckBox',
+      'ChoicePicker',
+      'DateTimeInput',
+    }.contains(child.type);
+    return _RowChild(
+      key: NodeKey(child.instanceId),
+      weight: math.max(0.0, explicit ?? (implicit ? 1 : 0)),
+      tight: explicit != null,
+      child: buildChild(child),
     );
-  },
-);
+  }).toList();
+  Widget layout(List<Widget> children, {required double spacing}) => _RowLayout(
+    spacing: spacing,
+    justify: data['justify'] as String? ?? 'start',
+    align: data['align'] as String? ?? 'start',
+    textDirection: Directionality.of(context),
+    children: children,
+  );
+
+  return layout(
+    children,
+    spacing: item.componentModel.properties['children'] is List ? 16 : 0,
+  );
+}
 
 class _RowData extends ContainerBoxParentData<RenderBox> {
   double weight = 0;
@@ -144,7 +126,9 @@ class _RenderRow extends RenderBox
     }) => BoxConstraints(
       minWidth: min,
       maxWidth: max,
-      minHeight: stretch ? constraints.maxHeight : 0,
+      minHeight: stretch && constraints.hasBoundedHeight
+          ? constraints.maxHeight
+          : 0,
       maxHeight: constraints.maxHeight,
     );
 
@@ -183,6 +167,16 @@ class _RenderRow extends RenderBox
       }
     }
     size = constraints.constrain(Size(used, height));
+    // A vertical list has no finite cross-axis height to stretch to.
+    // Measure natural heights first, then stretch to the tallest child.
+    if (stretch && !constraints.hasBoundedHeight) {
+      for (final child in children) {
+        child.layout(
+          BoxConstraints.tightFor(width: child.size.width, height: size.height),
+          parentUsesSize: true,
+        );
+      }
+    }
     final free = math.max(0.0, size.width - used);
     final count = children.length;
     final (leading, between) = switch (config.justify) {

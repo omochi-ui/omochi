@@ -1,0 +1,189 @@
+import 'package:a2ui_core/a2ui_core.dart' as core;
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+
+typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
+
+// Core expands arrays only. Omochi also iterates objects, where each
+// key denotes a single JSON Pointer segment. Keep the original model so edits,
+// absolute references and actions all address the same surface.
+final _instances = Expando<_Children>();
+
+List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
+  final context = parent.context!;
+  final template = context.componentModel.properties['children'];
+  if (template is! Map) {
+    return props.children('children');
+  }
+  final path = context.dataContext.resolvePath(template['path'] as String);
+  final rows = context.dataContext.dataModel.watch<Object?>(path).value;
+  if (rows is! Map) {
+    _instances[parent]?.clear();
+    return props.children('children');
+  }
+  final children = _instances[parent] ??= _Children(parent);
+  children.begin();
+  final result = <LayoutNode>[];
+  final base = path == '/' ? '' : path;
+  for (final key in rows.keys.cast<String>().take(
+    core.maxDynamicChildListSize,
+  )) {
+    final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+    final child = children.get(
+      template['componentId'] as String,
+      '$base/$segment',
+      index: result.length,
+    );
+    if (child != null) result.add(child);
+  }
+  children.end();
+  return result;
+}
+
+class _Children {
+  _Children(this.parent) {
+    final model = parent.context!.surface.componentsModel;
+    final added = model.onCreated.subscribe((_) {
+      revision.value++;
+    });
+    final deleted = model.onDeleted.subscribe((_) {
+      revision.value++;
+    });
+    parent.addCleanup(() {
+      added.unsubscribe();
+      deleted.unsubscribe();
+      clear();
+    });
+  }
+  final LayoutNode parent;
+  final revision = core.signal(0);
+  final _active = <String, _Item>{};
+  final _seen = <String>{};
+  final _counts = <String, int>{};
+  void begin() {
+    revision.value;
+    _counts.clear();
+    _seen.clear();
+  }
+
+  _Item? get(String id, String path, {int? index}) {
+    final context = parent.context!;
+    final component = context.surface.componentsModel.get(id);
+    if (component == null) return null;
+    final impl = context.surface.defaultCatalog?.components[component.type];
+    if (impl is! ComponentImplementation) return null;
+    final base = '${id.length}:$id:$path';
+    final occurrence = _counts.update(base, (n) => n + 1, ifAbsent: () => 0);
+    index ??= context.dataContext.index;
+    final key = '$base:$index:$occurrence';
+    _seen.add(key);
+    final old = _active[key];
+    if (identical(old?.context.componentModel, component)) return old;
+    old?.dispose();
+    return _active[key] = _Item(
+      key,
+      impl,
+      core.ComponentContext(
+        context.surface,
+        component,
+        basePath: path,
+        index: index,
+        parentDataContext: context.dataContext,
+      ),
+    );
+  }
+
+  void end() {
+    _active.removeWhere((key, item) {
+      if (_seen.contains(key)) return false;
+      item.dispose();
+      return true;
+    });
+  }
+
+  void clear() {
+    _seen.clear();
+    end();
+  }
+}
+
+class _Item implements LayoutNode {
+  _Item(this.instanceId, this.impl, this.context) {
+    final binder = core.GenericBinder(
+      context,
+      context.surface.defaultCatalog!.resolvedComponentSchema(type)!,
+    );
+    addCleanup(binder.dispose);
+    final children = _Children(this);
+    props = core.computed(() {
+      final values = Map<String, Object?>.of(binder.resolvedProps.value);
+      children.begin();
+      for (final field in ['child', 'trigger', 'content']) {
+        if (values[field] case final String id) {
+          values[field] = children.get(id, dataPath);
+        }
+      }
+      if (values['tabs'] case final List tabs) {
+        values['tabs'] = [
+          for (final tab in tabs)
+            <String, dynamic>{
+              ...tab as Map<String, dynamic>,
+              'child': children.get(tab['child'] as String, dataPath),
+            },
+        ];
+      }
+      if (values['children'] case final List entries) {
+        values['children'] = [
+          for (final entry in entries)
+            if (entry is core.ChildNode)
+              children.get(entry.id, entry.basePath, index: entry.index)
+            else if (entry is String)
+              children.get(entry, dataPath),
+        ];
+      }
+      children.end();
+      return values;
+    });
+  }
+  @override
+  final String instanceId;
+  @override
+  final ComponentImplementation impl;
+  @override
+  final core.ComponentContext context;
+  @override
+  String get componentId => context.componentModel.id;
+  @override
+  String get type => impl.name;
+  @override
+  String get dataPath => context.dataContext.path;
+  @override
+  core.NodeState get state => core.NodeState.resolved;
+  @override
+  bool get isPlaceholder => false;
+  @override
+  bool disposed = false;
+  @override
+  late final core.ReadonlySignal<core.NodeProps> props;
+  @override
+  late final metadata = core.signal(context.componentModel.metadata);
+  @override
+  final core.EventNotifier<void> onDestroyed = core.EventNotifier<void>();
+  final _cleanup = <void Function()>[];
+  @override
+  void addCleanup(void Function() cleanup) => _cleanup.add(cleanup);
+  @override
+  Map<String, dynamic> toJson() => {
+    'id': componentId,
+    'component': type,
+    'path': dataPath,
+  };
+  void dispose() {
+    if (disposed) return;
+    disposed = true;
+    onDestroyed.emit(null);
+    onDestroyed.dispose();
+    for (final cleanup in _cleanup) {
+      cleanup();
+    }
+  }
+}

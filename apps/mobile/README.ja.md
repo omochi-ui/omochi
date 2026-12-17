@@ -86,6 +86,7 @@ Apps からサービスの Surface を選んで操作できます。Connections 
 - `omochi.mobile.v1.identity` を Android の保護ストレージ／iOS Keychain に保存します。保存文書の破損・読み取り失敗で鍵を再生成しません。
 - 保存失敗や結果不明を登録成功として扱いません。忘却は端末側の登録削除です。Gateway 側からの失効はその Gateway の `trust forget` で行います。
 - 中断時に通信・購読を停止し、復帰時は新しい snapshot と操作口を取得します。送達結果不明の action は再送しません。
+- 1.0 の Text は Markdown 画像記法を含む場合と `@metadata.extensions.omochiMarkdown` が true の場合に Markdown として表示します。その他はプレーンテキストです。
 - 標準 Image / Markdown のラスター画像は共通 resolver を通ります。公開 HTTPS:443 と認可された Omochi resource を扱い、直接ネットワーク取得へフォールバックしません。
 - 上限は2 Gateway / 8サービス、画像4 M画素、保持画素32 MiB、読み込み同時2件。これは総 RSS の上限ではありません。
 
