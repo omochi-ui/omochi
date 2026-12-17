@@ -19,6 +19,7 @@ runtime = ["embedded", "dep:async-trait", "dep:futures", "dep:libc", "dep:omochi
 
 [dependencies]
 unicode-ident = "1"
+jiff = {version="1", default-features=false}
 regex = {version="1", default-features=false, features=["std"], optional=true}
 omochi-local = { version = "=0.2.2", path = "local", optional = true }
 libc = { version = "0.2", optional = true }

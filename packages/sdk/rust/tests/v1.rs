@@ -149,3 +149,30 @@ fn replay_depth_includes_update_envelope() {
     assert!(s.apply(&patch(126)).is_err());
     assert_eq!(before, s.messages());
 }
+
+#[test]
+fn client_frames_follow_the_surface_generation() {
+    let mut s = omochi_ui::A2uiSnapshot::new();
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/actions.json"
+    ))
+    .unwrap();
+    let invalid: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/invalid.json"
+    ))
+    .unwrap();
+    let action = &cases[0];
+    let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"demo"}});
+    s.apply(&create).unwrap();
+    s.check_client(action, None).unwrap();
+    let before = s.client_generation(action).unwrap();
+    for m in invalid["inbound"].as_array().unwrap() {
+        assert!(s.check_client(m, None).is_err());
+    }
+    s.apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
+        .unwrap();
+    assert!(s.is_expired_client(action));
+    assert!(!s.is_expired_client(&invalid["inbound"][0]));
+    s.apply(&create).unwrap();
+    assert_ne!(s.client_generation(action), Some(before));
+}

@@ -11,6 +11,7 @@ use crate::{Error, Result};
 /// are applied, so the four v0.9 message kinds are matched structurally.
 #[derive(Debug, Default, Clone)]
 pub struct A2uiSnapshot {
+    next_generation: u64,
     // Insertion order is part of the contract, so surfaces and components are kept in
     // vectors rather than a sorted map.
     surfaces: Vec<(String, SurfaceSnapshot)>,
@@ -18,6 +19,7 @@ pub struct A2uiSnapshot {
 
 #[derive(Debug, Clone)]
 struct SurfaceSnapshot {
+    generation: u64,
     create: Value,
     components: Vec<(String, Value)>,
     data: Option<Value>,
@@ -322,6 +324,76 @@ pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
     Ok(())
 }
 
+pub fn validate_client(
+    message: &Map<String, Value>,
+    owns: impl Fn(&str) -> bool,
+    catalog: &str,
+) -> Result<()> {
+    let invalid = || Error::Protocol("invalid A2UI 1.0 client message".into());
+    if message.len() != 2 {
+        return Err(invalid());
+    }
+    if let Some(error) = message.get("error") {
+        let code = error["code"].as_str().ok_or_else(invalid)?;
+        if !error["message"].is_string()
+            || !error["surfaceId"].is_string()
+            || error.get("functionCallId").is_some()
+            || (matches!(
+                code,
+                "VALIDATION_FAILED" | "UNALLOWED_CHILD" | "UNALLOWED_PARENT"
+            ) && (!error["path"].is_string() || error.as_object().unwrap().len() != 4))
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    let action = message
+        .get("action")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+
+    if !action
+        .get("surfaceId")
+        .and_then(Value::as_str)
+        .is_some_and(owns)
+        || !action.get("context").is_some_and(Value::is_object)
+        || ["name", "sourceComponentId", "timestamp"]
+            .iter()
+            .any(|k| !action.get(*k).is_some_and(Value::is_string))
+        || action.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "name"
+                    | "sourceComponentId"
+                    | "surfaceId"
+                    | "context"
+                    | "timestamp"
+                    | "userMessage"
+                    | "catalogId"
+                    | "metadata"
+            )
+        })
+        || action
+            .get("metadata")
+            .is_some_and(|v| !crate::valid_metadata(v))
+        || !action
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .is_some_and(|v| {
+                matches!(v.as_bytes().get(10), Some(b'T' | b't'))
+                    && v.as_bytes().get(16) == Some(&b':')
+                    && (v.ends_with(['Z', 'z'])
+                        || v.as_bytes().get(v.len().saturating_sub(3)) == Some(&b':'))
+                    && v.parse::<jiff::Timestamp>().is_ok()
+            })
+        || action.get("userMessage").is_some_and(|v| !v.is_string())
+        || action.get("catalogId").is_some_and(|v| v != catalog)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
     body(message, key)
         .and_then(|object| object.get("surfaceId"))
@@ -331,6 +403,67 @@ fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 impl A2uiSnapshot {
+    /// Resolve a client frame against the active surface before dispatch.
+    /// Aggregators pass the namespace that was removed from the frame.
+    pub fn client_generation(&self, message: &Value) -> Option<u64> {
+        let id = message.get("action").or_else(|| message.get("error"))?["surfaceId"].as_str()?;
+        Some(self.surfaces[self.index_of(id)?].1.generation)
+    }
+    pub fn is_expired_client(&self, message: &Value) -> bool {
+        let Some(frame) = message.as_object() else {
+            return false;
+        };
+        let Some(id) = frame
+            .get("action")
+            .or_else(|| frame.get("error"))
+            .and_then(|v| v["surfaceId"].as_str())
+        else {
+            return false;
+        };
+        if id.is_empty() || self.version(id).is_some() {
+            return false;
+        }
+        let Some(body) = frame.get("action").or_else(|| frame.get("error")) else {
+            return false;
+        };
+        let catalog = body
+            .get("catalogId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        message["version"] == "1.0" && validate_client(frame, |_| true, catalog).is_ok()
+    }
+    pub fn check_client(&self, message: &Value, route: Option<&str>) -> Result<()> {
+        let invalid = || Error::Protocol("invalid A2UI client message".into());
+        let frame = message.as_object().ok_or_else(invalid)?;
+        if frame.contains_key("action") == frame.contains_key("error") {
+            return Err(invalid());
+        }
+        let id = frame
+            .get("action")
+            .or_else(|| frame.get("error"))
+            .and_then(|body| body["surfaceId"].as_str())
+            .ok_or_else(invalid)?;
+        let scoped = match route {
+            Some(route) => format!("{route}/{id}"),
+            None => id.to_owned(),
+        };
+        let version = message["version"].as_str().ok_or_else(invalid)?;
+        if self.version(&scoped).is_some_and(|v| v != version) {
+            return Err(invalid());
+        }
+        match version {
+            "v0.9" => Ok(()),
+            "1.0" => {
+                let surface = &self.surfaces[self.index_of(&scoped).ok_or_else(invalid)?].1;
+                let catalog = surface.create["createSurface"]["catalogId"]
+                    .as_str()
+                    .ok_or_else(invalid)?;
+                validate_client(frame, |s| s == id, catalog)
+            }
+            _ => Err(invalid()),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -404,6 +537,7 @@ impl A2uiSnapshot {
                     return Err(Error::Protocol(format!("surface already exists: {id:?}")));
                 }
                 let mut surface = SurfaceSnapshot {
+                    generation: self.next_generation.checked_add(1).ok_or_else(invalid)?,
                     create: message.clone(),
                     components: vec![],
                     data: None,
@@ -434,6 +568,7 @@ impl A2uiSnapshot {
                     }
                     surface.has_data = surface.data.is_some();
                 }
+                self.next_generation = surface.generation;
                 self.surfaces.push((id.to_owned(), surface));
             }
             "updateComponents" => {

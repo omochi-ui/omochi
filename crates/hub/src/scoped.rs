@@ -127,6 +127,7 @@ impl SurfaceHandle {
         if let Some(backend) = &self.hub.standalone {
             let state = backend.state.lock().await;
             self.validate_stdio(&state)?;
+            state.snapshot.check_client(&message, None)?;
             return backend.enqueue_action(crate::OutboundAction {
                 message,
                 scope: Some((self.scope.stop.clone(), self.subscription.clone())),
@@ -136,6 +137,9 @@ impl SurfaceHandle {
         let bytes = serde_json::to_vec(&message)?.len();
         let state = self.hub.state.lock().await;
         let channel = self.validate(&state)?;
+        channel
+            .snapshot
+            .check_client(&message, Some(&self.scope.route))?;
         channel
             .actions
             .try_send(
@@ -473,6 +477,29 @@ pub(crate) mod tests {
             },
         );
         (surface, receive)
+    }
+
+    #[tokio::test]
+    async fn queued_browser_action_expires_before_writer_resumes() {
+        let hub = Hub::new();
+        let (surface, mut rx) = install(&hub, PathBuf::new()).await;
+        let click = json!({"version":"v0.9","action":{"name":"click","surfaceId":surface}});
+        hub.action(click.clone()).await.unwrap();
+        {
+            let mut state = hub.state.lock().await;
+            let channel = state.channels.values_mut().next().unwrap();
+            let scope = channel.scopes.get_mut(&surface).unwrap();
+            scope.stop.cancel();
+            scope.stop = channel.lifetime.child_token();
+            scope.generation += 1;
+        }
+        hub.action(click).await.unwrap();
+        for expired in [true, false] {
+            let (action, _charge) = rx.recv().await.unwrap().into_parts();
+            let (scope, subscription) = action.scope.unwrap();
+            assert_eq!(scope.is_cancelled(), expired);
+            assert!(!subscription.is_cancelled());
+        }
     }
 
     #[tokio::test]

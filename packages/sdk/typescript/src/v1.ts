@@ -1,4 +1,4 @@
-import { DeclarationError, ProtocolError } from './errors.js';
+import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
 export const BASIC_V1 =
@@ -154,17 +154,6 @@ export function properties(
 function record(v: JsonValue | undefined): v is JsonObject {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
-function validMetadata(v: JsonValue | undefined) {
-  return (
-    record(v) &&
-    Object.keys(v).every((k) => k === 'extensions') &&
-    (!('extensions' in v) ||
-      (record(v.extensions) &&
-        Object.keys(v.extensions).every((k) =>
-          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
-        )))
-  );
-}
 function dynamicValue(v: JsonValue | undefined) {
   return (
     record(v) &&
@@ -176,71 +165,6 @@ function validPattern(pattern: string) {
     [...pattern].length <= 256 &&
     !/\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]/u.test(pattern)
   );
-}
-
-export function validateClient(
-  message: JsonObject,
-  views: ReadonlyMap<string, unknown>,
-  catalog: string,
-): void {
-  const invalid = () => new ProtocolError('invalid A2UI 1.0 client message');
-  const payload = message.action ?? message.error;
-  if (
-    Object.keys(message).length !== 2 ||
-    !payload ||
-    typeof payload !== 'object' ||
-    Array.isArray(payload) ||
-    typeof payload.surfaceId !== 'string'
-  )
-    throw invalid();
-  if (Object.hasOwn(message, 'error')) {
-    if (
-      typeof payload.code !== 'string' ||
-      typeof payload.message !== 'string' ||
-      'functionCallId' in payload
-    )
-      throw invalid();
-    if (
-      ['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD'].includes(
-        payload.code,
-      ) &&
-      (typeof payload.path !== 'string' || Object.keys(payload).length !== 4)
-    )
-      throw invalid();
-    return;
-  }
-  if (
-    !views.has(payload.surfaceId) ||
-    ['name', 'sourceComponentId', 'timestamp'].some(
-      (key) => typeof payload[key] !== 'string',
-    ) ||
-    !payload.context ||
-    typeof payload.context !== 'object' ||
-    Array.isArray(payload.context)
-  )
-    throw invalid();
-  if (
-    Object.keys(payload).some(
-      (key) =>
-        ![
-          'name',
-          'surfaceId',
-          'sourceComponentId',
-          'timestamp',
-          'context',
-          'userMessage',
-          'catalogId',
-          'metadata',
-        ].includes(key),
-    )
-  )
-    throw invalid();
-  if (
-    ('metadata' in payload && !validMetadata(payload.metadata)) ||
-    ('catalogId' in payload && payload.catalogId !== catalog) ||
-    ('userMessage' in payload && typeof payload.userMessage !== 'string')
-  )
-    throw invalid();
 }
 
 export function basic(component: string, props: JsonObject): void {

@@ -171,7 +171,7 @@ export class WebSocketServerTransport implements Transport {
     while (true) {
       const result = await this.nextMessage();
       if (result.done) return;
-      yield result.value;
+      if (this.snapshot.isCurrent(result.value)) yield result.value;
     }
   }
 
@@ -247,28 +247,22 @@ export class WebSocketServerTransport implements Transport {
             outbound.send(JSON.stringify(this.resources.respond(value)));
           return;
         }
-        const parsed = A2uiClientMessageSchema.safeParse(value);
-        if (!parsed.success || parsed.data.version !== 'v0.9') {
-          throw new Error(
-            parsed.success
-              ? `unsupported version: ${parsed.data.version}`
-              : 'expected an A2UI v0.9 client message',
-          );
-        }
+        this.snapshot.checkClient(value);
         const message = value as JsonObject;
-        if ('error' in message) {
-          // The schema can omit a missing generic code or strip an extra action.
+        if (message.version !== '1.0') {
+          const parsed = A2uiClientMessageSchema.safeParse(value);
           if (
-            'action' in message ||
-            !('error' in parsed.data) ||
-            !('code' in parsed.data.error)
-          ) {
-            throw new Error('invalid client error report');
-          }
-          // Valid client error reports carry no action; keep the connection open.
-          return;
+            !parsed.success ||
+            parsed.data.version !== 'v0.9' ||
+            ('error' in message &&
+              ('action' in message ||
+                !('error' in parsed.data) ||
+                !('code' in parsed.data.error)))
+          )
+            throw new Error('invalid client frame');
         }
-        // A2UI extensions must not select the Runtime's legacy command API.
+        if ('error' in message) return;
+        // Never dispatch legacy commands from client extensions.
         delete message.type;
         this.enqueue(message);
       } catch (error) {

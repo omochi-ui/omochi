@@ -1,8 +1,8 @@
-import { validateClient, BASIC_V1 } from './v1.js';
+import { BASIC_V1 } from './v1.js';
 import { Schema } from './schema.js';
 import { A2uiClientErrorSchema } from '@a2ui/web_core/v0_9';
 import { encodeInput, type InputExpr } from './expression.js';
-import { resourceHello } from '@omochi-ui/core/browser';
+import { resourceHello, isV1Client } from '@omochi-ui/core/browser';
 import { ResourceRegistry, type ResourceStore } from './resources.js';
 import { UI } from './builder.js';
 import {
@@ -249,11 +249,14 @@ export class Runtime<
     if ('version' in message && message.version !== this.version)
       throw new ProtocolError('A2UI version mismatch');
     if (message.version === '1.0') {
-      validateClient(
-        message,
-        this.views,
-        this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
-      );
+      if (
+        !isV1Client(
+          message,
+          this.views,
+          this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
+        )
+      )
+        throw new ProtocolError('invalid A2UI 1.0 client message');
       if ('error' in message) return [];
     }
     if (message.type === 'getSurface') {

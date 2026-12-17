@@ -347,10 +347,14 @@ impl<S: Send + Sync + 'static> Runtime<S> {
                 return Err(Error::Protocol("A2UI version mismatch".into()));
             }
             if self.version == crate::WireVersion::V1 {
-                crate::v1::validate_client(
+                crate::snapshot::validate_client(
                     object,
                     |id| self.views.contains_key(id),
-                    &self.catalog_id,
+                    if self.catalog_id == STANDARD_CATALOG {
+                        crate::v1::BASIC_V1
+                    } else {
+                        &self.catalog_id
+                    },
                 )?;
                 if object.contains_key("error") {
                     return Ok(vec![]);

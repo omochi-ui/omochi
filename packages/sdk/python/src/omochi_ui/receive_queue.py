@@ -40,6 +40,14 @@ class ReceiveQueue:
         self._bytes += size
         self._changed.set()
 
+    def discard_surface(self, surface_id: str) -> None:
+        self._entries = deque(
+            (m, size)
+            for m, size in self._entries
+            if m.get("action", {}).get("surfaceId") != surface_id
+        )
+        self._bytes = sum(size for _, size in self._entries)
+
     def empty(self) -> bool:
         return not self._entries
 

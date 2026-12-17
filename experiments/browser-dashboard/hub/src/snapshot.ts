@@ -8,7 +8,11 @@ import {
   planDataPatch,
   splitRouteId,
   ownComponentType,
-  type A2uiMessage,
+  type A2uiMessage as LegacyMessage,
+  type V1Message,
+  validateCatalog,
+  parseSurfaceMessage,
+  validateReplayDepth,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
 import {
@@ -20,8 +24,11 @@ import {
 
 export type { DeliveryPool, Reservation, SnapshotPool } from './budget.js';
 
+type A2uiMessage = LegacyMessage | V1Message;
+type Create =
+  CreateSurfaceMessage | Extract<V1Message, { createSurface: unknown }>;
 interface Surface {
-  readonly create: CreateSurfaceMessage;
+  readonly create: Create;
   readonly components: ReadonlyMap<string, Record<string, unknown>>;
   readonly data: unknown;
   readonly hasData: boolean;
@@ -38,15 +45,23 @@ function freezeTree<T>(value: T): T {
 function owned<T>(value: T): T {
   return freezeTree(materializeJson(value) as T);
 }
-const rootMessage = (surfaceId: string, data?: unknown): A2uiMessage => ({
-  version: 'v0.9',
-  updateDataModel: {
-    surfaceId,
-    path: '/',
-    ...(data === undefined ? {} : { value: data }),
-  },
-});
+const rootMessage = (
+  surfaceId: string,
+  data?: unknown,
+  version: Create['version'] = 'v0.9',
+): A2uiMessage =>
+  version === '1.0'
+    ? { version, updateDataModel: { surfaceId, path: '/', value: data } }
+    : {
+        version: 'v0.9',
+        updateDataModel: {
+          surfaceId,
+          path: '/',
+          ...(data === undefined ? {} : { value: data }),
+        },
+      };
 function componentBytes(
+  version: Create['version'],
   id: string,
   values: Iterable<Record<string, unknown>>,
 ): number {
@@ -60,27 +75,37 @@ function componentBytes(
   }
   return count
     ? jsonBytes({
-        version: 'v0.9',
+        version,
         updateComponents: { surfaceId: id, components: [] },
       }) + bytes
     : 0;
 }
 function dataBytes(
+  version: Create['version'],
   id: string,
   present: boolean,
   bytes: number,
   depth: number,
 ): number {
   if (depth + 2 > MAX_JSON_DEPTH) throw new SessionFault('ProtocolError');
-  return jsonBytes(rootMessage(id)) + (present ? 9 + bytes : 0);
+  return (
+    jsonBytes({ version, updateDataModel: { surfaceId: id, path: '/' } }) +
+    (present ? 9 + bytes : 0)
+  );
 }
 function surfaceBytes(id: string, surface: Omit<Surface, 'byteSize'>): number {
   const data = measureJson(surface.data);
   return (
     jsonBytes(surface.create) +
-    componentBytes(id, surface.components.values()) +
+    componentBytes(surface.create.version, id, surface.components.values()) +
     (surface.hasData
-      ? dataBytes(id, surface.data !== undefined, data.byteSize, data.maxDepth)
+      ? dataBytes(
+          surface.create.version,
+          id,
+          surface.data !== undefined,
+          data.byteSize,
+          data.maxDepth,
+        )
       : 0)
   );
 }
@@ -98,27 +123,76 @@ export class BoundedSnapshot {
     return this.bytes;
   }
 
+  version(id: string) {
+    return this.surfaces.get(id)?.create.version;
+  }
   apply(message: A2uiMessage): void {
     this.assertLive();
     // Inputs were schema-validated at the stream boundary. Inspect without copying.
     measureJson(message);
+    if (message.version === '1.0') {
+      try {
+        parseSurfaceMessage(message);
+        if ('createSurface' in message)
+          validateReplayDepth(message.createSurface.dataModel);
+        if ('updateComponents' in message) {
+          const old = this.surfaces.get(message.updateComponents.surfaceId);
+          if (old)
+            for (const node of message.updateComponents.components)
+              validateCatalog(node, old.create.createSurface.catalogId);
+        }
+      } catch {
+        throw new SessionFault('ProtocolError');
+      }
+    }
     let id: string;
     let candidateBytes: number;
     let build: () => Surface | null;
     if ('createSurface' in message) {
       id = message.createSurface.surfaceId;
       if (this.surfaces.has(id)) throw new SessionFault('ProtocolError');
-      candidateBytes = jsonBytes(message);
-      build = () => ({
-        create: owned(message),
-        components: new Map(),
-        data: undefined,
-        hasData: false,
-        byteSize: candidateBytes,
-      });
+      if (message.version === '1.0') {
+        const {
+          components = [],
+          dataModel,
+          ...createSurface
+        } = message.createSurface;
+        const create = { version: message.version, createSurface };
+        const measured = measureJson(dataModel);
+        candidateBytes =
+          jsonBytes(create) +
+          componentBytes(message.version, id, components) +
+          (dataModel === undefined
+            ? 0
+            : dataBytes(
+                message.version,
+                id,
+                true,
+                measured.byteSize,
+                measured.maxDepth,
+              ));
+        build = () => ({
+          create: owned(create),
+          components: new Map(components.map((c) => [c.id, owned(c)])),
+          data: owned(dataModel),
+          hasData: dataModel !== undefined,
+          byteSize: candidateBytes,
+        });
+      } else {
+        candidateBytes = jsonBytes(message);
+        build = () => ({
+          create: owned(message),
+          components: new Map(),
+          data: undefined,
+          hasData: false,
+          byteSize: candidateBytes,
+        });
+      }
     } else if ('deleteSurface' in message) {
       id = message.deleteSurface.surfaceId;
       if (!this.surfaces.has(id)) return;
+      if (this.version(id) !== message.version)
+        throw new SessionFault('ProtocolError');
       candidateBytes = 0;
       build = () => null;
     } else {
@@ -127,7 +201,8 @@ export class BoundedSnapshot {
           ? message.updateComponents.surfaceId
           : message.updateDataModel.surfaceId;
       const old = this.surfaces.get(id);
-      if (!old) throw new SessionFault('ProtocolError');
+      if (!old || old.create.version !== message.version)
+        throw new SessionFault('ProtocolError');
       if ('updateComponents' in message) {
         // Only this bounded input overlay is allocated before admission, not the merged map/list.
         const overlay = new Map<string, Record<string, unknown>>();
@@ -152,8 +227,8 @@ export class BoundedSnapshot {
         }
         candidateBytes =
           old.byteSize -
-          componentBytes(id, old.components.values()) +
-          componentBytes(id, components());
+          componentBytes(message.version, id, old.components.values()) +
+          componentBytes(message.version, id, components());
         // Every definition already has an id, so an inherited field adds one comma.
         for (const type of inherited.values())
           candidateBytes += ',"component":'.length + jsonStringBytes(type);
@@ -173,12 +248,16 @@ export class BoundedSnapshot {
         const plan = planDataPatch(
           old.data,
           update.path ?? '/',
-          Object.hasOwn(update, 'value'),
+          message.version === '1.0'
+            ? update.value !== null
+            : Object.hasOwn(update, 'value'),
           update.value,
+          message.version === '1.0',
         );
         const previous = measureJson(old.data);
         const oldBytes = old.hasData
           ? dataBytes(
+              message.version,
               id,
               old.data !== undefined,
               previous.byteSize,
@@ -189,7 +268,13 @@ export class BoundedSnapshot {
         candidateBytes =
           old.byteSize -
           oldBytes +
-          dataBytes(id, plan.byteSize !== 0, plan.byteSize, plan.maxDepth);
+          dataBytes(
+            message.version,
+            id,
+            plan.byteSize !== 0,
+            plan.byteSize,
+            plan.maxDepth,
+          );
         build = () => ({
           ...old,
           data: freezeTree(plan.materialize()),
@@ -235,7 +320,8 @@ export class BoundedSnapshot {
       bytes +=
         difference *
         (1 + Number(surface.components.size > 0) + Number(surface.hasData));
-      bytes += jsonBytes(rootMessage(routed));
+      if (surface.create.version !== '1.0')
+        bytes += jsonBytes(rootMessage(routed));
       if (bytes > LIMITS.delivery) throw new SessionFault('CapacityExceeded');
     }
     const reservation = this.pools.delivery.acquire(bytes);
@@ -243,12 +329,14 @@ export class BoundedSnapshot {
     try {
       for (const [id, surface] of this.surfaces) {
         const surfaceId = routePrefix + id;
-        const create = materializeJson(surface.create) as CreateSurfaceMessage;
+        const create = materializeJson(surface.create) as Create;
         create.createSurface.surfaceId = surfaceId;
-        messages.push(create, rootMessage(surfaceId));
+        const { version } = create;
+        messages.push(create);
+        if (version !== '1.0') messages.push(rootMessage(surfaceId));
         if (surface.components.size)
           messages.push({
-            version: 'v0.9',
+            version,
             updateComponents: {
               surfaceId,
               components: [...surface.components.values()].map(
@@ -258,9 +346,11 @@ export class BoundedSnapshot {
                   },
               ),
             },
-          });
+          } as A2uiMessage);
         if (surface.hasData)
-          messages.push(rootMessage(surfaceId, materializeJson(surface.data)));
+          messages.push(
+            rootMessage(surfaceId, materializeJson(surface.data), version),
+          );
       }
       if (
         messages.reduce((sum, message) => sum + jsonBytes(message), 0) !== bytes

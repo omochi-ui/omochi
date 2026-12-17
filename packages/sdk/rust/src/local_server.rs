@@ -380,6 +380,16 @@ impl Transport for LocalServerTransport {
         let mut publication = self.shared.publication.lock().await;
         if !is_resource(message) {
             publication.snapshot.apply(message)?;
+            if let Some(id) = message
+                .pointer("/deleteSurface/surfaceId")
+                .and_then(Value::as_str)
+            {
+                let mut state = self.inbound.state.lock().unwrap();
+                state
+                    .entries
+                    .retain(|(v, _)| v["action"]["surfaceId"] != id);
+                state.bytes = state.entries.iter().map(|(_, bytes)| bytes).sum();
+            }
         }
         publication.clients.retain(|client| client.send(&line));
         Ok(())
@@ -505,7 +515,10 @@ async fn serve_connection(
                 }
                 continue;
             }
-            if !is_client_message(&value) {
+            let publication = shared.publication.lock().await;
+            if (value["version"] != "1.0" && !is_client_message(&value))
+                || publication.snapshot.check_client(&value, None).is_err()
+            {
                 break;
             }
             // Valid client error reports carry no action; keep the connection open.

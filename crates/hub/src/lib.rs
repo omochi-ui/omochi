@@ -247,6 +247,12 @@ impl Hub {
             bail!("Hub stopped")
         }
         if let Some(backend) = &self.standalone {
+            backend
+                .state
+                .lock()
+                .await
+                .snapshot
+                .check_client(&message, None)?;
             return backend.action(message);
         }
         let (route, message) = routing::route_action(message)?;
@@ -258,15 +264,23 @@ impl Hub {
         {
             bail!("gateway authorization revoked")
         }
-        state
-            .channels
-            .get(&route)
-            .context("service unavailable")?
+        let channel = state.channels.get(&route).context("service unavailable")?;
+        channel.snapshot.check_client(&message, Some(&route))?;
+        let id = message
+            .get("action")
+            .or_else(|| message.get("error"))
+            .and_then(|body| body["surfaceId"].as_str())
+            .context("missing surface")?;
+        let scope = channel
+            .scopes
+            .get(&format!("{route}/{id}"))
+            .context("surface expired")?;
+        channel
             .actions
             .try_send(
                 OutboundAction {
                     message,
-                    scope: None,
+                    scope: Some((scope.stop.clone(), channel.lifetime.clone())),
                 },
                 bytes,
             )
@@ -324,7 +338,7 @@ impl Hub {
             if let Some(channel) = state.channels.remove(&route) {
                 for surface in channel.snapshot.surface_ids() {
                     state.emit(
-                        json!({"version":"v0.9","deleteSurface":{"surfaceId":surface}}),
+                        json!({"version":channel.snapshot.version(&surface),"deleteSurface":{"surfaceId":surface}}),
                         None,
                     );
                 }
@@ -360,7 +374,7 @@ impl Hub {
             if let Some(channel) = state.channels.remove(route) {
                 for surface in channel.snapshot.surface_ids() {
                     state.emit(
-                        json!({"version":"v0.9","deleteSurface":{"surfaceId":surface}}),
+                        json!({"version":channel.snapshot.version(&surface),"deleteSurface":{"surfaceId":surface}}),
                         None,
                     );
                 }

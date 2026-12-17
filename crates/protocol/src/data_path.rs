@@ -19,7 +19,10 @@ pub fn validate(message: &Value) -> io::Result<()> {
         if matches!(segment.as_str(), "__proto__" | "constructor" | "prototype") {
             return Err(invalid("unsafe data model path"));
         }
-        if !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit()) {
+        if message["version"] != "1.0"
+            && !segment.is_empty()
+            && segment.bytes().all(|byte| byte.is_ascii_digit())
+        {
             indices = indices.saturating_add(segment.parse::<u64>().unwrap_or(u64::MAX));
             if indices > 100_000 {
                 return Err(invalid("data model array indices exceed allocation budget"));

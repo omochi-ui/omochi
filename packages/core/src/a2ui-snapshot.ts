@@ -163,6 +163,10 @@ function clone<T>(value: T): T {
 export class A2uiSnapshot {
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
 
+  catalog(surfaceId: string) {
+    return this.surfaces.get(surfaceId)?.create.createSurface.catalogId;
+  }
+
   version(surfaceId: string) {
     return this.surfaces.get(surfaceId)?.create.version;
   }

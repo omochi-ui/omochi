@@ -11,7 +11,7 @@ pub fn split_route(route: &str) -> Result<(&str, &str)> {
 }
 pub fn prefix(route: &str, mut message: Value) -> Result<Value> {
     split_route(route)?;
-    if message["version"] != "v0.9" {
+    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
         bail!("unsupported A2UI version")
     }
     for key in [
@@ -32,7 +32,7 @@ pub fn prefix(route: &str, mut message: Value) -> Result<Value> {
     bail!("invalid server message")
 }
 pub fn route_action(mut message: Value) -> Result<(String, Value)> {
-    if message["version"] != "v0.9" {
+    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
         bail!("unsupported A2UI version")
     }
     for key in ["action", "error"] {
@@ -83,5 +83,52 @@ mod tests {
                 .unwrap(),
             &json!({"nested/main":{"draft":"mine"}})
         );
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+    use omochi_ui::A2uiSnapshot;
+    use serde_json::json;
+
+    #[test]
+    fn mixed_services_keep_their_version_and_action_namespace() {
+        let legacy = format!("{}~one", "a".repeat(64));
+        let current = format!("{}~two", "a".repeat(64));
+        let mut state = A2uiSnapshot::new();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../spec/fixtures/a2ui-v1/basic.json"))
+                .unwrap();
+        let mut actions: Vec<Value> =
+            serde_json::from_str(include_str!("../../../spec/fixtures/a2ui-v1/actions.json"))
+                .unwrap();
+        state.apply(&prefix(&legacy,json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})).unwrap()).unwrap();
+        for message in fixture["initialMessages"].as_array().unwrap() {
+            state
+                .apply(&prefix(&current, message.clone()).unwrap())
+                .unwrap();
+        }
+        let mut action = actions.pop().unwrap();
+        action["action"]["surfaceId"] = json!(format!("{current}/main"));
+        let (route, local) = route_action(action).unwrap();
+        assert_eq!(route, current);
+        assert_eq!(local["action"]["surfaceId"], "main");
+        state.check_client(&local, Some(&current)).unwrap();
+        assert!(state.check_client(&local, Some(&legacy)).is_err());
+        let mut wrong = local.clone();
+        wrong["version"] = json!("v0.9");
+        assert!(state.check_client(&wrong, Some(&current)).is_err());
+        state
+            .apply(
+                &prefix(
+                    &current,
+                    json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(state.check_client(&local, Some(&current)).is_err());
+        assert_eq!(state.surface_ids(), [format!("{legacy}/main")]);
     }
 }

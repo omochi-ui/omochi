@@ -11,7 +11,8 @@ import {
   routeClientMessage,
   splitRouteId,
   validateClientMessage,
-  type A2uiMessage,
+  type A2uiMessage as LegacyMessage,
+  type V1Message,
   type ApplyResult,
   type ClientMessage,
   type GatewayService,
@@ -44,6 +45,7 @@ import {
 } from './scopes.js';
 import { PngResources } from './resource.js';
 
+type A2uiMessage = LegacyMessage | V1Message;
 export interface GatewayRecord {
   nodeId: string;
   name: string;
@@ -496,6 +498,9 @@ class BrowserSession implements LiveSession {
       if (
         !routed ||
         routed.channelId !== run.actor.key ||
+        run.snapshot?.version(
+          scoped.lease.surfaceId.slice(run.actor.key.length + 1),
+        ) !== validated.version ||
         surfaceIdForClient(validated) !== scoped.lease.surfaceId
       )
         throw new SessionFault('ScopeExpired');
