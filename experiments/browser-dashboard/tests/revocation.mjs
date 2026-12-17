@@ -35,7 +35,7 @@ export async function revocationChecks({
   );
   const send = (tag, padding) => {
     const message = {
-      version: 'v0.9',
+      version: '1.0',
       action: {
         surfaceId: first,
         name: 'increment',
@@ -138,7 +138,7 @@ export async function revocationChecks({
   );
   assert.equal(
     await browser.evaluate(
-      `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(lease)},{version:'v0.9',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
+      `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(lease)},{version:'1.0',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
     ),
     true,
   );

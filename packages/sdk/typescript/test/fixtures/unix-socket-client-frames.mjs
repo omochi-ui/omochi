@@ -39,11 +39,16 @@ async function connect() {
   const lines = createInterface({ input: socket, crlfDelay: Infinity });
   const messages = lines[Symbol.asyncIterator]();
   assert.equal(JSON.parse((await messages.next()).value).kind, 'hello');
+  assert.ok(JSON.parse((await messages.next()).value).createSurface);
   return { socket, messages };
 }
 const send = (socket, message) => socket.write(`${JSON.stringify(message)}\n`);
 try {
   await transport.ready;
+  await transport.send({
+    version: '1.0',
+    createSurface: { surfaceId: 'main', catalogId: 'test' },
+  });
   const good = await connect();
   const received = transport[Symbol.asyncIterator]();
   const verify = async (action) => {

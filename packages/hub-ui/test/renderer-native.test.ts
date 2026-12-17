@@ -130,6 +130,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
       };
       await wait(() => content(first).includes('Ready'));
       const surface = first.processor!.model.surfacesMap.get(id)!;
+      expect(surface.protocolVersion).toBe('1.0');
       const button = [...surface.componentsModel.entries].find(
         ([, component]) => component.type === 'Button',
       )!;

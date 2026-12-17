@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
     audio["component"] = "AudioPlayer";
     audio["url"] = "data:audio/wav;base64," + wav.toBase64().toStdString();
     Json::Value patch;
-    patch["version"] = "v0.9.1";
+    patch["version"] = "1.0";
     patch["updateComponents"]["surfaceId"] = "main";
     patch["updateComponents"]["components"].append(audio);
     panel.apply(omochi::json_wire(patch));
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
     player->setPosition(500);
     require(player->position() >= 500, "player did not seek");
     panel.apply(
-        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Row","children":["computed","formatted"]},{"id":"computed","component":"TextField","label":"Computed","value":{"call":"formatString","args":{"value":"fixed"},"returnType":"string"}},{"id":"formatted","component":"Text","text":"**日 *月*** and `code`"}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Row","children":["computed","formatted"]},{"id":"computed","component":"TextField","label":"Computed","value":{"call":"formatString","args":{"value":"fixed"},"returnType":"string"}},{"id":"formatted","component":"Text","text":"**日 *月*** and `code`"}]}})");
     view.refresh();
     auto *computed = control<QLineEdit>(view, "computed");
     require(!computed->isEnabled() && computed->text() == "fixed",
@@ -129,12 +129,12 @@ int main(int argc, char **argv) {
       }
     require(formatted, "Qt lost inline Markdown styling");
     panel.apply(
-        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"computed","component":"TextField","label":"Editable","value":{"path":"/name"}}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"computed","component":"TextField","label":"Editable","value":{"path":"/name"}}]}})");
     view.refresh();
     require(computed->isEnabled(),
             "field did not become editable after rebinding");
     panel.apply(
-        R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"formatted","variant":"primary","action":{"event":{"name":"submit"}}}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"formatted","variant":"primary","action":{"event":{"name":"submit"}}}]}})");
     view.refresh();
     app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
     auto *primary = control<QPushButton>(view, "root");

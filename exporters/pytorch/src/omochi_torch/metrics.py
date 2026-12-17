@@ -92,7 +92,7 @@ class TrainingSurfaces:
         if gpu:
             messages.extend(self.render("GPU", gpu))
         elif self.runtimes.pop("GPU", None) is not None:
-            messages.append({"version": "v0.9", "deleteSurface": {"surfaceId": "GPU"}})
+            messages.append({"version": "1.0", "deleteSurface": {"surfaceId": "GPU"}})
         if timing is not None:
             if not all(phase in timing.durations for phase in PHASES):
                 raise ValueError("timing requires measurements for all four phases")

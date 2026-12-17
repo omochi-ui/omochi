@@ -19,7 +19,7 @@ fn main() -> Result<()> {
             .context("expected path to counter.wasm")?,
     );
     let (mut session, initial) = Session::open(&path)?;
-    ensure!(initial.iter().all(|m| m["version"] == "v0.9"));
+    ensure!(initial.iter().all(|m| m["version"] == "1.0"));
     ensure!(
         components(&initial).any(|c| c["text"] == "0"),
         "missing initial count"
@@ -29,7 +29,7 @@ fn main() -> Result<()> {
         .context("missing button")?;
     let event = &button["action"]["event"];
     let update = session.action(&json!({
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "surfaceId": "main", "sourceComponentId": button["id"],
             "name": event["name"], "context": event["context"],

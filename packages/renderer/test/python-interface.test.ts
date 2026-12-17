@@ -4,13 +4,13 @@ import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 import { test } from '@omochi-ui/core/testing';
 import {
-  ButtonApi,
   ComponentContext,
   GenericBinder,
   MessageProcessor,
-} from '@a2ui/web_core/v0_9';
-import { createActionMessage } from '../src/messages.js';
-import { resourceCatalog } from '../src/resources.js';
+} from '@a2ui/web_core/v1_0';
+import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
+
+import { createResourceCatalog } from '../src/resources.js';
 import { assertResolvedInput } from '../src/expressions.js';
 
 // Python is an optional runtime for the renderer package. This runs explicitly
@@ -44,15 +44,14 @@ test(
     child.stderr.on('data', (chunk) => errors.push(String(chunk)));
     child.on('error', (error) => errors.push(String(error)));
     const processors = Array.from({ length: 2 }, () => {
-      const processor = new MessageProcessor([resourceCatalog], (action) => {
-        assertResolvedInput(action.context);
-        actions.push(action.context.input);
-        child.stdin.write(
-          JSON.stringify(
-            createActionMessage(action, processor.getClientDataModel()),
-          ) + '\n',
-        );
-      });
+      const processor = new MessageProcessor(
+        [createResourceCatalog('url')],
+        (action) => {
+          assertResolvedInput(action.context);
+          actions.push(action.context.input);
+          child.stdin.write(JSON.stringify({ version: '1.0', action }) + '\n');
+        },
+      );
       processor.onSurfaceCreated((surface) =>
         surface.onError.subscribe((error) => {
           errors.push(String(error.message));
@@ -65,7 +64,7 @@ test(
       try {
         const message = JSON.parse(line);
         received.push(message);
-        if (message.version === 'v0.9') {
+        if (message.version === '1.0') {
           for (const processor of processors)
             processor.processMessages([structuredClone(message)]);
         }
@@ -119,7 +118,7 @@ test(
     for (const surface of surfaces) {
       binders.push(
         new GenericBinder<{ action: () => void }>(
-          new ComponentContext(surface, 'action:run'),
+          new ComponentContext(surface, 'x616374696f6e3a72756e'),
           ButtonApi.schema,
         ),
       );
@@ -129,13 +128,20 @@ test(
     // A schema error must not terminate the shared Python receive loop.
     child.stdin.write(
       JSON.stringify({
-        action: { name: 'run', context: { input: { temperature: 'invalid' } } },
+        version: '1.0',
+        action: {
+          name: 'run',
+          surfaceId: 'main',
+          sourceComponentId: 'x616374696f6e3a72756e',
+          timestamp: new Date().toISOString(),
+          context: { input: { temperature: 'invalid' } },
+        },
       }) + '\n',
     );
     binders[0]!.snapshot.action();
     const result = (index: number) =>
       [...surfaces[index]!.componentsModel.entries].find(
-        ([id]) => id === 'result',
+        ([id]) => id === 'x726573756c74',
       )?.[1].properties.text;
     await wait(
       () =>

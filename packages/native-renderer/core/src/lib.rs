@@ -1,4 +1,4 @@
-//! Transport-independent A2UI v0.9 and v0.9.1 Basic Catalog client.
+//! Transport-independent A2UI 1.0 Basic Catalog client.
 mod expressions;
 mod inputs;
 pub use inputs::{parse_input_datetime, parse_zoned_datetime};
@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use omochi_ui::data_path;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     ops::Deref,
     sync::{Arc, RwLock},
 };
@@ -21,7 +21,7 @@ pub use tree::Node;
 use tree::{Interaction, Surface};
 use url::Url;
 
-pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const BASIC: &str = BASIC_CATALOG;
 pub const MIME_TYPE: &str = "application/a2ui+json";
 
@@ -114,13 +114,20 @@ impl Panel {
         self.apply_message(message, &mut String::new())
     }
     fn apply_message(&mut self, message: &Value, error_path: &mut String) -> Result<(), String> {
-        if !matches!(message["version"].as_str(), Some("v0.9" | "v0.9.1")) {
-            return Err("expected A2UI v0.9 or v0.9.1".into());
+        if message["version"] != "1.0" {
+            return Err("expected A2UI 1.0".into());
         }
         let kinds: [(&str, &[&str]); 4] = [
             (
                 "createSurface",
-                &["surfaceId", "catalogId", "theme", "sendDataModel"],
+                &[
+                    "surfaceId",
+                    "catalogId",
+                    "metadata",
+                    "sendDataModel",
+                    "components",
+                    "dataModel",
+                ],
             ),
             ("updateComponents", &["surfaceId", "components"]),
             ("updateDataModel", &["surfaceId", "path", "value"]),
@@ -153,9 +160,9 @@ impl Panel {
         }
         if kind == "createSurface" {
             if body["catalogId"] != BASIC {
-                return Err("expected v0.9 Basic Catalog".into());
+                return Err("expected 1.0 Basic Catalog".into());
             }
-            if let Some(theme) = object.get("theme") {
+            if let Some(theme) = body.pointer("/metadata/extensions/omochiTheme") {
                 validate_theme(theme)?;
             }
             if object.get("sendDataModel").is_some_and(|v| !v.is_boolean()) {
@@ -176,16 +183,28 @@ impl Panel {
             surface
                 .snapshot
                 .with_validated_components(id, batch, |i, component| {
-                    schema::validate(component).map_err(|(field, message)| {
-                        *error_path = format!("/components/{i}{field}");
-                        format!(
-                            "component {}{field}: {message}",
-                            component["id"].as_str().unwrap_or("?")
-                        )
-                    })
+                    schema::validate(&schema::view_props(component.clone())).map_err(
+                        |(field, message)| {
+                            *error_path = format!("/components/{i}{field}");
+                            format!(
+                                "component {}{field}: {message}",
+                                component["id"].as_str().unwrap_or("?")
+                            )
+                        },
+                    )
                 })
                 .map_err(|e| e.to_string())?
         } else {
+            if let Some(batch) = body["components"].as_array() {
+                for (i, component) in batch.iter().enumerate() {
+                    schema::validate(&schema::view_props(component.clone())).map_err(
+                        |(field, message)| {
+                            *error_path = format!("/components/{i}{field}");
+                            message
+                        },
+                    )?;
+                }
+            }
             let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
             snapshot.apply(message).map_err(|e| e.to_string())?;
             snapshot
@@ -228,14 +247,7 @@ impl Panel {
             .find(|k| message.get(k).is_some());
             let body = kind.and_then(|k| message.get(k));
             let surface = body.and_then(|b| b["surfaceId"].as_str()).unwrap_or("");
-            let mut feedback = self.client_error(surface, "VALIDATION_FAILED", &path, &error);
-            if let Some(version @ ("v0.9" | "v0.9.1")) = message["version"].as_str() {
-                feedback["version"] = json!(version);
-                if let Some(meta) = feedback.pointer_mut("/metadata/a2uiClientDataModel/version") {
-                    *meta = json!(version);
-                }
-            }
-            feedback
+            self.client_error(surface, "VALIDATION_FAILED", &path, &error)
         })
     }
     pub fn handle(&self) -> PanelHandle {
@@ -248,7 +260,7 @@ impl Panel {
             .unwrap_or_default()
     }
     pub fn capabilities() -> Value {
-        json!({"v0.9":{"supportedCatalogIds":[BASIC]},"v0.9.1":{"supportedCatalogIds":[BASIC]}})
+        json!({"1.0":{"supportedCatalogIds":[BASIC]}})
     }
     /// Configure whether resolved media and theme resources may use the network.
     pub fn set_network_media(&mut self, allowed: bool) -> Result<(), String> {
@@ -299,20 +311,6 @@ impl Panel {
         state.surfaces = rebuilt;
         state.settings = settings;
         Ok(())
-    }
-}
-impl State {
-    fn attach_models(&self, message: &mut Value, version: &str) {
-        let models: BTreeMap<_, _> = self
-            .surfaces
-            .iter()
-            .filter(|(_, s)| s.send_model)
-            .map(|(id, s)| (id, s.model.clone().unwrap_or_else(|| json!({}))))
-            .collect();
-        if !models.is_empty() {
-            message["metadata"] =
-                json!({"a2uiClientDataModel":{"version":version,"surfaces":models}});
-        }
     }
 }
 impl PanelHandle {
@@ -403,9 +401,9 @@ impl PanelHandle {
             .ok_or("button unavailable or instance ambiguous")?;
         match interaction {
             Interaction::Event { id, name, context } => {
-                let mut message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
+                let message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
                     "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}});
-                state.attach_models(&mut message, &s.version);
+
                 Ok(Some(message))
             }
             Interaction::Local { url, .. } => {
@@ -424,18 +422,18 @@ impl PanelHandle {
         let version = state
             .surfaces
             .get(surface)
-            .map_or("v0.9.1", |s| s.version.as_str());
+            .map_or("1.0", |s| s.version.as_str());
         let mut e = Self::error(surface, code, message);
         e["version"] = json!(version);
         if code == "VALIDATION_FAILED" {
             e["error"]["path"] = json!(path);
         }
-        state.attach_models(&mut e, version);
+
         e
     }
     pub fn error(surface: &str, code: &str, message: &str) -> Value {
         let mut error =
-            json!({"version":"v0.9.1","error":{"code":code,"surfaceId":surface,"message":message}});
+            json!({"version":"1.0","error":{"code":code,"surfaceId":surface,"message":message}});
         if code == "VALIDATION_FAILED" {
             error["error"]["path"] = json!("");
         }

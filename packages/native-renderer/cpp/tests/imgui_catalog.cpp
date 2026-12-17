@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
     auto root = [&](const char *definition) {
       panel.apply(
           std::string(
-              R"({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[)") +
+              R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[)") +
           definition + "]}}");
     };
     frame();
@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
     frame();
     io.AddKeyEvent(ImGuiKey_Escape, false);
     frame();
-    panel.apply(R"({"version":"v0.9.1","deleteSurface":{"surfaceId":"main"}})");
+    panel.apply(R"({"version":"1.0","deleteSurface":{"surfaceId":"main"}})");
     frame();
     require(panel.imgui_mounts->views.begin()->second.assets.empty(),
             "deleted surface retained media");

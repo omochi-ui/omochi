@@ -14,7 +14,7 @@ from omochi_ui.receive_queue import MAX_PENDING_MESSAGES
 
 def action_frame() -> bytes:
     message = {
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "name": "click",
             "surfaceId": "main",
@@ -53,6 +53,12 @@ class LocalServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory(prefix="om-") as root:
             transport = LocalServerTransport("closing", runtime_dir=root)
             await transport.start()
+            await transport.send(
+                {
+                    "version": "1.0",
+                    "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                }
+            )
             directory = transport.directory
             reader = asyncio.StreamReader()
             frame = action_frame()

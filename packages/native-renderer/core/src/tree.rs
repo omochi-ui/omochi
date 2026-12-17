@@ -63,8 +63,6 @@ pub(super) struct Surface {
     pub root: Option<Node>,
     pub version: String,
     pub theme: Value,
-    pub model: Option<Value>,
-    pub send_model: bool,
     pub generation: u64,
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
@@ -101,7 +99,10 @@ impl Surface {
                 .and_then(Value::as_array_mut)
             {
                 for wire in batch {
-                    defs.insert(wire["id"].as_str().unwrap().to_owned(), wire.take());
+                    defs.insert(
+                        wire["id"].as_str().unwrap().to_owned(),
+                        crate::schema::view_props(wire.take()),
+                    );
                 }
             }
         }
@@ -127,7 +128,10 @@ impl Surface {
         } = builder;
         local.retain(|k, _| interactions.contains_key(k));
         let body = &create["createSurface"];
-        let mut theme = body.get("theme").cloned().unwrap_or_else(|| json!({}));
+        let mut theme = body
+            .pointer("/metadata/extensions/omochiTheme")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         if let Some(icon) = theme.get_mut("iconUrl") {
             *icon = icon
                 .as_str()
@@ -138,10 +142,8 @@ impl Surface {
         Ok(Self {
             snapshot,
             root,
-            version: create["version"].as_str().unwrap_or("v0.9.1").into(),
+            version: create["version"].as_str().unwrap_or("1.0").into(),
             theme,
-            send_model: body["sendDataModel"] == true,
-            model,
             generation,
             local,
             interactions,

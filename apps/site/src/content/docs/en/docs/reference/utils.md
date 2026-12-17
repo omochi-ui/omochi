@@ -106,7 +106,7 @@ Run the agent, Gateway, and Hub as the same OS user with the same runtime direct
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `publish_messages` | `messages`: nonempty A2UI v0.9 message array | `accepted`, `serviceId`, `surfaceIds` |
+| `publish_messages` | `messages`: nonempty A2UI 1.0 message array | `accepted`, `serviceId`, `surfaceIds` |
 | `list_surfaces` | none | `serviceId`, `surfaceIds` |
 | `read_events` | `after` (default 0), `timeoutMs` (default 0, max 30000) | `events`, `nextCursor`, `dropped`, `closed` |
 
@@ -124,41 +124,41 @@ For example, pass this to `publish_messages` to publish an interactive form:
 {
   "messages": [
     {
-      "version": "v0.9",
+      "version": "1.0",
       "createSurface": {
         "surfaceId": "main",
-        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
         "sendDataModel": true
       }
     },
     {
-      "version": "v0.9",
+      "version": "1.0",
       "updateComponents": {
         "surfaceId": "main",
         "components": [
           { "id": "root", "component": "Column", "children": ["title", "request", "submit"] },
           { "id": "title", "component": "Text", "text": "What should we build?" },
-          { "id": "request", "component": "TextField", "label": "Request", "value": { "path": "/request" } },
-          { "id": "submit", "component": "Button", "child": "label", "action": { "event": { "name": "submit", "context": { "request": { "path": "/request" } } } } },
+          { "id": "request", "component": "TextField", "label": "Request", "value": { "@path": "/request" } },
+          { "id": "submit", "component": "Button", "child": "label", "action": { "event": { "name": "submit", "context": { "request": { "@path": "/request" } } } } },
           { "id": "label", "component": "Text", "text": "Send" }
         ]
       }
     },
-    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "request": "" } } }
+    { "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "request": "" } } }
   ]
 }
 ```
 
 Call `read_events` with `{ "after": 0, "timeoutMs": 30000 }`. Each returned event
 contains `sequence`, `receivedAt` (ISO timestamp), and the original A2UI client
-`message`, including `action.context` and any client data model metadata. The
+`message`, including `action.context`. Bind each required field in the event context. The
 example's submitted text is in `message.action.context.request`. Respond by
 publishing another message batch:
 
 ```json
 {
   "messages": [{
-    "version": "v0.9",
+    "version": "1.0",
     "updateComponents": {
       "surfaceId": "main",
       "components": [{ "id": "title", "component": "Text", "text": "Working…" }]
@@ -175,7 +175,7 @@ woken on shutdown. Button clicks do not automatically wake an idle agent: it
 must call `read_events`. These tools do not execute shell commands or callbacks.
 
 To remove a surface, publish
-`{"version":"v0.9","deleteSurface":{"surfaceId":"main"}}`.
+`{"version":"1.0","deleteSurface":{"surfaceId":"main"}}`.
 There is no persistence: stdin EOF, SIGINT or SIGTERM closes the MCP server and
 retracts its service. A gateway connecting later receives current surface state.
 

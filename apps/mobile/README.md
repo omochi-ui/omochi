@@ -3,8 +3,8 @@
 English · [Japanese](README.ja.md)
 
 A Flutter app for Android, iOS, macOS, Windows, and Linux. The shared Rust Hub
-inside the app connects to Gateways over iroh and uses GenUI to display and
-interact with A2UI v0.9 surfaces.
+inside the app connects to Gateways over iroh and uses a2ui_flutter to display and
+interact with A2UI 1.0 surfaces.
 
 The app selects Japanese or English from the system's preferred languages and
 falls back to English for unsupported languages. It also follows language changes
@@ -113,7 +113,7 @@ libgstreamer-plugins-base1.0-dev`. Distribute all of
 GStreamer, and an unlocked Secret Service keyring such as GNOME Keyring or
 KWallet. There is no plaintext fallback when protected storage is unavailable.
 GApplication delivers invitation URLs to the existing window through a single
-instance. Linux Video playback is unsupported because GenUI's video plugin
+instance. Linux Video playback is unsupported because a2ui_flutter's video plugin
 has no Linux implementation.
 
 After extracting the bundle to a permanent location, run the bundled registration
@@ -152,7 +152,7 @@ has no custom QR scanner; use the existing CLI QR → web → app flow.
 
 - The Rust Hub owns identity, enrollment, authorization, revocation, reconnection,
   subscriptions, Surface generations, and image-fetch policy. Dart has no second Hub.
-- Flutter handles OS storage, lifecycle, GenUI, input compatibility, and image
+- Flutter handles OS storage, lifecycle, a2ui_flutter, input compatibility, and image
   decoding. The canonical C ABI is `../../crates/native-bridge/include/omochi_hub.h`.
 - `omochi.mobile.v1.identity` is stored in Android protected storage or iOS
   Keychain. Corrupt documents and read failures do not regenerate keys.

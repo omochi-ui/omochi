@@ -17,6 +17,11 @@ SDK = ROOT / "packages/sdk/python/src"
 CLI = ROOT / "crates/target/debug/omochi-ui"
 ENV = {**os.environ, "MYPYPATH": str(SDK), "PYTHONPATH": str(SDK)}
 BADGE = {
+    "allOf": [
+        {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon"
+        }
+    ],
     "properties": {
         "label": {"type": "string"},
         "tone": {"enum": ["info", "warning"]},
@@ -34,7 +39,7 @@ assert {constant}.name == "{catalog_name}"
 assert {constant}.ui_type is {catalog_name}UI
 """
 POSITIVE = """from catalog import BadgeProps
-props: BadgeProps = {"label": "hello", "tone": "info", "self": "self", "data-label": "literal", "details": {"key": "Enter"}}
+props: BadgeProps = {"label": "hello","accessibility":{"hidden":True}, "tone": "info", "self": "self", "data-label": "literal", "details": {"key": "Enter"}}
 ui.component("Badge", key="badge", **props)
 ui.component(component="Badge", key="keyword", label="hello", self="self")
 nodes = ui.build().root.slots[0].nodes
@@ -49,6 +54,7 @@ ui.component("Badge", key="wrong", label=1)  # error: label type
 ui.component("Badge", key="enum", label="hello", tone="bad")  # error: enum
 ui.component("Badge", key="extra", label="hello", typo=True)  # error: unknown prop
 ui.component("Badge", key="self", label="hello", self=1)  # error: literal self prop
+wrong_access: BadgeProps = {"label":"hello","accessibility":{"label":False}}  # error: accessibility label
 invalid: BadgeProps = {"label": "hello", "data-label": 1}  # error: literal-key type
 ui.component("Missing", key="unknown")  # error: unknown component
 ui.component("Text", key="builtin", text="hello")  # error: outside catalog

@@ -1,4 +1,3 @@
-import { A2uiClientMessageSchema, type A2uiMessage } from '@a2ui/web_core/v0_9';
 import { SessionFault, type ClientMessage } from './browser-session.js';
 import { parseSurfaceMessage, type V1Message } from './a2ui-snapshot.js';
 import { isV1Client } from './client-frame.js';
@@ -11,7 +10,7 @@ import {
 } from './service-id.js';
 
 export const BASIC_CATALOG_ID =
-  'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json';
+  'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 export const MAX_U64_DECIMAL = '18446744073709551615';
 export interface GatewayService {
   id: string;
@@ -26,7 +25,7 @@ export type ControlFrame =
   | { kind: 'bye'; reason: string };
 export type ServiceFrame =
   | { kind: 'snapshotStart' | 'snapshotEnd' }
-  | { kind: 'message'; message: A2uiMessage | V1Message };
+  | { kind: 'message'; message: V1Message };
 
 export function isU64Decimal(value: unknown, nonzero = true): value is string {
   return (
@@ -126,7 +125,7 @@ export function parseControlFrame(value: unknown): ControlFrame {
   return frame as unknown as ControlFrame;
 }
 
-export function validateServerMessage(value: unknown): A2uiMessage | V1Message {
+export function validateServerMessage(value: unknown): V1Message {
   wireJson(value);
   const frame = record(value);
   const operations = [
@@ -163,10 +162,7 @@ export function validateServerMessage(value: unknown): A2uiMessage | V1Message {
     return invalid();
   if (
     'createSurface' in message &&
-    message.createSurface.catalogId !==
-      (message.version === '1.0'
-        ? 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
-        : BASIC_CATALOG_ID)
+    message.createSurface.catalogId !== BASIC_CATALOG_ID
   )
     return invalid();
   return message;
@@ -184,26 +180,13 @@ export function parseServiceFrame(value: unknown): ServiceFrame {
   return { kind: 'message', message: validateServerMessage(frame.message) };
 }
 
-/** The schema discards metadata; validate with it but retain the raw form model. */
 export function validateClientMessage(value: unknown): ClientMessage {
   // The renderer may have missing roots/undefined form entries; normalize at write.
   measureJson(value);
   const frame = record(value);
-  if (
-    !isV1Client(value) &&
-    (frame.version !== 'v0.9' ||
-      Number(Object.hasOwn(frame, 'action')) +
-        Number(Object.hasOwn(frame, 'error')) !==
-        1 ||
-      !A2uiClientMessageSchema.safeParse(value).success)
-  )
-    return invalid();
+  if (!isV1Client(value)) return invalid();
   const body = record(frame.action ?? frame.error);
   if (typeof body.surfaceId !== 'string' || !body.surfaceId.trim())
     return invalid();
-  if (Object.hasOwn(frame, 'metadata')) {
-    const metadata = record(frame.metadata);
-    fields(metadata, [], ['a2uiClientDataModel']);
-  }
   return value as ClientMessage;
 }

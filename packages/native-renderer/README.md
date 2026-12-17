@@ -2,13 +2,13 @@
 
 [日本語](README.ja.md)
 
-Embed a Surface in a host-owned window. Feed one A2UI v0.9.1 or v0.9 JSON object at a time to the panel, render it inside the host layout, and deliver the Action envelope to the producer. The host owns the window, event loop, connection and lifetime. A Hub or Gateway is optional.
+Embed a Surface in a host-owned window. Feed one A2UI 1.0 JSON object at a time to the panel, render it inside the host layout, and deliver the Action envelope to the producer. The host owns the window, event loop, connection and lifetime. A Hub or Gateway is optional.
 
-Keep a separate panel for each producer. Every Action includes the current models of that producer’s surfaces created with `sendDataModel: true` in `metadata.a2uiClientDataModel.surfaces`.
+Keep a separate panel for each producer. Actions send the event context. Bind the fields the handler needs in the event declaration. The panel never attaches the full data model.
 
-## Basic Catalog v0.9.1
+## Basic Catalog 1.0
 
-egui, GPUI, Qt Widgets and Dear ImGui consume the same catalog and resolved tree. The [catalog fixture](../../spec/fixtures/native-renderer-v0.9.1.json) combines all 18 components in a two-contact form with tabs, a dialog and media.
+egui, GPUI, Qt Widgets and Dear ImGui consume the same catalog and resolved tree. The [catalog fixture](../../spec/fixtures/native-renderer-1.0.json) combines all 18 components in a two-contact form with tabs, a dialog and media.
 
 | Purpose | Components |
 | --- | --- |
@@ -16,7 +16,7 @@ egui, GPUI, Qt Widgets and Dear ImGui consume the same catalog and resolved tree
 | Layout and navigation | Row, Column, List, Card, Tabs, Modal, Divider |
 | Actions and inputs | Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput |
 
-Each template occurrence resolves relative paths within its own array element. Input edits immediately update the model, dependent properties, validation messages and button availability. A button emits one resolved event or executes a local function. The core implements all 14 Basic Catalog functions, including nested string interpolation, locale-sensitive formatting and URL opening. Configure the host origin with `panel.set_base_url(...)` for relative URLs. Use `panel.set_locale(...)` to override the system locale. [Upstream catalog and implementation guide](https://github.com/google/A2UI/tree/36725eee042da90c526f469f94246f96e16fdc35/catalogs/basic/v0_9_1)
+Each template occurrence resolves relative paths within its own array element. Input edits immediately update the model, dependent properties, validation messages and button availability. A button emits one resolved event or executes a local function. The core implements all 14 Basic Catalog functions, including nested string interpolation, locale-sensitive formatting and URL opening. Configure the host origin with `panel.set_base_url(...)` for relative URLs. Use `panel.set_locale(...)` to override the system locale. [Upstream catalog and implementation guide](https://github.com/google/A2UI/tree/43b758dfc0a0b8da2b394d3e7a37301b651eedfa/catalogs/basic/v1)
 
 The Rust host can advertise `Panel::capabilities()` in A2A metadata. `Panel::tree` returns the current hierarchy. Pass a node's instance key to `edit_instance` or `activate_instance` when writing a custom adapter. `items` is a compatibility projection of the last applied server message. A malformed update preserves the previous surface. Forward references resolve as definitions arrive.
 
@@ -31,12 +31,12 @@ manifest=packages/native-renderer/Cargo.toml
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-egui --example panel
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-egui --example panel -- --catalog
-cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel -- spec/fixtures/native-renderer-v0.9.1.json
+cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel -- spec/fixtures/native-renderer-1.0.json
 ```
 
 The default examples use the same [input and expected Action](../../spec/fixtures/native-renderer.json). Click the host button to increment its own count. Click **Run** to emit a single Action to stdout. The host applies the fixture's `updateDataModel` to change **Ready** to **Done**.
 
-The Linux x86_64 window captures below show each host before and after one host click and one panel click. Each run printed one v0.9 Action with source component `run`.
+The Linux x86_64 window captures below show each host before and after one host click and one panel click. Each run printed one 1.0 Action with source component `run`.
 
 ![The egui, GPUI, Qt Widgets and Dear ImGui examples each show Ready and count 0 before clicking, then Done and count 1.](evidence/linux-hosts.png)
 
@@ -87,4 +87,4 @@ cargo run --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi
 cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core -p omochi-renderer-egui
 ```
 
-The [SDK app](egui/examples/support/sdk.rs) declares a string local and binds it to **Run**. The real egui click returns `sourceComponentId: "action:run"` and `context.input: "Done"`; the SDK handler updates state and emits a component delta for the same Surface. The [recorded messages and Action](../../spec/fixtures/native-renderer-sdk.json) are the integration fixture for plugin and Wasm hosts. The headless round-trip test sends a pointer press and release to egui, checks displayed text and compares the entire exchange (normalizing only the timestamp). The common panel test covers the static fixture, invalid input, retained actions and recovery.
+The [SDK app](egui/examples/support/sdk.rs) declares a string local and binds it to **Run**. The real egui click returns `sourceComponentId: "x616374696f6e3a72756e"` and `context.input: "Done"`; the SDK handler updates state and emits a component delta for the same Surface. The [recorded messages and Action](../../spec/fixtures/native-renderer-sdk.json) are the integration fixture for plugin and Wasm hosts. The headless round-trip test sends a pointer press and release to egui, checks displayed text and compares the entire exchange (normalizing only the timestamp). The common panel test covers the static fixture, invalid input, retained actions and recovery.

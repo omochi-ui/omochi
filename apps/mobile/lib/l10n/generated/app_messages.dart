@@ -168,7 +168,7 @@ abstract class AppMessages {
   /// No description provided for @errorInvalidServerMessage.
   ///
   /// In en, this message translates to:
-  /// **'Expected one A2UI 1.0 or v0.9 server message'**
+  /// **'Expected one A2UI 1.0 server message'**
   String get errorInvalidServerMessage;
 
   /// No description provided for @errorDisconnectedAction.

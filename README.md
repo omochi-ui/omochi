@@ -2,6 +2,8 @@
 
 English · [Japanese](README.ja.md)
 
+[Migrating to A2UI 1.0](spec/a2ui-v1.md)
+
 Attach interactive browser UIs to Python, TypeScript, and Rust programs.
 Define state, actions, and views in your application's language.
 Arrange views from multiple apps in one dashboard.
@@ -18,7 +20,7 @@ flowchart LR
 
   subgraph NativeApp["Mobile / desktop app"]
     EmbeddedHub["Embedded Hub"]
-    Flutter["Flutter / GenUI"]
+    Flutter["Flutter / a2ui_flutter"]
   end
 
   App <--> Gateway

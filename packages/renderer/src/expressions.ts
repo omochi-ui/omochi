@@ -3,7 +3,7 @@ import {
   isSignal,
   peekValue,
   type DataContext,
-} from '@a2ui/web_core/v0_9';
+} from '@a2ui/web_core';
 import { z } from 'zod';
 
 /** Resolve expression syntax once; values obtained from the model are already data. */
@@ -20,12 +20,18 @@ export function resolveInput(
   if ('path' in value) {
     if (typeof value.path !== 'string')
       throw new Error('invalid input reference');
-    const resolved: unknown = context.resolveDynamicValue({ path: value.path });
+    const resolved: unknown = context.resolveDynamicValue({
+      '@path': value.path,
+    });
     if (resolved === undefined)
       throw new Error(`missing input reference: ${value.path}`);
     return resolved;
   }
   if ('call' in value) {
+    if (value.call === 'omochiMergeObjects') {
+      const args = (value as { args?: { objects?: unknown } }).args;
+      return mergeInputs(args?.objects, context, depth + 1);
+    }
     const call = value as {
       call: unknown;
       args?: unknown;
@@ -44,8 +50,6 @@ export function resolveInput(
         resolveInput(item, context, depth + 1),
       ]),
     );
-    if (call.call === mergeObjectsFunction.name)
-      return mergeResolvedObjects(mergeArgs.parse(args));
     // Invoking directly avoids interpreting path/call properties in resolved data a second time.
     const result: unknown = context.functionInvoker(
       call.call,
@@ -64,28 +68,18 @@ export function resolveInput(
     ]),
   );
 }
-const entryArgs = z.object({
-  entries: z.array(z.tuple([z.string(), z.unknown()])),
-});
-const mergeArgs = z.union([
-  z.object({ objects: z.array(z.unknown()) }).strict(),
-  entryArgs.strict(),
-]);
-
-function mergeResolvedObjects(args: z.infer<typeof mergeArgs>) {
-  // Web Core has resolved each expression. Model data may itself have path/call keys.
-  if ('entries' in args) {
-    const object = Object.fromEntries(args.entries);
-    if (Object.keys(object).length !== args.entries.length)
-      throw new Error('duplicate input key in object entries');
-    assertResolvedInput(object);
-    return object;
-  }
+function mergeInputs(
+  objects: unknown,
+  context: DataContext,
+  depth = 0,
+): Record<string, unknown> {
+  if (!Array.isArray(objects))
+    throw new Error('mergeObjects expects an objects array');
   const entries = new Map<string, unknown>();
-  for (const object of args.objects) {
+  for (const expression of objects) {
+    const object = resolveInput(expression, context, depth + 1);
     if (!object || typeof object !== 'object' || Array.isArray(object))
       throw new Error('mergeObjects expects JSON objects');
-    assertResolvedInput(object);
     for (const [key, value] of Object.entries(object)) {
       if (entries.has(key)) throw new Error(`duplicate input key: ${key}`);
       entries.set(key, value);
@@ -94,18 +88,26 @@ function mergeResolvedObjects(args: z.infer<typeof mergeArgs>) {
   return Object.fromEntries(entries);
 }
 export const mergeObjectsFunction = createFunctionImplementation(
-  { name: 'omochiMergeObjects', returnType: 'object', schema: mergeArgs },
-  mergeResolvedObjects,
-);
-
-/** Keep prepared messages that use the original entry helper executable. */
-export const objectFromEntriesFunction = createFunctionImplementation(
   {
-    name: 'omochiObjectFromEntries',
+    name: 'omochiMergeObjects',
     returnType: 'object',
-    schema: entryArgs,
+    schema: z.object({ objects: z.array(z.unknown()) }),
   },
-  ({ entries }) => Object.fromEntries(entries),
+  ({ objects }) => {
+    // A2UI 0.15 resolves function arguments recursively before execution.
+    // Values containing path/call keys are now model data, never expressions.
+    const entries = new Map<string, unknown>();
+    for (const object of objects) {
+      if (!object || typeof object !== 'object' || Array.isArray(object))
+        throw new Error('mergeObjects expects JSON objects');
+      assertResolvedInput(object);
+      for (const [key, value] of Object.entries(object)) {
+        if (entries.has(key)) throw new Error(`duplicate input key: ${key}`);
+        entries.set(key, value);
+      }
+    }
+    return Object.fromEntries(entries);
+  },
 );
 
 export function assertResolvedInput(value: unknown): void {
@@ -126,7 +128,7 @@ export const nullInputFunction = createFunctionImplementation(
 );
 
 // Web Core 0.18 coerces missing bindings to false in its boolean operators.
-// Keep the v0.9 validation boundary and data truthiness for existing forms.
+// Reject missing operands before applying the DynamicBoolean conversion.
 const operand = z.unknown().refine((value) => value !== undefined);
 const booleanList = z.object({ values: z.array(operand).min(2) }).strict();
 function booleanOperators(truth: (value: unknown) => boolean) {
@@ -149,7 +151,7 @@ function booleanOperators(truth: (value: unknown) => boolean) {
     ),
   ];
 }
-export const legacyBooleans = booleanOperators(Boolean);
+
 export const modernBooleans = booleanOperators((value) => {
   if (typeof value === 'string') return value.toLowerCase() === 'true';
   if (value && typeof value === 'object' && 'valid' in value)

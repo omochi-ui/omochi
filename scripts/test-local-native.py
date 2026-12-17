@@ -42,7 +42,7 @@ async def main():
         await owner.start()
         await owner.send(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "createSurface": {"surfaceId": "main", "catalogId": "test"},
             }
         )
@@ -101,7 +101,7 @@ async def main():
                 await websocket.send(
                     json.dumps(
                         {
-                            "version": "v0.9",
+                            "version": "1.0",
                             "action": {
                                 "name": "probe",
                                 "surfaceId": route,

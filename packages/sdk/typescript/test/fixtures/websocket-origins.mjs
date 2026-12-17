@@ -14,11 +14,11 @@ const resource = resources
   .at(-1);
 transport.resources = resources;
 const snapshot = {
-  version: 'v0.9',
+  version: '1.0',
   createSurface: { surfaceId: 'main', catalogId: 'test' },
 };
 const action = (name) => ({
-  version: 'v0.9',
+  version: '1.0',
   action: {
     name,
     surfaceId: 'main',

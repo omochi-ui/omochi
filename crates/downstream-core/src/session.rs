@@ -223,7 +223,7 @@ mod tests {
         let mut state = SessionState::new(Mode::Owner, Permissions::default()).unwrap();
         let create = |sequence: usize, surface: &str| RenderFrame::Message {
             sequence: sequence.to_string(),
-            message: json!({"version": "v0.9", "createSurface": {"surfaceId": surface}}),
+            message: json!({"version": "1.0", "createSurface": {"catalogId":"test","surfaceId": surface}}),
             lease: Some(format!("lease{sequence}")),
         };
         // The third Gateway is rejected even while the service budget has room.
@@ -261,7 +261,7 @@ mod tests {
         RenderFrame::Message {
             sequence: sequence.into(),
             message: json!({
-                "version": "v0.9",
+                "version": "1.0",
                 "updateDataModel": {"surfaceId": "node~app/main", "path": path, "value": "new"}
             }),
             lease: Some(lease.into()),
@@ -273,20 +273,24 @@ mod tests {
         let mut state = SessionState::new(Mode::Owner, Permissions::default()).unwrap();
         state.accept(&RenderFrame::Message {
             sequence: "1".into(),
-            message: json!({"version": "v0.9", "createSurface": {"surfaceId": "node~app/main"}}),
+            message: json!({"version": "1.0", "createSurface": {"catalogId":"test","surfaceId": "node~app/main"}}),
             lease: Some("old".into()),
         }).unwrap();
         state.acknowledge("1").unwrap();
         state
-            .accept(&data_frame("2", json!("/kept"), "old"))
+            .accept(&RenderFrame::Message {
+                sequence: "2".into(),
+                message: json!({"version":"1.0","updateDataModel":{"surfaceId":"node~app/main","path":"/","value":{"kept":[]}}}),
+                lease: Some("old".into()),
+            })
             .unwrap();
         state.acknowledge("2").unwrap();
         let before = state.snapshot.messages();
 
         for path in [
-            json!("/999999999"),
-            json!("/60000/60000"),
-            json!("/9999999999999999999999999"),
+            json!("/kept/10001"),
+            json!("/kept/60000/60000"),
+            json!("/kept/9999999999999999999999999"),
             json!("/x".repeat(128)),
             json!("/constructor/x"),
             json!("/x/__proto__"),
@@ -319,12 +323,12 @@ mod tests {
     }
 
     #[test]
-    fn data_paths_at_the_sparse_allocation_budget_remain_accepted() {
-        for path in ["/100000", "/50000/50000"] {
+    fn numeric_object_keys_and_bounded_indices_remain_accepted() {
+        for path in ["/123456", "/items/10000"] {
             let mut state = SessionState::new(Mode::Owner, Permissions::default()).unwrap();
             state.accept(&RenderFrame::Message {
                 sequence: "1".into(),
-                message: json!({"version": "v0.9", "createSurface": {"surfaceId": "node~app/main"}}),
+                message: json!({"version": "1.0", "createSurface": {"catalogId":"test","surfaceId": "node~app/main"}}),
                 lease: Some("lease".into()),
             }).unwrap();
             state.acknowledge("1").unwrap();

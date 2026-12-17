@@ -27,7 +27,7 @@ impl Reconciler {
     }
 
     pub fn new(capabilities: impl IntoIterator<Item = String>) -> Self {
-        Self::with_version(capabilities, WireVersion::V0_9)
+        Self::with_version(capabilities, WireVersion::default())
     }
     pub fn with_version(
         capabilities: impl IntoIterator<Item = String>,
@@ -52,7 +52,7 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        if self.version == WireVersion::V1 {
+        {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
@@ -85,7 +85,6 @@ impl Reconciler {
                 &Value::Object(previous.data),
                 &Value::Object(declaration.data.clone()),
                 "",
-                self.version == WireVersion::V1,
             ) {
                 messages.push(wire.data(&change.path, change.value)?);
             }
@@ -160,13 +159,12 @@ struct Change {
     value: Option<Value>,
 }
 
-fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Change> {
+fn data_diff(before: &Value, after: &Value, path: &str) -> Vec<Change> {
     if before == after {
         return vec![];
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
-        if modern
-            && !path.is_empty()
+        if !path.is_empty()
             && (left.get("") != right.get("")
                 || right
                     .iter()
@@ -191,7 +189,7 @@ fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Cha
                         path: child_path,
                         value: Some(value.clone()),
                     }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path, modern),
+                    (Some(a), Some(b)) => data_diff(a, b, &child_path),
                 }
             })
             .collect();

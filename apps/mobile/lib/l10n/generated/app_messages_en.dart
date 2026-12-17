@@ -47,7 +47,7 @@ class AppMessagesEn extends AppMessages {
 
   @override
   String get errorInvalidServerMessage =>
-      'Expected one A2UI 1.0 or v0.9 server message';
+      'Expected one A2UI 1.0 server message';
 
   @override
   String get errorDisconnectedAction => 'Disconnected; action was not sent.';

@@ -165,7 +165,9 @@ void main() {
   );
   for (final markdown in [false, true]) {
     testWidgets(
-      'Image and Markdown ($markdown) use captured scopes and release pixels',
+      markdown
+          ? 'Markdown uses captured scopes and releases pixels'
+          : 'Image uses captured scopes and releases pixels',
       (tester) async {
         final client = TestClient();
         final hub = HubSession(
@@ -189,7 +191,7 @@ void main() {
         void show(TestScope scope) {
           client.show(scope);
           client.onMessage({
-            'version': 'v0.9',
+            'version': '1.0',
             'updateComponents': {
               'surfaceId': counterId,
               'components': [
@@ -226,7 +228,7 @@ void main() {
         expect(first.images, [markdown ? uri.split('#').first : uri]);
         expect(hub.log.any((entry) => entry.body.contains('private')), false);
         client.onMessage({
-          'version': 'v0.9',
+          'version': '1.0',
           'deleteSurface': {'surfaceId': counterId},
         });
         await tester.pump();

@@ -71,7 +71,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
       const call = (name: string, args: Record<string, unknown> = {}) =>
         client.callTool({ name, arguments: args });
       const create = (id: string) => ({
-        version: 'v0.9',
+        version: '1.0',
         createSurface: {
           surfaceId: id,
           catalogId: 'test',
@@ -84,7 +84,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
             messages: [
               create('main'),
               {
-                version: 'v0.9',
+                version: '1.0',
                 updateDataModel: {
                   surfaceId: 'main',
                   value: { title: 'first' },
@@ -104,7 +104,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
             messages: [
               create('other'),
               {
-                version: 'v0.9',
+                version: '1.0',
                 updateDataModel: { surfaceId: 'absent', value: {} },
               },
             ],
@@ -136,10 +136,12 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
       const waiting = call('read_events', { after: 0, timeoutMs: 2000 });
       socket.send(
         JSON.stringify({
-          version: 'v0.9',
+          version: '1.0',
           action: {
             surfaceId: surface,
             name: 'submit',
+            sourceComponentId: 'root',
+            timestamp: new Date().toISOString(),
             context: { answer: 'yes' },
           },
         }),
@@ -208,7 +210,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
         action: { ...action, sourceComponentId: 'item', surfaceId: 'modern' },
       });
       await call('publish_messages', {
-        messages: [{ version: 'v0.9', deleteSurface: { surfaceId: 'main' } }],
+        messages: [{ version: '1.0', deleteSurface: { surfaceId: 'main' } }],
       });
       await wait(() =>
         messages.some((m) => m.deleteSurface?.surfaceId === surface),

@@ -7,7 +7,6 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:flutter/foundation.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
-import 'context_codec.dart';
 import 'models.dart';
 import 'surface_update.dart';
 import 'log_redaction.dart';
@@ -156,8 +155,7 @@ class HubSession extends ChangeNotifier {
         'updateDataModel',
         'deleteSurface',
       ];
-      if (!const {'v0.9', '1.0'}.contains(j['version']) ||
-          keys.where(j.containsKey).length != 1) {
+      if (j['version'] != '1.0' || keys.where(j.containsKey).length != 1) {
         throw FormatException(messages.errorInvalidServerMessage);
       }
       record('IN', j);
@@ -225,7 +223,7 @@ class HubSession extends ChangeNotifier {
           };
         }
       }
-      renderer.processMessages(prepareMessage(renderMessage));
+      renderer.processMessages(renderMessage);
       if (key == 'createSurface') {
         // Core applies inline entries as patches, which drops null keys.
         // Restore the complete validated root before mounting any widgets.
@@ -276,25 +274,7 @@ class HubSession extends ChangeNotifier {
               .toUtc()
               .toIso8601String(),
     };
-    final target = action['surfaceId'] as String;
-    if (contextForSurface(target).protocolVersion == '1.0') {
-      return {'version': '1.0', 'action': action};
-    }
-    final models = <String, dynamic>{};
-    for (final id in surfaceIds) {
-      if (contextForSurface(id).protocolVersion == 'v0.9' &&
-          contextForSurface(id).sendDataModel &&
-          channelOf(id) == channelOf(target)) {
-        models[id] = contextForSurface(id).dataModel.get('/');
-      }
-    }
-    return {
-      'version': 'v0.9',
-      'action': action,
-      'metadata': {
-        'a2uiClientDataModel': {'version': 'v0.9', 'surfaces': models},
-      },
-    };
+    return {'version': '1.0', 'action': action};
   }
 
   void _submit(Json message) {

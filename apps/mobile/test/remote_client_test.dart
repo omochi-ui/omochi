@@ -49,7 +49,7 @@ class Transport implements RemoteTransport {
           'sequence': '1',
           'lease': 'lease',
           'message': {
-            'version': 'v0.9',
+            'version': '1.0',
             'createSurface': {'surfaceId': 'service/main'},
           },
         }),

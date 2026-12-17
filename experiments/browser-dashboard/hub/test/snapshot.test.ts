@@ -7,15 +7,15 @@ import { BytePool, RenderDeliveryPool, LIMITS } from '../src/budget.js';
 
 const prefix = `${'a'.repeat(64)}~app/`;
 const create = (surfaceId = 'main'): A2uiMessage => ({
-  version: 'v0.9',
+  version: '1.0',
   createSurface: { surfaceId, catalogId: 'test' },
 });
 const update = (path: string, value?: unknown): A2uiMessage => ({
-  version: 'v0.9',
+  version: '1.0',
   updateDataModel: {
     surfaceId: 'main',
     path,
-    ...(value === undefined ? {} : { value }),
+    value: value ?? null,
   },
 });
 function setup(
@@ -37,7 +37,7 @@ test('bounded replay matches native snapshot, with detached renderer root initia
   const messages: A2uiMessage[] = [
     create(),
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [
@@ -47,20 +47,19 @@ test('bounded replay matches native snapshot, with detached renderer root initia
       },
     },
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [
-          { id: 'a', text: 'replaced' },
+          { id: 'a', component: 'Text', text: 'replaced' },
           { id: 'c', component: 'Text', text: 'third' },
-          { id: 'c', text: 'last wins' },
         ],
       },
     },
     update('/0', 'first'),
-    update('/3', { x: 'last' }),
+    update('/rows', [null, null, { x: 'last' }]),
     update('/0'),
-    { version: 'v0.9', deleteSurface: { surfaceId: 'unknown' } },
+    { version: '1.0', deleteSurface: { surfaceId: 'unknown' } },
   ];
   for (const message of messages) {
     state.apply(message);
@@ -75,31 +74,26 @@ test('bounded replay matches native snapshot, with detached renderer root initia
     delivery.usedBytes,
     payload.messages.reduce((sum, message) => sum + jsonBytes(message), 0),
   );
-  const withoutInitialization = payload.messages
-    .filter((_, index) => index !== 1)
-    .map((message) => {
-      const copy = structuredClone(message);
-      const body = Object.values(copy)[1] as { surfaceId: string };
-      body.surfaceId = body.surfaceId.slice(prefix.length);
-      return copy;
-    });
-  assert.deepEqual(
-    withoutInitialization,
-    JSON.parse(JSON.stringify(native.messages())),
-  );
+  const unprefixed = payload.messages.map((message) => {
+    const copy = structuredClone(message);
+    const body = Object.values(copy)[1] as { surfaceId: string };
+    body.surfaceId = body.surfaceId.slice(prefix.length);
+    return copy;
+  });
+  assert.deepEqual(unprefixed, JSON.parse(JSON.stringify(native.messages())));
   assert.throws(() => state.renderPayload(prefix), {
     code: 'CapacityExceeded',
   });
   const last = payload.messages.at(-1)!;
   assert.ok('updateDataModel' in last);
-  (last.updateDataModel.value as unknown[])[0] = 'client edit';
+  (last.updateDataModel.value as { rows: unknown[] }).rows[0] = 'client edit';
   payload.release();
   payload.release();
   const next = state.renderPayload(prefix);
   assert.notEqual(JSON.stringify(next.messages), JSON.stringify([last]));
   assert.deepEqual(
     (next.messages.at(-1) as typeof last).updateDataModel.value,
-    [null, null, { x: 'last' }],
+    { rows: [null, null, { x: 'last' }] },
   );
   next.release();
   state.dispose();
@@ -115,25 +109,21 @@ test('duplicate create, unknown update and delete/recreate retain ordering and m
   const size = state.byteSize;
   assert.throws(() => state.apply(create()), { code: 'ProtocolError' });
   assert.equal(state.byteSize, size);
-  state.apply({ version: 'v0.9', deleteSurface: { surfaceId: 'main' } });
+  state.apply({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   assert.equal(state.byteSize, 0);
   assert.throws(() => state.apply(update('/x', 1)), { code: 'ProtocolError' });
   state.apply(create());
   const initial = state.renderPayload(prefix);
-  assert.equal(initial.messages.length, 2);
-  assert.deepEqual(initial.messages[1], {
-    version: 'v0.9',
-    updateDataModel: { surfaceId: prefix + 'main', path: '/' },
-  });
+  assert.equal(initial.messages.length, 1);
   initial.release();
-  state.apply(update('/a/b')); // Deletion still creates missing intermediate parents.
+  state.apply(update('/a/b'));
   const payload = state.renderPayload(prefix);
   assert.deepEqual(payload.messages.at(-1), {
-    version: 'v0.9',
+    version: '1.0',
     updateDataModel: {
       surfaceId: prefix + 'main',
       path: '/',
-      value: { a: {} },
+      value: {},
     },
   });
   payload.release();
@@ -161,20 +151,20 @@ test('old+candidate reservation rejects before materialization and preserves old
   state.apply(create());
   const before = backing.usedBytes;
   assert.throws(
-    () => state.apply(update('/100000', 'huge sparse candidate')),
+    () => state.apply(update('/10000', 'huge sparse candidate')),
     /injected/,
   );
   assert.equal(backing.usedBytes, before);
   assert.equal(state.byteSize, before);
   const payload = state.renderPayload(prefix);
-  assert.equal(payload.messages.length, 2);
+  assert.equal(payload.messages.length, 1);
   payload.release();
   state.dispose();
   assert.equal(backing.usedBytes, 0);
 
   const small = setup(jsonBytes(create()) * 2 - 1);
   small.state.apply(create());
-  assert.throws(() => small.state.apply(update('/', 1)), {
+  assert.throws(() => small.state.apply(update('/', { x: 1 })), {
     code: 'CapacityExceeded',
   });
   assert.equal(small.snapshots.usedBytes, jsonBytes(create()));
@@ -261,7 +251,12 @@ test('1.0 inline replay charges exact bytes, rejects mixed updates and keeps nul
       native.messages().reduce((sum, m) => sum + jsonBytes(m), 0),
     );
   }
-  assert.throws(() => state.apply(update('/x', 4)));
+  assert.throws(() =>
+    state.apply({
+      ...update('/x', 4),
+      version: 'v0.9',
+    } as unknown as A2uiMessage),
+  );
   const payload = state.renderPayload(prefix);
   assert.deepEqual(
     payload.messages,

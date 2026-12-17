@@ -1,6 +1,6 @@
 # Embed a plugin's A2UI surfaces in a Rust host
 
-The [egui host](examples/host/src/main.rs) launches a [Rust SDK plugin](examples/worker/src/main.rs). The host owns the window and process. The plugin describes two surfaces using A2UI v0.9 Basic Catalog. Each connection carries the plugin's updates in one direction and the renderer's Actions in the other.
+The [egui host](examples/host/src/main.rs) launches a [Rust SDK plugin](examples/worker/src/main.rs). The host owns the window and process. The plugin describes two surfaces using A2UI 1.0 Basic Catalog. Each connection carries the plugin's updates in one direction and the renderer's Actions in the other.
 
 ## Run the example
 

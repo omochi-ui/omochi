@@ -28,7 +28,7 @@ from .references import compatible_type
 from .resources import ResourceRegistry, hello
 from .schema import InputSchema, Schema, from_type
 from .transport import StdioTransport, Transport
-from .v1 import BASIC_V1, validate_client
+from .v1 import validate_client
 from .wire import WireVersion
 
 InputType = TypeVar("InputType")
@@ -120,7 +120,7 @@ class App(Generic[StateType, UIType]):
         state: StateType,
         *,
         resources: ResourceRegistry | None = None,
-        version: WireVersion = "v0.9",
+        version: WireVersion = "1.0",
     ) -> None: ...
     @overload
     def __init__(
@@ -129,7 +129,7 @@ class App(Generic[StateType, UIType]):
         *,
         catalog: Catalog[UIType],
         resources: ResourceRegistry | None = None,
-        version: WireVersion = "v0.9",
+        version: WireVersion = "1.0",
     ) -> None: ...
     def __init__(
         self,
@@ -137,7 +137,7 @@ class App(Generic[StateType, UIType]):
         *,
         catalog: Catalog[UIType] | None = None,
         resources: ResourceRegistry | None = None,
-        version: WireVersion = "v0.9",
+        version: WireVersion = "1.0",
     ):
         self._version = version
         self.resources = resources or ResourceRegistry()
@@ -309,7 +309,7 @@ class Runtime(Generic[StateType, UIType]):
         resources=None,
         *,
         owner=None,
-        version: WireVersion = "v0.9",
+        version: WireVersion = "1.0",
     ):
         self._version = version
         self.resources = resources or ResourceRegistry()
@@ -433,7 +433,7 @@ class Runtime(Generic[StateType, UIType]):
             validate_client(
                 message,
                 self._views,
-                BASIC_V1 if self.catalog.id == BASIC_CATALOG.id else self.catalog.id,
+                self.catalog.id,
             )
             if "error" in message:
                 return []
@@ -446,26 +446,7 @@ class Runtime(Generic[StateType, UIType]):
                 raise ProtocolError("invoke must contain string action")
             return await self.invoke(message["action"], message.get("input"))
         if "error" in message:
-            error = message["error"]
-            valid = (
-                message.get("version") == "v0.9"
-                and "action" not in message
-                and isinstance(error, dict)
-                and "code" in error
-                and isinstance(error.get("surfaceId"), str)
-                and isinstance(error.get("message"), str)
-            )
-            if valid and error["code"] == "VALIDATION_FAILED":
-                valid = isinstance(error.get("path"), str) and set(error) == {
-                    "code",
-                    "surfaceId",
-                    "path",
-                    "message",
-                }
-            if not valid:
-                raise ProtocolError("invalid client error report")
-            # Client reports describe renderer failures; they do not invoke an action.
-            return []
+            raise ProtocolError("invalid client error report")
         payload = message.get("action")
         if (
             message.get("version") != self._version

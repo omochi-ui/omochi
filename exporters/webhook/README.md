@@ -57,7 +57,7 @@ and bodies over 64 KiB (413). Arrays accept up to 100 commits or alerts,
 with up to 64 labels per alert. Text fields are bounded (4,096 characters,
 256 for titles and ref names).
 
-**Renderer contract.** A2UI v0.9 Basic Catalog, Column, Text and Button.
+**Renderer contract.** A2UI 1.0 Basic Catalog, Column, Text and Button.
 Text is literal, with a Markdown link for a supplied HTTPS comparison URL.
 There are no data-path bindings. A button emits `select` with the numeric
 receipt ID in `action.context.input`. The SDK produces the initial surface

@@ -8,31 +8,28 @@ test('pointer patches match native snapshot semantics including holes and empty 
   const fixtures: [unknown, string, boolean, unknown][] = [
     [undefined, '/0', true, 'first'],
     [undefined, '/a/b', false, undefined],
-    [null, '/x', true, 2],
-    [4, '/a/b', true, null],
-    [[1, 2, 3], '/1', false, undefined],
-    [[1], '/4', true, 5],
-    [{ a: 1 }, '/a/0', true, 2],
+    [{ x: 1 }, '/x', true, 2],
+    [{ a: { b: 1 } }, '/a/b', false, undefined],
+    [{ rows: [1] }, '/rows/4', true, 5],
     [{}, '//x', true, 'empty key'],
     [{}, '/a~1b/~0', true, 1],
     [{}, '/01', true, 2],
-    [{ x: 1 }, '/', true, null],
-    [{ x: 1 }, '', false, undefined],
+    [{ x: 1 }, '/', true, {}],
   ];
   for (const [root, path, present, value] of fixtures) {
     const snapshot = new A2uiSnapshot();
     snapshot.apply({
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 's', catalogId: 'test' },
     });
     if (root !== undefined)
       snapshot.apply({
-        version: 'v0.9',
+        version: '1.0',
         updateDataModel: { surfaceId: 's', value: root },
       });
     snapshot.apply({
-      version: 'v0.9',
-      updateDataModel: { surfaceId: 's', path, ...(present ? { value } : {}) },
+      version: '1.0',
+      updateDataModel: { surfaceId: 's', path, value: present ? value : null },
     });
     const expected = snapshot.messages().at(-1)!;
     assert.ok('updateDataModel' in expected);
@@ -54,8 +51,7 @@ test('plans reject path/prototype/depth errors before any sparse expansion', () 
     '/constructor/x',
     '/prototype',
     '/__proto__',
-    '/100001',
-    '/50001/50000',
+    '/items/10001',
     '/a'.repeat(129),
   ]) {
     assert.throws(() => planDataPatch({}, path, true, 1), {
@@ -65,8 +61,8 @@ test('plans reject path/prototype/depth errors before any sparse expansion', () 
   assert.throws(() => planDataPatch([], '/01', true, 1), {
     code: 'ProtocolError',
   });
-  const plan = planDataPatch(undefined, '/100000', true, 1);
-  assert.equal(plan.byteSize, 500003);
+  const plan = planDataPatch({ rows: [] }, '/rows/10000', true, 1);
+  assert.equal(plan.byteSize, 50012);
   let value: unknown = 1;
   for (let i = 0; i < 128; i++) value = [value];
   assert.throws(() => planDataPatch({}, '/x', true, value), {

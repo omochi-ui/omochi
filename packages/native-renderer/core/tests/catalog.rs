@@ -5,7 +5,7 @@ use std::collections::HashSet;
 fn fixture() -> Panel {
     let mut p = Panel::default();
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+        "../../../../spec/fixtures/native-renderer-1.0.json"
     ))
     .unwrap();
     for msg in fixture["initial"].as_array().unwrap() {
@@ -59,14 +59,12 @@ fn catalog_instances_edit_validate_and_dispatch_in_their_own_scope() {
         assert!(handle.edit("main", key(kind), invalid).is_err());
     }
     let action = panel.activate("main", key("save")).unwrap().unwrap();
-    let models = &action["metadata"]["a2uiClientDataModel"]["surfaces"]["main"]["users"];
-    assert_eq!(models[0]["name"], "Aki");
+    assert!(action.get("metadata").is_none());
     assert_eq!(
-        models[1],
+        action["action"]["context"]["contact"],
         json!({"name":"Mio","channels":["phone"],"subscribed":true,"volume":0.75,"date":"2026-02-28"})
     );
-    assert_eq!(action["action"]["context"]["contact"], models[1]);
-    assert_eq!(action["version"], "v0.9.1");
+    assert_eq!(action["version"], "1.0");
     assert_eq!(action["action"]["sourceComponentId"], "save");
     handle.edit("main", key("name"), json!("")).unwrap();
     assert!(handle.activate("main", key("save")).is_err());
@@ -96,12 +94,12 @@ fn catalog_instances_edit_validate_and_dispatch_in_their_own_scope() {
         "Name: "
     );
     panel
-        .apply(&json!({"version":"v0.9.1","deleteSurface":{"surfaceId":"main"}}))
+        .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
         .unwrap();
-    panel.apply(&json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":BASIC_CATALOG}})).unwrap();
+    panel.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":BASIC_CATALOG}})).unwrap();
     assert!(handle.edit("main", key("name"), json!("stale")).is_err());
     assert_eq!(
-        Panel::capabilities()["v0.9.1"]["supportedCatalogIds"][0],
+        Panel::capabilities()["1.0"]["supportedCatalogIds"][0],
         BASIC_CATALOG
     );
 }
@@ -125,7 +123,7 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
         "plural":expr("pluralize",json!({"value":2,"one":"item","other":"items"})),
         "string":expr("formatString",json!({"value":r"\${literal} ${formatNumber(value:${/users/0/volume}, decimals:2)} ${/users/1/name}"})),
     });
-    let definitions = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    let definitions = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"saveLabel","action":{"event":{"name":"test","context":context}}}]}});
     panel.apply(&definitions).unwrap();
     let action = panel.activate("main", "root").unwrap().unwrap();
@@ -156,10 +154,10 @@ fn urls_require_explicit_interaction_and_a_host_for_relative_paths() {
         ("https:///bad", None),
         (" file:///etc/hosts ", None),
     ] {
-        p.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Image","url":url}]}})).unwrap();
+        p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Image","url":url}]}})).unwrap();
         assert_eq!(p.tree("main").unwrap().props["url"].as_str(), expected);
     }
-    let button = |url: &str| json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"call":"openUrl","args":{"url":url}}}}]}});
+    let button = |url: &str| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"call":"openUrl","args":{"url":url}}}}]}});
     p.apply(&button("docs/index.html")).unwrap();
     assert!(p.can_activate("main", "root"));
     p.apply(&button("file:///private")).unwrap();
@@ -168,19 +166,16 @@ fn urls_require_explicit_interaction_and_a_host_for_relative_paths() {
 }
 
 #[test]
-fn validation_feedback_carries_the_component_path_version_and_current_models() {
+fn validation_feedback_carries_path_and_version_without_models() {
     let mut panel = fixture();
-    let message = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    let message = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Row","children":[]},{"id":"bad","component":"Unknown"}
     ]}});
     let error = panel.apply_with_feedback(&message).unwrap_err();
-    assert_eq!(error["version"], "v0.9.1");
+    assert_eq!(error["version"], "1.0");
     assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
     assert_eq!(error["error"]["path"], "/components/1/component");
-    assert_eq!(
-        error["metadata"]["a2uiClientDataModel"]["surfaces"]["main"]["users"][0]["name"],
-        "Aki"
-    );
+    assert!(error.get("metadata").is_none());
     assert_eq!(panel.tree("main").unwrap().kind, "Column");
 }
 
@@ -199,7 +194,7 @@ fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
         json!([[{"call":"omochiMergeObjects","args":{"entries":[],"extra":true}}]]),
         json!({"call":"omochiObjectFromEntries","args":{"entries":{"call":"formatDate","args":{}}}}),
     ] {
-        let update = json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        let update = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Button","child":"saveLabel","action":{"event":{
                 "name":"invalid","context":{"values":values}
             }}}
@@ -208,22 +203,20 @@ fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
         assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
         assert_eq!(panel.tree("main").unwrap().kind, "Column");
     }
-    assert!(panel.apply(&json!({"version":"v0.9.1","updateDataModel":{"surfaceId":"main","path":"/users/0/name","value":"Updated"}})).is_ok());
+    assert!(panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/users/0/name","value":"Updated"}})).is_ok());
 }
 
 #[test]
 fn producer_ids_and_generated_keys_select_their_own_buttons() {
     let mut panel = fixture();
-    let mut children = vec!["save", "@0/root/save#0", "@0/root/save#0#"];
+    let mut children = vec!["save", "save0", "save1"];
     let mut defs: Vec<_> = children.iter().map(|id|
         json!({"id":id,"component":"Button","child":"saveLabel","action":{"event":{"name":id}}})
     ).collect();
     children.push("save");
     defs.push(json!({"id":"root","component":"Row","children":children}));
     panel
-        .apply(
-            &json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}}),
-        )
+        .apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":defs}}))
         .unwrap();
     let root = panel.tree("main").unwrap();
     for child in &root.children {
@@ -253,7 +246,7 @@ fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
         "2026-01-16T23:30-09:00",
         "2026-01-16T00:30Z",
     ] {
-        panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Text","text":{"call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
         ]}})).unwrap();
         assert_eq!(
@@ -281,7 +274,7 @@ fn inline_styles_preserve_nested_unicode_and_inert_content() {
 #[test]
 fn a_later_id_collision_preserves_local_edits() {
     let mut panel = fixture();
-    let update = |defs: Value| json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}});
+    let update = |defs: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":defs}});
     panel
         .apply(&update(json!([
             {"component":"Row","id":"root","children":["name"]},
@@ -297,14 +290,10 @@ fn a_later_id_collision_preserves_local_edits() {
             {"component":"Text","id":root.key,"text":"unused"},
             {"component":"Text","id":root.children[0].key,"text":"unused"}
         ])))
-        .unwrap();
+        .unwrap_err();
     let next = panel.tree("main").unwrap();
     assert_eq!(next.children[0].props["value"], "edited");
-    assert!(
-        panel
-            .edit("main", &root.children[0].key, json!("stale"))
-            .is_err()
-    );
+    assert_eq!(root.children[0].key, next.children[0].key);
     panel
         .edit("main", &next.children[0].key, json!("current"))
         .unwrap();
@@ -317,7 +306,7 @@ fn a_later_id_collision_preserves_local_edits() {
 #[test]
 fn mounted_callbacks_never_resolve_stale_keys_as_new_producer_ids() {
     let mut panel = fixture();
-    let update = |defs: Value| json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":defs}});
+    let update = |defs: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":defs}});
     let row = |children: Value| json!({"component":"Row","id":"root","children":children});
     let button = |id: &str| json!({"id":id,"component":"Button","child":"saveLabel","action":{"event":{"name":id}}});
     let field =
@@ -338,6 +327,13 @@ fn mounted_callbacks_never_resolve_stale_keys_as_new_producer_ids() {
             button(old_button),
             field(old_field)
         ])))
+        .unwrap_err();
+    panel
+        .apply(&update(json!([
+            row(json!(["other", "fresh"])),
+            button("other"),
+            field("fresh")
+        ])))
         .unwrap();
     assert!(panel.activate_instance("main", old_button).is_err());
     assert!(
@@ -346,17 +342,14 @@ fn mounted_callbacks_never_resolve_stale_keys_as_new_producer_ids() {
             .is_err()
     );
     let current = panel.tree("main").unwrap();
-    assert_eq!(current.children[3].props["value"], "initial");
-    assert_eq!(
-        panel.action("main", old_button).unwrap()["action"]["name"],
-        *old_button
-    );
+    assert_eq!(current.children[1].props["value"], "initial");
+    assert!(panel.action("main", old_button).is_none());
     assert_eq!(
         panel
             .activate_instance("main", &current.children[0].key)
             .unwrap()
             .unwrap()["action"]["name"],
-        "save"
+        "other"
     );
     panel
         .edit_instance("main", &current.children[1].key, json!("current"))
@@ -413,9 +406,9 @@ fn markdown_separates_visible_blocks_and_keeps_horizontal_rules() {
 #[test]
 fn date_input_enforces_literal_and_bound_limits_on_zoned_minute_edits() {
     let mut panel = fixture();
-    panel.apply(&json!({"version":"v0.9.1","updateDataModel":{"surfaceId":"main","path":"/latest","value":"2026-05-01T10:30Z"}})).unwrap();
+    panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/latest","value":"2026-05-01T10:30Z"}})).unwrap();
     for max in [json!("2026-05-01T10:30:00Z"), json!({"path":"/latest"})] {
-        panel.apply(&json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"component":"DateTimeInput","id":"root","value":"2026-05-01T12:29+02:00","enableDate":true,"enableTime":true,"max":max}
         ]}})).unwrap();
         panel
@@ -457,10 +450,10 @@ fn embedded_media_policy_filters_theme_and_bound_resources() {
     let mut p = Panel::default();
     p.set_network_media(false).unwrap();
     p.set_base_url("https://example.org/app/").unwrap();
-    p.apply(&json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,"theme":{"iconUrl":"https://example.org/icon.png"}}})).unwrap();
+    p.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,"metadata":{"extensions":{"omochiTheme":{"iconUrl":"https://example.org/icon.png"}}}}})).unwrap();
     assert!(p.theme("main")["iconUrl"].is_null());
     for kind in ["Image", "Video", "AudioPlayer"] {
-        p.apply(&json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":kind,"url":{"path":"/resource"}}]}})).unwrap();
+        p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":kind,"url":{"path":"/resource"}}]}})).unwrap();
         for (url, expected) in [
             ("assets/picture", None),
             ("https://example.org/media", None),
@@ -469,28 +462,30 @@ fn embedded_media_policy_filters_theme_and_bound_resources() {
                 Some("data:image/png;base64,AA=="),
             ),
         ] {
-            p.apply(&json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/resource","value":url}})).unwrap();
+            p.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/resource","value":url}})).unwrap();
             assert_eq!(p.tree("main").unwrap().props["url"].as_str(), expected);
         }
     }
 }
 
 #[test]
-fn component_replacements_can_inherit_the_existing_type() {
+fn component_replacements_require_a_unique_id_and_type() {
     let mut p = fixture();
-    let update = |entries: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":entries}});
+    let update = |entries: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":entries}});
     p.apply(&update(
         json!([{"id":"root","component":"Text","text":"old","variant":"h1"}]),
     ))
     .unwrap();
-    p.apply(&update(json!([{"id":"root","component":"Column","children":[]}, {"id":"root","component":"Text","text":"intermediate"}, {"id":"root","text":"new"}])))
-        .unwrap();
-    let error = p
-        .apply_with_feedback(&update(
-            json!([{"id":"root","text":"discarded"},{"id":"unknown","text":"bad"}]),
-        ))
-        .unwrap_err();
-    assert_eq!(error["error"]["path"], "/components/1/component");
+    assert!(p.apply(&update(json!([{"id":"root","component":"Column","children":[]},{"id":"root","component":"Text","text":"new"}]))).is_err());
+    assert!(
+        p.apply(&update(json!([{"id":"root","text":"discarded"}])))
+            .is_err()
+    );
+    assert_eq!(p.tree("main").unwrap().props["text"], "old");
+    p.apply(&update(
+        json!([{"id":"root","component":"Text","text":"new"}]),
+    ))
+    .unwrap();
     assert_eq!(p.tree("main").unwrap().props["text"], "new");
     assert!(p.tree("main").unwrap().props["variant"].is_null());
 }

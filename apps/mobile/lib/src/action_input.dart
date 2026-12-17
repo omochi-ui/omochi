@@ -14,8 +14,8 @@ class ActionInputFunction {
       return [for (final child in value) await resolve(child, depth + 1)];
     }
     if (value is! Map) return value;
-    final v1 = context.atLeastV10;
-    final binding = value[v1 ? '@path' : 'path'];
+
+    final binding = value['@path'];
     if (binding is String) {
       final path = context.resolvePath(binding);
       if (!context.dataModel.hasPath(path)) {
@@ -23,10 +23,10 @@ class ActionInputFunction {
       }
       return context.dataModel.get(path);
     }
-    final name = value[v1 ? '@call' : 'call'];
+    final name = value['@call'];
     if (name is String) {
       final args = value['args'] as Map? ?? const {};
-      if (v1 && name == '@index') {
+      if (name == '@index') {
         return context.resolveDynamicValue(<String, dynamic>{
           '@call': name,
           'args': await _fields(args, depth),
@@ -44,6 +44,5 @@ class ActionInputFunction {
     for (final entry in values.entries)
       _key(entry.key as String): await resolve(entry.value, depth + 1),
   };
-  String _key(String key) =>
-      context.atLeastV10 && key.startsWith('@@') ? key.substring(1) : key;
+  String _key(String key) => key.startsWith('@@') ? key.substring(1) : key;
 }

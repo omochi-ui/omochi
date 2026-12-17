@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-ホストが所有するウィンドウに Surface を表示できます。A2UI v0.9.1 または v0.9 の JSON オブジェクトを1件ずつパネルに渡し、ホストのレイアウト内に描画します。操作時に返る Action は画面の提供元に渡してください。ウィンドウ、イベントループ、接続、パネルの寿命はホストが管理します。Hub や Gateway は必要に応じて利用できます。
+ホストが所有するウィンドウに Surface を表示できます。A2UI 1.0 の JSON オブジェクトを1件ずつパネルに渡し、ホストのレイアウト内に描画します。操作時に返る Action は画面の提供元に渡してください。ウィンドウ、イベントループ、接続、パネルの寿命はホストが管理します。Hub や Gateway は必要に応じて利用できます。
 
-提供元ごとにパネルを分けてください。各 Action の `metadata.a2uiClientDataModel.surfaces` には、その提供元が `sendDataModel: true` で作成した Surface の現在のデータモデルが入ります。
+提供元ごとにパネルを分けてください。Action はイベントの context を送信します。ハンドラーで使う値はイベント宣言で指定してください。パネルがデータモデル全体を自動送信することはありません。
 
-## Basic Catalog v0.9.1
+## Basic Catalog 1.0
 
-egui、GPUI、Qt Widgets、Dear ImGui は共通のカタログとコンポーネントツリーを使用します。2人分の連絡先フォームにタブ、ダイアログ、メディアを組み込んだ fixture で全18種を試せます。[共通 fixture](../../spec/fixtures/native-renderer-v0.9.1.json)
+egui、GPUI、Qt Widgets、Dear ImGui は共通のカタログとコンポーネントツリーを使用します。2人分の連絡先フォームにタブ、ダイアログ、メディアを組み込んだ fixture で全18種を試せます。[共通 fixture](../../spec/fixtures/native-renderer-1.0.json)
 
 | 用途 | コンポーネント |
 | --- | --- |
@@ -16,7 +16,7 @@ egui、GPUI、Qt Widgets、Dear ImGui は共通のカタログとコンポーネ
 | レイアウトとナビゲーション | Row、Column、List、Card、Tabs、Modal、Divider |
 | アクションと入力 | Button、TextField、CheckBox、ChoicePicker、Slider、DateTimeInput |
 
-リストのテンプレート内で使う相対パスは、その行のデータを参照します。入力すると、参照先のモデル、表示、検証メッセージ、ボタンの有効状態が即座に更新されます。ボタンの操作でイベントを送信するか、クライアント関数を実行できます。文字列の入れ子の式展開、ロケールに応じた書式、URL を開く操作を含む全14関数に対応します。相対 URL の基準はホストで `panel.set_base_url(...)` に渡します。ロケールは OS の設定を使用し、`panel.set_locale(...)` で指定できます。[公式カタログと実装ガイド](https://github.com/google/A2UI/tree/36725eee042da90c526f469f94246f96e16fdc35/catalogs/basic/v0_9_1)
+リストのテンプレート内で使う相対パスは、その行のデータを参照します。入力すると、参照先のモデル、表示、検証メッセージ、ボタンの有効状態が即座に更新されます。ボタンの操作でイベントを送信するか、クライアント関数を実行できます。文字列の入れ子の式展開、ロケールに応じた書式、URL を開く操作を含む全14関数に対応します。相対 URL の基準はホストで `panel.set_base_url(...)` に渡します。ロケールは OS の設定を使用し、`panel.set_locale(...)` で指定できます。[公式カタログと実装ガイド](https://github.com/google/A2UI/tree/43b758dfc0a0b8da2b394d3e7a37301b651eedfa/catalogs/basic/v1)
 
 Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せられます。独自のアダプターでは `Panel::tree` で現在のツリーを取得し、ノードのインスタンスキーで `edit_instance` と `activate_instance` を呼びます。互換 API の `items` は最後に適用したサーバーメッセージの Text と Button を返します。不正な更新を受け取った場合は直前の状態を保持し、先に参照された子は定義が届いた時点で表示します。
 
@@ -31,12 +31,12 @@ manifest=packages/native-renderer/Cargo.toml
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-egui --example panel
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel
 cargo run --locked --manifest-path "$manifest" -p omochi-renderer-egui --example panel -- --catalog
-cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel -- spec/fixtures/native-renderer-v0.9.1.json
+cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example gpui_panel -- spec/fixtures/native-renderer-1.0.json
 ```
 
 4つの example はデフォルトで同じ入力 JSON と期待する Action を使用します。ホストのボタンを押すとホスト自身のカウントが増えます。**Run** を1回押すと標準出力に Action が1件出力され、ホストが fixture の `updateDataModel` を適用して **Ready** が **Done** に変わります。[共通 fixture](../../spec/fixtures/native-renderer.json)
 
-下の画像は Linux x86_64 上で各ホストの起動時と両方のボタンを1回ずつ押した後を撮影したものです。各ホストから、送信元コンポーネントが `run` の v0.9 Action が1件出力されました。
+下の画像は Linux x86_64 上で各ホストの起動時と両方のボタンを1回ずつ押した後を撮影したものです。各ホストから、送信元コンポーネントが `run` の 1.0 Action が1件出力されました。
 
 ![egui、GPUI、Qt Widgets、Dear ImGui の各画面で、操作前は Ready と 0、操作後は Done と 1 が表示されている。](evidence/linux-hosts.png)
 
@@ -87,6 +87,6 @@ cargo run --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi
 cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core -p omochi-renderer-egui
 ```
 
-SDK のサンプルアプリはローカルな文字列の値を宣言し、**Run** の入力にバインドします。egui のボタンを押すと `sourceComponentId: "action:run"` と `context.input: "Done"` を含む Action が返ります。SDK のハンドラーが状態を更新し、同じ Surface のコンポーネント差分を返します。プラグインと Wasm ホストの統合には、この往復を記録した fixture を利用できます。[SDK の例](egui/examples/support/sdk.rs) · [メッセージと Action の記録](../../spec/fixtures/native-renderer-sdk.json)
+SDK のサンプルアプリはローカルな文字列の値を宣言し、**Run** の入力にバインドします。egui のボタンを押すと `sourceComponentId: "x616374696f6e3a72756e"` と `context.input: "Done"` を含む Action が返ります。SDK のハンドラーが状態を更新し、同じ Surface のコンポーネント差分を返します。プラグインと Wasm ホストの統合には、この往復を記録した fixture を利用できます。[SDK の例](egui/examples/support/sdk.rs) · [メッセージと Action の記録](../../spec/fixtures/native-renderer-sdk.json)
 
 ヘッドレスの往復テストでは egui にポインターの押下と解放を送り、表示テキストとメッセージ列全体を確認します。比較時に揃えるのはタイムスタンプだけです。共通パネルのテストでは静的 fixture、不正な入力を受けた後の操作と、次の有効な更新による復帰を確認します。

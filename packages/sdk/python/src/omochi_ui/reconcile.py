@@ -41,21 +41,15 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
-def _data_diff(
-    before: Any, after: Any, modern: bool, path: str = ""
-) -> list[tuple[str, bool, Any]]:
+def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     if isinstance(before, dict) and isinstance(after, dict):
-        if (
-            modern
-            and path
-            and (
-                not _json_equal(before.get("", ...), after.get("", ...))
-                or any(
-                    value is None and (key not in before or before[key] is not None)
-                    for key, value in after.items()
-                )
+        if path and (
+            not _json_equal(before.get("", ...), after.get("", ...))
+            or any(
+                value is None and (key not in before or before[key] is not None)
+                for key, value in after.items()
             )
         ):
             return [(path, True, deepcopy(after))]
@@ -68,16 +62,16 @@ def _data_diff(
             elif key not in before:
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
-                changes.extend(_data_diff(before[key], after[key], modern, child_path))
+                changes.extend(_data_diff(before[key], after[key], child_path))
         return changes
     return [(path or "/", True, deepcopy(after))]
 
 
 class Reconciler:
     def __init__(
-        self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
+        self, capabilities: set[str] | None = None, *, version: WireVersion = "1.0"
     ):
-        if version not in ("v0.9", "1.0"):
+        if version != "1.0":
             raise ValueError("unsupported A2UI version")
         self._version = version
         self.capabilities = capabilities or set()
@@ -93,7 +87,7 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components = flatten(self._version, declaration.root, declaration.catalog_id)
+        components = flatten(declaration.root, declaration.catalog_id)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -122,9 +116,7 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            for path, has_value, value in _data_diff(
-                previous.data, declaration.data, self._version == "1.0"
-            ):
+            for path, has_value, value in _data_diff(previous.data, declaration.data):
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)

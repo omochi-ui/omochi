@@ -36,11 +36,11 @@ async fn wait_closed(sender: &ClientSender) {
 }
 
 fn create(id: &str) -> Value {
-    json!({"version":"v0.9", "createSurface":{"surfaceId":id, "catalogId":"test"}})
+    json!({"version":"1.0", "createSurface":{"surfaceId":id, "catalogId":"test"}})
 }
 
 fn update(id: &str, value: Value) -> Value {
-    json!({"version":"v0.9", "updateDataModel":{"surfaceId":id, "path":"/", "value":value}})
+    json!({"version":"1.0", "updateDataModel":{"surfaceId":id, "path":"/", "value":{"payload":value}}})
 }
 
 #[tokio::test]
@@ -171,7 +171,7 @@ async fn large_bootstrap_streams_before_live_updates_and_resource_responses() {
         let marker = update("surface-0", json!("live"));
         transport.send(&marker).await.unwrap();
         let request = json!({"omochi":"resources/1", "kind":"request", "id":"stat", "op":"stat", "resource":uri.rsplit('/').next().unwrap()});
-        let ready = json!({"version":"v0.9", "action":{"name":"ready", "surfaceId":"surface-0", "sourceComponentId":"root", "timestamp":"now", "context":{}}});
+        let ready = json!({"version":"1.0", "action":{"name":"ready", "surfaceId":"surface-0", "sourceComponentId":"root", "timestamp":"2026-12-17T00:00:00Z", "context":{}}});
         client.get_mut().write_all(format!("{request}\n{ready}\n").as_bytes()).await.unwrap();
         assert_eq!(transport.receive().await.unwrap().unwrap(), ready);
 

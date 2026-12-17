@@ -7,7 +7,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'package:a2ui_flutter/basic_catalog.dart' as current;
-import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as legacy;
 
 import '../messages.dart';
 import 'button.dart';
@@ -23,47 +22,46 @@ List<CatalogImplementation> nativeCatalogs(
   required bool Function() useHub,
   required NativeModalRegistry modals,
 }) {
-  CatalogImplementation adapt(CatalogImplementation base, bool v1) {
+  CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
       'Button': nativeButton(base),
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,
-      if (v1)
-        'List': (context, node, data, buildChild) {
-          final style =
-              node.context!.componentModel.extensions?['omochiListStyle'];
-          if (style != 'ordered' && style != 'unordered') {
-            return base.components['List']!.builder(
-              context,
-              node,
-              data,
-              buildChild,
-            );
-          }
-          final horizontal = data.string('direction') == 'horizontal';
-          final axis = horizontal ? Axis.horizontal : Axis.vertical;
-          return SingleChildScrollView(
-            primary: false,
-            scrollDirection: axis,
-            child: Flex(
-              direction: axis,
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (index, child) in layoutChildren(node, data).indexed)
-                  Row(
-                    key: NodeKey(child.instanceId),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(style == 'ordered' ? '${index + 1}. ' : '• '),
-                      Flexible(child: buildChild(child)),
-                    ],
-                  ),
-              ],
-            ),
+      'List': (context, node, data, buildChild) {
+        final style =
+            node.context!.componentModel.extensions?['omochiListStyle'];
+        if (style != 'ordered' && style != 'unordered') {
+          return base.components['List']!.builder(
+            context,
+            node,
+            data,
+            buildChild,
           );
-        },
+        }
+        final horizontal = data.string('direction') == 'horizontal';
+        final axis = horizontal ? Axis.horizontal : Axis.vertical;
+        return SingleChildScrollView(
+          primary: false,
+          scrollDirection: axis,
+          child: Flex(
+            direction: axis,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (index, child) in layoutChildren(node, data).indexed)
+                Row(
+                  key: NodeKey(child.instanceId),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(style == 'ordered' ? '${index + 1}. ' : '• '),
+                    Flexible(child: buildChild(child)),
+                  ],
+                ),
+            ],
+          ),
+        );
+      },
       'Text': (context, node, data, buildChild) {
         final surface = node.context!.surface.id;
         final text = data.string('text') ?? '';
@@ -91,8 +89,7 @@ List<CatalogImplementation> nativeCatalogs(
         return Padding(
           padding: EdgeInsets.symmetric(vertical: padding),
           child:
-              v1 &&
-                  node.context!.componentModel.extensions?['omochiMarkdown'] !=
+              node.context!.componentModel.extensions?['omochiMarkdown'] !=
                       true &&
                   !RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text)
               ? Semantics(
@@ -190,10 +187,7 @@ List<CatalogImplementation> nativeCatalogs(
     );
   }
 
-  return [
-    adapt(legacy.basicCatalog(), false),
-    adapt(current.basicCatalog(), true),
-  ];
+  return [adapt(current.basicCatalog())];
 }
 
 class _ResourceImage extends StatefulWidget {

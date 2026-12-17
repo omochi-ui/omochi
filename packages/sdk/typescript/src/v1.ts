@@ -168,6 +168,14 @@ function validPattern(pattern: string) {
 }
 
 export function basic(component: string, props: JsonObject): void {
+  // Web Core rejects null expressions. Empty context resolves to the same null input.
+  if (component === 'Button') {
+    const action = props.action as JsonObject | undefined;
+    const event = action?.event as JsonObject | undefined;
+    const context = event?.context as JsonObject | undefined;
+    if (context?.input === null && Object.keys(context).length === 1)
+      delete context.input;
+  }
   function extension(key: string, value: JsonValue) {
     const metadata = (props['@metadata'] ??= {}) as JsonObject;
     const extensions = (metadata.extensions ??= {}) as JsonObject;

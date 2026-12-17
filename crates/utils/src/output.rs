@@ -22,27 +22,12 @@ impl OutputBuffer {
         self.truncated = false;
         self.append(text);
     }
-    pub fn fenced(&self) -> String {
-        let mut run = 0;
-        let mut longest = 0;
-        for c in self.text.chars() {
-            if c == '`' {
-                run += 1;
-                longest = longest.max(run);
-            } else {
-                run = 0;
-            }
+    pub fn display_text(&self) -> String {
+        if self.truncated {
+            format!("Earlier output truncated.\n\n{}", self.text)
+        } else {
+            self.text.clone()
         }
-        let fence = "`".repeat(3.max(longest + 1));
-        format!(
-            "{}{fence}\n{}\n{fence}",
-            if self.truncated {
-                "Earlier output truncated.\n\n"
-            } else {
-                ""
-            },
-            self.text
-        )
     }
 }
 #[derive(Default)]
@@ -99,6 +84,6 @@ mod tests {
         assert!(output.truncated);
         assert!(output.text.len() <= OUTPUT_LIMIT);
         output.reset("hello ```` world");
-        assert!(output.fenced().starts_with("`````\n"));
+        assert_eq!(output.display_text(), "hello ```` world");
     }
 }

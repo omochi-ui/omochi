@@ -1,12 +1,12 @@
 import React from '../../../packages/hub-ui/node_modules/react';
 import { createRoot } from '../../../packages/hub-ui/node_modules/react-dom/client.js';
-import { MessageProcessor } from '../../../packages/renderer/node_modules/@a2ui/web_core/src/v0_9/index.js';
+import { MessageProcessor } from '../../../packages/renderer/node_modules/@a2ui/web_core/src/index.js';
 import { SurfaceView } from '../../../packages/renderer/src/a2ui';
-import { resourceCatalog } from '../../../packages/renderer/src/resources';
+import { createV1Catalog } from '../../../packages/renderer/src/resources';
 import { BrowserImages } from '../../../packages/hub-ui/src/renderer/images';
 import {
   createActionMessage,
-  prepareRendererMessage,
+  rendererBatch,
 } from '../../../packages/renderer/src/messages';
 import '../../../packages/renderer/src/styles.css';
 import { parseInvitation } from '../../browser-dashboard/hub/src/bootstrap';
@@ -232,18 +232,21 @@ class Client {
       status('Gateway connection closed');
     });
     this.images = new DirectImages(this);
-    this.processor = new MessageProcessor([resourceCatalog], (action: any) => {
-      const local = {
-        ...action,
-        surfaceId: action.surfaceId.slice(action.surfaceId.indexOf('/') + 1),
-      };
-      const message = createActionMessage(local, null);
-      void send(this.serviceStream, message)
-        .then(() => {
-          evidence.actions++;
-        })
-        .catch(fail);
-    });
+    this.processor = new MessageProcessor(
+      [createV1Catalog('sdk-png')],
+      (action: any) => {
+        const local = {
+          ...action,
+          surfaceId: action.surfaceId.slice(action.surfaceId.indexOf('/') + 1),
+        };
+        const message = createActionMessage(local);
+        void send(this.serviceStream, message)
+          .then(() => {
+            evidence.actions++;
+          })
+          .catch(fail);
+      },
+    );
     this.serviceStream = await this.connection.open();
     await send(this.serviceStream, {
       kind: 'service',
@@ -280,7 +283,7 @@ class Client {
         if (kind === 'createSurface')
           this.images.update(this.surface, `epoch-${epoch}`);
         if (kind === 'deleteSurface') this.images.update(this.surface, null);
-        this.processor.processMessages([prepareRendererMessage(message)]);
+        this.processor.processMessages(rendererBatch(message));
         evidence.frames++;
         root.render(
           <SurfaceView

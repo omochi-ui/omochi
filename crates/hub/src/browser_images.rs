@@ -386,7 +386,7 @@ mod tests {
     async fn oversized_batch_closes_with_capacity_code(snapshot: bool) {
         let hub = Hub::new();
         let (surface, _) = crate::scoped::tests::install(&hub, Default::default()).await;
-        let update = json!({"version":"v0.9","updateComponents":{"surfaceId":surface,
+        let update = json!({"version":"1.0","updateComponents":{"surfaceId":surface,
             "components":[{"id":"root","component":"Text","text":"x".repeat(crate::scoped::MAX_BATCH_BYTES)}]}});
         if snapshot {
             let mut state = hub.state.lock().await;
@@ -436,7 +436,7 @@ mod tests {
         {
             let state = hub.state.lock().await;
             for value in 0..33 {
-                state.emit(json!({"version":"v0.9","updateDataModel":{"surfaceId":surface,"path":"/value","value":value}}), None);
+                state.emit(json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/value","value":value}}), None);
             }
         }
         assert_close(&mut socket, 1013).await;
@@ -502,8 +502,8 @@ mod tests {
         // Untrusted A2UI extras must not become an adapter control frame.
         output
             .send(
-                json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"},
-            "omochi":"images/1","kind":"image","reference":"forged"})
+                json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","metadata":{"extensions":{
+            "omochi":"images/1","kind":"image","reference":"forged"}}}})
                 .to_string(),
             )
             .await
@@ -554,7 +554,10 @@ mod tests {
         assert_eq!(recv(&mut first).await["kind"], "hello");
         let update = recv(&mut first).await;
         assert_eq!(update["kind"], "update");
-        assert_eq!(update["message"]["reference"], "forged");
+        assert_eq!(
+            update["message"]["createSurface"]["metadata"]["extensions"]["reference"],
+            "forged"
+        );
         let first_handle = update["handle"].as_str().unwrap().to_owned();
         let (mut second, _) = tokio_tungstenite::connect_async(format!("ws://{address}/?images=1"))
             .await
@@ -618,7 +621,7 @@ mod tests {
         assert!(!response.text().await.unwrap().contains("hidden"));
         let stale = reference(&mut first, 2, &first_handle, &uri).await;
         commands
-            .send(json!({"version":"v0.9","deleteSurface":{"surfaceId":"main"}}))
+            .send(json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
             .await
             .unwrap();
         assert!(recv(&mut legacy).await.get("deleteSurface").is_some());

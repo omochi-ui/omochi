@@ -81,7 +81,7 @@ try {
   assert.equal(healthy.readyState, WebSocket.OPEN);
   healthy.send(
     JSON.stringify({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'increment',
         surfaceId: 'main',
@@ -95,7 +95,7 @@ try {
   assert.equal(state.count, 1);
   assert.equal(
     update.updateComponents.components.find(
-      (component) => component.id === 'count',
+      (component) => component.id === 'x636f756e74',
     ).text,
     'Count: 1',
   );

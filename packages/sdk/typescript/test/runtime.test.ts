@@ -55,7 +55,7 @@ test('manual sends reject empty surface IDs before writing', async () => {
   ];
   for (const transport of transports) {
     await assert.rejects(
-      transport.send({ version: 'v0.9', deleteSurface: { surfaceId: '' } }),
+      transport.send({ version: '1.0', deleteSurface: { surfaceId: '' } }),
       /nonempty string/,
     );
     transport.stopReceiving();
@@ -64,7 +64,7 @@ test('manual sends reject empty surface IDs before writing', async () => {
   assert.deepEqual(writes, []);
 });
 
-function makeRuntime(version: 'v0.9' | '1.0' = 'v0.9') {
+function makeRuntime(version: '1.0' = '1.0') {
   const state = { temperature: 50, result: null as string | null };
   const app = new App(state, undefined, undefined, version);
   const run = app.action(
@@ -198,7 +198,7 @@ test('keeps local drafts across rerenders and resets only on resetKey changes', 
   });
   assert.deepEqual(reset, [
     {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/$local/form',

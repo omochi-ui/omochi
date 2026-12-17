@@ -8,7 +8,7 @@ use crate::{Error, Result};
 /// Mirrors `packages/sdk/typescript/src/node/snapshot.ts` and
 /// `packages/sdk/python/src/omochi_ui/snapshot.py`; `spec/fixtures/snapshot.json` pins the
 /// three implementations to the same output. Only messages the Runtime itself produced
-/// are applied, so the four v0.9 message kinds are matched structurally.
+/// are applied, so the four 1.0 message kinds are matched structurally.
 #[derive(Debug, Default, Clone)]
 pub struct A2uiSnapshot {
     next_generation: u64,
@@ -305,6 +305,7 @@ const KINDS: [&str; 4] = [
     "deleteSurface",
 ];
 
+#[cfg(feature = "runtime")]
 fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
 }
@@ -394,6 +395,7 @@ pub fn validate_client(
     Ok(())
 }
 
+#[cfg(feature = "runtime")]
 fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
     body(message, key)
         .and_then(|object| object.get("surfaceId"))
@@ -452,7 +454,6 @@ impl A2uiSnapshot {
             return Err(invalid());
         }
         match version {
-            "v0.9" => Ok(()),
             "1.0" => {
                 let surface = &self.surfaces[self.index_of(&scoped).ok_or_else(invalid)?].1;
                 let catalog = surface.create["createSurface"]["catalogId"]
@@ -492,7 +493,6 @@ impl A2uiSnapshot {
         let version = message["version"].as_str().ok_or_else(invalid)?;
         let modern = match version {
             "1.0" => true,
-            "v0.9" => false,
             _ => return Err(invalid()),
         };
         let mut kinds = KINDS.into_iter().filter(|k| message.get(k).is_some());

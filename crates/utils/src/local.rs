@@ -354,16 +354,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let options = LocalServerOptions::new("slow").with_runtime_dir(root.path().join("private"));
         let mut transport = LocalTransport::bind(options).await.unwrap();
+        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
         let mut slow = UnixStream::connect(transport.socket_path()).await.unwrap();
         // Receiving an action proves the connection has taken its subscription.
         slow.write_all(
-            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"ready\"}}\n",
+            b"{\"version\":\"1.0\",\"action\":{\"context\":{},\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"surfaceId\":\"main\",\"name\":\"ready\"}}\n",
         )
         .await
         .unwrap();
         transport.receive().await.unwrap().unwrap();
-        transport.send(&serde_json::json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
-        let message = serde_json::json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","value":{"text":"x".repeat(1024 * 1024)}}});
+        let message = serde_json::json!({"version":"1.0","updateDataModel":{"surfaceId":"main","value":{"text":"x".repeat(1024 * 1024)}}});
         // Fewer than the 32-entry cap: byte pressure alone must cause eviction.
         for _ in 0..20 {
             transport.send(&message).await.unwrap();
@@ -392,9 +392,10 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(result, Ok(0)) || result.is_err());
+        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
         let mut idle = UnixStream::connect(transport.socket_path()).await.unwrap();
         idle.write_all(
-            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"click\"}}\n",
+            b"{\"version\":\"1.0\",\"action\":{\"context\":{},\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"surfaceId\":\"main\",\"name\":\"click\"}}\n",
         )
         .await
         .unwrap();
@@ -402,6 +403,8 @@ mod tests {
             transport.receive().await.unwrap().unwrap()["action"]["name"],
             "click"
         );
+        let mut replay = vec![0; 74];
+        idle.read_exact(&mut replay).await.unwrap();
         let socket = transport.socket_path().to_owned();
         transport.close().await;
         assert_eq!(idle.read(&mut byte).await.unwrap(), 0);

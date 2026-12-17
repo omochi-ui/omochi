@@ -113,7 +113,7 @@ class WireTests(unittest.TestCase):
             fresh.apply({"version": "1.0", "deleteSurface": {"surfaceId": "main"}})
         fresh.apply(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "createSurface": {"surfaceId": "main", "catalogId": "test"},
             }
         )

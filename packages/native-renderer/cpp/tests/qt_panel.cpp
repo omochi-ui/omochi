@@ -118,18 +118,18 @@ int main(int argc, char **argv) {
 
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{"input":{"path":"/later"}}}}}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{"input":{"path":"/later"}}}}}]}})");
     surface.refresh();
     check(!run->isEnabled() && !run->hasFocus(), "disabled Run kept focus");
     panel.apply(
-        R"({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
+        R"({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
     surface.refresh();
     check(run->isEnabled() && after.hasFocus(), "enabling Run stole focus");
 
     tab_to("Host");
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run"]},{"id":"first","component":"Button","child":"first-label","action":{"event":{"name":"first"}}},{"id":"first-label","component":"Text","text":"First"}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run"]},{"id":"first","component":"Button","child":"first-label","action":{"event":{"name":"first"}}},{"id":"first-label","component":"Text","text":"First"}]}})");
     surface.refresh();
     app.processEvents();
     check(run->hasFocus(), "prepending a button moved focus away from Run");
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
     tab_to("First");
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run","last"]},{"id":"last","component":"Button","child":"last-label","action":{"event":{"name":"last"}}},{"id":"last-label","component":"Text","text":"Last"}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run","last"]},{"id":"last","component":"Button","child":"last-label","action":{"event":{"name":"last"}}},{"id":"last-label","component":"Text","text":"Last"}]}})");
     surface.refresh();
     app.processEvents();
     check(run->hasFocus(), "appending a button moved focus away from Run");
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     tab_to("Host");
     tab_to("First");
     tab_to("Run");
-    panel.apply(R"({"version":"v0.9","deleteSurface":{"surfaceId":"main"}})");
+    panel.apply(R"({"version":"1.0","deleteSurface":{"surfaceId":"main"}})");
     surface.refresh();
     check(after.hasFocus(), "deleting the focused button lost host navigation");
     tab_to("Host");

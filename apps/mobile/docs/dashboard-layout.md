@@ -16,7 +16,7 @@ preview of the wide layout. Apply updates the draft; Save persists it. Cancel
 closes the sheet without applying it. Narrow card heights are clamped to 320–600px;
 the preview shows how size changes affect the shared wide layout.
 
-GenUI widgets are retained across width changes and when scrolled offscreen.
+a2ui_flutter widgets are retained across width changes and when scrolled offscreen.
 Each visited panel owns a stable Surface host outside the replaceable slivers.
 Composited body slots position those hosts; hidden hosts pause tickers and leave
 focus and semantics traversal. A shared Scrollable keeps wheel and touch scrolling
@@ -39,7 +39,7 @@ remain independent. Shared editors cannot change panel membership.
 
 ## Validation (2026-11-10)
 
-Automated coverage includes actual GenUI input state across wide/narrow switches
+Automated coverage includes actual a2ui_flutter input state across wide/narrow switches
 and offscreen scrolling in both breakpoint directions, state release after panel,
 viewport or renderer replacement, desktop app input preserving saved gaps, native
 resize, Android/iOS edge input and header drag, deletion-key vetoes, restored touch

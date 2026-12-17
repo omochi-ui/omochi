@@ -1,9 +1,6 @@
+import type { A2uiMessage } from '@omochi-ui/core/browser';
 import assert from 'node:assert/strict';
-import {
-  MessageProcessor,
-  getValue,
-  type A2uiMessage,
-} from '@a2ui/web_core/v0_9';
+import { MessageProcessor, getValue } from '@a2ui/web_core';
 import { test } from '@omochi-ui/core/testing';
 import {
   BASIC_CATALOG_ID,
@@ -19,16 +16,13 @@ import {
   type ClientMessage,
 } from '@omochi-ui/core/browser';
 import { resourceCatalog } from '@omochi-ui/renderer';
-import {
-  applyDirectCreate,
-  applyDirectDataPatch,
-} from '../src/renderer/data-patch.js';
+import { applyDirectCreate, applyDirectDataPatch } from '@omochi-ui/renderer';
 import { createActionMessage, type Processor } from '../src/renderer/client.js';
 import { createA2uiSession } from '../src/renderer/session.js';
 
 const surfaceId = `${'a'.repeat(64)}~app/main`;
 const create: A2uiMessage = {
-  version: 'v0.9',
+  version: '1.0',
   createSurface: {
     surfaceId,
     catalogId: BASIC_CATALOG_ID,
@@ -36,11 +30,11 @@ const create: A2uiMessage = {
   },
 };
 const update = (path: string, value?: unknown): A2uiMessage => ({
-  version: 'v0.9',
+  version: '1.0',
   updateDataModel: {
     surfaceId,
     path,
-    ...(value === undefined ? {} : { value }),
+    value: value ?? null,
   },
 });
 function accounting(capacity = 16 * 1024 * 1024) {
@@ -79,23 +73,17 @@ test('installed processor gets missing direct roots and shared pointer semantics
     [undefined, '/0', 'first'],
     [undefined, '/a/b', 1],
     [undefined, '/a/b'],
-    [[1, 2, 3], '/1'],
-    [1, '/a/b', null],
-    [[1], '/4', 5],
-    [{}, '//x', 1],
-    [{}, '/a~1b/~0', 'escaped'],
-    [{}, '/01', 1],
-    [{ x: 1 }, '/', null],
-    [null, '/x', 2],
-    [{ x: 1 }, '/'],
+    [{ rows: [1, 2] }, '/rows/1', 5],
+    [{ x: 1 }, '/x'],
+    [{ x: 1 }, '/', {}],
   ];
   for (const [root, path, value] of fixtures) {
     if (processor.model.getSurface(surfaceId))
       processor.model.deleteSurface(surfaceId);
     applyDirectCreate(processor, create, charge.budget);
-    assert.equal(
+    assert.deepEqual(
       processor.model.getSurface(surfaceId)!.dataModel.get('/'),
-      undefined,
+      {},
     );
     if (root !== undefined)
       applyDirectDataPatch(processor, update('/', root), charge.budget);
@@ -126,7 +114,7 @@ test('partial server patches preserve bound form drafts/signals and action metad
   );
   processor.processMessages([
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId,
         components: [
@@ -145,22 +133,14 @@ test('partial server patches preserve bound form drafts/signals and action metad
   surface.dataModel.set('/draft', 'typing unfinished');
   applyDirectDataPatch(processor, update('/remote', 1), charge.budget);
   assert.equal(getValue(signal), 'typing unfinished');
-  const raw = createActionMessage(
-    {
-      name: 'save',
-      surfaceId,
-      sourceComponentId: 'root',
-      context: {},
-      timestamp: '2026-11-03T00:00:00Z',
-    },
-    processor.getClientDataModel(),
-  );
-  assert.deepEqual(routeClientMessage(raw)?.message.metadata, {
-    a2uiClientDataModel: {
-      version: 'v0.9',
-      surfaces: { main: { draft: 'typing unfinished', remote: 1 } },
-    },
+  const raw = createActionMessage({
+    name: 'save',
+    surfaceId,
+    sourceComponentId: 'root',
+    context: {},
+    timestamp: '2026-11-03T00:00:00Z',
   });
+  assert.equal(routeClientMessage(raw)?.message.metadata, undefined);
   applyDirectDataPatch(processor, update('/', { remote: 2 }), charge.budget);
   assert.equal(getValue(signal), undefined);
   assert.equal(charge.used, 0);
@@ -169,10 +149,7 @@ test('partial server patches preserve bound form drafts/signals and action metad
 test('scratch admission is exact, occurs before processor mutation and releases on processor errors', (t) => {
   const processor = new MessageProcessor([resourceCatalog]);
   t.after(() => processor.model.dispose());
-  const bytes = jsonBytes({
-    version: 'v0.9',
-    updateDataModel: { surfaceId, path: '/' },
-  });
+  const bytes = jsonBytes(create);
   const insufficient = accounting(bytes - 1);
   assert.throws(
     () => applyDirectCreate(processor, create, insufficient.budget),
@@ -187,12 +164,12 @@ test('scratch admission is exact, occurs before processor mutation and releases 
   assert.equal(exact.used, 0);
   const denied = accounting(0);
   assert.throws(
-    () => applyDirectDataPatch(processor, update('/100000', 1), denied.budget),
+    () => applyDirectDataPatch(processor, update('/10000', 1), denied.budget),
     { code: 'CapacityExceeded' },
   );
-  assert.equal(
+  assert.deepEqual(
     processor.model.getSurface(surfaceId)!.dataModel.get('/'),
-    undefined,
+    {},
   );
   const normal = accounting();
   const original = processor.processMessages;
@@ -200,7 +177,7 @@ test('scratch admission is exact, occurs before processor mutation and releases 
     throw new Error('injected processor failure');
   };
   assert.throws(
-    () => applyDirectDataPatch(processor, update('/', 1), normal.budget),
+    () => applyDirectDataPatch(processor, update('/', { x: 1 }), normal.budget),
     /injected/,
   );
   assert.equal(normal.used, 0);
@@ -266,23 +243,19 @@ class DirectSource implements LiveSession {
 }
 const commitCreate = (id: string): A2uiMessage[] => [
   {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
       surfaceId: id,
       catalogId: BASIC_CATALOG_ID,
       sendDataModel: true,
     },
   },
-  { version: 'v0.9', updateDataModel: { surfaceId: id, path: '/' } },
 ];
 
 for (const [name, root, hasData] of [
-  ['create-only', undefined, false],
-  ['removed', undefined, true],
-  ['null', null, true],
+  ['create-only', {}, false],
+  ['nullable field', { saved: null }, true],
   ['object', { saved: 1 }, true],
-  ['array', ['saved'], true],
-  ['primitive', 1, true],
 ] as const) {
   test(`direct ${name} snapshot roots survive commit, incremental updates and reconnect`, async (t) => {
     const source = new DirectSource();
@@ -291,7 +264,11 @@ for (const [name, root, hasData] of [
     const processor = session.getSnapshot().processor!;
     const published: unknown[] = [];
     session.subscribe(() =>
-      published.push(processor.model.getSurface(surfaceId)?.dataModel.get('/')),
+      published.push(
+        structuredClone(
+          processor.model.getSurface(surfaceId)?.dataModel.get('/'),
+        ),
+      ),
     );
     const messages = [
       ...commitCreate(surfaceId),
@@ -356,7 +333,7 @@ for (const policy of ['native', 'hub'] as const) {
     for (const messages of [
       [create],
       commitCreate(surfaceId),
-      [...commitCreate(surfaceId), update('/', null)],
+      [...commitCreate(surfaceId), update('/', {})],
     ]) {
       assert.deepEqual(
         source.apply({
@@ -412,7 +389,7 @@ test('authoritative renderer batches commits, preserves B, and removes the union
     messages: [
       ...commitCreate('a/new'),
       {
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId: 'missing',
           components: [{ id: 'root', component: 'Text', text: 'bad' }],
@@ -467,12 +444,12 @@ test('live-source updates normalize current drafts, return capacity errors and c
     }),
     { ok: true },
   );
-  assert.equal(
+  assert.deepEqual(
     session
       .getSnapshot()
       .processor!.model.getSurface(surfaceId)!
       .dataModel.get('/'),
-    undefined,
+    {},
   );
   source.apply({
     kind: 'update',
@@ -493,17 +470,12 @@ test('live-source updates normalize current drafts, return capacity errors and c
   assert.deepEqual(model.dataModel.get('/'), { draft: 'editing', remote: 2 });
   await model.dispatchAction({ event: { name: 'save', context: {} } }, 'root');
   assert.equal(source.actions.length, 1);
-  assert.deepEqual(source.actions[0]!.metadata, {
-    a2uiClientDataModel: {
-      version: 'v0.9',
-      surfaces: { [surfaceId]: { draft: 'editing', remote: 2 } },
-    },
-  });
+  assert.ok(!('metadata' in source.actions[0]!));
   const denied = source.apply({
     kind: 'update',
     service: 'A',
     epoch: 1,
-    message: update('/100000', 1),
+    message: update('/10000', 1),
     budget: accounting(0).budget,
   });
   assert.deepEqual(denied, { ok: false, code: 'CapacityExceeded' });
@@ -551,7 +523,7 @@ test('an unknown direct catalog component fails the authoritative apply without 
     messages: [
       ...commitCreate('a/main'),
       {
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId: 'a/main',
           components: [{ id: 'root', component: 'UnregisteredComponent' }],

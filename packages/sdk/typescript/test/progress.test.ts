@@ -42,7 +42,7 @@ test('tabs preserve titles and sibling children across renders', async () => {
     }),
     [
       {
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId: 'main',
           components: fixture.afterUpdateComponents,

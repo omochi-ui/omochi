@@ -72,7 +72,7 @@ try {
     assert.equal(state.count, expectedCount);
     assert.equal(
       update.updateComponents.components.find(
-        (component) => component.id === 'count',
+        (component) => component.id === 'x636f756e74',
       ).text,
       `Count: ${expectedCount}`,
     );

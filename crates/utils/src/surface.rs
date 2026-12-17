@@ -62,7 +62,7 @@ impl TextSurface {
             },
         )?;
         ui.text_with(
-            output.fenced(),
+            output.display_text(),
             TextOptions {
                 key: Some("output".into()),
                 ..Default::default()

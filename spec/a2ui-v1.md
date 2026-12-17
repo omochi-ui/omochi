@@ -31,20 +31,50 @@ After substituting a2ui_flutter/a2ui_flutter.dart for genui/genui.dart,
 Port SurfaceController, ChatMessage, Surface and client functions to the new
 Core and Flutter APIs. Include integration tests and custom widgets in the port.
 
-Keep v0.9 as the default until both renderers, the three SDKs and native
-transport pass mixed-version, replay and authorization tests.
+## Breaking change and rollout
+
+TypeScript, Python, Rust, native utilities, Gateway, Hub, Web and Flutter
+support only the wire version `"1.0"`. A v0.9 frame is rejected, including
+when it targets a live 1.0 surface. There is no fallback or negotiation.
+
+Upgrade publishers and consumers together. For a staged rollout, first
+use the dual-version stack through [PR #43](https://github.com/omochi-ui/omochi/pull/43),
+switch every producer to 1.0, and then deploy the 1.0-only release.
+Remove explicit legacy version settings. A rollback to v0.9 requires
+compatible binaries on both sides. Reconnect services to recreate their
+surfaces after changing versions.
+
+SDK declarations keep IR v2. The standard catalog ID and generated common
+type references now use `v1_0`. Regenerate custom catalog bindings and
+check their renderer implementations. For hand-written messages, use
+`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` for Basic.
+
+| Consumer | Released support | Omochi adapters and limits |
+| --- | --- | --- |
+| Native Gateway v4, Hub and browser transport | 1.0 | Route by surface version, validate before replay and preserve resource leases |
+| Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Explicit null as the sole Button input becomes empty context because Web Core rejects a null expression. Both resolve to null in the handler. |
+| a2ui_core 0.11.0, a2ui_flutter 0.7.0, material_ui 1.14.0 | 1.0 | Replace GenUI controllers and widgets, preserve keyed templates, adapt validation, actions and resource access |
+
+Bind submitted fields explicitly in event context. A 1.0 action omits the
+legacy full-model metadata. Text headings and List styles use
+`@metadata.extensions.omochiHeading` and `omochiListStyle`. TextField
+requires a value and regex validation uses `@checks`. These presentation
+extensions may be ignored by other renderers.
+
+Check the shared dashboard with `bun run test:dashboard-sharing`, the CLI
+with `bun run test:native-renderer` and a Python form with
+`bun run test:python-renderer`. Run `flutter test` from `apps/mobile` with
+the native bridge built as described in the [mobile README](../apps/mobile/README.md).
 
 ## Supported profile
 
-A service selects one explicit wire version. Each active surface keeps the
-version of its create message. A new generation may reuse a deleted ID.
+Use `"1.0"` on every message. A new generation may reuse a deleted ID.
 Reject an active duplicate, a mismatched update or action, and unknown
 versions. A 1.0 delete for an absent surface has no effect. Do not translate
 between versions in Gateway v4 or change resources/1. Route client events
 only to the owning service and generation under its existing lease.
 
-Use one default catalog per surface. Translate the standard v0.9 catalog ID
-to the pinned Basic Catalog for 1.0. Keep custom catalog IDs distinct.
+Use one default catalog per surface. Use the pinned Basic Catalog by default. Keep custom catalog IDs distinct.
 Use the existing child ID, child list, template and event structures.
 Do not accept reverse RPC, partial messages or cross-catalog dispatch as
 part of this profile.
@@ -60,6 +90,13 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+Generated catalogs can supply `@checks` directly. Declaring both `checks`
+and `@checks` on one node is an error.
+
+Web and Flutter display plain Text literally. Set
+`@metadata.extensions.omochiMarkdown` to true to render Markdown.
+Markdown image syntax also enables this mode for existing producers.
+Image requests use the same scoped resolver as Image components.
 
 ### State
 
@@ -67,8 +104,9 @@ Require value on 1.0 updates. Preserve inline null fields and interpret a
 non-root null patch as deletion. Use object roots and replace arrays as a
 unit for deletions. Reject invalid indices before allocation. Validate a
 candidate before publishing or notifying. Reset only the changed local
-key and preserve drafts on other keys. Keep the v0.9 distinction between
-an absent value and an explicit null.
+key and preserve drafts on other keys. For an explicit null field or
+empty key, replace its containing object. Reject a diff that would require
+replacing the entire model or all local drafts to preserve such a field.
 
 ## Conformance
 

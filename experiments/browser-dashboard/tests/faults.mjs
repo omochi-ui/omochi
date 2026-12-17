@@ -112,7 +112,7 @@ export async function faultChecks({
     );
     assert.equal(
       await browser.evaluate(
-        `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(oldLease)},{version:'v0.9',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
+        `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(oldLease)},{version:'1.0',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
       ),
       true,
     );

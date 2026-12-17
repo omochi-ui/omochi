@@ -11,7 +11,7 @@ struct Screen {
 impl Screen {
     fn new() -> Self {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+            "../../../../spec/fixtures/native-renderer-1.0.json"
         ))
         .unwrap();
         let mut panel = Panel::default();
@@ -105,10 +105,7 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
         "mail"
     );
     assert_eq!(action["action"]["context"]["contact"]["subscribed"], true);
-    assert_eq!(
-        action["metadata"]["a2uiClientDataModel"]["surfaces"]["main"]["users"][1]["name"],
-        "Ren"
-    );
+    assert!(action.get("metadata").is_none());
     s.click("Media");
     assert!(!s.has("Name: Miki"));
     s.click("Details");
@@ -135,7 +132,7 @@ fn theme_identity_appears_before_the_first_component_batch() {
         ),
     ] {
         let mut panel = Panel::default();
-        panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":theme}})).unwrap();
+        panel.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","metadata":{"extensions":{"omochiTheme":theme}}}})).unwrap();
         let ctx = Context::default();
         let start = std::time::Instant::now();
         loop {
@@ -163,7 +160,7 @@ fn theme_identity_appears_before_the_first_component_batch() {
 #[test]
 fn formatted_button_renders_the_visible_markdown_label() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"caption","action":{"event":{"name":"confirm"}}},
         {"id":"caption","component":"Text","text":"**日 *月*** and `code`"}
     ]}})).unwrap();
@@ -175,7 +172,7 @@ fn formatted_button_renders_the_visible_markdown_label() {
 #[test]
 fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Text","text":"one **two** three"}
     ]}})).unwrap();
     let mut output = s.ctx.run_ui(Default::default(), |ui| {
@@ -201,8 +198,8 @@ fn bold_adds_ink_only_to_emphasized_glyphs_with_the_default_font() {
 #[test]
 fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
     let mut panel = Panel::default();
-    panel.apply(&serde_json::json!({"version":"v0.9.1","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json","theme":{"primaryColor":"#ffffff"}}})).unwrap();
-    panel.apply(&serde_json::json!({"version":"v0.9.1","updateComponents":{"surfaceId":"main","components":[
+    panel.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","metadata":{"extensions":{"omochiTheme":{"primaryColor":"#ffffff"}}}}})).unwrap();
+    panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"text","variant":"primary","action":{"event":{"name":"save"}}},
         {"id":"text","component":"Text","text":"**Save** `now`"}
     ]}})).unwrap();
@@ -232,7 +229,7 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
 #[test]
 fn set_empty_time_clamps_to_minute_precision_minimum() {
     let mut s = Screen::new();
-    s.panel.apply(&serde_json::json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"DateTimeInput","label":"Time","value":{"path":"/time"},"enableTime":true,"min":"09:30"}
     ]}})).unwrap();
     s.frame(vec![]);

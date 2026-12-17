@@ -15,11 +15,11 @@ test('applications resolve arbitrary media schemes without an Omochi resource ro
   try {
     renderer.apply([
       {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: { surfaceId: 'any/id', catalogId: resourceCatalog.id },
       },
       {
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId: 'any/id',
           components: [

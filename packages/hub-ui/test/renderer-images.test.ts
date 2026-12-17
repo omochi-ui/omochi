@@ -310,15 +310,19 @@ test('image transport wraps untrusted service fields, acknowledges application a
   socket.onopen!();
   socket.push({ omochi: 'images/1', kind: 'hello' });
   const create = {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
       surfaceId: 'main',
       catalogId:
-        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      metadata: {
+        extensions: {
+          omochi: 'images/1',
+          kind: 'image',
+          reference: 'attacker',
+        },
+      },
     },
-    omochi: 'images/1',
-    kind: 'image',
-    reference: 'attacker',
   };
   socket.push({
     omochi: 'images/1',
@@ -356,7 +360,7 @@ test('image transport wraps untrusted service fields, acknowledges application a
     kind: 'update',
     sequence: 2,
     handle: null,
-    message: { version: 'v0.9', deleteSurface: { surfaceId: 'main' } },
+    message: { version: '1.0', deleteSurface: { surfaceId: 'main' } },
   });
   assert.equal((images as BrowserImages | null)?.scope('main'), undefined);
   socket.onclose!({ reason: 'session ended', code: 1009 });

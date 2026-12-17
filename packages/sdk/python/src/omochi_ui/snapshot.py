@@ -233,7 +233,7 @@ class A2uiSnapshot:
         validate_message_surface_id(message)
         version = message.get("version")
         kinds = message.keys() & _FIELDS.keys()
-        if version not in ("v0.9", "1.0") or len(kinds) != 1:
+        if version != "1.0" or len(kinds) != 1:
             raise ValueError("invalid A2UI message")
         kind = kinds.pop()
         update = message[kind]

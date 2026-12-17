@@ -3,7 +3,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
 
 import '../action_input.dart';
-import '../context_codec.dart';
 import '../messages.dart';
 
 ComponentWidgetBuilder nativeButton(
@@ -26,9 +25,7 @@ ComponentWidgetBuilder nativeButton(
         catalog.invoke,
         functions: catalog.functions.keys.toSet(),
       );
-      final input = await resolver.resolve(
-        eventContext(event, legacy: !owner.dataContext.atLeastV10),
-      );
+      final input = await resolver.resolve(event['context'] ?? {});
       final summary = await resolver.resolve(event['userMessage']);
       if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
       await owner.surface.dispatchAction({

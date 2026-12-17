@@ -59,13 +59,9 @@ are not included in the encoded snapshot pool. The copy prevents renderer/form
 mutation from changing source state. A retained committed BoundedSnapshot stays
 charged until replaced/removed. No cached uncharged replay array is kept.
 
-The source replay used for byteSize is distinct from the renderer payload: after
-every createSurface, renderer payload inserts an updateDataModel for that Surface
-with path:'/' and no value, before its component/data replay. Include these
-synthetic wrapper bytes in the preflight delivery reservation, not snapshot pool.
-This initializes the installed processor's default {} to the source's missing
-root. A later real root message overrides it normally. No draft exists at initial
-creation; notifications/actions stay suppressed through initialization.
+The renderer receives the same operations with prefixed surface IDs.
+A create without data uses the processor's empty object root. Inline data
+is replayed as an explicit root value to preserve null fields.
 
 ## Replay and byte definition
 
@@ -74,16 +70,14 @@ map in first-insertion order, a JSON data root, and hasData. Use the existing
 A2uiSnapshot rules: duplicate create and update of unknown Surface reject;
 deleting an unknown Surface is a no-op; a deleted ID can be created again.
 Component updates replace the complete stored component by ID and preserve its
-map position; sequential duplicate IDs in one update leave the last value.
-A replacement that omits its type inherits the preceding type for that ID, including within the same batch. Components are not deep-merged. create-only, components, and data replay order
+map position; duplicate IDs within a single frame are rejected.
+Components are not deep-merged. create-only, components, and data replay order
 is per Surface: create, at most one updateComponents if nonempty, then root
 updateDataModel if hasData. No delete messages are retained.
 
 byteSize is the sum of UTF-8 JSON.stringify lengths of these replay messages,
 without array brackets, separators between messages, native envelope or length
-header. Empty state costs zero. JSON.stringify emits compact JSON. Missing data
-root replays updateDataModel with surfaceId/path:'/' and no value; JSON null is
-distinct from missing. All replay wrappers and field/key strings are counted,
+header. Empty state costs zero. JSON.stringify emits compact JSON. A surface without data omits the data update. All replay wrappers and field/key strings are counted,
 not just component/data values. Local merged replay messages may exceed 4 MiB;
 they are internal and never sent on a gateway stream. A replay total is <=16 MiB.
 
@@ -154,19 +148,11 @@ candidate alone would fit; manager retracts the affected service and frees it.
 This transient headroom rule is deliberate and testable. The retained-size bound
 does not promise that allocator copies or renderer heaps equal these numbers.
 
-For data paths, '' and '/' replace the root (missing value removes the root).
-At intermediate positions, a primitive/missing node becomes array when the next
-segment is a canonical decimal index, otherwise object. Array nonnumeric segments
-reject. Setting an index past length virtually fills the gap with holes/nulls for
-byte counting; only admitted candidates allocate the new array length. Removing
-an array index shifts own later indices left and decrements length, including
-holes. A missing/out-of-range final leaf deletion does nothing after traversal;
-traversal still materializes missing/primitive parents even on deletion, as core
-and Rust do (deleting /a/b from {} leaves {a:{}}). Object assignment uses own data
-properties and preserves JS enumerable-key ordering; deletion omits that key.
-These are the semantics of core's updateAtPointer, including replacement of a
-primitive intermediate node and JSON serialization of holes. Count virtual array
-length/gaps arithmetically rather than looping over a huge unadmitted index.
+Every update requires a value. The empty path and '/' replace the root
+with an object. A null at a non-root object key deletes it. Deleting a
+missing key leaves its parents unchanged. Replace a whole array to remove
+an item. Reject traversal through a scalar and array indices above 10,000.
+Measure sparse gaps as JSON nulls before allocating the array.
 
 Core data-patch.ts exports this pure, synchronous plan. BoundedSnapshot uses it
 for each updateDataModel and accounts for root byteSize plus replay wrappers.
@@ -226,21 +212,9 @@ Commit replay consists of already materialized root messages and bypasses it too
 1. Resolve the captured namespaced Surface and read surface.dataModel.get('/').
    This is the current live root, including unfinished local input. Never substitute
    the server-only BoundedSnapshot root here.
-2. Call core/browser planDataPatch on that root with the incoming path (default
-   '/'), value-presence flag and detached incoming value. Do not pass the original
-   nested patch to MessageProcessor or call DataModel.set with that path.
-3. Measure the resulting root update message using plan.byteSize plus exact
-   compact JSON wrapper/surfaceId/path lengths. A missing root omits value. Check
-   resulting message depth<=128 and call budget.reserve(normalizedMessageBytes)
-   before materialize. The incoming routed payload charge remains live, so their
-   sum must fit the 16 MiB delivery pool. This explicit transient headroom rule
-   may reject a candidate that would fit alone. No clone occurs on rejection.
-4. Materialize the detached candidate and synchronously call processMessages once
-   with `{version:'v0.9',updateDataModel:{surfaceId,path:'/',value:candidate}}`,
-   omitting value when candidate is undefined. The installed processor's root
-   replacement API preserves its signals without using its differing patch parser.
-   Release the scratch reservation in finally after that call; the resulting
-   renderer model is ordinary renderer heap, outside encoded delivery accounting.
+2. Plan the patch against that root. Validate path and depth limits, then
+   reserve the projected root update size before applying the incremental
+   message through MessageProcessor. Release the reservation in finally.
 
 The source disallows actions during synchronous apply and enables them again only
 after success. Failure returns the appropriate ApplyResult and retracts only this
@@ -250,19 +224,10 @@ installed A2UI or native/local patch behavior.
 
 The same renderer module exports
 `applyDirectCreate(processor: Processor, message: A2uiMessage, budget: RenderBudget): void`.
-For a direct ready-state createSurface, reserve the exact serialized size of one
-synthetic root-removal message in addition to the active create payload, then
-processMessages([create, rootRemoval]) once, releasing scratch in finally. It
-initializes root to undefined before publishing the Surface. Commit replay already
-contains this initialization in its reserved payload and does not call this helper.
-Later real updateDataModel messages use the normal shared planner. Native/local
-creation keeps its existing {} default. No server-data flag or shadow client-root
-cache is required: an untouched direct Surface starts with the same missing root
-as BoundedSnapshot. A first /0 update therefore creates an array in both paths.
-
-A partial server patch preserves client edits outside its affected subtree. An
-array removal shifts all subsequent values, including local edits. A server root
-replacement is authoritative and replaces every draft in that Surface. A generation
+For a direct create, reserve the serialized create message while the
+renderer installs the surface and any inline data and components. Release
+the reservation in finally. A partial patch preserves unrelated drafts.
+A server root replacement is authoritative and replaces every draft in that Surface. A generation
 change/reconnect creates fresh leases and server replay; drafts are not persisted
 across that boundary. Test live/replay equivalence without client edits; with edits
 test preservation against the shared patch applied to the edited live root, not
@@ -275,8 +240,7 @@ Create `packages/browser-hub/test/snapshot.test.ts`,
 `packages/renderer/test/data-patch.test.ts`.
 Compare jsonBytes against TextEncoder(JSON.stringify(...)) on bounded fixtures:
 ASCII, escapes, BMP, astral and lone-surrogate strings, numeric edges, null/holes,
-object keys and nested values. Test root removal/null, array hole expansion/delete
-shift, primitive-path replacement, component replacement/insertion, duplicate
+object keys and nested values. Test invalid root removal, array hole expansion and replacement, component replacement/insertion, duplicate
 creates and delete/recreate. Replay parity uses the existing A2uiSnapshot with
 identical legal messages; it is the oracle only for accepted semantics, not bounds.
 
@@ -289,15 +253,10 @@ value and assert snapshot replay remains unchanged. Test thrown partial renderer
 commit removes only its service and never makes it action-ready.
 
 Installed-processor tests must apply live data updates and compare get('/') to a
-fresh materialized replay for array delete/shift, primitive-parent replacement,
-root removal/null, sparse writes, empty/escaped segments, canonical/leading-zero
-indices and delete through missing parents. Also render ordinary bound fields,
-perform a draft edit, patch a different field and assert the draft and action
-metadata survive. Test root replacement clears the draft as specified, snapshot
+fresh replay for array replacement, sparse writes, escaped paths and object
+deletion. Verify unrelated drafts survive and root replacement clears drafts. Test that snapshot
 ownership is isolated, exact/+1 scratch limits, no materialize on failed reserve,
 all charges release on throw, another service remains ready, and native bypass
 retains its previous path behavior. Use the actual installed MessageProcessor.
-Include create-only/missing root followed by first /0, /a/b or deletion, both in
-initial replay and ready-state delete/recreate. Check missing versus explicit {},
-null and array roots; count synthetic initialization bytes at exact/+1 delivery
-limits, and verify no Surface becomes actionable between create and initialization.
+Include create-only surfaces, explicit object data, invalid scalar roots and
+recreation after deletion. Check delivery limits at the boundary and one byte over.

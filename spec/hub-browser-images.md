@@ -9,7 +9,7 @@ The new transport uses the common `SurfaceHandle::image` resolver for Image comp
 The server first sends `{"omochi":"images/1","kind":"hello"}`. Every A2UI message is wrapped by the adapter:
 
 ```json
-{"omochi":"images/1","kind":"update","sequence":1,"snapshotEnd":false,"handle":"opaque-surface-token","message":{"version":"v0.9","createSurface":{"surfaceId":"node~service/main","catalogId":"..."}}}
+{"omochi":"images/1","kind":"update","sequence":1,"snapshotEnd":false,"handle":"opaque-surface-token","message":{"version":"1.0","createSurface":{"surfaceId":"node~service/main","catalogId":"..."}}}
 ```
 
 Sequence numbers start at 1. `message` and `handle` may be null; a null message with `snapshotEnd: true` ends the frozen snapshot. The renderer applies the message and sends `{"omochi":"images/1","kind":"ack","sequence":1}` before the server delivers another batch. The snapshot and following updates share an atomic cursor. A subscription has only one batch in flight and no separate unbounded socket event queue. Each browser has an independent subscription.

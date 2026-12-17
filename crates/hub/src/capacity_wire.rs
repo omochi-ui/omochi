@@ -85,7 +85,7 @@ async fn serve_stream(
             let route = format!("{node}~{service}");
             opens.lock().await.push(route.clone());
             write_frame(&mut writer, &ServiceFrame::SnapshotStart).await?;
-            write_frame(&mut writer,&ServiceFrame::Message { message:json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}) }).await?;
+            write_frame(&mut writer,&ServiceFrame::Message { message:json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}) }).await?;
             write_frame(&mut writer, &ServiceFrame::SnapshotEnd).await?;
             loop {
                 // Keep partial action reads intact while injecting updates.
@@ -195,8 +195,8 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
     // Six independently valid 3 MiB Surface models exceed one service's 16 MiB
     // retained snapshot. Neither a whole wire frame nor a single model is oversized.
     for index in 0..6 {
-        updates.send((bad.clone(),Arc::new(json!({"version":"v0.9","createSurface":{"surfaceId":format!("large{index}"),"catalogId":"test"}})))).unwrap();
-        updates.send((bad.clone(),Arc::new(json!({"version":"v0.9","updateDataModel":{"surfaceId":format!("large{index}"),"path":"/","value":"x".repeat(3*1024*1024)}})))).unwrap();
+        updates.send((bad.clone(),Arc::new(json!({"version":"1.0","createSurface":{"surfaceId":format!("large{index}"),"catalogId":"test"}})))).unwrap();
+        updates.send((bad.clone(),Arc::new(json!({"version":"1.0","updateDataModel":{"surfaceId":format!("large{index}"),"path":"/","value":{"payload":"x".repeat(3*1024*1024)}}})))).unwrap();
     }
     wait_for(&hub, |services| {
         services
@@ -231,7 +231,7 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
         assert!(!batch.snapshot_end, "healthy service disappeared");
     };
     handle
-        .action(json!({"version":"v0.9","action":{"name":"click"}}))
+        .action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"name":"click"}}))
         .await
         .unwrap();
     let (route, action) = tokio::time::timeout(Duration::from_secs(3), received.recv())

@@ -16,11 +16,7 @@ export class SurfaceWire {
       version: this.version,
       createSurface: {
         surfaceId: this.surfaceId,
-        catalogId:
-          this.version === '1.0' && catalogId === BASIC_CATALOG.id
-            ? v1.BASIC_V1
-            : catalogId,
-        ...(this.version === 'v0.9' ? { sendDataModel: true } : {}),
+        catalogId,
       },
     };
   }
@@ -34,7 +30,7 @@ export class SurfaceWire {
 
   data(path: string, value?: JsonValue): A2UIMessage {
     const update: JsonObject = { surfaceId: this.surfaceId, path };
-    if (this.version === '1.0') {
+    {
       const parts = path.slice(1).split('/');
       const bytes = (s: string) => new TextEncoder().encode(s).length;
       if (
@@ -47,14 +43,12 @@ export class SurfaceWire {
           parts.some(
             (part) =>
               !part ||
-              bytes(part.replaceAll('~1', '/').replaceAll('~0', '~')) > 1024 ||
-              ['__proto__', 'constructor', 'prototype'].includes(part),
+              bytes(part.replaceAll('~1', '/').replaceAll('~0', '~')) > 1024,
           ))
       )
         throw new DeclarationError('unrepresentable data patch');
     }
-    if (value !== undefined || this.version === '1.0')
-      update.value = value ?? null;
+    update.value = value ?? null;
     return { version: this.version, updateDataModel: update };
   }
 
@@ -67,12 +61,10 @@ export class SurfaceWire {
 }
 
 export function flatten(
-  version: WireVersion,
   root: NodeIR,
   catalogId: string,
 ): Map<string, JsonObject> {
-  const modern = version === '1.0';
-  if (modern && root.key !== 'root')
+  if (root.key !== 'root')
     throw new DeclarationError('expected root component');
   const result = new Map<string, JsonObject>();
   const setPointer = (
@@ -84,7 +76,7 @@ export function flatten(
       .split('/')
       .slice(1)
       .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
-    if (modern && ['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
+    if (['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
       throw new DeclarationError('reserved slot');
     if (!parts.length)
       throw new Error('slot path must be a non-root JSON Pointer');
@@ -111,21 +103,14 @@ export function flatten(
     else setOwn(target, last, value);
   };
   const visit = (node: NodeIR): string => {
-    const id = modern ? v1.componentId(node.key) : node.key;
+    const id = v1.componentId(node.key);
     const value: JsonObject = {
       id,
       component: node.component,
-      ...(modern
-        ? v1.properties(
-            node.props,
-            node.component,
-            catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
-          )
-        : structuredClone(node.props)),
+      ...v1.properties(node.props, node.component, catalogId),
     };
-    if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId))
-      v1.basic(node.component, value);
-    if (modern) v1.validateChecks(value);
+    if (BASIC_CATALOG.id === catalogId) v1.basic(node.component, value);
+    v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
       const ids = slot.nodes.map(visit);
       if (slot.kind === 'single') {
@@ -147,7 +132,7 @@ export function flatten(
         setPointer(value, slot.path, ids);
       }
     }
-    if (modern && result.has(id))
+    if (result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
     result.set(id, value);
     return id;

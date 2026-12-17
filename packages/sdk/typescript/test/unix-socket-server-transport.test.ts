@@ -146,12 +146,11 @@ test('publishes a discoverable socket and manifest, then removes both on close',
   t.after(() => client.socket.destroy());
   const first = await client.next();
   assert.deepEqual(first, {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
       surfaceId: 'main',
       catalogId:
-        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
-      sendDataModel: true,
+        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
     },
   });
   await client.next();
@@ -185,7 +184,7 @@ test('fans one application out to every client and snapshots for late joiners', 
 
   first.socket.write(
     `${JSON.stringify({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'increment',
         surfaceId: 'main',
@@ -206,7 +205,7 @@ test('fans one application out to every client and snapshots for late joiners', 
   assert.ok(components);
   assert.equal(
     components.updateComponents.components.find(
-      (component) => component.id === 'count',
+      (component) => component.id === 'x636f756e74',
     )?.text,
     'Count: 1',
   );

@@ -165,3 +165,44 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
         .map_err(|e| (e.instance_path().to_string(), e.to_string()))?;
     validate_paths(component).map_err(|message| (String::new(), message))
 }
+
+/// Translate wire expressions to the native view model. The snapshot retains
+/// the original 1.0 keys for replay and validation.
+pub(super) fn view_props(mut node: Value) -> Value {
+    fn expression(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(expression),
+            Value::Object(fields) => {
+                for child in fields.values_mut() {
+                    expression(child);
+                }
+                for key in ["path", "call"] {
+                    if let Some(item) = fields.remove(&format!("@{key}")) {
+                        fields.insert(key.into(), item);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(props) = node.as_object_mut() {
+        props.remove("@catalogId");
+        if let Some(meta) = props.remove("@metadata") {
+            for (extension, field) in [
+                ("omochiHeading", "variant"),
+                ("omochiListStyle", "listStyle"),
+            ] {
+                if let Some(v) = meta.get("extensions").and_then(|e| e.get(extension)) {
+                    props.insert(field.into(), v.clone());
+                }
+            }
+        }
+        for name in ["accessibility", "checks"] {
+            if let Some(v) = props.remove(&format!("@{name}")) {
+                props.insert(name.into(), v);
+            }
+        }
+        props.values_mut().for_each(expression);
+    }
+    node
+}

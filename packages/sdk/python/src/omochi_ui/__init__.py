@@ -6,9 +6,11 @@ from .local_server import LocalServerTransport, omochi_runtime_root
 from .reconcile import PROTOCOL_VERSION, STANDARD_CATALOG, Reconciler
 from .snapshot import A2uiSnapshot
 from .transport import CallbackTransport, StdioTransport, Transport, WebSocketTransport
+from .v1 import BASIC_V1
 
 __all__ = [
     "BASIC_CATALOG",
+    "BASIC_V1",
     "PROTOCOL_VERSION",
     "STANDARD_CATALOG",
     "UI",

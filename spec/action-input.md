@@ -1,13 +1,14 @@
 # Action input expressions
 
-An action's `context.input` is JSON with embedded A2UI v0.9 path references and
+The examples use IR v2 syntax. On the 1.0 wire, the SDK encodes bindings as
+`@path` and calls as `@call`. See [wire versions](a2ui-v1.md).
+
+An action's `context.input` is JSON with embedded path references and
 function calls. The renderer evaluates expressions at click time and sends only
 concrete JSON. SDK schema validation runs before the handler.
 
-When `context` contains an `input` property, its value is the handler input,
-including explicit JSON `null`. Only an absent `context.input` falls back to the
-legacy action-level `input` property; if both are absent, the handler input is
-`null`.
+The handler receives `context.input`. An absent input and an explicit JSON
+`null` both resolve to null. The 1.0 wire rejects action-level `input`.
 
 ## Object composition (capability `omochi.mergeObjects/1`)
 

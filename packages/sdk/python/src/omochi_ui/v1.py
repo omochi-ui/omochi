@@ -222,6 +222,13 @@ def dynamic(v: Any) -> bool:
 
 
 def basic(component: str, props: dict[str, Any]) -> None:
+    # Web Core rejects null expressions. Empty context resolves to the same null input.
+    if component == "Button":
+        action = props.get("action")
+        event = action.get("event") if isinstance(action, dict) else None
+        if isinstance(event, dict) and event.get("context") == {"input": None}:
+            event["context"] = {}
+
     def extension(key: str, value: Any) -> None:
         extensions = props.setdefault("@metadata", {}).setdefault("extensions", {})
         if key in extensions:

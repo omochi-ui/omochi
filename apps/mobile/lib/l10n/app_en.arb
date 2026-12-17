@@ -11,7 +11,7 @@
   "retryImage": "Retry image",
   "errorImageNeedsNativeHub": "Connect the built-in Hub to load this image",
   "errorOversizedMessage": "A2UI message exceeds 4 MiB",
-  "errorInvalidServerMessage": "Expected one A2UI 1.0 or v0.9 server message",
+  "errorInvalidServerMessage": "Expected one A2UI 1.0 server message",
   "errorDisconnectedAction": "Disconnected; action was not sent.",
   "errorStoppedHub": "Built-in Hub is stopped",
   "errorInvalidInvitation": "Invalid or expired Gateway invitation. Create a new invitation on the Gateway.",

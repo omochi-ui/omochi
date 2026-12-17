@@ -7,7 +7,7 @@
 static ImGuiID button_id(omochi::Panel &panel, std::string surface,
                          std::string id) {
   panel.apply(
-      R"({"version":"v0.9","updateComponents":{"surfaceId":")" + surface +
+      R"({"version":"1.0","updateComponents":{"surfaceId":")" + surface +
       R"(","components":[{"id":"root","component":"Column","children":[")" +
       id + R"("]},{"id":")" + id +
       R"(","component":"Button","child":"label","action":{"event":{"name":"run"}}},{"id":"label","component":"Text","text":"Run"}]}})");
@@ -111,8 +111,8 @@ int main(int argc, char **argv) {
   omochi::Panel panel;
   for (std::string surface : {"a###main", "b###main"})
     panel.apply(
-        R"({"version":"v0.9","createSurface":{"surfaceId":")" + surface +
-        R"(","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}})");
+        R"({"version":"1.0","createSurface":{"surfaceId":")" + surface +
+        R"(","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}})");
   auto first = button_id(panel, "a###main", "approve###decision");
   auto second = button_id(panel, "a###main", "reject###decision");
   auto third = button_id(panel, "b###main", "approve###decision");

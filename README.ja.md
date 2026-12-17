@@ -2,6 +2,8 @@
 
 [English](README.md) · 日本語
 
+[A2UI 1.0 への移行（英語）](spec/a2ui-v1.md)
+
 Python・TypeScript・Rustのプログラムに、ブラウザーで操作できるUIを追加できます。
 アプリケーションの言語で状態・アクション・ビューを定義し、
 複数のアプリのビューを1つのダッシュボードにまとめられます。
@@ -18,7 +20,7 @@ flowchart LR
 
   subgraph NativeApp["モバイル・デスクトップアプリ"]
     EmbeddedHub["内蔵Hub"]
-    Flutter["Flutter / GenUI"]
+    Flutter["Flutter / a2ui_flutter"]
   end
 
   App <--> Gateway

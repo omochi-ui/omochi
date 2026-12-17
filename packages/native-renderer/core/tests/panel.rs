@@ -15,20 +15,21 @@ fn shared_fixture_and_recovery() {
     assert_eq!(panel.surface_ids(), ["main"]);
     for invalid in [
         "{broken".to_owned(),
-        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/status","vale":"Done"}}).to_string(),
-        json!({"version":"v0.9","deleteSurface":{"surfaceId":"main","extra":true}}).to_string(),
-        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[]}}).to_string(),
-        json!({"version":"v0.9","action":{},"deleteSurface":{"surfaceId":"main"}}).to_string(),
-        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+        json!({"version":"v0.9","deleteSurface":{"surfaceId":"main"}}).to_string(),
+        json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/status","vale":"Done"}}).to_string(),
+        json!({"version":"1.0","deleteSurface":{"surfaceId":"main","extra":true}}).to_string(),
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[]}}).to_string(),
+        json!({"version":"1.0","action":{},"deleteSurface":{"surfaceId":"main"}}).to_string(),
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"run","component":"Button","child":"label","action":{"event":{"name":"guarded"}},
              "checks":[{"condition":"invalid","message":"Unavailable"}]}
         ]}}).to_string(),
         json!({"version":"v1.0","deleteSurface":{"surfaceId":"main"}}).to_string(),
-        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"status","component":"Text","text":"discarded"},
             {"id":"root","component":"Column","children":["root"]}
         ]}}).to_string(),
-        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/1000000","value":"x"}}).to_string(),
+        json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/items/1000000","value":"x"}}).to_string(),
     ] {
         assert!(panel.apply_json(&invalid).is_err());
         assert!(matches!(panel.items("main"),[Item::Text{text},Item::Button{id,label}]
@@ -41,14 +42,14 @@ fn shared_fixture_and_recovery() {
     panel.apply(&fixture["update"]).unwrap();
     assert!(matches!(&panel.items("main")[0],Item::Text{text} if text=="Done"));
     panel
-        .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":"main"}}))
+        .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
         .unwrap();
     assert!(panel.items("main").is_empty());
     assert!(panel.action("main", "run").is_none());
 }
 
 #[test]
-fn root_binding_resolves_on_create_and_becomes_missing_on_deletion() {
+fn root_binding_survives_rejected_root_deletion() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/native-renderer.json"
     ))
@@ -69,13 +70,13 @@ fn root_binding_resolves_on_create_and_becomes_missing_on_deletion() {
         json!({})
     );
     panel
-        .apply(&json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/"}}))
-        .unwrap();
-    assert!(!panel.can_activate("main", "run"));
+        .apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/"}}))
+        .unwrap_err();
+    assert!(panel.can_activate("main", "run"));
 }
 
 #[test]
-fn actions_share_current_models_from_opted_in_surfaces() {
+fn actions_never_share_other_surface_drafts() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/native-renderer.json"
     ))
@@ -95,7 +96,7 @@ fn actions_share_current_models_from_opted_in_surfaces() {
     }
     let apply_model = |panel: &mut Panel, body| {
         panel
-            .apply(&json!({"version":"v0.9","updateDataModel":body}))
+            .apply(&json!({"version":"1.0","updateDataModel":body}))
             .unwrap();
     };
     apply_model(
@@ -110,23 +111,17 @@ fn actions_share_current_models_from_opted_in_surfaces() {
         &mut panel,
         json!({"surfaceId":"settings","path":"/theme","value":"dark"}),
     );
-    assert_eq!(
-        action(&panel)["metadata"]["a2uiClientDataModel"],
-        json!({
-            "version":"v0.9","surfaces":{"draft":{"text":"new"},"settings":{"theme":"dark"}}
-        })
-    );
-
+    assert!(action(&panel).get("metadata").is_none());
     panel
-        .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":"settings"}}))
+        .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"settings"}}))
         .unwrap();
-    apply_model(&mut panel, json!({"surfaceId":"draft","path":"/"}));
-    assert_eq!(
-        action(&panel)["metadata"]["a2uiClientDataModel"]["surfaces"],
-        json!({"draft":{}})
+    apply_model(
+        &mut panel,
+        json!({"surfaceId":"draft","path":"/","value":{}}),
     );
+    assert!(action(&panel).get("metadata").is_none());
     panel
-        .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":"draft"}}))
+        .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"draft"}}))
         .unwrap();
     assert!(action(&panel).get("metadata").is_none());
 }
@@ -141,7 +136,7 @@ fn malformed_expressions_in_pending_components_reject_their_own_batch() {
     for msg in fixture["initial"].as_array().unwrap() {
         panel.apply(msg).unwrap();
     }
-    let batch = |components: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":components}});
+    let batch = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     for malformed in [
         json!({"id":"pending","component":"Text","text":{"path":"bad~2escape"}}),
         json!({"id":"pending","component":"Button","child":"later","action":{
@@ -175,7 +170,7 @@ fn action_waits_for_references_and_preserves_explicit_null() {
     ))
     .unwrap();
     let mut panel = Panel::default();
-    let button = "action:run";
+    let button = "x616374696f6e3a72756e";
     for msg in &fixture["initial"].as_array().unwrap()[..2] {
         panel.apply(msg).unwrap();
     }
@@ -189,13 +184,13 @@ fn action_waits_for_references_and_preserves_explicit_null() {
         "Done"
     );
 
-    let mut update =
-        json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/$local/next"}});
+    let mut update = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/$local/next","value":null}});
     panel.apply(&update).unwrap();
     assert!(!panel.can_activate("main", button));
     assert!(panel.action("main", button).is_none());
 
-    update["updateDataModel"]["value"] = Value::Null;
+    update["updateDataModel"]["path"] = json!("/$local");
+    update["updateDataModel"]["value"] = json!({"next":null});
     panel.apply(&update).unwrap();
     assert!(panel.can_activate("main", button));
     assert_eq!(
@@ -214,12 +209,12 @@ fn text_binding_survives_components_arriving_before_the_model_change() {
     for msg in fixture["initial"].as_array().unwrap() {
         panel.apply(msg).unwrap();
     }
-    let update = |value| json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/value","value":value}});
+    let update = |value| json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/value","value":value}});
     panel.apply(&update(json!(12))).unwrap();
     panel
         .apply(
-            &json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
-                {"id":"status","component":"Text","text":{"path":"/value"}}
+            &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                {"id":"x737461747573","component":"Text","text":{"@path":"/value"}}
             ]}}),
         )
         .unwrap();
@@ -236,7 +231,7 @@ fn renders_forward_references_and_shared_children_in_display_order() {
     .unwrap();
     let mut panel = Panel::default();
     panel.apply(&fixture["initial"][0]).unwrap();
-    let batch = |components: Value| json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":components}});
+    let batch = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     panel
         .apply(&batch(json!([
             {"id":"root","component":"Column","children":["first","run","second"]},
@@ -280,7 +275,7 @@ fn validates_component_fields_before_replacing_the_panel() {
         panel.apply(msg).unwrap();
     }
     let batch = |components: Value| {
-        json!({"version":"v0.9","updateComponents":{
+        json!({"version":"1.0","updateComponents":{
             "surfaceId":"main","components":components
         }})
     };
@@ -359,10 +354,10 @@ fn surface_order_and_repeated_deletes_match_snapshot_replay() {
     assert_eq!(panel.surface_ids(), ["main", "aux", "last"]);
     assert!(
         panel
-            .apply(&json!({"version":"v0.9","deleteSurface":{"surfaceId":""}}))
+            .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":""}}))
             .is_err()
     );
-    let delete = json!({"version":"v0.9","deleteSurface":{"surfaceId":"aux"}});
+    let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"aux"}});
     panel.apply(&delete).unwrap();
     panel.apply(&delete).unwrap();
     assert_eq!(panel.surface_ids(), ["main", "last"]);
@@ -388,11 +383,11 @@ fn invalid_basic_theme_leaves_the_surface_id_available() {
         json!({"iconUrl":"https://example.org/a b"}),
         json!({"agentDisplayName":null}),
     ] {
-        create["createSurface"]["theme"] = invalid;
+        create["createSurface"]["metadata"]["extensions"]["omochiTheme"] = invalid;
         assert!(panel.apply(&create).is_err(), "accepted {create}");
         assert!(panel.surface_ids().is_empty());
     }
-    create["createSurface"]["theme"] = json!({
+    create["createSurface"]["metadata"]["extensions"]["omochiTheme"] = json!({
         "primaryColor":"#aBc012","iconUrl":"data:image/png;base64,AQID",
         "agentDisplayName":"Demo","customSetting":{"enabled":true}
     });
@@ -405,7 +400,7 @@ fn invalid_basic_theme_leaves_the_surface_id_available() {
 }
 
 #[test]
-fn shared_snapshot_replays_untyped_replacements_into_a_new_panel() {
+fn shared_snapshot_replays_typed_replacements_into_a_new_panel() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/snapshot.json")).unwrap();
     let mut snapshot = omochi_ui::A2uiSnapshot::new();

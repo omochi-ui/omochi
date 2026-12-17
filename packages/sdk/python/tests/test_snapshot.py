@@ -23,7 +23,7 @@ class SnapshotTest(unittest.TestCase):
         snapshot.apply(FIXTURE["messages"][0])
         snapshot.apply(FIXTURE["acceptedGapBoundary"])
         model = snapshot.messages()[-1]["updateDataModel"]["value"]
-        self.assertIs(model[50_000][50_000], True)
+        self.assertIs(model["items"][10_000][10_000], True)
 
     def test_rejected_updates_preserve_replay(self) -> None:
         fixture = FIXTURE["rejectedUpdates"]
@@ -48,36 +48,36 @@ class SnapshotTest(unittest.TestCase):
         snapshot = A2uiSnapshot()
         snapshot.apply(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "createSurface": {"surfaceId": "main", "catalogId": "test"},
             }
         )
         with self.assertRaises(ValueError):
             snapshot.apply(
                 {
-                    "version": "v0.9",
+                    "version": "1.0",
                     "createSurface": {"surfaceId": "main", "catalogId": "test"},
                 }
             )
         with self.assertRaises(ValueError):
             snapshot.apply(
                 {
-                    "version": "v0.9",
+                    "version": "1.0",
                     "updateComponents": {"surfaceId": "other", "components": []},
                 }
             )
 
-    def test_keeps_a_root_deletion_visible_in_the_replay(self) -> None:
+    def test_rejects_a_missing_value_without_changing_replay(self) -> None:
         snapshot = A2uiSnapshot()
         snapshot.apply(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "createSurface": {"surfaceId": "main", "catalogId": "test"},
             }
         )
         snapshot.apply(
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "updateDataModel": {
                     "surfaceId": "main",
                     "path": "/",
@@ -85,13 +85,15 @@ class SnapshotTest(unittest.TestCase):
                 },
             }
         )
-        snapshot.apply(
-            {"version": "v0.9", "updateDataModel": {"surfaceId": "main", "path": "/"}}
-        )
-        self.assertEqual(
-            snapshot.messages()[-1],
-            {"version": "v0.9", "updateDataModel": {"surfaceId": "main", "path": "/"}},
-        )
+        before = snapshot.messages()
+        with self.assertRaises(ValueError):
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateDataModel": {"surfaceId": "main", "path": "/"},
+                }
+            )
+        self.assertEqual(snapshot.messages(), before)
 
 
 if __name__ == "__main__":

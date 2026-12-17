@@ -34,11 +34,7 @@ export class A2uiSnapshot {
     if (typeof id !== 'string') throw new Error('missing surface ID');
     const version = this.snapshot.version(id);
     this.pending.set(value, this.generations.get(id));
-    if (
-      (version && version !== frame.version) ||
-      (frame.version === '1.0' &&
-        (!version || !isV1Client(value, undefined, this.snapshot.catalog(id))))
-    )
+    if (!version || !isV1Client(value, undefined, this.snapshot.catalog(id)))
       throw new Error('invalid client frame');
   }
 }

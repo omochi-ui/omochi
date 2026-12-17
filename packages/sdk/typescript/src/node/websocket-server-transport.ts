@@ -9,7 +9,6 @@ import {
 import { type ResourceStore } from '../resources.js';
 import { createServer, type Server } from 'node:http';
 
-import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { ReceiveQueue, ReceiveQueueOverflowError } from '../receive-queue.js';
@@ -249,18 +248,6 @@ export class WebSocketServerTransport implements Transport {
         }
         this.snapshot.checkClient(value);
         const message = value as JsonObject;
-        if (message.version !== '1.0') {
-          const parsed = A2uiClientMessageSchema.safeParse(value);
-          if (
-            !parsed.success ||
-            parsed.data.version !== 'v0.9' ||
-            ('error' in message &&
-              ('action' in message ||
-                !('error' in parsed.data) ||
-                !('code' in parsed.data.error)))
-          )
-            throw new Error('invalid client frame');
-        }
         if ('error' in message) return;
         // Never dispatch legacy commands from client extensions.
         delete message.type;

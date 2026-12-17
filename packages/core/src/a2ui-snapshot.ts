@@ -3,12 +3,6 @@ import {
   withComponentType,
 } from './surface-message.js';
 import { updateAtPointer } from './data-model.js';
-import {
-  A2uiMessageSchema,
-  type A2uiMessage,
-  type CreateSurfaceMessage,
-} from '@a2ui/web_core/v0_9';
-
 type Component = Record<string, unknown> & { id: string };
 type Body = { surfaceId: string };
 type Create = Body & {
@@ -24,7 +18,7 @@ export type V1Message = { version: '1.0' } & (
   | { updateDataModel: Body & { path?: string; value: unknown } }
   | { deleteSurface: Body }
 );
-type Message = A2uiMessage | V1Message;
+type Message = V1Message;
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -81,16 +75,8 @@ const fields = new Map([
 ]);
 
 export function parseSurfaceMessage(value: unknown): Message {
-  if (!record(value) || value.version !== '1.0') {
-    const parsed = A2uiMessageSchema.safeParse(value);
-    if (!parsed.success || parsed.data.version !== 'v0.9')
-      throw new Error(
-        parsed.success
-          ? 'unsupported version'
-          : (parsed.error.issues[0]?.message ?? 'invalid A2UI v0.9 message'),
-      );
-    return value as A2uiMessage;
-  }
+  if (!record(value) || value.version !== '1.0')
+    throw new Error('unsupported version');
   const keys = Object.keys(value).filter((key) => key !== 'version');
   const kind = keys[0]!;
   const allowed = fields.get(kind);
@@ -122,6 +108,7 @@ export function parseSurfaceMessage(value: unknown): Message {
         typeof node.id !== 'string' ||
         !/^[_\p{XID_Start}]\p{XID_Continue}*$/u.test(node.id) ||
         ids.has(node.id) ||
+        !Object.hasOwn(node, 'component') ||
         typeof node.component !== 'string' ||
         !identifier.test(node.component) ||
         node.component === 'Surface' ||
@@ -149,7 +136,7 @@ export function parseSurfaceMessage(value: unknown): Message {
 }
 
 interface SurfaceSnapshot {
-  create: CreateSurfaceMessage | { version: '1.0'; createSurface: Create };
+  create: { version: '1.0'; createSurface: Create };
   components: Map<string, Record<string, unknown>>;
   data: unknown;
   hasData: boolean;
@@ -174,7 +161,7 @@ export class A2uiSnapshot {
   apply(value: unknown): Message {
     const message = parseSurfaceMessage(value);
     assertMessageSurfaceId(message);
-    const modern = message.version === '1.0';
+
     const body =
       'createSurface' in message
         ? message.createSurface
@@ -215,8 +202,8 @@ export class A2uiSnapshot {
       const updates = components.map((component) => {
         if (typeof component.id !== 'string')
           throw new Error('component must contain a string id');
-        if (modern)
-          validateCatalog(component, surface.create.createSurface.catalogId);
+
+        validateCatalog(component, surface.create.createSurface.catalogId);
         return [component.id, clone(component)] as const;
       });
       for (const [id, component] of updates)
@@ -230,11 +217,11 @@ export class A2uiSnapshot {
       const candidate = updateAtPointer(
         surface.data,
         update.path ?? '/',
-        modern ? update.value !== null : 'value' in update,
+        update.value !== null,
         update.value,
-        modern,
+        true,
       );
-      if (modern) validateReplayDepth(candidate);
+      validateReplayDepth(candidate);
       surface.data = candidate;
       surface.hasData = true;
     } else {

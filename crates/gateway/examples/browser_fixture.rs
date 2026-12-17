@@ -99,13 +99,8 @@ impl Transport for ObservedSdk {
             if let Some(value) = &message
                 && value.get("action").is_some()
             {
-                let surfaces = value["metadata"]["a2uiClientDataModel"]["surfaces"].as_object();
-                let scoped = surfaces.is_some_and(|surfaces| {
-                    surfaces.len() == 1 && surfaces.contains_key("main/nested")
-                });
-                let draft = value["metadata"]["a2uiClientDataModel"]["surfaces"]["main/nested"]["$local"]
-                    ["form"]["text"]
-                    == "unfinished draft";
+                let scoped = value.get("metadata").is_none();
+                let draft = value["action"]["context"]["input"]["draft"] == "unfinished draft";
                 // Report only fixed booleans/IDs; never raw form models or frames.
                 output(json!({"kind":"action-observed","gateway":self.gateway,"service":self.service,"scoped":scoped,
                     "bareTarget":value["action"]["surfaceId"] == "main/nested","draftPresent":draft,
@@ -610,7 +605,7 @@ async fn run() -> Result<()> {
                     .find(|service| service.id == "s")
                     .context("SDK missing")?
                     .generation;
-                sources[0].gateway.action("s", generation, json!({"version":"v0.9","action":{"surfaceId":"main/nested","name":"increment","context":{"input":{"draft":"local","tag":"local"}}}})).await?;
+                sources[0].gateway.action("s", generation, json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","surfaceId":"main/nested","name":"increment","context":{"input":{"draft":"local","tag":"local"}}}})).await?;
                 output(json!({"kind":"local-enqueued"}))?;
             }
             Some("fault") => {

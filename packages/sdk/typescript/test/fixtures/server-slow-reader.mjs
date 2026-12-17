@@ -26,15 +26,15 @@ const resource = resources
   .split('/')
   .at(-1);
 const create = (surfaceId) => ({
-  version: 'v0.9',
+  version: '1.0',
   createSurface: {
     surfaceId,
     catalogId:
-      'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+      'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
   },
 });
 const update = (surfaceId, value) => ({
-  version: 'v0.9',
+  version: '1.0',
   updateDataModel: { surfaceId, path: '/', value },
 });
 async function connect(paused = false) {
@@ -134,7 +134,9 @@ try {
   // Updates and resource responses accepted during replay follow its final frame.
   for (let index = 0; index < 18; index++) {
     await transport.send(create(`replay-${index}`));
-    await transport.send(update(`replay-${index}`, 'x'.repeat(1024 * 1024)));
+    await transport.send(
+      update(`replay-${index}`, { payload: 'x'.repeat(1024 * 1024) }),
+    );
   }
   const late = await connect();
   assert.equal((await late.next()).kind, 'hello');
@@ -153,7 +155,7 @@ try {
     assert.deepEqual(await late.next(), create(`replay-${index}`));
     const message = await late.next();
     assert.equal(message.updateDataModel.surfaceId, `replay-${index}`);
-    assert.equal(message.updateDataModel.value.length, 1024 * 1024);
+    assert.equal(message.updateDataModel.value.payload.length, 1024 * 1024);
   }
   assert.deepEqual(await late.next(), live);
   assert.equal((await late.next()).id, 'replay-resource');

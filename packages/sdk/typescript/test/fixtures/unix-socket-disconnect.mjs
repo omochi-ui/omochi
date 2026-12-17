@@ -20,15 +20,15 @@ try {
   await transport.ready;
   const snapshot = [
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: {
         surfaceId: 'main',
         catalogId:
-          'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+          'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
       },
     },
     {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/',
@@ -79,7 +79,7 @@ with socket.socket(socket.AF_UNIX) as client:
   }
   const received = transport[Symbol.asyncIterator]();
   const action = {
-    version: 'v0.9',
+    version: '1.0',
     action: {
       name: 'increment',
       surfaceId: 'main',

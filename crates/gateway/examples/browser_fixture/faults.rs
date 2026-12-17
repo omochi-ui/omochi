@@ -173,7 +173,7 @@ pub fn listen(
                                                     write_frame(&mut writer, &frame).await?;
                                                 }
                                                 if mode.as_deref() == Some("delete-recreate") && kind == "snapshotEnd" {
-                                                    write_frame(&mut writer, &json!({"kind":"message","message":{"version":"v0.9","deleteSurface":{"surfaceId":"main/nested"}}})).await?;
+                                                    write_frame(&mut writer, &json!({"kind":"message","message":{"version":"1.0","deleteSurface":{"surfaceId":"main/nested"}}})).await?;
                                                     faults.hold().await;
                                                     for message in &replay { write_frame(&mut writer, message).await?; }
                                                     super::output(json!({"kind":"surface-recreated"}))?;
