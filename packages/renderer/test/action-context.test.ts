@@ -40,6 +40,13 @@ test('button action helpers use the surface catalog when the component names a d
       handled.push(input);
     },
   );
+  for (const id of [
+    'legacy-static',
+    'modern-static',
+    'legacy-bound',
+    'modern-bound',
+  ])
+    app.surface(id, () => {});
   const runtime = app.build();
   t.after(() => runtime.shutdown());
   const messages: unknown[] = [];
