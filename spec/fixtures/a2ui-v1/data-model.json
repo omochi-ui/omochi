@@ -1,0 +1,76 @@
+[
+  {
+    "before": {
+      "old": 1,
+      "items": [
+        0,
+        1
+      ]
+    },
+    "after": {
+      "items": [
+        1
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/items",
+          "value": [
+            1
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/old",
+          "value": null
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "x": {
+        "a": 0
+      }
+    },
+    "after": {
+      "x": {
+        "a": 2
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/x/a",
+          "value": 2
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "a/b": 1
+    },
+    "after": {
+      "a/b": 2
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/a~1b",
+          "value": 2
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,84 @@
+{
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "main",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@path": "name"
+            }
+          },
+          {
+            "id": "root",
+            "component": "Column",
+            "children": {
+              "componentId": "item",
+              "path": "/items"
+            }
+          }
+        ],
+        "dataModel": {
+          "items": [
+            {
+              "name": "tea"
+            },
+            {
+              "name": "water"
+            }
+          ],
+          "initial": null,
+          "obsolete": 3,
+          "$local": {
+            "draft": "edited",
+            "form": "old"
+          }
+        }
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items",
+        "value": [
+          {
+            "name": "tea"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/obsolete",
+        "value": null
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/$local/form",
+        "value": "reset"
+      }
+    }
+  ],
+  "expectedData": {
+    "items": [
+      {
+        "name": "tea"
+      }
+    ],
+    "initial": null,
+    "$local": {
+      "draft": "edited",
+      "form": "reset"
+    }
+  }
+}
