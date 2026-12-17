@@ -1,8 +1,31 @@
 from __future__ import annotations
 
-import copy
 import re
 from typing import Any
+
+from .v1 import valid_metadata
+
+
+def _clone(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, (list, dict)) and depth >= 127:
+        raise ValueError("replay depth exceeded")
+    if isinstance(value, list):
+        return [_clone(v, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {k: _clone(v, depth + 1) for k, v in value.items()}
+    return value
+
+
+def _calls(value: Any, catalog: str) -> None:
+    if isinstance(value, dict):
+        if "@call" in value and value.get("catalogId", catalog) != catalog:
+            raise ValueError("wrong function catalog")
+        for v in value.values():
+            _calls(v, catalog)
+    elif isinstance(value, list):
+        for v in value:
+            _calls(v, catalog)
+
 
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 
@@ -38,26 +61,44 @@ def _is_container(value: Any) -> bool:
     return isinstance(value, (dict, list))
 
 
-def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
+def _set_index(target: list[Any], index: int, value: Any) -> None:
+    # A write past the end leaves JSON nulls, matching a sparse array on the wire.
+    while len(target) <= index:
+        target.append(None)
+    target[index] = value
+
+
+def _update_at_pointer(
+    root: Any, path: str, present: bool, value: Any, modern: bool = False
+) -> Any:
+    if not isinstance(path, str) or len(path.encode()) > 8192:
+        raise ValueError("invalid path")
+    if modern:
+        path = re.sub("/+", "/", path).rstrip("/")
+        if not path and not isinstance(value, dict):
+            raise ValueError("1.0 requires an object root")
+        if root is _MISSING:
+            root = {}
+        present = value is not None
     if path in ("", "/"):
-        return copy.deepcopy(value) if present else _MISSING
-
-    remaining_gaps = 100_000
-
-    def set_index(target: list[Any], index: int, entry: Any) -> None:
-        nonlocal remaining_gaps
-        gaps = max(index - len(target), 0)
-        if gaps > remaining_gaps or index >= 0xFFFF_FFFF:
-            raise ValueError("data model array growth exceeds allocation limit")
-        remaining_gaps -= gaps
-        if index >= len(target):
-            target.extend([None] * gaps)
-            target.append(entry)
-        else:
-            target[index] = entry
+        return _clone(value) if present else _MISSING
 
     parts = _pointer_parts(path)
-    result: Any = copy.deepcopy(root) if root is not _MISSING else None
+    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
+        raise ValueError("path limit exceeded")
+    budget = 100000
+
+    def index_of(key: str) -> int:
+        nonlocal budget
+        if len(key) > 6 or not _is_array_index(key):
+            raise ValueError("invalid array index")
+        position = int(key)
+        budget -= max(0, position - len(current))
+        if budget < 0 or (modern and position > 10000):
+            raise ValueError("array index limit exceeded")
+        return position
+
+    result: Any = _clone(root) if root is not _MISSING else None
     if not _is_container(result):
         result = [] if _is_array_index(parts[0]) else {}
     current: Any = result
@@ -69,14 +110,22 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
                 raise ValueError(
                     f"array data model path segment must be an index: {part!r}"
                 )
-            position = int(part)
+            position = index_of(part)
             child = current[position] if position < len(current) else None
             if not _is_container(child):
+                if modern and not present:
+                    return result
+                if modern and child is not None:
+                    raise ValueError("cannot traverse scalar")
                 child = [] if _is_array_index(next_part) else {}
-                set_index(current, position, child)
+                _set_index(current, position, child)
         else:
             child = current.get(part)
             if not _is_container(child):
+                if modern and not present:
+                    return result
+                if modern and child is not None:
+                    raise ValueError("cannot traverse scalar")
                 child = [] if _is_array_index(next_part) else {}
                 current[part] = child
         current = child
@@ -87,13 +136,15 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
             raise ValueError(
                 f"array data model path segment must be an index: {last!r}"
             )
-        position = int(last)
+        if modern and not present:
+            raise ValueError("replace the array to delete an item")
+        position = index_of(last)
         if present:
-            set_index(current, position, copy.deepcopy(value))
+            _set_index(current, position, _clone(value))
         elif position < len(current):
             del current[position]
     elif present:
-        current[last] = copy.deepcopy(value)
+        current[last] = _clone(value)
     else:
         current.pop(last, None)
     return result
@@ -111,72 +162,141 @@ class _SurfaceSnapshot:
         self.has_data = False
 
 
-class A2uiSnapshot:
-    """Materializes one shared A2UI stream so a renderer can join without replaying history.
+_FIELDS = {
+    "createSurface": {
+        "surfaceId",
+        "catalogId",
+        "sendDataModel",
+        "metadata",
+        "components",
+        "dataModel",
+    },
+    "updateComponents": {"surfaceId", "components"},
+    "updateDataModel": {"surfaceId", "path", "value"},
+    "deleteSurface": {"surfaceId"},
+}
 
-    Mirrors the TypeScript implementation in ``packages/sdk/typescript/src/node/snapshot.ts``.
-    Only messages the Runtime itself produced are applied, so the four v0.9 message kinds
-    are matched structurally rather than validated against the wire schema.
-    """
+
+def _components(
+    nodes: Any, modern: bool, surface: _SurfaceSnapshot
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(nodes, list) or (modern and not nodes):
+        raise ValueError("invalid components")
+    components = {}
+    for node in nodes:
+        key = node.get("id") if isinstance(node, dict) else None
+        if not isinstance(key, str) or (
+            modern
+            and (
+                not key.isidentifier()
+                or key in components
+                or not isinstance(node.get("component"), str)
+                or not node["component"].isidentifier()
+                or node["component"] == "Surface"
+            )
+        ):
+            raise ValueError("invalid component")
+        if modern:
+            catalog = surface.create["createSurface"]["catalogId"]
+            access = node.get("@accessibility", {})
+            if (
+                node.get("@catalogId", catalog) != catalog
+                or not isinstance(access, dict)
+                or access.get("live", "off") not in ("assertive", "polite", "off")
+            ):
+                raise ValueError("invalid component")
+            for k, v in node.items():
+                if k != "@metadata":
+                    _calls(v, catalog)
+        replacement = _clone(node)
+        previous = components.get(key, surface.components.get(key))
+        if "component" not in replacement and previous and "component" in previous:
+            replacement["component"] = previous["component"]
+        components[key] = replacement
+    return components
+
+
+class A2uiSnapshot:
+    """Materialize versioned surfaces in creation order for replay."""
 
     def __init__(self) -> None:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
 
+    def version(self, surface_id: str) -> str | None:
+        surface = self._surfaces.get(surface_id)
+        return surface.create["version"] if surface else None
+
     def apply(self, message: dict[str, Any]) -> None:
         validate_message_surface_id(message)
-        if "createSurface" in message:
-            surface_id = message["createSurface"]["surfaceId"]
+        version = message.get("version")
+        kinds = message.keys() & _FIELDS.keys()
+        if version not in ("v0.9", "1.0") or len(kinds) != 1:
+            raise ValueError("invalid A2UI message")
+        kind = kinds.pop()
+        update = message[kind]
+        modern = version == "1.0"
+        if (
+            not isinstance(update, dict)
+            or not isinstance(update.get("surfaceId"), str)
+            or (modern and (len(message) != 2 or update.keys() - _FIELDS[kind]))
+        ):
+            raise ValueError("invalid surface message")
+        surface_id = update["surfaceId"]
+        if self.version(surface_id) not in (None, version):
+            raise ValueError("A2UI version mismatch")
+        if kind == "createSurface":
             if surface_id in self._surfaces:
                 raise ValueError(f"surface already exists: {surface_id!r}")
-            self._surfaces[surface_id] = _SurfaceSnapshot(copy.deepcopy(message))
-        elif "updateComponents" in message:
-            update = message["updateComponents"]
-            surface = self._surface(update["surfaceId"])
-            # Prepare the whole batch before changing the replay retained for new clients.
-            components = {}
-            for component in update["components"]:
-                component_id = component.get("id")
-                if not isinstance(component_id, str):
-                    # Malformed wire messages consistently raise ValueError.
-                    raise ValueError("component must contain a string id")  # noqa: TRY004
-                replacement = copy.deepcopy(component)
-                if "component" not in replacement:
-                    previous = components.get(
-                        component_id, surface.components.get(component_id)
+            surface = _SurfaceSnapshot(_clone(message))
+            if modern:
+                create = surface.create[kind]
+                if (
+                    not isinstance(create.get("catalogId"), str)
+                    or not isinstance(create.get("sendDataModel", False), bool)
+                    or not valid_metadata(create.get("metadata", {}))
+                    or not isinstance(create.get("dataModel", {}), dict)
+                ):
+                    raise ValueError("invalid createSurface")
+                if "components" in create:
+                    surface.components = _components(
+                        create.pop("components"), True, surface
                     )
-                    if previous is not None and isinstance(
-                        previous.get("component"), str
-                    ):
-                        replacement["component"] = previous["component"]
-                components[component_id] = replacement
-            surface.components.update(components)
-        elif "updateDataModel" in message:
-            update = message["updateDataModel"]
-            surface = self._surface(update["surfaceId"])
-            surface.data = _update_at_pointer(
+                if "dataModel" in create:
+                    surface.data = create.pop("dataModel")
+                    surface.has_data = True
+            self._surfaces[surface_id] = surface
+        elif kind == "updateComponents":
+            self._surface(surface_id).components.update(
+                _components(update.get("components"), modern, self._surface(surface_id))
+            )
+        elif kind == "updateDataModel":
+            if modern and "value" not in update:
+                raise ValueError("missing update value")
+            surface = self._surface(surface_id)
+            candidate = _update_at_pointer(
                 surface.data,
                 update.get("path", "/"),
                 "value" in update,
                 update.get("value"),
+                modern,
             )
+            surface.data = _clone(candidate, 2) if modern else candidate
             surface.has_data = True
-        elif "deleteSurface" in message:
-            self._surfaces.pop(message["deleteSurface"]["surfaceId"], None)
         else:
-            raise ValueError("expected an A2UI v0.9 server message")
+            self._surfaces.pop(surface_id, None)
 
     def messages(self) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         for surface_id, surface in self._surfaces.items():
-            messages.append(copy.deepcopy(surface.create))
+            messages.append(_clone(surface.create))
             if surface.components:
                 messages.append(
                     {
-                        "version": "v0.9",
+                        "version": surface.create["version"],
                         "updateComponents": {
                             "surfaceId": surface_id,
                             "components": [
-                                copy.deepcopy(component)
+                                _clone(component)
                                 for component in surface.components.values()
                             ],
                         },
@@ -185,8 +305,10 @@ class A2uiSnapshot:
             if surface.has_data:
                 update: dict[str, Any] = {"surfaceId": surface_id, "path": "/"}
                 if surface.data is not _MISSING:
-                    update["value"] = copy.deepcopy(surface.data)
-                messages.append({"version": "v0.9", "updateDataModel": update})
+                    update["value"] = _clone(surface.data)
+                messages.append(
+                    {"version": surface.create["version"], "updateDataModel": update}
+                )
         return messages
 
     def surface_ids(self) -> list[str]:

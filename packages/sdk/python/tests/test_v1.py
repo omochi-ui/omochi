@@ -6,6 +6,7 @@ from typing import Any
 from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
+from omochi_ui.snapshot import A2uiSnapshot
 from omochi_ui.v1 import component_id, expression
 
 
@@ -91,3 +92,67 @@ class WireTests(unittest.TestCase):
             self.assertEqual(
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
+
+    def test_replay(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")
+        for message in case["messages"]:
+            snapshot.apply(message)
+        replay = snapshot.messages()
+        self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        invalid = fixture("invalid")
+        for message in invalid["schema"] + invalid["state"] + case["messages"][:1]:
+            with self.assertRaises(ValueError):
+                snapshot.apply(message)
+            self.assertEqual(snapshot.messages(), replay)
+        fresh = A2uiSnapshot()
+        for message in replay:
+            fresh.apply(message)
+        self.assertEqual(fresh.messages(), replay)
+        for _ in range(2):
+            fresh.apply({"version": "1.0", "deleteSurface": {"surfaceId": "main"}})
+        fresh.apply(
+            {
+                "version": "v0.9",
+                "createSurface": {"surfaceId": "main", "catalogId": "test"},
+            }
+        )
+        self.assertEqual(len(fresh.messages()), 1)
+
+    def test_data(self) -> None:
+        for case in fixture("data-model"):
+            ir = fixture("basic")["declaration"]
+            declaration = Declaration(
+                "main", ir["catalogId"], node(ir["root"]), case["before"]
+            )
+            reconciler = Reconciler(version="1.0")
+            reconciler.render(declaration)
+            declaration.data = case["after"]
+            self.assertEqual(reconciler.render(declaration), case["messages"])
+
+    def test_independent_model_rows(self) -> None:
+        row = {"n": 1}
+        snapshot = A2uiSnapshot()
+        create = {
+            "surfaceId": "s",
+            "catalogId": "test",
+            "dataModel": {"rows": [row, row]},
+        }
+        with self.assertRaises(ValueError):
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {**create, "metadata": {"extensions": []}},
+                }
+            )
+        snapshot.apply({"version": "1.0", "createSurface": create})
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": "/rows/0/n", "value": 2},
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateDataModel"]["value"]["rows"],
+            [{"n": 2}, {"n": 1}],
+        )

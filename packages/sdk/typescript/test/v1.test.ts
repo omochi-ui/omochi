@@ -1,3 +1,4 @@
+import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
@@ -73,4 +74,86 @@ test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
   assert.equal(missing.value, undefined);
+});
+
+test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
+  const { messages, expectedData } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) snapshot.apply(message);
+  const replay = snapshot.messages();
+  assert.deepEqual(replay[2]!.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: expectedData,
+  });
+  const invalid = fixture('invalid');
+  for (const message of [...invalid.schema, ...invalid.state, messages[0]]) {
+    assert.throws(() => snapshot.apply(message));
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  const fresh = new A2uiSnapshot();
+  for (const message of replay) fresh.apply(message);
+  assert.deepEqual(fresh.messages(), replay);
+  for (let i = 0; i < 2; i++)
+    fresh.apply({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
+  fresh.apply({
+    version: 'v0.9',
+    createSurface: { surfaceId: 'main', catalogId: 'test' },
+  });
+  assert.equal(fresh.messages().length, 1);
+});
+
+test('1.0 data updates include explicit deletion and replace arrays', () => {
+  for (const { before, after, messages } of fixture('data-model')) {
+    const { declaration } = fixture('basic');
+    const r = new Reconciler([], '1.0');
+    r.render({ ...declaration, data: before });
+    assert.deepEqual(r.render({ ...declaration, data: after }), messages);
+  }
+});
+
+test('1.0 only charges newly allocated array gaps', () => {
+  const s = new A2uiSnapshot();
+  let data: JsonValue = 1;
+  for (let i = 0; i < 11; i++) data = [...Array(10000).fill(null), data];
+  const createSurface = {
+    surfaceId: 's',
+    catalogId: 'test',
+    dataModel: { rows: data },
+  };
+  assert.throws(() =>
+    s.apply({
+      version: '1.0',
+      createSurface: { ...createSurface, metadata: { extensions: [] } },
+    }),
+  );
+  s.apply({ version: '1.0', createSurface });
+  const patch = (key: string) =>
+    s.apply({
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's',
+        path: '/' + key + '/10000'.repeat(11),
+        value: 2,
+      },
+    });
+  patch('rows');
+  assert.throws(() => patch('missing'));
+});
+
+test('1.0 retries sibling changes after an invalid reset', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  r.render(declaration);
+  declaration.data.n = 1;
+  const long = 'a'.repeat(1025);
+  declaration.locals[long] = { initial: 1 };
+  assert.throws(() => r.render(declaration));
+  delete declaration.locals[long];
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
+    },
+  ]);
 });

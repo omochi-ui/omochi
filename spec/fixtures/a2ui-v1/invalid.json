@@ -75,6 +75,82 @@
       "deleteSurface": {
         "surfaceId": "main"
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "bad type"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "@accessibility": {
+              "live": "urgent"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "@catalogId": "wrong"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "catalogId": "wrong"
+            }
+          }
+        ]
+      }
     }
   ],
   "inbound": [
