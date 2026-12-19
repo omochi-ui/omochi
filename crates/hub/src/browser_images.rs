@@ -105,6 +105,12 @@ impl References {
             .unwrap()
             .retain(|_, r| r.owner != owner || r.request != request);
     }
+    fn remove_surface(&self, owner: &str, surface: &str) {
+        self.entries
+            .lock()
+            .unwrap()
+            .retain(|_, r| r.owner != owner || r.handle.surface_id() != surface);
+    }
     fn remove_owner(&self, owner: &str) {
         self.entries.lock().unwrap().retain(|_, r| r.owner != owner);
     }
@@ -224,7 +230,10 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
     {
         return;
     }
-    let mut handles: BTreeMap<String, (String, SurfaceHandle)> = BTreeMap::new();
+    // A rejected generation remains bounded by the normal handle limits.
+    // Its absent token disables both actions and image requests until delete.
+    let mut handles: BTreeMap<String, (Option<String>, SurfaceHandle)> = BTreeMap::new();
+    let mut delivered = 0u64;
     // A new handle becomes an action target only once the browser has
     // acknowledged applying the batch that introduced it.
     let mut pending_surface: Option<String> = None;
@@ -245,8 +254,8 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                 let Ok(value) = serde_json::from_str::<Value>(&text) else { break 1002 };
                 if value["omochi"] != "images/1" {
                     let Some(id) = value.get("action").or_else(|| value.get("error")).and_then(|v| v["surfaceId"].as_str()) else { break 1002 };
-                    let Some((_, handle)) = handles.get(id).filter(|(_, handle)| {
-                        pending_surface.as_deref() != Some(id) && !handle.is_cancelled()
+                    let Some((_, handle)) = handles.get(id).filter(|(token, handle)| {
+                        token.is_some() && pending_surface.as_deref() != Some(id) && !handle.is_cancelled()
                     }) else {
                         // No delivered generation can own this action. Apply the same
                         // frame validation as the gateway before dropping a late click.
@@ -260,11 +269,18 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     continue;
                 }
                 match value["kind"].as_str() {
-                    Some("ack") => {
-                        let Some(sequence) = value["sequence"].as_u64() else { break 1002 };
-                        if waiting != Some(sequence) || subscription.acknowledge(sequence).is_err() { break 1002 }
+                    Some(kind @ ("ack" | "reject")) => {
+                        let Some(sequence) = waiting.take() else { break 1002 };
+                        if value["sequence"].as_u64() != Some(delivered) { break 1002 }
+                        if kind == "reject" {
+                            let Ok(batch) = subscription.reject(sequence) else { break 1002 };
+                            let Some(handle) = &batch.handle else { break 1002 };
+                            let surface = handle.surface_id();
+                            let Some((token, _)) = handles.get_mut(surface) else { break 1002 };
+                            *token = None;
+                            owner.references.remove_surface(&owner.id, surface);
+                        } else if subscription.acknowledge(sequence).is_err() { break 1002 }
                         pending_surface = None;
-                        waiting = None;
                     }
                     Some("release") => {
                         let Some(id) = value["id"].as_u64() else { break 1002 };
@@ -272,7 +288,7 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     }
                     Some("image") => {
                         let (Some(id), Some(token), Some(uri)) = (value["id"].as_u64(), value["handle"].as_str(), value["uri"].as_str()) else { break 1002 };
-                        let handle = handles.values().find(|(id, _)| id == token).map(|(_, h)| h);
+                        let handle = handles.values().find(|(id, _)| id.as_deref() == Some(token)).map(|(_, h)| h);
                         let result = match handle {
                             Some(handle) => owner.references.issue(&owner.id, id, handle, uri).await,
                             None => Err(ApiError::new(410, "Image scope expired")),
@@ -295,16 +311,23 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                 handles.retain(|_, (_, h)| !h.is_cancelled());
                 let token = if let Some(handle) = &batch.handle {
                     let surface = handle.surface_id();
+                    if matches!(handles.get(surface), Some((None, _))) {
+                        // Skip further deltas for this rejected generation.
+                        // Only delivered frames consume a wire sequence number.
+                        if subscription.reject(batch.sequence).is_err() { break 1013 }
+                        continue;
+                    }
                     if !handles.contains_key(surface) {
                         if handles.len() >= MAX_HANDLES || handles.keys().map(String::len).sum::<usize>() + surface.len() > MAX_HANDLE_BYTES { break 1009 }
                         pending_surface = Some(surface.to_owned());
-                        handles.insert(surface.into(), (uuid::Uuid::new_v4().simple().to_string(), handle.clone()));
+                        handles.insert(surface.into(), (Some(uuid::Uuid::new_v4().simple().to_string()), handle.clone()));
                     }
-                    handles.get(surface).map(|(token, _)| token.clone())
+                    handles.get(surface).and_then(|(token, _)| token.as_deref())
                 } else { None };
                 // Always wrap service JSON. Service-controlled fields cannot impersonate
                 // transport controls, scopes, acknowledgements or image responses.
-                if send(&mut writer, json!({"omochi":"images/1","kind":"update", "sequence":batch.sequence,
+                delivered += 1;
+                if send(&mut writer, json!({"omochi":"images/1","kind":"update", "sequence":delivered,
                     "snapshotEnd":batch.snapshot_end, "handle":token,"message":batch.message.as_deref()})).await.is_err() { break 1001 }
                 waiting = Some(batch.sequence);
                 deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -512,6 +535,70 @@ mod tests {
             hub.shutdown();
             server.await.unwrap().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn rejected_surface_loses_its_handle_without_stalling_a_sibling() {
+        let (sdk, bridge) = tokio::io::duplex(65536);
+        let (input, output) = tokio::io::split(bridge);
+        let (hub, backend) = Hub::attach_stdio(input, output);
+        let (input, output) = tokio::io::split(sdk);
+        let mut input = FramedRead::new(input, LinesCodec::new());
+        let mut output = FramedWrite::new(output, LinesCodec::new());
+        let (mut socket, server, _root) = connect_browser(&hub).await;
+        let reply = |kind: &str, sequence: u64| json!({"omochi":"images/1","kind":kind,"sequence":sequence});
+        let create = |id: &str| json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        let update = |id: &str| json!({"version":"1.0","updateDataModel":{"surfaceId":id,"path":"/items","value":[0]}});
+        let click = |id: &str| json!({"version":"1.0","action":{"surfaceId":id,"sourceComponentId":"go","name":"click","timestamp":"2026-12-17T00:00:00Z","context":{}}});
+        assert_eq!(recv(&mut socket).await["snapshotEnd"], true);
+        send(&mut socket, reply("ack", 1)).await;
+        for (sequence, frame) in [(2, create("a")), (3, create("b")), (4, update("a"))] {
+            output.send(frame.to_string()).await.unwrap();
+            let batch = recv(&mut socket).await;
+            assert_eq!(batch["message"], frame);
+            send(
+                &mut socket,
+                reply(if sequence == 4 { "reject" } else { "ack" }, sequence),
+            )
+            .await;
+        }
+        for frame in [update("a"), update("b")] {
+            output.send(frame.to_string()).await.unwrap();
+        }
+        let next = recv(&mut socket).await;
+        assert_eq!(next["sequence"], 5);
+        assert_eq!(next["message"], update("b"));
+        send(&mut socket, reply("ack", 5)).await;
+        send(&mut socket, click("a")).await;
+        send(&mut socket, click("b")).await;
+        let line = tokio::time::timeout(Duration::from_secs(3), input.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), click("b"));
+        for (sequence, frame) in [
+            (
+                6,
+                json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}),
+            ),
+            (7, create("a")),
+        ] {
+            output.send(frame.to_string()).await.unwrap();
+            assert_eq!(recv(&mut socket).await["message"], frame);
+            send(&mut socket, reply("ack", sequence)).await;
+        }
+        send(&mut socket, click("a")).await;
+        let line = tokio::time::timeout(Duration::from_secs(3), input.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), click("a"));
+        socket.close(None).await.unwrap();
+        hub.shutdown();
+        backend.await.unwrap().unwrap();
+        server.await.unwrap().unwrap();
     }
 
     #[tokio::test]
