@@ -7,9 +7,13 @@ fn catalog_sites() {
     impl ComponentProps for Badge {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("catalogId", "literal"),
+            ("metadata", "literal"),
+            ("panels.*.child", "child"),
+            ("panels.*.title", "expression"),
+            ("action.event.context", "fields"),
             ("children", "children"),
             ("dynamic", "expression"),
-            ("catalogId", "literal"),
         ];
         fn into_props(self) -> JsonObject {
             self.0
@@ -235,4 +239,23 @@ fn client_frames_follow_the_surface_generation() {
     s.apply(&create).unwrap();
     assert_ne!(s.client_generation(action), Some(before));
     assert!(s.check_client(action, None).is_err());
+}
+
+#[test]
+fn combined_depth_rejection_keeps_sibling_diffs() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    declaration.data = json!({"z":0}).as_object().unwrap().clone();
+    r.render(declaration.clone()).unwrap();
+    let deep = (0..124).fold(json!(0), |v, _| json!({"child":v}));
+    declaration.data.insert("a".into(), deep);
+    declaration.data.insert("z".into(), json!(1));
+    assert!(r.render(declaration.clone()).is_err());
+    declaration.data.insert("a".into(), json!(1));
+    let messages = r.render(declaration).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
 }

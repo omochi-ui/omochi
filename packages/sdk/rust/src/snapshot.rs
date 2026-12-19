@@ -231,7 +231,7 @@ fn update_at_pointer(
     Ok(Some(result))
 }
 
-fn depth(value: &Value, n: usize) -> Result<()> {
+pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     if is_container(value) && n >= 127 {
         return Err(Error::Protocol("replay depth exceeded".into()));
     }
@@ -253,7 +253,8 @@ fn depth(value: &Value, n: usize) -> Result<()> {
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
         Value::Object(o) => {
-            (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
+            (value["@call"] != "@index" || expression(value))
+                && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && o.values().all(|v| calls(v, catalog))
         }
         Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
@@ -267,6 +268,16 @@ fn expression(value: &Value) -> bool {
     if let Some(path) = obj.get("@path") {
         return path.is_string() && obj.len() == 1;
     }
+    if value["@call"] == "@index"
+        && obj.get("args").is_some_and(|args| {
+            !args.as_object().is_some_and(|args| {
+                args.iter()
+                    .all(|(k, v)| k == "offset" && (v.is_number() || expression(v)))
+            })
+        })
+    {
+        return false;
+    }
     obj.get("@call")
         .and_then(Value::as_str)
         .is_some_and(|name| {
@@ -278,6 +289,43 @@ fn expression(value: &Value) -> bool {
         && obj
             .keys()
             .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_basic(node: &Value) -> bool {
+    let kind = node["component"].as_str().unwrap_or_default();
+    let required: &[&str] = match kind {
+        "Text" => &["text"],
+        "Image" => &["url"],
+        "Icon" => &["name"],
+        "Video" => &["url"],
+        "AudioPlayer" => &["url"],
+        "Row" => &["children"],
+        "Column" => &["children"],
+        "List" => &["children"],
+        "Card" => &["child"],
+        "Tabs" => &["tabs"],
+        "Modal" => &["trigger", "content"],
+        "Button" => &["child", "action"],
+        "TextField" => &["label", "value"],
+        "CheckBox" => &["label", "value"],
+        "ChoicePicker" => &["options", "value"],
+        "Slider" => &["value", "max"],
+        "DateTimeInput" => &["value"],
+
+        _ => &[],
+    };
+    required.iter().all(|key| !node[*key].is_null())
+        && !["checks", "catalogId", "accessibility", "metadata"]
+            .iter()
+            .any(|key| node.get(*key).is_some())
+        && (node.get("@checks").is_none()
+            || matches!(
+                kind,
+                "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
+            ))
+        && node["action"]
+            .get("functionCall")
+            .is_none_or(|v| v.get("@call").is_some() && expression(v))
 }
 
 fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -310,7 +358,7 @@ fn valid_common(node: &Value, catalog: &Value) -> bool {
         return false;
     }
     let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
-    (!basic || node.get("catalogId").is_none())
+    (!basic || valid_basic(node))
         && node
             .as_object()
             .unwrap()
