@@ -26,6 +26,9 @@ List<CatalogImplementation> nativeCatalogs(
   required FormEdit onEdit,
   required GatewayImageRequest Function(String, String) media,
 }) {
+  final clipNumbers = Expando<int>();
+  var nextClip = 1;
+
   CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
       'Button': nativeButton(base),
@@ -177,10 +180,17 @@ List<CatalogImplementation> nativeCatalogs(
                   final uri = props.string('url') ?? '';
                   final surface = node.context!.surface;
                   final video = component.name == 'Video';
+                  final description = props.string('description');
+                  // A per-instance number distinguishes unlabeled clips without
+                  // exposing URLs, resource IDs or model keys in the UI.
+                  final label =
+                      description != null && description.trim().isNotEmpty
+                      ? description
+                      : '#${clipNumbers[node] ??= nextClip++}';
                   return DesktopMedia(
                     key: ValueKey((surface, node.instanceId, uri, video)),
                     video: video,
-                    description: props.string('description'),
+                    description: label,
                     load: () => media(surface.id, uri),
                   );
                 }

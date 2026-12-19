@@ -10,35 +10,39 @@ typedef _Draft = ({String? form, Map<String, _Edit> edits});
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
 /// service and Surface. No action, renderer or old capability is retained.
 class FormDrafts {
-  final _active = <String, Map<String, _Edit>>{};
+  final _active = <String, _Draft>{};
   final _pending = <String, _Draft>{};
 
-  // Only restore fixed, absolute fields with the same component and action
-  // declarations. A recycled row or new server default is ambiguous.
+  // Include parent edges and their order. A field can keep its ID and
+  // binding while moving into a different form or becoming unreachable.
   String? _form(core.SurfaceModel surface) {
+    final components = surface.componentsModel.all.toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
     final signature = jsonEncode([
+      surface.rootId,
       surface.defaultCatalog?.id,
       surface.protocolVersion,
-      for (final component in surface.componentsModel.all)
-        if (component.properties.containsKey('action') ||
-            component.properties.containsKey('value'))
-          component.toJson(),
+      for (final component in components) component.toJson(),
     ]);
     return signature.length <= 65536 ? signature : null;
   }
 
   void edit(
     String id,
+    core.SurfaceModel surface,
     core.ComponentModel component,
     String path,
     Object? before,
     Object? value,
   ) {
-    final fields = _active.putIfAbsent(id, () => {});
     if (pending(id)) return;
+    final fields = _active
+        .putIfAbsent(id, () => (form: _form(surface), edits: <String, _Edit>{}))
+        .edits;
     final original = fields.containsKey(path) ? fields[path]!.original : before;
     if (value == original) {
       fields.remove(path);
+      if (fields.isEmpty) _active.remove(id);
       return;
     }
     if (value is! String && value is! num && value is! bool ||
@@ -57,20 +61,29 @@ class FormDrafts {
   }
 
   void reset(String id, String path) {
-    _active[id]?.removeWhere(
+    _active[id]?.edits.removeWhere(
       (key, _) =>
           path.isEmpty ||
           path == '/' ||
           key == path ||
           key.startsWith('$path/'),
     );
+    if (_active[id]?.edits.isEmpty == true) _active.remove(id);
+  }
+
+  void checkForm(String id, core.SurfaceModel surface) {
+    final draft = _active[id];
+    if (draft != null && draft.form != null && draft.form != _form(surface)) {
+      _active[id] = (form: null, edits: draft.edits);
+    }
   }
 
   void retract(String id, core.SurfaceModel surface) {
-    final fields = _active.remove(id);
-    if (fields == null || fields.isEmpty || pending(id)) return;
+    checkForm(id, surface);
+    final draft = _active.remove(id);
+    if (draft == null || draft.edits.isEmpty || pending(id)) return;
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
-    _pending[id] = (form: _form(surface), edits: fields);
+    _pending[id] = draft;
   }
 
   bool pending(String id) => _pending.containsKey(id);
@@ -85,7 +98,9 @@ class FormDrafts {
     }
     return draft.edits.entries.every((entry) {
       final component = surface.componentsModel.get(entry.value.component);
-      return component != null &&
+      final value = component?.properties['value'];
+      return value is Map &&
+          value['@path'] == entry.key &&
           surface.dataModel.hasPath(entry.key) &&
           surface.dataModel.get(entry.key) == entry.value.original;
     });
@@ -104,7 +119,7 @@ class FormDrafts {
       }
       validateExpansion(surface, data: candidate);
       surface.dataModel.set('/', candidate);
-      _active[id] = fields;
+      _active[id] = _pending[id]!;
     }
     _pending.remove(id);
   }
