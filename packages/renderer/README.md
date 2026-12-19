@@ -1,5 +1,7 @@
 # Renderer
 
+[日本語](README.ja.md)
+
 The `@omochi-ui/renderer` entrypoint accepts A2UI messages without importing
 an Omochi SDK, Hub connection, discovery client, or dashboard. Supply React
 catalogs and a callback for client messages:
