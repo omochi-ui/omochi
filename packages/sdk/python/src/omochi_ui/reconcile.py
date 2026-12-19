@@ -4,12 +4,13 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from .errors import CapabilityError
+from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
     SurfaceWire,
+    WireVersion,
     flatten,
 )
 
@@ -59,11 +60,18 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
 
 
 class Reconciler:
-    def __init__(self, capabilities: set[str] | None = None):
+    def __init__(
+        self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
+    ):
+        if version not in ("v0.9", "1.0"):
+            raise ValueError("unsupported A2UI version")
+        self._version = version
         self.capabilities = capabilities or set()
         self._surfaces: dict[str, SurfaceSnapshot] = {}
 
-    def render(self, declaration: Declaration) -> list[dict[str, Any]]:
+    def render(
+        self, declaration: Declaration, sites: tuple[tuple[str, str, str], ...] = ()
+    ) -> list[dict[str, Any]]:
         missing = declaration.required_capabilities - self.capabilities
         if missing:
             raise CapabilityError(
@@ -72,8 +80,10 @@ class Reconciler:
 
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
-        wire = SurfaceWire(surface_id)
-        components = flatten(surface_id, declaration.root)
+        wire = SurfaceWire(surface_id, self._version)
+        components = flatten(
+            self._version, declaration.root, declaration.catalog_id, sites
+        )
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -95,6 +105,10 @@ class Reconciler:
                 ]
             )
         else:
+            if self._version == "1.0" and not _json_equal(
+                previous.data.get("", ...), declaration.data.get("", ...)
+            ):
+                raise DeclarationError("cannot patch the empty root key")
             changed = [
                 value
                 for key, value in components.items()
@@ -128,7 +142,7 @@ class Reconciler:
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:
             return []
-        return [SurfaceWire(surface_id).delete()]
+        return [SurfaceWire(surface_id, self._version).delete()]
 
     def sync_data(self, surface_id: str, data: dict[str, Any]) -> None:
         surface = self._surfaces.get(surface_id)

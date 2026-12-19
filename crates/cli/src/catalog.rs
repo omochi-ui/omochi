@@ -4,7 +4,7 @@ use clap::Args;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -41,6 +41,7 @@ struct Property {
     required: bool,
 }
 struct Component {
+    inline_common: bool,
     name: String,
     properties: Vec<Property>,
 }
@@ -758,6 +759,7 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
             }
         }
         components.push(Component {
+            inline_common: has_inline_id(schema),
             name: component.clone(),
             properties: properties
                 .into_iter()
@@ -823,7 +825,63 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
     }
     symbols
 }
+// Only an unconditional reference gives a field a wire role. The shape of
+// arbitrary JSON (including annotations and conditional branches) is opaque.
+fn wire_role(schema: &Value) -> Option<&'static str> {
+    match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+        Some("ChildList") => Some("children"),
+        Some("ComponentId") => Some("child"),
+        Some(
+            "DynamicValue" | "DynamicString" | "DynamicNumber" | "DynamicBoolean"
+            | "DynamicStringList" | "FunctionCall" | "DataBinding",
+        ) => Some("expression"),
+        _ => schema["allOf"].as_array()?.iter().find_map(wire_role),
+    }
+}
+
+fn has_inline_id(schema: &Value) -> bool {
+    schema["properties"].get("id").is_some()
+        || schema["allOf"]
+            .as_array()
+            .is_some_and(|layers| layers.iter().any(has_inline_id))
+}
+
+// '*' denotes an array element. Keep dotted and wildcard property names literal.
+fn site_segment(key: &str) -> String {
+    key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
+}
+
+fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static str>) {
+    if let Some(role) = wire_role(schema) {
+        out.insert(path.into(), role);
+        return;
+    }
+    if schema["$ref"]
+        .as_str()
+        .is_some_and(|r| r.ends_with("/Action"))
+    {
+        out.insert(format!("{path}.functionCall"), "expression");
+        out.insert(format!("{path}.event.userMessage"), "expression");
+        out.insert(format!("{path}.event.context"), "fields");
+        return;
+    }
+    if let Some(props) = schema["properties"].as_object() {
+        for (name, child) in props {
+            wire_sites(child, &format!("{path}.{}", site_segment(name)), out);
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        wire_sites(items, &format!("{path}.*"), out);
+    }
+    if let Some(layers) = schema["allOf"].as_array() {
+        for layer in layers {
+            wire_sites(layer, path, out);
+        }
+    }
+}
+
 fn render(m: &Model, lang: Language) -> Result<String> {
+    let mut sites = vec![];
     use Language::*;
     for component in &m.components {
         validate_component_name(&component.name, lang)?;
@@ -989,14 +1047,46 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             });
         }
         let props = props.join("\n");
+        let mut rust_fields = vec![];
+        for p in &c.properties {
+            let mut roles = BTreeMap::new();
+            let path = site_segment(&p.name);
+            if !c.inline_common && matches!(p.name.as_str(), "metadata" | "catalogId") {
+                roles.insert(path.clone(), "literal");
+            }
+            wire_sites(&p.schema, &path, &mut roles);
+            for (field, kind) in roles {
+                let entry = format!("{}, {}, {}", quote(&c.name), quote(&field), quote(kind));
+                match lang {
+                    Ts => sites.push(format!("[{entry}]")),
+                    Py => sites.push(format!("({entry})")),
+                    Rs => rust_fields.push(format!("({field:?}, {kind:?})")),
+                }
+            }
+        }
+        let rust_sites = if rust_fields.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[{}];",
+                rust_fields.join(", ")
+            )
+        };
         bodies.push(match lang {
             Ts => format!("export interface {}Props {{\n{props}\n}}", c.name),
             Py if functional_typed_dict => format!("{}Props = TypedDict({}, {{\n{props}\n}}, total=False)", c.name, quote(&format!("{}Props", c.name))),
             Py => format!("class {}Props(TypedDict, total=False):\n{}", c.name, if props.is_empty() { "    pass" } else { &props }),
-            Rs => format!("#[derive(Clone, Debug, Serialize)]\npub struct {}Props {{\n{props}\n}}\nimpl ComponentProps for {}Props {{\n    const NAME: &'static str = {};\n    fn into_props(self) -> JsonObject {{ serde_json::to_value(self).unwrap().as_object().unwrap().clone() }}\n}}", c.name, c.name, quote(&c.name)),
+            Rs => format!("#[derive(Clone, Debug, Serialize)]\npub struct {}Props {{\n{props}\n}}\nimpl ComponentProps for {}Props {{\n    const NAME: &'static str = {};{rust_sites}\n    fn into_props(self) -> JsonObject {{ serde_json::to_value(self).unwrap().as_object().unwrap().clone() }}\n}}", c.name, c.name, quote(&c.name)),
         });
     }
     let body = bodies.join("\n\n");
+    let sites = if sites.is_empty() {
+        String::new()
+    } else if lang == Ts {
+        format!(", wireSites: [{}]", sites.join(", "))
+    } else {
+        format!(", wire_sites=({},)", sites.join(", "))
+    };
     let name = &m.name;
     let constant = name.to_uppercase();
     let id = quote(&m.id);
@@ -1026,7 +1116,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 .collect::<Vec<_>>()
                 .join("\n");
             format!(
-                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {} }}\n",
+                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
                 imports.join(", "),
                 quote(name)
             )
@@ -1046,7 +1136,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             // Mixed case and a Base suffix keep the SDK alias distinct from
             // uppercase catalog constants and generated Props/UI classes.
             format!(
-                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI)\n",
+                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
                 quote(name)
             )
         }
@@ -1102,6 +1192,39 @@ pub fn generate(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_sites_distinguish_nested_roles_from_inline_envelopes() {
+        let catalog = model(
+            json!({"components": {
+                "Badge": {"properties": {
+                    "metadata": {"type":"string"},
+                    "panels": {"type":"array","items":{"type":"object","properties":{
+                        "child":{"$ref":"#/$defs/ComponentId"},
+                        "title":{"$ref":"#/$defs/DynamicString"}
+                    }}},
+                    "action":{"$ref":"#/$defs/Action"}
+                }},
+                "Inline": {"properties":{"id":{"type":"string"},"catalogId":{"type":"string"}}}
+            }}),
+            None,
+            "hash".into(),
+        )
+        .unwrap();
+        for lang in [Language::Rs, Language::Ts, Language::Py] {
+            let code = render(&catalog, lang).unwrap();
+            for path in [
+                "panels.*.child",
+                "panels.*.title",
+                "action.event.context",
+                "action.functionCall",
+                "action.event.userMessage",
+            ] {
+                assert!(code.contains(path), "{code}");
+            }
+            assert!(code.contains(r#""metadata", "literal""#));
+            assert!(!code.contains(r#""catalogId", "literal""#));
+        }
+    }
     #[test]
     fn rust_catalog_id_literals_compile_and_preserve_the_original_value() {
         let temp = tempfile::tempdir().unwrap();

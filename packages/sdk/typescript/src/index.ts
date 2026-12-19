@@ -13,6 +13,7 @@ export { Reconciler } from './reconcile.js';
 export { CallbackTransport, WebSocketTransport } from './transport.js';
 export type {
   A2UIMessage,
+  WireVersion,
   ActionCall,
   ActionContext,
   ActionHandler,

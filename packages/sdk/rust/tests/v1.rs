@@ -1,0 +1,89 @@
+use omochi_ui::{Declaration, Reconciler, WireVersion};
+use serde_json::{Value, json};
+#[test]
+fn catalog_sites() {
+    use omochi_ui::{ComponentProps, JsonObject, Ui};
+    struct Badge(JsonObject);
+    impl ComponentProps for Badge {
+        const NAME: &'static str = "Badge";
+        const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("metadata", "literal"),
+            ("panels.*.child", "child"),
+            ("panels.*.title", "expression"),
+            ("action.event.context", "fields"),
+            ("children", "children"),
+            ("dynamic", "expression"),
+        ];
+        fn into_props(self) -> JsonObject {
+            self.0
+        }
+    }
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let custom = &basic["custom"];
+    let mut ui = Ui::new("main", "urn:test:catalog");
+    ui.text_with(
+        "A",
+        omochi_ui::TextOptions {
+            key: Some("a".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+        .unwrap();
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][1],
+        custom["expected"]
+    );
+}
+
+#[test]
+fn reconcile_v1() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let declaration: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    assert_eq!(
+        json!(r.render(declaration.clone()).unwrap()),
+        basic["initialMessages"]
+    );
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/invalid.json"
+    ))
+    .unwrap();
+    for patch in cases["declarations"].as_array().unwrap() {
+        let mut bad = basic["declaration"].clone();
+        for (k, v) in patch.as_object().unwrap() {
+            if matches!(k.as_str(), "data" | "locals") {
+                bad[k] = v.clone()
+            } else {
+                bad["root"][k] = v.clone()
+            }
+        }
+        assert!(
+            r.render(serde_json::from_value(bad).unwrap()).is_err(),
+            "{patch}"
+        );
+        assert!(r.render(declaration.clone()).unwrap().is_empty());
+    }
+    let mut refs = declaration.clone();
+    refs.root = serde_json::from_value(basic["references"].clone()).unwrap();
+    assert_eq!(
+        r.render(refs).unwrap()[0]["updateComponents"]["components"],
+        basic["expectedReferences"]
+    );
+    r.render(declaration.clone()).unwrap();
+    let mut invalid = declaration.clone();
+    let nodes = &mut invalid.root.slots[0].nodes;
+    nodes.push(nodes[0].clone());
+    assert!(r.render(invalid).is_err());
+    assert!(r.render(declaration).unwrap().is_empty());
+    assert_eq!(
+        r.close("main"),
+        vec![json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}})]
+    );
+}
