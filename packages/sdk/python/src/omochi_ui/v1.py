@@ -159,13 +159,13 @@ def _safe_repeats(pattern: str) -> bool:
         r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
         lambda m: chr(int(m[1] or m[2], 16)),
         pattern,
-        flags=re.I,
+        flags=re.IGNORECASE,
     ):
         points.update((ord(ch), min(0x10FFFF, ord(ch) + 1)))
     tokens = re.findall(
         r"\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|.",
         pattern,
-        re.S,
+        re.DOTALL,
     )
     i = 0
     safe = True

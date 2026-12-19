@@ -34,9 +34,10 @@ void omochi_hub_string_free(char *value);
 bool omochi_hub_storage_reply(uint64_t hub, uint64_t request,
                               const uint8_t *json, size_t length);
 void omochi_hub_cancel(uint64_t hub, uint64_t request);
-/* Image and media results contain a blob ID; bytes never pass through JSON/base64.
- * Reads copy <= 64 KiB and recheck handle lifetime. -1 = invalid/expired.
- * Two blobs maximum; free even if decoding/copying is cancelled or fails.
+/* Image and media results contain a blob ID; bytes never pass through
+ * JSON/base64. Reads copy <= 64 KiB and recheck handle lifetime. -1 =
+ * invalid/expired. Two blobs maximum; free even if decoding/copying is
+ * cancelled or fails.
  */
 intptr_t omochi_hub_blob_read(uint64_t hub, uint64_t blob, size_t offset,
                               uint8_t *destination, size_t length);
