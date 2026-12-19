@@ -313,3 +313,52 @@ function socketPath(transport: LocalServerTransport): string {
   assert.ok(endpoint?.kind === 'unix');
   return endpoint.path;
 }
+
+test('queued actions expire at surface recreation', async (t) => {
+  const transport = new LocalServerTransport({
+    serviceId: 'app',
+    runtimeDir: await runtimeDir(t),
+  });
+  t.after(() => transport.close());
+  await transport.ready;
+  const { socket, next } = connectClient(socketPath(transport));
+  t.after(() => {
+    socket.destroy();
+  });
+  const send = (name: string) =>
+    socket.write(JSON.stringify(action(name)) + '\n');
+  const create = {
+    version: '1.0' as const,
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'go', component: 'Button' }],
+    },
+  };
+  const action = (name: string) => ({
+    version: '1.0',
+    action: {
+      surfaceId: 'main',
+      name,
+      sourceComponentId: 'go',
+      timestamp: '2026-12-17T00:00:00Z',
+      context: {},
+    },
+  });
+  await transport.send(create);
+  await next();
+  const iterator = transport[Symbol.asyncIterator]();
+  send('first');
+  send('expired');
+  while (transport['received'].length < 2) await Bun.sleep(1);
+  assert.deepEqual((await iterator.next()).value, action('first'));
+  await transport.send({
+    version: '1.0',
+    deleteSurface: { surfaceId: 'main' },
+  });
+  await transport.send(create);
+  await next();
+  await next();
+  send('fresh');
+  assert.deepEqual((await iterator.next()).value, action('fresh'));
+});

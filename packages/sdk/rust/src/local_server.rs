@@ -380,6 +380,16 @@ impl Transport for LocalServerTransport {
         let mut publication = self.shared.publication.lock().await;
         if !is_resource(message) {
             publication.snapshot.apply(message)?;
+            if let Some(id) = message
+                .pointer("/deleteSurface/surfaceId")
+                .and_then(Value::as_str)
+            {
+                let mut state = self.inbound.state.lock().unwrap();
+                state
+                    .entries
+                    .retain(|(v, _)| v["action"]["surfaceId"] != id);
+                state.bytes = state.entries.iter().map(|(_, bytes)| bytes).sum();
+            }
         }
         publication.clients.retain(|client| client.send(&line));
         Ok(())
@@ -397,33 +407,6 @@ impl Transport for LocalServerTransport {
 struct ServiceConnection {
     stream: LocalStream,
     _publication: Arc<ServicePublication>,
-}
-
-/// Validate the v0.9 envelope before it can reach the shared Runtime.
-fn is_client_message(value: &Value) -> bool {
-    let Some(message) = value.as_object() else {
-        return false;
-    };
-    if message.get("version").and_then(Value::as_str) != Some("v0.9")
-        || message.contains_key("action") == message.contains_key("error")
-    {
-        return false;
-    }
-    if let Some(action) = message.get("action") {
-        return action.as_object().is_some_and(|action| {
-            ["name", "surfaceId", "sourceComponentId", "timestamp"]
-                .iter()
-                .all(|key| action.get(*key).is_some_and(Value::is_string))
-                && action.get("context").is_some_and(Value::is_object)
-        });
-    }
-    message["error"].as_object().is_some_and(|error| {
-        error.contains_key("code")
-            && error.get("surfaceId").is_some_and(Value::is_string)
-            && error.get("message").is_some_and(Value::is_string)
-            && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
-                || (error.len() == 4 && error.get("path").is_some_and(Value::is_string)))
-    })
 }
 
 async fn serve_connection(
@@ -505,7 +488,13 @@ async fn serve_connection(
                 }
                 continue;
             }
-            if !is_client_message(&value) {
+            let publication = shared.publication.lock().await;
+            if publication.snapshot.is_expired_client(&value) {
+                continue;
+            }
+            if (value["version"] != "1.0" && !A2uiSnapshot::is_legacy_client_message(&value))
+                || publication.snapshot.check_client(&value, None).is_err()
+            {
                 break;
             }
             // Valid client error reports carry no action; keep the connection open.

@@ -9,10 +9,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from .errors import ProtocolError
 from .receive_queue import ReceiveQueue, ReceiveQueueOverflowError
 from .resources import hello, is_resource
 from .snapshot import A2uiSnapshot
 from .transport import MAX_FRAME_BYTES, Transport
+from .v1 import validate_client
 
 # Mirrors the id constraint the hub applies, so "<service_id>/<surface_id>" stays splittable.
 SERVICE_ID_PATTERN = re.compile(r"^[a-z0-9._-]{1,64}$")
@@ -249,6 +251,8 @@ class LocalServerTransport(Transport):
         await self.start()
         if not is_resource(message):
             self._snapshot.apply(message)
+            if "deleteSurface" in message:
+                self._queue.discard_surface(message["deleteSurface"]["surfaceId"])
         frame = _encode_frame(message)
         for client in list(self._clients):
             client.enqueue(frame)
@@ -321,7 +325,38 @@ class LocalServerTransport(Transport):
                     if message.get("kind") == "request":
                         client.enqueue(_encode_frame(self.resources.respond(message)))
                     continue
-                if not _is_client_message(message):
+                if not isinstance(message, dict):
+                    break
+                payload = message.get("action", message.get("error"))
+                if not isinstance(payload, dict) or not isinstance(
+                    payload.get("surfaceId"), str
+                ):
+                    break
+                surface_id = payload["surfaceId"]
+                version = self._snapshot.version(surface_id)
+                if version is not None and message.get("version") != version:
+                    break
+                if message.get("version") == "1.0":
+                    try:
+                        if not surface_id and "error" not in message:
+                            break
+                        catalog = (
+                            self._snapshot.catalog(surface_id)
+                            if version is not None
+                            else payload.get("catalogId", "")
+                        )
+                        if not isinstance(catalog, str):
+                            break
+                        validate_client(message, {surface_id}, catalog)
+                        if version is None:
+                            continue
+                        if "action" in message and not self._snapshot.has_component(
+                            surface_id, payload["sourceComponentId"]
+                        ):
+                            break
+                    except ProtocolError:
+                        break
+                elif not _is_client_message(message):
                     break
                 # Valid client error reports carry no action; keep the connection open.
                 if "error" in message:

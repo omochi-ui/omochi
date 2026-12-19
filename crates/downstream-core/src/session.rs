@@ -98,9 +98,6 @@ impl SessionState {
                 effect.snapshot_end = true;
             }
             RenderFrame::Message { message, lease, .. } => {
-                if message["version"] != "v0.9" {
-                    return Err(Fault::ProtocolError);
-                }
                 let keys = [
                     "createSurface",
                     "updateComponents",

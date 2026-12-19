@@ -1,8 +1,8 @@
-import { validateClient, BASIC_V1 } from './v1.js';
+import { BASIC_V1 } from './v1.js';
 import { Schema } from './schema.js';
 import { A2uiClientErrorSchema } from '@a2ui/web_core/v0_9';
 import { encodeInput, type InputExpr } from './expression.js';
-import { resourceHello } from '@omochi-ui/core/browser';
+import { resourceHello, isV1Client } from '@omochi-ui/core/browser';
 import { ResourceRegistry, type ResourceStore } from './resources.js';
 import { UI } from './builder.js';
 import {
@@ -30,6 +30,8 @@ import type {
 } from './types.js';
 
 class InputValidationError extends ProtocolError {}
+
+type ActionSource = { surfaceId: string; sourceComponentId: string };
 
 type RegisteredAction<State> = (
   input: JsonValue,
@@ -114,6 +116,8 @@ export class Runtime<
   private reconciler: Reconciler;
   private transport: Transport | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  // A2UI retains sent definitions until the entire surface is deleted.
+  private readonly published = new Map<string, Set<string>>();
   private revision = 0;
   private started = false;
   private closed = false;
@@ -184,7 +188,17 @@ export class Runtime<
       const messages = this.render(surfaceId);
       all.push(...messages);
       if (this.transport)
-        for (const message of messages) await this.transport.send(message);
+        for (const message of messages) {
+          await this.transport.send(message);
+          if (message.version !== '1.0') continue;
+          if ('createSurface' in message)
+            this.published.set(surfaceId, new Set());
+          if ('deleteSurface' in message) this.published.delete(surfaceId);
+          const update = message.updateComponents as
+            { components: { id: string }[] } | undefined;
+          for (const { id } of update?.components ?? [])
+            this.published.get(surfaceId)?.add(id);
+        }
     }
     return all;
   }
@@ -214,10 +228,37 @@ export class Runtime<
     });
   }
   async invoke(name: string, input: JsonValue): Promise<A2UIMessage[]> {
+    return this.invokeChecked(name, input);
+  }
+
+  private async invokeChecked(
+    name: string,
+    input: JsonValue,
+    source?: ActionSource,
+    received = false,
+  ): Promise<A2UIMessage[]> {
     const action = this.actions.get(name);
     if (!action)
       throw new ProtocolError(`unknown action: ${JSON.stringify(name)}`);
     return this.enqueue(async () => {
+      if (source) {
+        const { surfaceId, sourceComponentId } = source;
+        let exists = this.reconciler.hasComponent(surfaceId, sourceComponentId);
+        if (exists === undefined) {
+          // Before the first render, inspect the view without consuming its initial diff.
+          const preview = new Reconciler(
+            this.reconciler.capabilities,
+            this.version,
+          );
+          preview.render(this.declaration(surfaceId), this.catalog.wireSites);
+          exists = preview.hasComponent(surfaceId, sourceComponentId);
+        }
+        if (!exists) {
+          if (received && this.published.get(surfaceId)?.has(sourceComponentId))
+            return [];
+          throw new ProtocolError('unknown action source');
+        }
+      }
       const messages: A2UIMessage[] = [];
       let updates: Promise<void> = Promise.resolve();
       let active = true;
@@ -250,15 +291,28 @@ export class Runtime<
     });
   }
   async handle(message: JsonObject): Promise<A2UIMessage[]> {
+    return this.handleChecked(message, false);
+  }
+  private async handleChecked(
+    message: JsonObject,
+    received: boolean,
+  ): Promise<A2UIMessage[]> {
     if ('version' in message && message.version !== this.version)
       throw new ProtocolError('A2UI version mismatch');
+    let source: ActionSource | undefined;
     if (message.version === '1.0') {
-      validateClient(
-        message,
-        this.views,
-        this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
-      );
-      if ('error' in message) return [];
+      const frame: unknown = message;
+      if (
+        !isV1Client(
+          frame,
+          this.views,
+          this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
+        )
+      )
+        throw new ProtocolError('invalid A2UI 1.0 client message');
+      if ('error' in frame) return [];
+      const { surfaceId, sourceComponentId } = frame.action;
+      source = { surfaceId, sourceComponentId };
     }
     if (message.type === 'getSurface') {
       if (typeof message.surface !== 'string')
@@ -294,11 +348,13 @@ export class Runtime<
     if (typeof payload.name !== 'string')
       throw new ProtocolError('action must contain string name');
     const context = objectValue(payload.context) ?? {};
-    return this.invoke(
+    return this.invokeChecked(
       payload.name,
       Object.hasOwn(context, 'input')
         ? (context.input ?? null)
         : (payload.input ?? null),
+      source,
+      received,
     );
   }
   dispatch(message: JsonObject): Promise<A2UIMessage[]> {
@@ -382,7 +438,7 @@ export class Runtime<
           const message = result.value;
           let responses: A2UIMessage[];
           try {
-            responses = await this.handle(message);
+            responses = await this.handleChecked(message, true);
           } catch (error) {
             if (error instanceof InputValidationError) continue;
             throw error;

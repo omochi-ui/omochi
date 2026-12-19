@@ -87,7 +87,6 @@ impl Backend {
                             if value["kind"] == "response" && let Some(id) = value["id"].as_str() && let Some(reply) = pending.remove(id) { let _ = reply.send(value); }
                             continue;
                         }
-                        if value["version"] != "v0.9" { bail!("invalid child A2UI version"); }
                         let mut state = shared.state.lock().await;
                         apply_snapshot(Arc::make_mut(&mut state.snapshot),&value)?;
                         let surface = surface_id(&value).context("missing Surface")?.to_owned();
@@ -109,8 +108,7 @@ impl Backend {
                         let mut scope = None;
                         let message = match command {
                             Command::Action(action)=>{
-                                if let Some((surface, subscription)) = &action.scope
-                                    && (surface.is_cancelled() || subscription.is_cancelled()) { continue; }
+                                if shared.state.lock().await.snapshot.check_client(&action.message,None).is_err(){continue;}
                                 scope = action.scope;
                                 action.message
                             },
@@ -125,9 +123,11 @@ impl Backend {
                         };
                         let write = tokio::time::timeout(Duration::from_secs(5),output.send(message.to_string()));
                         if let Some((surface, subscription)) = scope {
+                            if surface.is_cancelled() || subscription.is_cancelled() { continue; }
+                            // Once admitted, complete this bounded JSONL frame even
+                            // if its browser closes. The writer is shared by all tabs.
                             tokio::select! {
                                 _ = surface.cancelled() => bail!("Surface expired during action write"),
-                                _ = subscription.cancelled() => bail!("subscription ended during action write"),
                                 result = write => result??,
                             }
                         } else { write.await??; }
@@ -145,15 +145,9 @@ impl Backend {
             events: crate::scoped::EventReceiver::scoped(state.events.subscribe()),
         }
     }
-    pub fn action(&self, message: Value) -> Result<()> {
-        self.enqueue_action(OutboundAction {
-            message,
-            scope: None,
-        })
-    }
     pub(crate) fn enqueue_action(&self, action: OutboundAction) -> Result<()> {
         let message = &action.message;
-        if message["version"] != "v0.9"
+        if !matches!(message["version"].as_str(), Some("v0.9" | "1.0"))
             || !["action", "error"]
                 .iter()
                 .any(|kind| message[*kind]["surfaceId"].is_string())

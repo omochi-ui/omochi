@@ -59,6 +59,7 @@ export class WebSocketServerTransport implements Transport {
   private readonly webSocketServer = new WebSocketServer({ noServer: true });
   private readonly clients = new Set<WebSocket>();
   private readonly outbound = new WeakMap<WebSocket, OutboundWriter>();
+  private readonly fences = new WeakMap<WebSocket, (epoch: number) => void>();
   private readonly snapshot = new A2uiSnapshot();
   private readonly received = new ReceiveQueue<JsonObject>();
   private readonly waiting: PendingReceive[] = [];
@@ -158,11 +159,24 @@ export class WebSocketServerTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
-    if (!isResourceFrame(message)) this.snapshot.apply(message);
+    const before = this.snapshot.deletionEpoch;
+    if (!isResourceFrame(message)) {
+      this.snapshot.apply(message, this.received);
+    }
+    const epoch = this.snapshot.deletionEpoch;
     const encoded = JSON.stringify(message);
     for (const client of this.clients) {
       if (client.readyState === WebSocket.OPEN)
-        this.outbound.get(client)?.send(encoded);
+        this.outbound.get(client)?.send(
+          encoded,
+          epoch === before
+            ? undefined
+            : () => {
+                // The peer's pong is ordered after clicks already in flight when
+                // this deletion arrived. Do not infer delivery from send() alone.
+                this.fences.get(client)?.(epoch);
+              },
+        );
     }
   }
 
@@ -171,7 +185,7 @@ export class WebSocketServerTransport implements Transport {
     while (true) {
       const result = await this.nextMessage();
       if (result.done) return;
-      yield result.value;
+      if (this.snapshot.isCurrent(result.value)) yield result.value;
     }
   }
 
@@ -223,6 +237,26 @@ export class WebSocketServerTransport implements Transport {
       this.outbound.get(socket)?.close();
     });
     socket.on('error', disconnect);
+    // A fresh connection cannot have callbacks from before its frozen replay.
+    const prefix = crypto.randomUUID() + '/';
+    let acknowledged = this.snapshot.deletionEpoch;
+    let sent = acknowledged;
+    this.fences.set(socket, (epoch) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      sent = epoch;
+      try {
+        socket.ping(prefix + epoch);
+      } catch {
+        disconnect();
+      }
+    });
+    socket.on('pong', (data) => {
+      const token = data.toString();
+      if (!token.startsWith(prefix)) return;
+      const epoch = Number(token.slice(prefix.length));
+      if (Number.isSafeInteger(epoch) && epoch > acknowledged && epoch <= sent)
+        acknowledged = epoch;
+    });
     const outbound = new OutboundWriter((text, complete) => {
       socket.send(text, complete);
     }, disconnect);
@@ -247,28 +281,22 @@ export class WebSocketServerTransport implements Transport {
             outbound.send(JSON.stringify(this.resources.respond(value)));
           return;
         }
-        const parsed = A2uiClientMessageSchema.safeParse(value);
-        if (!parsed.success || parsed.data.version !== 'v0.9') {
-          throw new Error(
-            parsed.success
-              ? `unsupported version: ${parsed.data.version}`
-              : 'expected an A2UI v0.9 client message',
-          );
-        }
+        if (!this.snapshot.checkClient(value, acknowledged)) return;
         const message = value as JsonObject;
-        if ('error' in message) {
-          // The schema can omit a missing generic code or strip an extra action.
+        if (message.version !== '1.0') {
+          const parsed = A2uiClientMessageSchema.safeParse(value);
           if (
-            'action' in message ||
-            !('error' in parsed.data) ||
-            !('code' in parsed.data.error)
-          ) {
-            throw new Error('invalid client error report');
-          }
-          // Valid client error reports carry no action; keep the connection open.
-          return;
+            !parsed.success ||
+            parsed.data.version !== 'v0.9' ||
+            ('error' in message &&
+              ('action' in message ||
+                !('error' in parsed.data) ||
+                !('code' in parsed.data.error)))
+          )
+            throw new Error('invalid client frame');
         }
-        // A2UI extensions must not select the Runtime's legacy command API.
+        if ('error' in message) return;
+        // Never dispatch legacy commands from client extensions.
         delete message.type;
         this.enqueue(message);
       } catch (error) {

@@ -18,6 +18,7 @@ export {
   withComponentType,
   ownComponentType,
 } from './surface-message.js';
+export { isV1Client, type V1Client } from './client-frame.js';
 export {
   A2uiSnapshot,
   parseSurfaceMessage,

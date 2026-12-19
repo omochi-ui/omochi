@@ -160,6 +160,12 @@ impl Reconciler {
         Ok(messages)
     }
 
+    pub(crate) fn has_component(&self, surface_id: &str, source: &str) -> Option<bool> {
+        self.surfaces
+            .get(surface_id)
+            .map(|s| s.components.contains_key(source))
+    }
+
     pub fn close(&mut self, surface_id: &str) -> Vec<Value> {
         self.surfaces
             .remove(surface_id)

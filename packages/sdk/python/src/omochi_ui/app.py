@@ -317,6 +317,8 @@ class Runtime(Generic[StateType, UIType]):
         self._views, self._actions = dict(views), dict(actions)
         self._reconciler = Reconciler(version=version)
         self._transport: Transport | None = None
+        # A2UI retains sent definitions until the entire surface is deleted.
+        self._published: dict[str, set[str]] = {}
         self._lock = asyncio.Lock()
         self._revision = 0
         self._started = False
@@ -375,6 +377,17 @@ class Runtime(Generic[StateType, UIType]):
             if self._transport:
                 for message in current:
                     await self._transport.send(message)
+                    if message["version"] != "1.0":
+                        continue
+                    if "createSurface" in message:
+                        self._published[surface_id] = set()
+                    if "deleteSurface" in message:
+                        self._published.pop(surface_id, None)
+                    if "updateComponents" in message:
+                        self._published[surface_id].update(
+                            node["id"]
+                            for node in message["updateComponents"]["components"]
+                        )
         return messages
 
     async def update(self, mutator):
@@ -407,11 +420,34 @@ class Runtime(Generic[StateType, UIType]):
                         future.set_exception(error)
 
     async def invoke(self, name: str, input: Any):
+        return await self._invoke(name, input)
+
+    async def _invoke(
+        self,
+        name: str,
+        input: Any,
+        source: tuple[str, str] | None = None,
+        *,
+        received: bool = False,
+    ):
         try:
             handler, schema = self._actions[name]
         except KeyError as error:
             raise ProtocolError(f"unknown action: {name!r}") from error
         async with self._lock:
+            if source is not None:
+                exists = self._reconciler.has_component(*source)
+                if exists is None:
+                    # A preview must not consume the first render's initial diff.
+                    preview = Reconciler(
+                        self._reconciler.capabilities, version=self._version
+                    )
+                    preview.render(self.declaration(source[0]), self.catalog.wire_sites)
+                    exists = preview.has_component(*source)
+                if not exists:
+                    if received and source[1] in self._published.get(source[0], ()):
+                        return []
+                    raise ProtocolError("unknown action source")
             context = ActionContext(self)
             try:
                 value = schema.parse(input)
@@ -429,6 +465,9 @@ class Runtime(Generic[StateType, UIType]):
             return context._messages
 
     async def handle(self, message: dict[str, Any]):
+        return await self._handle(message, received=False)
+
+    async def _handle(self, message: dict[str, Any], *, received: bool):
         if "version" in message and message["version"] != self._version:
             raise ProtocolError("A2UI version mismatch")
         if message.get("version") == "1.0":
@@ -480,7 +519,14 @@ class Runtime(Generic[StateType, UIType]):
         if not isinstance(name, str):
             raise ProtocolError("action must contain string name")
         context = payload.get("context") or {}
-        return await self.invoke(name, context.get("input", payload.get("input")))
+        source = (
+            (payload["surfaceId"], payload["sourceComponentId"])
+            if self._version == "1.0"
+            else None
+        )
+        return await self._invoke(
+            name, context.get("input", payload.get("input")), source, received=received
+        )
 
     dispatch = handle
 
@@ -566,7 +612,7 @@ class Runtime(Generic[StateType, UIType]):
                 if self._stopping.is_set():
                     break
                 try:
-                    responses = await self.handle(message)
+                    responses = await self._handle(message, received=True)
                 except InputValidationError:
                     continue
                 if message.get("type") == "getSurface":

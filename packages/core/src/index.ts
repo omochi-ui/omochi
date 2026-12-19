@@ -3,7 +3,12 @@ export {
   type ChildSession,
   type ChildSessionOptions,
 } from './child.js';
-export { parseClientFrame, type ClientFrame } from './client-frame.js';
+export {
+  parseClientFrame,
+  isV1Client,
+  type V1Client,
+  type ClientFrame,
+} from './client-frame.js';
 export { FanOut, type FanOutClient } from './fan-out.js';
 export {
   readJsonlMessages,

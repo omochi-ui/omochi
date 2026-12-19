@@ -4,6 +4,7 @@ import re
 from collections.abc import Container
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from .errors import DeclarationError, ProtocolError
@@ -375,6 +376,19 @@ def valid_metadata(value: Any) -> bool:
     )
 
 
+def _timestamp(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:[zZ]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+        value,
+    ):
+        return False
+    try:
+        datetime.fromisoformat(value.upper())
+    except ValueError:
+        return False
+    return True
+
+
 def validate_client(
     message: dict[str, Any], views: Container[str], catalog: str
 ) -> None:
@@ -401,7 +415,8 @@ def validate_client(
             raise ProtocolError(invalid)
         return
     if (
-        payload["surfaceId"] not in views
+        not _timestamp(payload.get("timestamp"))
+        or payload["surfaceId"] not in views
         or not isinstance(payload.get("context"), dict)
         or not all(
             isinstance(payload.get(key), str)
