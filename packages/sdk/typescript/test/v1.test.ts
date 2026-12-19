@@ -77,6 +77,23 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
   ]);
 });
 
+test('1.0 Basic Catalog maps headings, template references and checks', () => {
+  for (const { root, expected } of fixture('catalog')) {
+    const { declaration } = fixture('basic');
+    const messages = new Reconciler([], '1.0').render({ ...declaration, root });
+    assert.deepEqual(messages[1]!.updateComponents, {
+      surfaceId: 'main',
+      components: expected,
+    });
+  }
+});
+
+test('direct TextField declarations require a value', () => {
+  // @ts-expect-error Direct declarations must provide the binding or initial value.
+  const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
+  assert.equal(missing.value, undefined);
+});
+
 test('previous templates cannot supply undeclared static children', () => {
   const { declaration, references } = fixture('basic');
   const r = new Reconciler([], '1.0');

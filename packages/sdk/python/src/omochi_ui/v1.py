@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Container
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
-from .errors import DeclarationError
+from .errors import DeclarationError, ProtocolError
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
@@ -91,6 +94,149 @@ _COMMON = {
 }
 
 
+def _valid_pattern(pattern: Any) -> bool:
+    if not isinstance(pattern, str) or len(pattern) > 256:
+        return False
+    try:
+        re.compile(pattern)
+    except (re.error, OverflowError):
+        return False
+    # Ignore escaped literals and character classes when checking quantifiers.
+    in_class = False
+    escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]"
+    for match in re.finditer(escapes, pattern, re.DOTALL):
+        if match[0] == "[":
+            in_class = True
+        elif match[0] == "]":
+            in_class = False
+        elif (
+            match[1]
+            and match[1] not in r"bBdDfnrsStvwW^$\.*+?()[]{}|/"
+            and not (match[1] == "-" and in_class)
+        ):
+            return False
+    atoms = r"\\.|\[(?:\\.|[^\]\\])*\]"
+    if any(atom in ("[]", "[^]") for atom in re.findall(atoms, pattern)):
+        return False
+    syntax = re.sub(atoms, "x", pattern)
+    # Propagate unbounded repeats through every enclosing group.
+    groups = [False]
+    closed = quantified = False
+    tokens = r"\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|."
+    for match in re.finditer(tokens, syntax, re.DOTALL):
+        token, minimum, bounds = match[0], match[1], match[2]
+        repeat = token[0] in "*+?{"
+        if token == "(?":
+            return False
+        if token.startswith("("):
+            groups.append(False)
+        elif token == ")":
+            if len(groups) == 1:
+                return False
+            closed = groups.pop()
+            groups[-1] |= closed
+        elif repeat:
+            if quantified or token == "{":
+                return False
+            upper = minimum if bounds is None else bounds[1:]
+            maximum = 1 if token[0] == "?" else int(upper) if upper else None
+            if int(minimum or 0) > 65535 or (maximum or 0) > 65535:
+                return False
+            if closed and (maximum is None or maximum > 1):
+                return False
+            groups[-1] |= maximum is None
+        if token != ")":
+            closed = False
+        quantified = repeat
+    return len(groups) == 1 and _safe_repeats(pattern)
+
+
+def _safe_repeats(pattern: str) -> bool:
+    # Same bounded interval samples and group summaries as the other SDKs.
+    points = set(range(129))
+    for ch in re.sub(
+        r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
+        lambda m: chr(int(m[1] or m[2], 16)),
+        pattern,
+        flags=re.IGNORECASE,
+    ):
+        points.update((ord(ch), min(0x10FFFF, ord(ch) + 1)))
+    tokens = re.findall(
+        r"\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|.",
+        pattern,
+        re.DOTALL,
+    )
+    i = 0
+    safe = True
+
+    def group() -> tuple[set[int], set[int], bool, bool, bool]:
+        nonlocal i, safe
+        first: set[int] = set()
+        chars: set[int] = set()
+        terms = 0
+        nested_alternatives = unbounded = False
+        empty = ambiguous = False
+        while True:
+            nullable = True
+            branch: set[int] = set()
+            previous: set[int] = set()
+            while i < len(tokens) and tokens[i] not in (")", "|"):
+                terms += 1
+                token = tokens[i]
+                i += 1
+                if token.startswith("("):
+                    starts, consumed, blank, alternatives, repeated = group()
+                    i += 1
+                    if token in ("(?=", "(?!"):
+                        continue
+                else:
+                    if token in ("^", "$", r"\b", r"\B"):
+                        continue
+                    atom = re.compile(token, re.ASCII)
+                    starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
+                    repeated = blank = alternatives = False
+                q = ""
+                if i < len(tokens) and tokens[i][0] in "+*?{":
+                    q = tokens[i]
+                    i += 1
+                nested_alternatives = not q and alternatives
+                unbounded = (
+                    (not q and repeated) or q.startswith(("+", "*")) or ",}" in q
+                )
+                if unbounded and (alternatives or previous & consumed):
+                    safe = False
+                optional = blank or q.startswith(("*", "?", "{0,", "{0}"))
+                if not optional:
+                    previous.clear()
+                if unbounded:
+                    previous.update(consumed)
+                if not q.startswith(("{0}", "{0,0}")):
+                    if nullable:
+                        branch.update(starts)
+                    chars.update(consumed)
+                nullable = nullable and optional
+            ambiguous |= bool(first & branch)
+            first.update(branch)
+            empty |= nullable
+            if i >= len(tokens) or tokens[i] != "|":
+                break
+            terms += 2
+            i += 1
+        return (
+            first,
+            chars,
+            empty,
+            ambiguous or (terms == 1 and nested_alternatives),
+            terms == 1 and unbounded,
+        )
+
+    try:
+        group()
+    except re.error:
+        return False
+    return safe
+
+
 @dataclass
 class IndexScope:
     uses_index: bool = False
@@ -121,6 +267,10 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             scope.uses_index = True
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise DeclarationError("function catalog mismatch")
+        if catalog == BASIC_V1 and value.get("@call") == "regex":
+            args = value.get("args")
+            if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
+                raise DeclarationError("invalid regex check")
         for item in value.values():
             _validate_calls(item, catalog, scope)
     if isinstance(value, list):
@@ -197,6 +347,8 @@ def properties(
 
     result = {}
     for name, value in props.items():
+        if name == "@checks" and "checks" not in props:
+            name = "checks"
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
         if name in custom:
@@ -212,3 +364,142 @@ def properties(
             )
         ] = encode(segment(name), value)
     return result
+
+
+def valid_metadata(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.keys() <= {"extensions"}
+        and isinstance(value.get("extensions", {}), dict)
+        and all(key.isidentifier() for key in value.get("extensions", {}))
+    )
+
+
+def validate_client(
+    message: dict[str, Any], views: Container[str], catalog: str
+) -> None:
+    invalid = "invalid A2UI 1.0 client message"
+    payload = message.get("action", message.get("error"))
+    if (
+        len(message) != 2
+        or not isinstance(payload, dict)
+        or not isinstance(payload.get("surfaceId"), str)
+    ):
+        raise ProtocolError(invalid)
+    if "error" in message:
+        if (
+            not isinstance(payload.get("code"), str)
+            or not isinstance(payload.get("message"), str)
+            or "functionCallId" in payload
+        ):
+            raise ProtocolError(invalid)
+        if payload["code"] in {
+            "VALIDATION_FAILED",
+            "UNALLOWED_PARENT",
+            "UNALLOWED_CHILD",
+        } and (not isinstance(payload.get("path"), str) or len(payload) != 4):
+            raise ProtocolError(invalid)
+        return
+    if (
+        payload["surfaceId"] not in views
+        or not isinstance(payload.get("context"), dict)
+        or not all(
+            isinstance(payload.get(key), str)
+            for key in ("name", "timestamp", "sourceComponentId")
+        )
+        or payload.keys()
+        - {
+            "name",
+            "timestamp",
+            "sourceComponentId",
+            "surfaceId",
+            "context",
+            "userMessage",
+            "catalogId",
+            "metadata",
+        }
+        or not valid_metadata(payload.get("metadata", {}))
+        or payload.get("catalogId", catalog) != catalog
+        or not isinstance(payload.get("userMessage", ""), str)
+    ):
+        raise ProtocolError(invalid)
+
+
+def dynamic(v: Any) -> bool:
+    return isinstance(v, dict) and any(
+        isinstance(v.get(k), str) for k in ("@path", "@call")
+    )
+
+
+def basic(component: str, props: dict[str, Any]) -> None:
+    def extension(key: str, value: Any) -> None:
+        extensions = props.setdefault("@metadata", {}).setdefault("extensions", {})
+        if key in extensions:
+            raise DeclarationError(f"duplicate extension {key}")
+        extensions[key] = value
+
+    if component == "Text" and props.get("variant") in ("h1", "h2", "h3", "h4", "h5"):
+        extension("omochiHeading", props.pop("variant"))
+    if component == "List" and "listStyle" in props:
+        extension("omochiListStyle", props.pop("listStyle"))
+    if component == "TextField":
+        if props.get("value") is None:
+            raise DeclarationError("TextField requires value")
+        if "validationRegexp" in props:
+            checks = props.setdefault("@checks", [])
+            if (
+                not isinstance(props["value"], dict)
+                or not isinstance(props["value"].get("@path"), str)
+                or not isinstance(checks, list)
+                or not _valid_pattern(props["validationRegexp"])
+            ):
+                raise DeclarationError("invalid TextField check")
+            checks.append(
+                {
+                    "condition": {
+                        "@call": "regex",
+                        "args": {
+                            "value": deepcopy(props["value"]),
+                            "pattern": props.pop("validationRegexp"),
+                        },
+                    }
+                }
+            )
+    props.pop("isValid", None)
+    props.pop("validationErrors", None)
+
+    if "@checks" in props and component not in {
+        "Button",
+        "TextField",
+        "CheckBox",
+        "ChoicePicker",
+        "Slider",
+        "DateTimeInput",
+    }:
+        raise DeclarationError("component does not support checks")
+    access = props.get("@accessibility", {})
+    if not isinstance(access, dict) or any(
+        k not in ("label", "description", "hidden", "live")
+        or (
+            v not in ("off", "polite", "assertive")
+            if k == "live"
+            else not dynamic(v) and not isinstance(v, bool if k == "hidden" else str)
+        )
+        for k, v in access.items()
+    ):
+        raise DeclarationError("invalid accessibility")
+    for key in ("enableDate", "enableTime", "filterable"):
+        if key in props and not isinstance(props[key], bool):
+            raise DeclarationError("invalid boolean")
+
+
+def validate_checks(props: dict[str, Any]) -> None:
+    checks = props.get("@checks", [])
+    if not isinstance(checks, list) or any(
+        not isinstance(c, dict)
+        or not dynamic(c.get("condition"))
+        or not isinstance(c.get("message", ""), str)
+        or c.keys() - {"condition", "message"}
+        for c in checks
+    ):
+        raise DeclarationError("invalid check")

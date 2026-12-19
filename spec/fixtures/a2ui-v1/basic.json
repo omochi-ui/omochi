@@ -224,7 +224,14 @@
                     "path": "literal"
                   }
                 }
-              }
+              },
+              "@checks": [
+                {
+                  "condition": {
+                    "path": "/allowed"
+                  }
+                }
+              ]
             }
           },
           {
@@ -290,7 +297,14 @@
             "path": "literal"
           }
         }
-      }
+      },
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/allowed"
+          }
+        }
+      ]
     },
     {
       "id": "x64",

@@ -75,6 +75,12 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
             if o.contains_key("@call") && o.get("catalogId").is_some_and(|v| v != catalog) {
                 return Err(Error::Declaration("function catalog mismatch".into()));
             }
+            if catalog == BASIC_V1
+                && value["@call"] == "regex"
+                && !value["args"]["pattern"].as_str().is_some_and(valid_pattern)
+            {
+                return Err(Error::Declaration("invalid regex check".into()));
+            }
             for v in o.values() {
                 validate_calls(v, catalog, scope)?
             }
@@ -240,7 +246,11 @@ fn properties(
     props
         .iter()
         .map(|(name, v)| {
-            if matches!(name.as_str(), "id" | "component") || name.starts_with('@') {
+            let name = match name.as_str() {
+                "@checks" if !props.contains_key("checks") => "checks",
+                other => other,
+            };
+            if matches!(name, "id" | "component") || name.starts_with('@') {
                 return Err(Error::Declaration("reserved component property".into()));
             }
             let roles = if catalog == BASIC_V1 {
@@ -255,16 +265,328 @@ fn properties(
             let mut value = v.clone();
             encode(&segment(name), &mut value, component, catalog, roles, scope)?;
             if custom {
-                return Ok((name.clone(), value));
+                return Ok((name.to_owned(), value));
             }
-            let key = match name.as_str() {
+            let key = match name {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
-                _ => name.clone(),
+                _ => name.to_owned(),
             };
             Ok((key, value))
         })
         .collect()
 }
+
+fn valid_pattern(pattern: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]").unwrap()
+    });
+    static ATOMS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|.").unwrap()
+    });
+    if pattern.chars().count() > 256
+        || ATOMS
+            .find_iter(pattern)
+            .any(|m| matches!(m.as_str(), "[]" | "[^]"))
+    {
+        return false;
+    }
+    let mut in_class = false;
+    for token in ESCAPES.captures_iter(pattern) {
+        match &token[0] {
+            "[" => in_class = true,
+            "]" => in_class = false,
+            _ => {
+                if token.get(1).map(|m| m.as_str()).is_some_and(|escape| {
+                    !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
+                        && !(escape == "-" && in_class)
+                }) {
+                    return false;
+                }
+            }
+        }
+    }
+    // Escaped literals and character classes cannot introduce quantifiers.
+    let syntax = ATOMS.replace_all(pattern, "x");
+    // Propagate unbounded repeats through every enclosing group.
+    let mut groups = vec![false];
+    let (mut closed, mut quantified) = (false, false);
+    for captures in TOKENS.captures_iter(&syntax) {
+        let token = &captures[0];
+        let repeat = token.starts_with(['*', '+', '?', '{']);
+        match token {
+            "(?" | "{" => return false,
+            ")" => {
+                if groups.len() == 1 {
+                    return false;
+                }
+                closed = groups.pop().unwrap();
+                *groups.last_mut().unwrap() |= closed;
+            }
+            _ if token.starts_with('(') => groups.push(false),
+            _ if repeat => {
+                if quantified {
+                    return false;
+                }
+                let max = if token.starts_with('?') {
+                    Some(1)
+                } else if let Some(min) = captures.get(1) {
+                    let Ok(min) = min.as_str().parse::<u16>() else {
+                        return false;
+                    };
+                    match captures.get(2).map(|m| m.as_str()) {
+                        None => Some(min),
+                        Some(",") => None,
+                        Some(bounds) => {
+                            let Ok(max) = bounds[1..].parse::<u16>() else {
+                                return false;
+                            };
+                            Some(max)
+                        }
+                    }
+                } else {
+                    None
+                };
+                if closed && max.is_none_or(|n| n > 1) {
+                    return false;
+                }
+                *groups.last_mut().unwrap() |= max.is_none();
+            }
+            _ => {}
+        }
+        if token != ")" {
+            closed = false;
+        }
+        quantified = repeat;
+    }
+    if groups.len() != 1 {
+        return false;
+    }
+    // Validate only, never match user data. Rust has no lookahead operator.
+    regex::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
+        .build()
+        .is_ok()
+        && safe_repeats(pattern)
+}
+// As in the other SDKs, use interval boundaries as representatives. Only
+// single character atoms are ever matched, never the entire user pattern.
+fn safe_repeats(pattern: &str) -> bool {
+    use regex::Regex;
+    use std::{collections::BTreeSet, sync::LazyLock};
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{[0-9]+(?:,[0-9]*)?\})\??|.").unwrap()
+    });
+    static HEX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})").unwrap());
+    let mut points: BTreeSet<char> = (0..=128).filter_map(char::from_u32).collect();
+    for n in pattern.chars().map(u32::from).chain(
+        HEX.find_iter(pattern)
+            .filter_map(|m| u32::from_str_radix(&m.as_str()[2..], 16).ok()),
+    ) {
+        points.extend([n, n + 1].into_iter().filter_map(char::from_u32));
+    }
+    #[derive(Default)]
+    struct Summary {
+        first: BTreeSet<char>,
+        chars: BTreeSet<char>,
+        empty: bool,
+        ambiguous: bool,
+        repeated: bool,
+    }
+    fn group(
+        tokens: &mut std::iter::Peekable<impl Iterator<Item = impl AsRef<str>>>,
+        points: &BTreeSet<char>,
+    ) -> Option<Summary> {
+        let mut result = Summary::default();
+        let mut terms = 0;
+        let mut nested_alternatives = false;
+        loop {
+            let mut nullable = true;
+            let mut branch = BTreeSet::new();
+            let mut previous = BTreeSet::new();
+            while tokens
+                .peek()
+                .is_some_and(|t| !matches!(t.as_ref(), ")" | "|"))
+            {
+                terms += 1;
+                let item = tokens.next()?;
+                let t = item.as_ref();
+                let atom = if t.starts_with('(') {
+                    let nested = group(tokens, points)?;
+                    tokens.next()?;
+                    if matches!(t, "(?=" | "(?!") {
+                        continue;
+                    }
+                    nested
+                } else {
+                    if matches!(t, "^" | "$" | r"\b" | r"\B") {
+                        continue;
+                    }
+                    let re = Regex::new(t).ok()?;
+                    let chars: BTreeSet<_> = points
+                        .iter()
+                        .copied()
+                        .filter(|c| re.is_match(c.encode_utf8(&mut [0; 4])))
+                        .collect();
+                    Summary {
+                        first: chars.clone(),
+                        chars,
+                        ..Default::default()
+                    }
+                };
+                let quantifier = tokens.next_if(|q| q.as_ref().starts_with(['+', '*', '?', '{']));
+                let q = quantifier.as_ref().map(AsRef::as_ref).unwrap_or("");
+                nested_alternatives = q.is_empty() && atom.ambiguous;
+                let unbounded = (q.is_empty() && atom.repeated)
+                    || q.starts_with(['+', '*'])
+                    || q.contains(",}");
+                result.repeated = unbounded;
+                if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
+                    return None;
+                }
+                let optional = atom.empty
+                    || q.starts_with(['*', '?'])
+                    || q.starts_with("{0,")
+                    || q.starts_with("{0}");
+                if !optional {
+                    previous.clear()
+                }
+                if unbounded {
+                    previous.extend(&atom.chars)
+                }
+                if !q.starts_with("{0}") && !q.starts_with("{0,0}") {
+                    if nullable {
+                        branch.extend(atom.first)
+                    }
+                    result.chars.extend(atom.chars);
+                }
+                nullable &= optional;
+            }
+            result.ambiguous |= !result.first.is_disjoint(&branch);
+            result.first.extend(branch);
+            result.empty |= nullable;
+            if tokens.next_if(|t| t.as_ref() == "|").is_none() {
+                break;
+            }
+            terms += 2;
+        }
+        result.repeated &= terms == 1;
+        result.ambiguous |= terms == 1 && nested_alternatives;
+        Some(result)
+    }
+    group(
+        &mut TOKENS.find_iter(pattern).map(|m| m.as_str()).peekable(),
+        &points,
+    )
+    .is_some()
+}
+fn dynamic(v: &Value) -> bool {
+    v["@path"].is_string() || v["@call"].is_string()
+}
+
+fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
+    let extension = match component {
+        "Text"
+            if matches!(
+                props.get("variant").and_then(Value::as_str),
+                Some("h1" | "h2" | "h3" | "h4" | "h5")
+            ) =>
+        {
+            Some(("omochiHeading", "variant"))
+        }
+        "List" if props.contains_key("listStyle") => Some(("omochiListStyle", "listStyle")),
+        _ => None,
+    };
+    if let Some((key, field)) = extension {
+        let value = props.remove(field).unwrap();
+        let extensions = props
+            .entry("@metadata")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .and_then(|map| {
+                map.entry("extensions")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+            })
+            .ok_or_else(|| Error::Declaration("invalid metadata".into()))?;
+        if extensions.insert(key.into(), value).is_some() {
+            return Err(Error::Declaration(format!("duplicate extension {key}")));
+        }
+    }
+    if component == "TextField" {
+        let value = props
+            .get("value")
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| Error::Declaration("TextField requires value".into()))?
+            .clone();
+        if let Some(pattern) = props.remove("validationRegexp") {
+            let checks = props
+                .entry("@checks")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .filter(|_| {
+                    value["@path"].is_string() && pattern.as_str().is_some_and(valid_pattern)
+                })
+                .ok_or_else(|| Error::Declaration("invalid TextField check".into()))?;
+            checks.push(
+                json!({"condition":{"@call":"regex","args":{"value":value,"pattern":pattern}}}),
+            );
+        }
+    }
+    props.remove("isValid");
+    props.remove("validationErrors");
+
+    if props.contains_key("@checks")
+        && !matches!(
+            component,
+            "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
+        )
+    {
+        return Err(Error::Declaration(
+            "component does not support checks".into(),
+        ));
+    }
+    if let Some(access) = props.get("@accessibility") {
+        if !access.as_object().is_some_and(|o| {
+            o.iter().all(|(k, v)| match k.as_str() {
+                "live" => matches!(v.as_str(), Some("off" | "polite" | "assertive")),
+                "hidden" => v.is_boolean() || dynamic(v),
+                "label" | "description" => v.is_string() || dynamic(v),
+                _ => false,
+            })
+        }) {
+            return Err(Error::Declaration("invalid accessibility".into()));
+        }
+    }
+    for key in ["enableDate", "enableTime", "filterable"] {
+        if props.get(key).is_some_and(|v| !v.is_boolean()) {
+            return Err(Error::Declaration("invalid boolean".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_checks(props: &JsonObject) -> Result<()> {
+    if props.get("@checks").is_some_and(|v| {
+        !v.as_array().is_some_and(|a| {
+            a.iter().all(|c| {
+                dynamic(&c["condition"])
+                    && c.get("message").is_none_or(Value::is_string)
+                    && c.as_object().is_some_and(|o| {
+                        o.keys()
+                            .all(|k| matches!(k.as_str(), "condition" | "message"))
+                    })
+            })
+        })
+    }) {
+        return Err(Error::Declaration("invalid check".into()));
+    }
+    Ok(())
+}
+
 pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
@@ -318,6 +640,10 @@ fn visit(
     }
     let mut scope = IndexScope::default();
     node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;
+    if catalog == BASIC_V1 {
+        basic(&node.component, &mut node.props)?;
+    }
+    validate_checks(&node.props)?;
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
@@ -331,6 +657,70 @@ fn visit(
             "duplicate component key {}",
             node.key
         )));
+    }
+    Ok(())
+}
+
+pub fn validate_client(
+    message: &JsonObject,
+    owns: impl Fn(&str) -> bool,
+    catalog: &str,
+) -> Result<()> {
+    let invalid = || Error::Protocol("invalid A2UI 1.0 client message".into());
+    if message.len() != 2 {
+        return Err(invalid());
+    }
+    if let Some(error) = message.get("error") {
+        let code = error["code"].as_str().ok_or_else(invalid)?;
+        if !error["message"].is_string()
+            || !error["surfaceId"].is_string()
+            || error.get("functionCallId").is_some()
+            || (matches!(
+                code,
+                "VALIDATION_FAILED" | "UNALLOWED_CHILD" | "UNALLOWED_PARENT"
+            ) && (!error["path"].is_string() || error.as_object().unwrap().len() != 4))
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    let action = message
+        .get("action")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let catalog = if catalog == crate::STANDARD_CATALOG {
+        BASIC_V1
+    } else {
+        catalog
+    };
+    if !action
+        .get("surfaceId")
+        .and_then(Value::as_str)
+        .is_some_and(owns)
+        || !action.get("context").is_some_and(Value::is_object)
+        || ["name", "sourceComponentId", "timestamp"]
+            .iter()
+            .any(|k| !action.get(*k).is_some_and(Value::is_string))
+        || action.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "name"
+                    | "sourceComponentId"
+                    | "surfaceId"
+                    | "context"
+                    | "timestamp"
+                    | "userMessage"
+                    | "catalogId"
+                    | "metadata"
+            )
+        })
+        || action
+            .get("metadata")
+            .is_some_and(|v| !crate::valid_metadata(v))
+        || action.get("userMessage").is_some_and(|v| !v.is_string())
+        || action.get("catalogId").is_some_and(|v| v != catalog)
+    {
+        return Err(invalid());
     }
     Ok(())
 }

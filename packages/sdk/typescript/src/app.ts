@@ -1,3 +1,4 @@
+import { validateClient, BASIC_V1 } from './v1.js';
 import { Schema } from './schema.js';
 import { A2uiClientErrorSchema } from '@a2ui/web_core/v0_9';
 import { encodeInput, type InputExpr } from './expression.js';
@@ -19,6 +20,7 @@ import { Reconciler } from './reconcile.js';
 import { type Transport } from './transport.js';
 import type {
   A2UIMessage,
+  WireVersion,
   ActionCall,
   ActionContext,
   ActionHandler,
@@ -53,6 +55,7 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
     readonly state: State,
     readonly catalog: CatalogDefinition<Components> = BASIC_CATALOG as CatalogDefinition<Components>,
     readonly resources: ResourceStore = new ResourceRegistry(),
+    readonly version: WireVersion = 'v0.9',
   ) {}
   surface(surfaceId: string, view: View<State, Components>): this {
     if (this.built) throw new DeclarationError('app is already built');
@@ -96,6 +99,7 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
       this.views,
       this.actions,
       this.resources,
+      this.version,
     );
   }
   async start(transport: Transport): Promise<void> {
@@ -107,7 +111,7 @@ export class Runtime<
   State,
   Components extends ComponentMap = BasicComponentMap,
 > {
-  private reconciler = new Reconciler();
+  private reconciler: Reconciler;
   private transport: Transport | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private revision = 0;
@@ -137,7 +141,10 @@ export class Runtime<
     private readonly views: Map<string, View<State, Components>>,
     private readonly actions: Map<string, RegisteredAction<State>>,
     readonly resources: ResourceStore = new ResourceRegistry(),
-  ) {}
+    readonly version: WireVersion = 'v0.9',
+  ) {
+    this.reconciler = new Reconciler([], version);
+  }
   get appRevision(): number {
     return this.revision;
   }
@@ -158,7 +165,7 @@ export class Runtime<
     );
   }
   surface(surfaceId = 'main'): A2UIMessage[] {
-    return new Reconciler(this.reconciler.capabilities).render(
+    return new Reconciler(this.reconciler.capabilities, this.version).render(
       this.declaration(surfaceId),
       this.catalog.wireSites,
     );
@@ -243,6 +250,16 @@ export class Runtime<
     });
   }
   async handle(message: JsonObject): Promise<A2UIMessage[]> {
+    if ('version' in message && message.version !== this.version)
+      throw new ProtocolError('A2UI version mismatch');
+    if (message.version === '1.0') {
+      validateClient(
+        message,
+        this.views,
+        this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
+      );
+      if ('error' in message) return [];
+    }
     if (message.type === 'getSurface') {
       if (typeof message.surface !== 'string')
         throw new ProtocolError('getSurface must contain string surface');
@@ -266,7 +283,14 @@ export class Runtime<
       // Client reports describe renderer failures; they do not invoke an action.
       return [];
     }
-    const payload = objectValue(message.action) ?? message;
+    const payload = objectValue(message.action);
+    if (
+      !payload ||
+      message.version !== this.version ||
+      typeof payload.surfaceId !== 'string' ||
+      !this.views.has(payload.surfaceId)
+    )
+      throw new ProtocolError('invalid action surface or version');
     if (typeof payload.name !== 'string')
       throw new ProtocolError('action must contain string name');
     const context = objectValue(payload.context) ?? {};
@@ -336,7 +360,7 @@ export class Runtime<
       throw new DeclarationError('runtime has already been shut down');
     this.started = true;
     this.transport = transport;
-    this.reconciler = new Reconciler(transport.capabilities);
+    this.reconciler = new Reconciler(transport.capabilities, this.version);
     transport.resources = this.resources;
     let failed = false;
     try {

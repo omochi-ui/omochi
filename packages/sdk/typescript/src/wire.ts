@@ -128,6 +128,9 @@ export function flatten(
           )
         : structuredClone(node.props)),
     };
+    if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId))
+      v1.basic(node.component, value);
+    if (modern) v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
       const ids = slot.nodes.map(visit);
       if (modern && slot.kind !== 'template')

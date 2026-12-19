@@ -1,5 +1,5 @@
 import type { WireSites } from './catalog.js';
-import { DeclarationError } from './errors.js';
+import { DeclarationError, ProtocolError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
 export const BASIC_V1 =
@@ -131,6 +131,13 @@ function validateCalls(
     value.catalogId !== catalog
   )
     throw new DeclarationError('function catalog mismatch');
+  if (
+    catalog === BASIC_V1 &&
+    !Array.isArray(value) &&
+    value['@call'] === 'regex' &&
+    (!record(value.args) || !validPattern(value.args.pattern))
+  )
+    throw new DeclarationError('invalid regex check');
   if (!Array.isArray(value) && value['@call'] === '@index')
     scope.usesIndex = true;
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
@@ -217,6 +224,8 @@ export function properties(
   }
   return Object.fromEntries(
     Object.entries(props).map(([name, value]) => {
+      if (name === '@checks' && !Object.hasOwn(props, 'checks'))
+        name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (custom.has(name)) return [name, encode(segment(name), value)];
@@ -230,4 +239,330 @@ export function properties(
       ];
     }),
   );
+}
+
+function record(v: JsonValue | undefined): v is JsonObject {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+function validMetadata(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    Object.keys(v).every((k) => k === 'extensions') &&
+    (!('extensions' in v) ||
+      (record(v.extensions) &&
+        Object.keys(v.extensions).every((k) =>
+          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
+        )))
+  );
+}
+function dynamicValue(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    (typeof v['@path'] === 'string' || typeof v['@call'] === 'string')
+  );
+}
+function validPattern(pattern: unknown): boolean {
+  if (typeof pattern !== 'string' || [...pattern].length > 256) return false;
+  try {
+    new RegExp(pattern, 'u');
+  } catch {
+    return false;
+  }
+  // Escapes and character classes are atoms, even when they contain '+'.
+  // Use fixed-width hex escapes across engines. A hyphen may be
+  // escaped only inside a class. Escaped brackets never change scope.
+  let inClass = false;
+  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]/gsu;
+  for (const [token, escape] of pattern.matchAll(escapes)) {
+    if (token === '[') inClass = true;
+    else if (token === ']') inClass = false;
+    else if (
+      escape &&
+      !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
+      !(escape === '-' && inClass)
+    )
+      return false;
+  }
+  const atoms = /\\.|\[(?:\\.|[^\]\\])*\]/gu;
+  for (const [atom] of pattern.matchAll(atoms))
+    if (atom === '[]' || atom === '[^]') return false;
+  const syntax = pattern.replace(atoms, 'x');
+  // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
+  const groups = [false];
+  let closed = false;
+  let quantified = false;
+  const tokens = /\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|./gsu;
+  for (const [token, min, range] of syntax.matchAll(tokens)) {
+    const repeat = '*+?{'.includes(token[0]);
+    if (token === '(?') return false;
+    if (token.startsWith('(')) groups.push(false);
+    else if (token === ')') {
+      closed = groups.pop()!;
+      groups[groups.length - 1] ||= closed;
+    } else if (repeat) {
+      if (quantified || token === '{') return false;
+      const upper = range === undefined ? min : range.slice(1);
+      const max = token[0] === '?' ? 1 : upper ? Number(upper) : Infinity;
+      if (Number(min) > 65535 || Number(upper) > 65535 || (closed && max > 1))
+        return false;
+      groups[groups.length - 1] ||= max === Infinity;
+    }
+    if (token !== ')') closed = false;
+    quantified = repeat;
+  }
+  return safeRepeats(pattern);
+}
+
+// The input has already passed the bounded syntax check. Test character
+// classes only against single code points at interval boundaries.
+function safeRepeats(pattern: string) {
+  const points = new Set(Array.from({ length: 129 }, (_, n) => n));
+  for (const ch of pattern.replace(
+    /\\(?:u([\da-f]{4})|x([\da-f]{2}))/gi,
+    (_, u, x) => String.fromCodePoint(parseInt(u ?? x, 16)),
+  )) {
+    const n = ch.codePointAt(0)!;
+    points.add(n);
+    if (n < 0x10ffff) points.add(n + 1);
+  }
+  const tokens =
+    pattern.match(
+      /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|./gsu,
+    ) ?? [];
+  const overlap = (a: Set<number>, b: Set<number>) =>
+    [...a].some((n) => b.has(n));
+  let i = 0,
+    safe = true;
+  function group(): {
+    first: Set<number>;
+    chars: Set<number>;
+    empty: boolean;
+    ambiguous: boolean;
+    repeated: boolean;
+  } {
+    const first = new Set<number>(),
+      chars = new Set<number>();
+    let empty = false,
+      ambiguous = false;
+    let terms = 0,
+      repeated = false,
+      nestedAlternatives = false;
+    for (;;) {
+      let nullable = true;
+      const branch = new Set<number>(),
+        previous = new Set<number>();
+      while (i < tokens.length && ![')', '|'].includes(tokens[i]!)) {
+        const token = tokens[i++]!;
+        terms++;
+        let atom;
+        if (token.startsWith('(')) {
+          atom = group();
+          i++;
+          if (token === '(?=' || token === '(?!') continue;
+        } else {
+          if (['^', '$', '\\b', '\\B'].includes(token)) continue;
+          const re = new RegExp(token, 'u');
+          const matches = new Set(
+            [...points].filter((n) => re.test(String.fromCodePoint(n))),
+          );
+          atom = {
+            first: matches,
+            chars: matches,
+            empty: false,
+            ambiguous: false,
+            repeated: false,
+          };
+        }
+        const q = /^[+*?{]/.test(tokens[i] ?? '') ? tokens[i++]! : '';
+        nestedAlternatives = !q && atom.ambiguous;
+        const unbounded = (!q && atom.repeated) || /^[+*]|,\}/.test(q);
+        repeated = unbounded;
+        if (unbounded && (atom.ambiguous || overlap(previous, atom.chars)))
+          safe = false;
+        const optional = atom.empty || /^[*?]|\{0[,}]/.test(q);
+        if (!optional) previous.clear();
+        if (unbounded) for (const n of atom.chars) previous.add(n);
+        if (!/^\{0(?:,0)?\}/.test(q)) {
+          if (nullable) for (const n of atom.first) branch.add(n);
+          for (const n of atom.chars) chars.add(n);
+        }
+        nullable &&= optional;
+      }
+      ambiguous ||= overlap(first, branch);
+      for (const n of branch) first.add(n);
+      empty ||= nullable;
+      if (tokens[i] !== '|') break;
+      terms += 2;
+      i++;
+    }
+    return {
+      first,
+      chars,
+      empty,
+      ambiguous: ambiguous || (terms === 1 && nestedAlternatives),
+      repeated: terms === 1 && repeated,
+    };
+  }
+  group();
+  return safe;
+}
+
+export function validateClient(
+  message: JsonObject,
+  views: ReadonlyMap<string, unknown>,
+  catalog: string,
+): void {
+  const invalid = () => new ProtocolError('invalid A2UI 1.0 client message');
+  const payload = message.action ?? message.error;
+  if (
+    Object.keys(message).length !== 2 ||
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    typeof payload.surfaceId !== 'string'
+  )
+    throw invalid();
+  if (Object.hasOwn(message, 'error')) {
+    if (
+      typeof payload.code !== 'string' ||
+      typeof payload.message !== 'string' ||
+      'functionCallId' in payload
+    )
+      throw invalid();
+    if (
+      ['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD'].includes(
+        payload.code,
+      ) &&
+      (typeof payload.path !== 'string' || Object.keys(payload).length !== 4)
+    )
+      throw invalid();
+    return;
+  }
+  if (
+    !views.has(payload.surfaceId) ||
+    ['name', 'sourceComponentId', 'timestamp'].some(
+      (key) => typeof payload[key] !== 'string',
+    ) ||
+    !payload.context ||
+    typeof payload.context !== 'object' ||
+    Array.isArray(payload.context)
+  )
+    throw invalid();
+  if (
+    Object.keys(payload).some(
+      (key) =>
+        ![
+          'name',
+          'surfaceId',
+          'sourceComponentId',
+          'timestamp',
+          'context',
+          'userMessage',
+          'catalogId',
+          'metadata',
+        ].includes(key),
+    )
+  )
+    throw invalid();
+  if (
+    ('metadata' in payload && !validMetadata(payload.metadata)) ||
+    ('catalogId' in payload && payload.catalogId !== catalog) ||
+    ('userMessage' in payload && typeof payload.userMessage !== 'string')
+  )
+    throw invalid();
+}
+
+export function basic(component: string, props: JsonObject): void {
+  function extension(key: string, value: JsonValue) {
+    const metadata = (props['@metadata'] ??= {}) as JsonObject;
+    const extensions = (metadata.extensions ??= {}) as JsonObject;
+    if (Object.hasOwn(extensions, key))
+      throw new DeclarationError('duplicate extension ' + key);
+    extensions[key] = value;
+  }
+  if (
+    component === 'Text' &&
+    typeof props.variant === 'string' &&
+    /^h[1-5]$/.test(props.variant)
+  ) {
+    extension('omochiHeading', props.variant);
+    delete props.variant;
+  }
+  if (component === 'List' && props.listStyle !== undefined) {
+    extension('omochiListStyle', props.listStyle);
+    delete props.listStyle;
+  }
+  if (component === 'TextField') {
+    if (props.value == null)
+      throw new DeclarationError('TextField requires value');
+    if (props.validationRegexp !== undefined) {
+      const checks = (props['@checks'] ??= []);
+      if (
+        !record(props.value) ||
+        typeof props.value['@path'] !== 'string' ||
+        !Array.isArray(checks) ||
+        typeof props.validationRegexp !== 'string' ||
+        !validPattern(props.validationRegexp)
+      )
+        throw new DeclarationError('invalid TextField check');
+      checks.push({
+        condition: {
+          '@call': 'regex',
+          args: {
+            value: structuredClone(props.value),
+            pattern: props.validationRegexp,
+          },
+        },
+      });
+      delete props.validationRegexp;
+    }
+  }
+  delete props.isValid;
+  delete props.validationErrors;
+
+  if (
+    '@checks' in props &&
+    ![
+      'Button',
+      'TextField',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ].includes(component)
+  )
+    throw new DeclarationError('component does not support checks');
+  const access = Object.hasOwn(props, '@accessibility')
+    ? props['@accessibility']
+    : {};
+  if (
+    !record(access) ||
+    Object.entries(access).some(
+      ([k, v]) =>
+        !['label', 'description', 'live', 'hidden'].includes(k) ||
+        (k === 'live'
+          ? typeof v !== 'string' || !['off', 'polite', 'assertive'].includes(v)
+          : !dynamicValue(v) &&
+            typeof v !== (k === 'hidden' ? 'boolean' : 'string')),
+    )
+  )
+    throw new DeclarationError('invalid accessibility');
+  for (const key of ['enableDate', 'enableTime', 'filterable'])
+    if (key in props && typeof props[key] !== 'boolean')
+      throw new DeclarationError('invalid boolean');
+}
+export function validateChecks(props: JsonObject): void {
+  const checks = props['@checks'];
+  if (
+    checks !== undefined &&
+    (!Array.isArray(checks) ||
+      checks.some(
+        (c) =>
+          !record(c) ||
+          !dynamicValue(c.condition) ||
+          ('message' in c && typeof c.message !== 'string') ||
+          Object.keys(c).some((k) => k !== 'message' && k !== 'condition'),
+      ))
+  )
+    throw new DeclarationError('invalid check');
 }

@@ -102,3 +102,12 @@ class WireTests(unittest.TestCase):
             reconciler.close("main"),
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
         )
+
+    def test_catalog(self) -> None:
+        for case in fixture("catalog"):
+            ir = fixture("basic")["declaration"]
+            declaration = Declaration("main", ir["catalogId"], node(case["root"]), {})
+            messages = Reconciler(version="1.0").render(declaration)
+            self.assertEqual(
+                messages[1]["updateComponents"]["components"], case["expected"]
+            )

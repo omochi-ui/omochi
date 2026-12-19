@@ -47,9 +47,9 @@ RUN_INPUT = InputSchema(RunInput, RunInputExpr)
 TEMPERATURE = RUN_INPUT.field("temperature", schema.number())
 
 
-def make_runtime():
+def make_runtime(version="v0.9"):
     state = {"temperature": 50, "result": None}
-    app = App(state)
+    app = App(state, version=version)
 
     @app.action("run", schema=RUN_INPUT)
     async def run(input: RunInput, context):
@@ -72,6 +72,28 @@ def make_runtime():
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_v1_actions(self):
+        async def scenario():
+            base = ROOT / "spec/fixtures/a2ui-v1"
+            basic = json.loads((base / "basic.json").read_text())
+            action = json.loads((base / "actions.json").read_text())[0]
+            runtime, state = make_runtime("1.0")
+            self.assertEqual(runtime.surface("main"), basic["initialMessages"])
+            with self.assertRaises(ProtocolError):
+                await runtime.handle({**action, "version": "v0.9"})
+            with self.assertRaises(ProtocolError):
+                await runtime.handle(
+                    {**action, "action": {**action["action"], "unknown": True}}
+                )
+            sent = []
+            await runtime.start(messages_transport([action], sent))
+            self.assertEqual(
+                sent[1:], basic["initialMessages"] + basic["afterActionMessages"]
+            )
+            self.assertEqual(state["temperature"], 75)
+
+        asyncio.run(scenario())
+
     def test_client_reports_allow_subsequent_actions(self):
         async def scenario(report):
             runtime, state = make_runtime()
