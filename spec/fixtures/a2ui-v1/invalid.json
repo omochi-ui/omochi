@@ -657,6 +657,16 @@
   ],
   "declarations": [
     {
+      "component": "Text",
+      "slots": [],
+      "props": {
+        "text": "Ready",
+        "metadata": {
+          "bad": 1
+        }
+      }
+    },
+    {
       "component": "TextField",
       "props": {
         "value": ""
