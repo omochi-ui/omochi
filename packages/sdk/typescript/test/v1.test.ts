@@ -33,6 +33,10 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     { key: 'b', component: 'Badge', props: custom.props },
   ];
   const messages = new Reconciler([], '1.0').render(declaration, [
+    ['Badge', 'metadata', 'literal'],
+    ['Badge', 'panels.*.child', 'child'],
+    ['Badge', 'panels.*.title', 'expression'],
+    ['Badge', 'action.event.context', 'fields'],
     ['Badge', 'children', 'children'],
     ['Badge', 'dynamic', 'expression'],
     ['Badge', 'catalogId', 'literal'],
@@ -279,4 +283,19 @@ test('custom catalog static fields survive replay verbatim', () => {
     version: '1.0',
     updateComponents: { surfaceId: 's', components },
   });
+});
+
+test('previous templates cannot supply undeclared static children', () => {
+  const { declaration, references } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  r.render({ ...declaration, root: references });
+  assert.throws(
+    () =>
+      r.render({
+        ...declaration,
+        root: { key: 'root', component: 'List', props: { children: ['s'] } },
+      }),
+    /undefined child reference/,
+  );
+  assert.deepEqual(r.render({ ...declaration, root: references }), []);
 });

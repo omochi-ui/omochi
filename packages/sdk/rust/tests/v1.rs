@@ -7,9 +7,13 @@ fn catalog_sites() {
     impl ComponentProps for Badge {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("catalogId", "literal"),
+            ("metadata", "literal"),
+            ("panels.*.child", "child"),
+            ("panels.*.title", "expression"),
+            ("action.event.context", "fields"),
             ("children", "children"),
             ("dynamic", "expression"),
-            ("catalogId", "literal"),
         ];
         fn into_props(self) -> JsonObject {
             self.0

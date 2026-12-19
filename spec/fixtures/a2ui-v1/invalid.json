@@ -397,7 +397,9 @@
     {
       "props": {
         "accessibility": {
-          "live": ["polite"]
+          "live": [
+            "polite"
+          ]
         }
       }
     },
@@ -451,8 +453,11 @@
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "("
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(",
+        "label": "Input"
       }
     },
     {
@@ -476,99 +481,141 @@
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "(a+)+"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(a+)+",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "((a+))+"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "((a+))+",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "(a{1,})+"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(a{1,})+",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "(?:a*){1,2}"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(?:a*){1,2}",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "(?i)abc"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(?i)abc",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "[]"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "[]",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "[^]"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "[^]",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "\\Z"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "\\Z",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "\\Afoo"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "\\Afoo",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "\\u{41}"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "\\u{41}",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "\\-"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "\\-",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "\\!"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "\\!",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "a++"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "a++",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "a{65536}"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "a{65536}",
+        "label": "Input"
       }
     },
     {
@@ -655,15 +702,21 @@
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "(?<=x)y"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(?<=x)y",
+        "label": "Input"
       }
     },
     {
       "component": "TextField",
       "props": {
-        "value": "",
-        "validationRegexp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "Input"
       }
     },
     {
@@ -730,6 +783,151 @@
           ]
         }
       ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^\\w+\\d+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "value": {
+                  "path": "/input"
+                },
+                "pattern": "^\\w+\\d+$"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(a|aa)+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "value": {
+                  "path": "/input"
+                },
+                "pattern": "(a|aa)+"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "[a-z]*x?[a-d]+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "value": {
+                  "path": "/input"
+                },
+                "pattern": "[a-z]*x?[a-d]+"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(ab|ac)*"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "value": {
+                  "path": "/input"
+                },
+                "pattern": "(ab|ac)*"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": "",
+        "validationRegexp": "a+"
+      }
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": "Test",
+        "accessibility": {
+          "role": "button"
+        }
+      }
     }
   ]
 }
