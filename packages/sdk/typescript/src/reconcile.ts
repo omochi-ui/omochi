@@ -196,6 +196,10 @@ export class Reconciler {
     return messages;
   }
 
+  hasComponent(surfaceId: string, source: string): boolean | undefined {
+    return this.surfaces.get(surfaceId)?.components.has(source);
+  }
+
   syncData(surfaceId: string, data: JsonObject): void {
     const surface = this.surfaces.get(surfaceId);
     if (surface) surface.data = clone(data);
