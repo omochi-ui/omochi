@@ -65,6 +65,58 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     hub.dispose();
   });
+  testWidgets('a picker cannot over-expand nested array templates', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    hub.receive(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['picker', 'level0'],
+          },
+          {
+            'id': 'picker',
+            'component': 'ChoicePicker',
+            'variant': 'multipleSelection',
+            'options': [
+              {'label': 'First', 'value': 'a'},
+              {'label': 'Second', 'value': 'b'},
+            ],
+            'value': {'@path': '/picks'},
+          },
+          // One selection renders a short chain. Two would exceed 10,000.
+          for (var i = 0; i < 13; i++)
+            {
+              'id': 'level$i',
+              'component': 'Column',
+              'children': {'componentId': 'level${i + 1}', 'path': '/picks'},
+            },
+          {'id': 'level13', 'component': 'Text', 'text': 'Selected'},
+        ],
+        data: {
+          'picks': ['a'],
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    expect(find.text('Selected'), findsOneWidget);
+    final data = hub.contextForSurface(counterId).dataModel;
+    await tester.tap(find.text('Second'));
+    await tester.pumpAndSettle();
+    expect(hub.surfaceErrors[counterId], contains('expansion limit'));
+    expect(data.get('/picks'), ['a']);
+    expect(find.text('Selected'), findsOneWidget);
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(data.get('/picks'), isEmpty);
+    expect(find.text('Selected'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+
   for (final language in ['ja', 'en']) {
     testWidgets(
       '$language form can edit bound values and confirm a date in a modal',
