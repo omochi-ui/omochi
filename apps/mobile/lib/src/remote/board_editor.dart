@@ -118,10 +118,11 @@ class _BoardEditorState extends State<BoardEditor> {
         title: Text(messagesFor(context).remoteChooseSurface),
         children: [
           for (final id in widget.session.surfaceIds)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, id),
-              child: Text(id),
-            ),
+            if (!widget.session.peerUnavailable(id))
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, id),
+                child: Text(id),
+              ),
         ],
       ),
     );
