@@ -190,13 +190,13 @@ fn replay_depth_includes_update_envelope() {
     s.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"test"}}))
         .unwrap();
     let patch = |n| json!({"version":"1.0","updateDataModel":{"surfaceId":"s","path":"/a".repeat(n),"value":1}});
-    s.apply(&patch(124)).unwrap();
     let before = s.messages();
-    for m in &before {
-        let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
-    }
     assert!(s.apply(&patch(125)).is_err());
     assert_eq!(before, s.messages());
+    s.apply(&patch(124)).unwrap();
+    for m in &s.messages() {
+        let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
+    }
 }
 
 #[test]

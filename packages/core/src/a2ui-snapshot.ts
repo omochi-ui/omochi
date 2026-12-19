@@ -182,11 +182,14 @@ export function parseSurfaceMessage(value: unknown): Message {
       ('dataModel' in payload && !record(payload.dataModel)))
   )
     throw new Error('invalid createSurface');
+  if (kind === 'createSurface') validateReplayDepth(payload.metadata);
   if (kind === 'updateComponents' || 'components' in payload) {
     if (!Array.isArray(payload.components) || !payload.components.length)
       throw new Error('expected components');
     const ids = new Set<string>();
     for (const node of payload.components) {
+      // Account for the service frame, message, body and components array.
+      validateReplayDepth(node, 4);
       if (
         !record(node) ||
         typeof node.id !== 'string' ||
@@ -226,7 +229,8 @@ function modelCopy(value: unknown, depth = 3): unknown {
   if (depth >= 127) throw new Error('replay depth exceeded');
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
-    const copy = new Array<unknown>(value.length);
+    const copy: unknown[] = [];
+    copy.length = value.length;
     for (let i = 0; i < value.length; i++) {
       if (Object.hasOwn(value, i)) copy[i] = modelCopy(value[i], depth + 1);
     }

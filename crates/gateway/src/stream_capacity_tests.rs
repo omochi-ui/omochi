@@ -260,3 +260,31 @@ fn replay_depth_includes_the_service_frame() {
         }
     }
 }
+
+#[test]
+fn component_replay_depth_includes_the_service_frame() {
+    for inline in [true, false] {
+        for depth in [122, 123] {
+            let mut snapshot = A2uiSnapshot::new();
+            let mut create =
+                json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"test"}});
+            let payload = (0..depth).fold(json!(1), |v, _| json!({"a":v}));
+            let nodes = json!([{"id":"root","component":"Panel","payload":payload}]);
+            let result = if inline {
+                create["createSurface"]["components"] = nodes;
+                snapshot.apply(&create)
+            } else {
+                snapshot.apply(&create).unwrap();
+                snapshot.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"s","components":nodes}}))
+            };
+            assert_eq!(result.is_ok(), depth == 122);
+            if result.is_err() {
+                assert_eq!(snapshot.messages().len(), usize::from(!inline));
+            }
+            for message in snapshot.messages() {
+                let bytes = serde_json::to_vec(&ServiceFrame::Message { message }).unwrap();
+                serde_json::from_slice::<ServiceFrame>(&bytes).unwrap();
+            }
+        }
+    }
+}
