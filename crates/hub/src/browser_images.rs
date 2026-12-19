@@ -461,7 +461,7 @@ mod tests {
         let mut batch = recv(&mut socket).await;
         assert_eq!(batch["kind"], "update");
         assert!(batch["message"].get("createSurface").is_some());
-        for id in 0..2 {
+        for id in 0..3 {
             // A real control response is the synchronization point. An update
             // interleaved before this response would violate the ACK boundary.
             send(&mut socket, json!({"omochi":"images/1","kind":"image","id":id,"handle":"invalid","uri":"https://example.com/a.png"})).await;
@@ -478,10 +478,10 @@ mod tests {
             batch = recv(&mut socket).await;
             assert_eq!(batch["kind"], "update");
             assert_eq!(batch["sequence"], previous + 1);
-            if id == 0 {
-                assert!(batch["message"].get("updateDataModel").is_some());
-            } else {
-                assert_eq!(batch["snapshotEnd"], true);
+            match id {
+                0 => assert!(batch["message"].get("updateComponents").is_some()),
+                1 => assert!(batch["message"].get("updateDataModel").is_some()),
+                _ => assert_eq!(batch["snapshotEnd"], true),
             }
         }
         socket.close(None).await.unwrap();

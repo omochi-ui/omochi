@@ -11,6 +11,7 @@ import json, sys, base64, threading
 def send(v): print(json.dumps(v),flush=True)
 send({"omochi":"resources/1","kind":"hello"})
 send({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})
+send({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button"}]}})
 send({"version":"1.0","updateDataModel":{"surfaceId":"main","value":{"count":1}}})
 for line in sys.stdin:
     message=json.loads(line)
@@ -56,6 +57,12 @@ async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_chi
         let first: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(first["createSurface"]["surfaceId"], "main");
+        let components: Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            components["updateComponents"]["components"][0]["id"],
+            "root"
+        );
         let second: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(second["updateDataModel"]["value"]["count"], 1);
@@ -70,6 +77,12 @@ async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_chi
         let first: Value =
             serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(first["createSurface"]["surfaceId"], "main");
+        let components: Value =
+            serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            components["updateComponents"]["components"][0]["id"],
+            "root"
+        );
         let snapshot: Value =
             serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(snapshot["updateDataModel"]["value"]["echo"], action);

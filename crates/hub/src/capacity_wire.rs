@@ -85,7 +85,7 @@ async fn serve_stream(
             let route = format!("{node}~{service}");
             opens.lock().await.push(route.clone());
             write_frame(&mut writer, &ServiceFrame::SnapshotStart).await?;
-            write_frame(&mut writer,&ServiceFrame::Message { message:json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}) }).await?;
+            write_frame(&mut writer,&ServiceFrame::Message { message:json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}) }).await?;
             write_frame(&mut writer, &ServiceFrame::SnapshotEnd).await?;
             loop {
                 // Keep partial action reads intact while injecting updates.

@@ -17,7 +17,7 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
             .unwrap();
     let create = json!({
         "version": "1.0",
-        "createSurface": { "surfaceId": "main", "catalogId": "test" }
+        "createSurface": { "surfaceId": "main", "catalogId": "test", "components":[{"id":"root","component":"Button"}] }
     });
     let update = json!({
         "version": "1.0",
@@ -91,11 +91,18 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
             break;
         }
     }
-    let expected = if update_existing {
-        vec![create, update, marker]
+    // Replay separates inline components from the create message.
+    let mut expected = if update_existing || publish_first {
+        let mut replay = A2uiSnapshot::new();
+        replay.apply(&create).unwrap();
+        replay.messages()
     } else {
-        vec![create, marker]
+        vec![create]
     };
+    if update_existing {
+        expected.push(update);
+    }
+    expected.push(marker);
     assert_eq!(received, expected);
     let mut snapshot = A2uiSnapshot::new();
     for message in &received {

@@ -126,7 +126,11 @@ class JsonlLimitTests(unittest.IsolatedAsyncioTestCase):
                 await transport.send(
                     {
                         "version": "1.0",
-                        "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                        "createSurface": {
+                            "surfaceId": "main",
+                            "catalogId": "test",
+                            "components": [{"id": "submit", "component": "Button"}],
+                        },
                     }
                 )
                 for name, message, ending in accepted_frames():
@@ -173,13 +177,20 @@ class JsonlLimitTests(unittest.IsolatedAsyncioTestCase):
                     await transport.send(
                         {
                             "version": "1.0",
-                            "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                            "createSurface": {
+                                "surfaceId": "main",
+                                "catalogId": "test",
+                                "components": [{"id": "submit", "component": "Button"}],
+                            },
                         }
                     )
                     reader, writer = await asyncio.open_unix_connection(
                         str(transport.endpoint["path"])
                     )
                     self.assertIn("createSurface", json.loads(await reader.readline()))
+                    self.assertIn(
+                        "updateComponents", json.loads(await reader.readline())
+                    )
                     try:
                         writer.write(frame)
                         await asyncio.wait_for(writer.drain(), timeout=10)

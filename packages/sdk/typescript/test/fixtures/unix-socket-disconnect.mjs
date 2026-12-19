@@ -29,6 +29,21 @@ try {
     },
     {
       version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            id: 'increment',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'increment' } },
+          },
+          { id: 'label', component: 'Text', text: 'Increment' },
+        ],
+      },
+    },
+    {
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/',

@@ -58,7 +58,7 @@ function actionMessage(payload = ''): JsonObject {
     action: {
       name: 'block',
       surfaceId: 'main',
-      sourceComponentId: 'block',
+      sourceComponentId: 'x626c6f636b',
       timestamp: '2026-08-12T00:00:00.000Z',
       context: { payload },
     },

@@ -101,7 +101,7 @@ async fn resources_continue_at_capacity_and_accepted_actions_keep_their_order() 
                 .unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
             .await
             .unwrap();
         let mut client =
@@ -113,6 +113,7 @@ async fn resources_continue_at_capacity_and_accepted_actions_keep_their_order() 
                 .get("createSurface")
                 .is_some()
         );
+        assert!(read_message(&mut client).await.get("updateComponents").is_some());
         for sequence in 0..MAX_PENDING_MESSAGES {
             send(&mut client, &action(sequence)).await;
         }
@@ -145,7 +146,7 @@ async fn byte_overflow_closes_all_clients_and_listener_before_receive_resumes() 
         let mut transport = LocalServerTransport::bind(options.clone()).await.unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
             .await
             .unwrap();
         let mut clients = Vec::new();
@@ -159,6 +160,7 @@ async fn byte_overflow_closes_all_clients_and_listener_before_receive_resumes() 
                     .get("createSurface")
                     .is_some()
             );
+            assert!(read_message(&mut client).await.get("updateComponents").is_some());
             clients.push(client);
         }
         let mut large = action(0);
@@ -280,12 +282,13 @@ async fn oversized_unterminated_frame_disconnects_only_its_sender() {
                 .unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
             .await
             .unwrap();
         let mut bad = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
         assert_eq!(read_message(&mut bad).await, hello());
         assert!(read_message(&mut bad).await.get("createSurface").is_some());
+        assert!(read_message(&mut bad).await.get("updateComponents").is_some());
         bad.get_mut()
             .write_all(&vec![b' '; MAX_INBOUND_FRAME_BYTES + 1])
             .await
@@ -302,6 +305,7 @@ async fn oversized_unterminated_frame_disconnects_only_its_sender() {
                 .get("createSurface")
                 .is_some()
         );
+        assert!(read_message(&mut healthy).await.get("updateComponents").is_some());
         send(&mut healthy, &action(0)).await;
         resource_barrier(&mut healthy).await;
         assert_eq!(transport.receive().await.unwrap(), Some(action(0)));

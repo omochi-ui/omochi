@@ -22,7 +22,8 @@ export async function sendIncrement(
             action: {
               surfaceId,
               name: 'increment',
-              sourceComponentId: 'button',
+              // Wire ID for the SDK's default key action:increment.
+              sourceComponentId: 'x616374696f6e3a696e6372656d656e74',
               timestamp: new Date().toISOString(),
               context: { input },
             },

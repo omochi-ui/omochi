@@ -62,7 +62,7 @@ test(
           action: {
             name: 'increment',
             surfaceId: 'main',
-            sourceComponentId: 'increment',
+            sourceComponentId: 'x696e6372656d656e74',
             timestamp: '2026-08-12T00:00:00.000Z',
             context: {},
           },

@@ -40,6 +40,10 @@ async function connect() {
   const messages = lines[Symbol.asyncIterator]();
   assert.equal(JSON.parse((await messages.next()).value).kind, 'hello');
   assert.ok(JSON.parse((await messages.next()).value).createSurface);
+  assert.equal(
+    JSON.parse((await messages.next()).value).updateComponents.components[0].id,
+    'increment',
+  );
   return { socket, messages };
 }
 const send = (socket, message) => socket.write(`${JSON.stringify(message)}\n`);
@@ -47,7 +51,11 @@ try {
   await transport.ready;
   await transport.send({
     version: '1.0',
-    createSurface: { surfaceId: 'main', catalogId: 'test' },
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'increment', component: 'Button' }],
+    },
   });
   const good = await connect();
   const received = transport[Symbol.asyncIterator]();

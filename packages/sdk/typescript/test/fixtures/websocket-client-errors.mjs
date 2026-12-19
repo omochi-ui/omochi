@@ -64,10 +64,18 @@ try {
         ? Promise.reject(closeError)
         : new Promise((resolve, reject) => waiters.push({ resolve, reject }));
   await once(client, 'open');
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
+  const sourceComponentId = definitions.updateComponents.components.find(
+    (node) => node.component === 'Button',
+  ).id;
 
   const invoke = async (expectedCount, action = actions.actions[0]) => {
-    client.send(JSON.stringify(action));
+    client.send(
+      JSON.stringify({
+        ...action,
+        action: { ...action.action, sourceComponentId },
+      }),
+    );
     const update = await next();
     assert.equal(state.count, expectedCount);
     assert.equal(

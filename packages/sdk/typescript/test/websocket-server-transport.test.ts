@@ -183,7 +183,7 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'increment',
+        sourceComponentId: 'x696e6372656d656e74',
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },
@@ -405,7 +405,11 @@ test('queued actions expire at surface recreation', async (t) => {
   const send = (name: string) => socket.send(JSON.stringify(action(name)));
   const create = {
     version: '1.0' as const,
-    createSurface: { surfaceId: 'main', catalogId: 'test' },
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'go', component: 'Button' }],
+    },
   };
   const action = (name: string) => ({
     version: '1.0',

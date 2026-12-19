@@ -121,7 +121,11 @@ async function sample(mode) {
     socket.write(
       JSON.stringify({
         version: '1.0',
-        createSurface: { surfaceId: 'main', catalogId: 'urn:test:benchmark' },
+        createSurface: {
+          surfaceId: 'main',
+          catalogId: 'urn:test:benchmark',
+          components: [{ id: 'root', component: 'Button' }],
+        },
       }) + '\n',
     );
     socket.write(

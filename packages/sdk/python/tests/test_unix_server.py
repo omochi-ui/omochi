@@ -68,6 +68,9 @@ class LocalServerTransportTests(unittest.TestCase):
                         json.loads(await reader.readline())["kind"], "hello"
                     )
                     self.assertIn("createSurface", json.loads(await reader.readline()))
+                    self.assertIn(
+                        "updateComponents", json.loads(await reader.readline())
+                    )
                     return reader, writer
 
                 def send(writer, message):
@@ -78,7 +81,13 @@ class LocalServerTransportTests(unittest.TestCase):
                     await transport.send(
                         {
                             "version": "1.0",
-                            "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                            "createSurface": {
+                                "surfaceId": "main",
+                                "catalogId": "test",
+                                "components": [
+                                    {"id": "increment", "component": "Button"}
+                                ],
+                            },
                         }
                     )
                     reader, writer = await connect()
@@ -197,7 +206,7 @@ class LocalServerTransportTests(unittest.TestCase):
                                 "action": {
                                     "name": "increment",
                                     "surfaceId": "main",
-                                    "sourceComponentId": "increment",
+                                    "sourceComponentId": "x696e6372656d656e74",
                                     "timestamp": "2026-08-12T00:00:00.000Z",
                                     "context": {},
                                 },

@@ -158,6 +158,9 @@ async fn large_bootstrap_streams_before_live_updates_and_resource_responses() {
         for index in 0..9 {
             let id = format!("surface-{index}");
             transport.send(&create(&id)).await.unwrap();
+            if index == 0 {
+                transport.send(&json!({"version":"1.0","updateComponents":{"surfaceId":id,"components":[{"id":"root","component":"Button"}]}})).await.unwrap();
+            }
             transport.send(&update(&id, json!(payload))).await.unwrap();
         }
         let mut client = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
@@ -178,6 +181,9 @@ async fn large_bootstrap_streams_before_live_updates_and_resource_responses() {
         for index in 0..9 {
             let id = format!("surface-{index}");
             assert_eq!(read_message(&mut client).await, create(&id));
+            if index == 0 {
+                assert_eq!(read_message(&mut client).await["updateComponents"]["components"][0]["id"], "root");
+            }
             assert_eq!(read_message(&mut client).await, update(&id, json!(payload)));
         }
         assert_eq!(read_message(&mut client).await, marker);

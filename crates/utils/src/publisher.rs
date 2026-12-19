@@ -336,7 +336,7 @@ mod tests {
         let (publisher, task) = Publisher::open(options.clone()).await.unwrap();
         assert!(Publisher::open(options).await.is_err());
         let create =
-            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}});
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}});
         let missing = json!({"version":"1.0","updateDataModel":{"surfaceId":"missing","value":{}}});
         assert!(
             publisher
@@ -361,12 +361,14 @@ mod tests {
         let replay = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let first = lines.next_line().await.unwrap().unwrap();
             let second = lines.next_line().await.unwrap().unwrap();
-            (first, second)
+            let third = lines.next_line().await.unwrap().unwrap();
+            (first, second, third)
         })
         .await
         .unwrap();
         assert!(replay.0.contains("createSurface"));
-        assert!(replay.1.contains("\"count\":2"));
+        assert!(replay.1.contains("updateComponents"));
+        assert!(replay.2.contains("\"count\":2"));
         write.write_all(b"{\"version\":\"1.0\",\"action\":{\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"surfaceId\":\"main\",\"name\":\"submit\",\"context\":{}}}\n").await.unwrap();
         assert_eq!(
             publisher

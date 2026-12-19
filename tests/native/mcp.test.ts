@@ -75,6 +75,7 @@ test.skipIf(!process.env.OMOCHI_NATIVE_TEST)(
         createSurface: {
           surfaceId: id,
           catalogId: 'test',
+          components: [{ id: 'root', component: 'Button' }],
           sendDataModel: true,
         },
       });

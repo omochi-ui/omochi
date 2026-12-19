@@ -187,7 +187,7 @@ mod tests {
         let (sdk, _) = listener.accept().await.unwrap();
         let mut sdk = Framed::new(sdk, LinesCodec::new());
         sdk.send(
-            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})
                 .to_string(),
         )
         .await

@@ -701,7 +701,7 @@ mod tests {
             state: Mutex::new(StreamState {
                 snapshot: {
                     let mut snapshot = A2uiSnapshot::new();
-                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).unwrap();
+                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).unwrap();
                     snapshot
                 },
                 events,
@@ -854,7 +854,7 @@ mod tests {
             state: Mutex::new(StreamState {
                 snapshot: {
                     let mut snapshot = A2uiSnapshot::new();
-                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).unwrap();
+                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).unwrap();
                     snapshot
                 },
                 events,
@@ -940,7 +940,7 @@ mod tests {
         let sdk = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut frames = Framed::new(socket, LinesCodec::new());
-            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
+            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}).to_string()).await.unwrap();
             frames
                 .send(json!({"omochi":"resources/1","kind":"hello"}).to_string())
                 .await

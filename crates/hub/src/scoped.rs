@@ -441,7 +441,7 @@ pub(crate) mod tests {
         let mut snapshot = A2uiSnapshot::new();
         snapshot
             .apply(
-                &json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test"}}),
+                &json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test","components":[{"id":"root","component":"Button"}]}}),
             )
             .unwrap();
         snapshot.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/","value":{"value":1}}})).unwrap();
@@ -521,6 +521,16 @@ pub(crate) mod tests {
         assert!(sub.next_batch().await.is_err());
         assert!(sub.acknowledge(create.sequence + 1).is_err());
         sub.acknowledge(create.sequence).unwrap();
+        let components = sub.next_batch().await.unwrap();
+        assert!(
+            components
+                .message
+                .as_ref()
+                .unwrap()
+                .get("updateComponents")
+                .is_some()
+        );
+        sub.acknowledge(components.sequence).unwrap();
         let data = sub.next_batch().await.unwrap();
         assert_eq!(
             data.message.as_ref().unwrap()["updateDataModel"]["value"]["value"],
@@ -586,7 +596,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         sdk.send(
-            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})
                 .to_string(),
         )
         .await
@@ -658,6 +668,16 @@ pub(crate) mod tests {
         let batch = replacement.next_batch().await.unwrap();
         let fresh = batch.handle.clone().unwrap();
         replacement.acknowledge(batch.sequence).unwrap();
+        let components = replacement.next_batch().await.unwrap();
+        assert!(
+            components
+                .message
+                .as_ref()
+                .unwrap()
+                .get("updateComponents")
+                .is_some()
+        );
+        replacement.acknowledge(components.sequence).unwrap();
         let end = replacement.next_batch().await.unwrap();
         assert!(end.snapshot_end);
         replacement.acknowledge(end.sequence).unwrap();

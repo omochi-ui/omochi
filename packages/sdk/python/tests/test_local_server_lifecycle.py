@@ -56,7 +56,11 @@ class LocalServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await transport.send(
                 {
                     "version": "1.0",
-                    "createSurface": {"surfaceId": "main", "catalogId": "test"},
+                    "createSurface": {
+                        "surfaceId": "main",
+                        "catalogId": "test",
+                        "components": [{"id": "button", "component": "Button"}],
+                    },
                 }
             )
             directory = transport.directory
