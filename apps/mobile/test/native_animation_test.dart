@@ -115,11 +115,28 @@ void main() {
             'components': [component('https://example.com/first')],
           },
         });
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
         Widget host(bool visible) => MaterialApp(
           home: Scaffold(
             body: TickerMode(
               enabled: visible,
-              child: A2uiSurface(surface: hub.contextForSurface(counterId)),
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 400,
+                      child: SingleChildScrollView(
+                        child: A2uiSurface(
+                          surface: hub.contextForSurface(counterId),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 1000),
+                  ],
+                ),
+              ),
             ),
           ),
         );
@@ -136,6 +153,12 @@ void main() {
           expect(budget.decodedBytes, 8);
           expect(budget.animatedBytes, gif().length);
           final first = tester.widget<RawImage>(findImage).image;
+          scroll.jumpTo(650);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(budget.loading, 0);
+          expect(tester.widget<RawImage>(findImage).image, same(first));
+          scroll.jumpTo(0);
           await tester.pumpWidget(host(false));
           await tester.pump(const Duration(milliseconds: 500));
           expect(tester.widget<RawImage>(findImage).image, same(first));

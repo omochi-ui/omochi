@@ -351,13 +351,20 @@ class _ResourceImageState extends State<_ResourceImage> {
         box.size.isEmpty) {
       return false;
     }
-    final viewport = RenderAbstractViewport.maybeOf(box);
-    if (viewport == null) return true;
-    final bounds = MatrixUtils.transformRect(
-      box.getTransformTo(viewport),
-      box.paintBounds,
-    );
-    return bounds.overlaps(viewport.paintBounds);
+    for (
+      var ancestor = box.parent;
+      ancestor != null;
+      ancestor = ancestor.parent
+    ) {
+      if (ancestor is RenderAbstractViewport) {
+        final bounds = MatrixUtils.transformRect(
+          box.getTransformTo(ancestor),
+          box.paintBounds,
+        );
+        if (!bounds.overlaps(ancestor.paintBounds)) return false;
+      }
+    }
+    return true;
   }
 
   void _schedule({bool offscreen = false}) {
@@ -398,7 +405,10 @@ class _ResourceImageState extends State<_ResourceImage> {
     try {
       final request = widget.load();
       _request = request;
-      final bytes = await request.bytes;
+      final bytes = await request.bytes.whenComplete(() {
+        // Completed futures retain their byte buffers.
+        if (identical(_request, request)) _request = null;
+      });
       if (!mounted || generation != _generation) {
         throw StateError('Image request cancelled');
       }
