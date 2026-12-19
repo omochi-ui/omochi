@@ -101,6 +101,99 @@
     },
     {
       "props": {
+        "accessibility": null
+      }
+    },
+    {
+      "props": {
+        "accessibility": {
+          "live": [
+            "polite"
+          ]
+        }
+      }
+    },
+    {
+      "props": {
+        "checks": [
+          {
+            "condition": {
+              "path": "/allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(?<=x)y",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "("
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(a+)+",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(a+)+"
+      }
+    },
+    {
+      "props": {
         "accessibility": {
           "label": {
             "call": "formatString",

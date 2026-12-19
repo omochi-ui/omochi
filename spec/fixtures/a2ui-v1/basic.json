@@ -192,15 +192,7 @@
   "references": {
     "key": "root",
     "component": "Column",
-    "props": {
-      "@checks": [
-        {
-          "condition": {
-            "path": "/allowed"
-          }
-        }
-      ]
-    },
+    "props": {},
     "slots": [
       {
         "path": "/children",
@@ -232,7 +224,14 @@
                     "path": "literal"
                   }
                 }
-              }
+              },
+              "@checks": [
+                {
+                  "condition": {
+                    "path": "/allowed"
+                  }
+                }
+              ]
             }
           }
         ]
@@ -261,7 +260,14 @@
             "path": "literal"
           }
         }
-      }
+      },
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/allowed"
+          }
+        }
+      ]
     },
     {
       "id": "root",
@@ -270,13 +276,6 @@
         "x61",
         "x783631",
         "x62"
-      ],
-      "@checks": [
-        {
-          "condition": {
-            "@path": "/allowed"
-          }
-        }
       ]
     }
   ]

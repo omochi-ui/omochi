@@ -92,10 +92,28 @@ _COMMON = {
 }
 
 
+def _valid_pattern(pattern: Any) -> bool:
+    if not isinstance(pattern, str) or len(pattern) > 256:
+        return False
+    try:
+        re.compile(pattern)
+    except (re.error, OverflowError):
+        return False
+    # Ignore escaped literals and character classes when checking quantifiers.
+    if re.search(r"\\[1-9kpP]", pattern.replace("\\\\", "")):
+        return False
+    syntax = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "x", pattern)
+    return not re.search(r"\(\?<|\([^)]*[*+][^)]*\)[*+{]", syntax)
+
+
 def _validate_calls(value: Any, catalog: str) -> None:
     if isinstance(value, dict):
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise DeclarationError("function catalog mismatch")
+        if catalog == BASIC_V1 and value.get("@call") == "regex":
+            args = value.get("args")
+            if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
+                raise DeclarationError("invalid regex check")
         for item in value.values():
             _validate_calls(item, catalog)
     if isinstance(value, list):
@@ -222,14 +240,8 @@ def basic(component: str, props: dict[str, Any]) -> None:
             raise DeclarationError("TextField requires value")
         if "validationRegexp" in props:
             checks = props.setdefault("@checks", [])
-            if (
-                not isinstance(checks, list)
-                or not isinstance(props["validationRegexp"], str)
-                or len(props["validationRegexp"]) > 256
-                or re.search(
-                    r"\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]",
-                    props["validationRegexp"],
-                )
+            if not isinstance(checks, list) or not _valid_pattern(
+                props["validationRegexp"]
             ):
                 raise DeclarationError("invalid TextField check")
             checks.append(
@@ -246,6 +258,15 @@ def basic(component: str, props: dict[str, Any]) -> None:
     props.pop("isValid", None)
     props.pop("validationErrors", None)
 
+    if "@checks" in props and component not in {
+        "Button",
+        "TextField",
+        "CheckBox",
+        "ChoicePicker",
+        "Slider",
+        "DateTimeInput",
+    }:
+        raise DeclarationError("component does not support checks")
     access = props.get("@accessibility", {})
     if not isinstance(access, dict) or any(
         (

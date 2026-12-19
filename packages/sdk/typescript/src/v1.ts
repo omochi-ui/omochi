@@ -103,6 +103,13 @@ function validateCalls(value: JsonValue, catalog: string): void {
     value.catalogId !== catalog
   )
     throw new DeclarationError('function catalog mismatch');
+  if (
+    catalog === BASIC_V1 &&
+    !Array.isArray(value) &&
+    value['@call'] === 'regex' &&
+    (!record(value.args) || !validPattern(value.args.pattern))
+  )
+    throw new DeclarationError('invalid regex check');
   for (const item of Object.values(value)) validateCalls(item, catalog);
 }
 export function properties(
@@ -171,11 +178,17 @@ function dynamicValue(v: JsonValue | undefined) {
     (typeof v['@path'] === 'string' || typeof v['@call'] === 'string')
   );
 }
-function validPattern(pattern: string) {
-  return (
-    [...pattern].length <= 256 &&
-    !/\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]/u.test(pattern)
-  );
+function validPattern(pattern: unknown): boolean {
+  if (typeof pattern !== 'string' || [...pattern].length > 256) return false;
+  try {
+    new RegExp(pattern, 'u');
+  } catch {
+    return false;
+  }
+  // Escapes and character classes are atoms, even when they contain '+'.
+  if (/\\(?:[1-9kpP])/u.test(pattern.replaceAll('\\\\', ''))) return false;
+  const syntax = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gu, 'x');
+  return !/\(\?<|\([^)]*[*+][^)]*\)[*+{]/u.test(syntax);
 }
 
 export function validateClient(
@@ -289,12 +302,26 @@ export function basic(component: string, props: JsonObject): void {
   delete props.isValid;
   delete props.validationErrors;
 
-  const access = props['@accessibility'] ?? {};
+  if (
+    '@checks' in props &&
+    ![
+      'Button',
+      'TextField',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ].includes(component)
+  )
+    throw new DeclarationError('component does not support checks');
+  const access = Object.hasOwn(props, '@accessibility')
+    ? props['@accessibility']
+    : {};
   if (
     !record(access) ||
     Object.entries(access).some(([k, v]) =>
       k === 'live'
-        ? !['off', 'polite', 'assertive'].includes(String(v))
+        ? typeof v !== 'string' || !['off', 'polite', 'assertive'].includes(v)
         : !dynamicValue(v) &&
           typeof v !== (k === 'hidden' ? 'boolean' : 'string'),
     )

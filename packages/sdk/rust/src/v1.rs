@@ -66,6 +66,12 @@ fn validate_calls(value: &Value, catalog: &str) -> Result<()> {
             if o.contains_key("@call") && o.get("catalogId").is_some_and(|v| v != catalog) {
                 return Err(Error::Declaration("function catalog mismatch".into()));
             }
+            if catalog == BASIC_V1
+                && value["@call"] == "regex"
+                && !value["args"]["pattern"].as_str().is_some_and(valid_pattern)
+            {
+                return Err(Error::Declaration("invalid regex check".into()));
+            }
             for v in o.values() {
                 validate_calls(v, catalog)?
             }
@@ -186,10 +192,26 @@ fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<Json
 }
 
 fn valid_pattern(pattern: &str) -> bool {
-    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\(\?<|\\(?:[1-9]|[kpP])|\([^)]*[*+][^)]*\)[*+{]").unwrap()
-    });
-    pattern.chars().count() <= 256 && !RE.is_match(pattern)
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static FORBIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[1-9kpP]").unwrap());
+    static ATOMS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
+    static NESTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\(\?<|\([^)]*[*+][^)]*\)[*+{]").unwrap());
+    if pattern.chars().count() > 256 || FORBIDDEN.is_match(&pattern.replace(r"\\", "")) {
+        return false;
+    }
+    // Escaped literals and character classes cannot introduce quantifiers.
+    let syntax = ATOMS.replace_all(pattern, "x");
+    if NESTED.is_match(&syntax) {
+        return false;
+    }
+    // Validate only, never match user data. Rust has no lookahead operator.
+    regex::bytes::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
+        .unicode(false)
+        .build()
+        .is_ok()
 }
 fn dynamic(v: &Value) -> bool {
     v["@path"].is_string() || v["@call"].is_string()
@@ -245,6 +267,16 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
     props.remove("isValid");
     props.remove("validationErrors");
 
+    if props.contains_key("@checks")
+        && !matches!(
+            component,
+            "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
+        )
+    {
+        return Err(Error::Declaration(
+            "component does not support checks".into(),
+        ));
+    }
     if let Some(access) = props.get("@accessibility") {
         if !access.as_object().is_some_and(|o| {
             o.iter().all(|(k, v)| match k.as_str() {
