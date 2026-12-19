@@ -247,10 +247,19 @@ function validPattern(pattern: unknown): boolean {
     return false;
   }
   // Escapes and character classes are atoms, even when they contain '+'.
-  // Only allow escapes shared by all three engines. Match escaped
-  // backslashes first so a literal backslash followed by A stays legal.
-  for (const [, escape] of pattern.matchAll(/\\([a-zA-Z0-9])|\\\\/gu)) {
-    if (escape && !'bBdDfnrsStuvwWx'.includes(escape)) return false;
+  // Use fixed-width hex escapes across engines. A hyphen may be
+  // escaped only inside a class. Escaped brackets never change scope.
+  let inClass = false;
+  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]/gsu;
+  for (const [token, escape] of pattern.matchAll(escapes)) {
+    if (token === '[') inClass = true;
+    else if (token === ']') inClass = false;
+    else if (
+      escape &&
+      !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
+      !(escape === '-' && inClass)
+    )
+      return false;
   }
   const atoms = /\\.|\[(?:\\.|[^\]\\])*\]/gu;
   for (const [atom] of pattern.matchAll(atoms))
