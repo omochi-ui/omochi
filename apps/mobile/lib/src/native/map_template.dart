@@ -10,8 +10,30 @@ typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
 // absolute references and actions all address the same surface.
 final _instances = Expando<_Children>();
 
-// A client edit can populate a previously empty object template without a
-// wire update. Check the entire graph once per change, shared across rows.
+// Core writes form edits straight to DataModel. Preflight those bindings
+// before a selection or a write to an array index creates any new children.
+ComponentProps guardFormBinding(LayoutNode node, ComponentProps props) {
+  final binding = props.writable('value');
+  if (binding == null) return props;
+  final context = node.context!;
+  if (context.surface.protocolVersion != '1.0') return props;
+  final path = context.dataContext.resolvePath(binding.path);
+  return ComponentProps({
+    ...props,
+    'value': core.WritableBinding<Object?>(binding.value, (value) {
+      try {
+        validateExpansion(context.surface, edit: (path: path, value: value));
+      } on FormatException catch (error) {
+        // Use the same error path as a rejected DataModel.set.
+        throw core.A2uiDataError(error.message, path: path);
+      }
+      binding.set(value);
+    }, binding.path),
+  });
+}
+
+// Direct changes to the model bypass form bindings. Check the graph once
+// per change, shared across rows.
 final _expansions = Expando<core.ReadonlySignal<bool>>();
 
 bool _canExpand(core.SurfaceModel surface) {
@@ -35,13 +57,14 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   }
   final path = context.dataContext.resolvePath(template['path'] as String);
   final rows = context.dataContext.dataModel.watch<Object?>(path).value;
+  if ((rows is Map || context.surface.protocolVersion == '1.0') &&
+      !_canExpand(context.surface)) {
+    _instances[parent]?.clear();
+    return const [];
+  }
   if (rows is! Map) {
     _instances[parent]?.clear();
     return props.children('children');
-  }
-  if (!_canExpand(context.surface)) {
-    _instances[parent]?.clear();
-    return const [];
   }
   final children = _instances[parent] ??= _Children(parent);
   children.begin();
