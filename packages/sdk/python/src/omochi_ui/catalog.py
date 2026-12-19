@@ -223,6 +223,7 @@ class Catalog(Generic[UIType]):
     id: str
     name: str
     ui_type: type[UIType] | None = None
+    wire_sites: tuple[tuple[str, str, str], ...] = ()
 
 
 BASIC_CATALOG: Catalog[Any] = Catalog(

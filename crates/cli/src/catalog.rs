@@ -823,7 +823,22 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
     }
     symbols
 }
+// Only an unconditional reference gives a field a wire role. The shape of
+// arbitrary JSON (including annotations and conditional branches) is opaque.
+fn wire_role(schema: &Value) -> Option<&'static str> {
+    match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+        Some("ChildList") => Some("children"),
+        Some("ComponentId") => Some("child"),
+        Some(
+            "DynamicValue" | "DynamicString" | "DynamicNumber" | "DynamicBoolean"
+            | "DynamicStringList" | "FunctionCall" | "DataBinding",
+        ) => Some("expression"),
+        _ => schema["allOf"].as_array()?.iter().find_map(wire_role),
+    }
+}
+
 fn render(m: &Model, lang: Language) -> Result<String> {
+    let mut sites = vec![];
     use Language::*;
     for component in &m.components {
         validate_component_name(&component.name, lang)?;
@@ -989,14 +1004,40 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             });
         }
         let props = props.join("\n");
+        let mut rust_fields = vec![];
+        for p in &c.properties {
+            if let Some(kind) = wire_role(&p.schema) {
+                let entry = format!("{}, {}, {}", quote(&c.name), quote(&p.name), quote(kind));
+                match lang {
+                    Ts => sites.push(format!("[{entry}]")),
+                    Py => sites.push(format!("({entry})")),
+                    Rs => rust_fields.push(format!("({:?}, {kind:?})", p.name)),
+                }
+            }
+        }
+        let rust_sites = if rust_fields.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[{}];",
+                rust_fields.join(", ")
+            )
+        };
         bodies.push(match lang {
             Ts => format!("export interface {}Props {{\n{props}\n}}", c.name),
             Py if functional_typed_dict => format!("{}Props = TypedDict({}, {{\n{props}\n}}, total=False)", c.name, quote(&format!("{}Props", c.name))),
             Py => format!("class {}Props(TypedDict, total=False):\n{}", c.name, if props.is_empty() { "    pass" } else { &props }),
-            Rs => format!("#[derive(Clone, Debug, Serialize)]\npub struct {}Props {{\n{props}\n}}\nimpl ComponentProps for {}Props {{\n    const NAME: &'static str = {};\n    fn into_props(self) -> JsonObject {{ serde_json::to_value(self).unwrap().as_object().unwrap().clone() }}\n}}", c.name, c.name, quote(&c.name)),
+            Rs => format!("#[derive(Clone, Debug, Serialize)]\npub struct {}Props {{\n{props}\n}}\nimpl ComponentProps for {}Props {{\n    const NAME: &'static str = {};{rust_sites}\n    fn into_props(self) -> JsonObject {{ serde_json::to_value(self).unwrap().as_object().unwrap().clone() }}\n}}", c.name, c.name, quote(&c.name)),
         });
     }
     let body = bodies.join("\n\n");
+    let sites = if sites.is_empty() {
+        String::new()
+    } else if lang == Ts {
+        format!(", wireSites: [{}]", sites.join(", "))
+    } else {
+        format!(", wire_sites=({},)", sites.join(", "))
+    };
     let name = &m.name;
     let constant = name.to_uppercase();
     let id = quote(&m.id);
@@ -1026,7 +1067,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 .collect::<Vec<_>>()
                 .join("\n");
             format!(
-                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {} }}\n",
+                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
                 imports.join(", "),
                 quote(name)
             )
@@ -1046,7 +1087,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             // Mixed case and a Base suffix keep the SDK alias distinct from
             // uppercase catalog constants and generated Props/UI classes.
             format!(
-                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI)\n",
+                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
                 quote(name)
             )
         }

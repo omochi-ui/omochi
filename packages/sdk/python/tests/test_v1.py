@@ -42,6 +42,22 @@ class WireTests(unittest.TestCase):
         for case in fixture("expressions"):
             self.assertEqual(expression(case["input"]), case["expected"])
 
+    def test_catalog_sites(self) -> None:
+        custom = fixture("basic")["custom"]
+        children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
+        root = Node("root", "Column", {}, [Slot("/children", "list", children)])
+        declaration = Declaration("main", "urn:test:catalog", root, {})
+        messages = Reconciler(version="1.0").render(
+            declaration,
+            (
+                ("Badge", "children", "children"),
+                ("Badge", "dynamic", "expression"),
+            ),
+        )
+        self.assertEqual(
+            messages[1]["updateComponents"]["components"][1], custom["expected"]
+        )
+
     def test_reconcile(self) -> None:
         basic = fixture("basic")
         ir = basic["declaration"]

@@ -26,4 +26,4 @@ export interface TestCatalogComponentMap {
   "Empty": EmptyProps
 }
 
-export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog" }
+export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog", wireSites: [["Badge", "children", "children"], ["Badge", "dynamic", "expression"]] }
