@@ -95,6 +95,36 @@
   ],
   "declarations": [
     {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "a+(?:a+)"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(?:a+)a+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "((a|aa))+"
+      }
+    },
+    {
       "props": {
         "catalogId": "wrong"
       }
