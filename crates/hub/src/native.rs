@@ -26,6 +26,10 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
+pub(super) fn default_gateway_name(id: &str) -> String {
+    format!("Gateway {}", &id[..8])
+}
+
 struct NativeAuthorization {
     snapshot: RwLock<AuthorizationSnapshot>,
     acknowledged: watch::Sender<u64>,
@@ -348,7 +352,7 @@ impl NativeHub {
                     bail!("pairing cancelled before local save; gateway accepted enrollment")
                 }
                 let peer = SavedGateway {
-                    name: format!("Gateway {}", &id.to_string()[..8]),
+                    name: default_gateway_name(&id.to_string()),
                     address,
                 };
                 // No cancellation/timeout around storage: always settle the write.
