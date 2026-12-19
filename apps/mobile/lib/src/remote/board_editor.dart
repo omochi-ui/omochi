@@ -126,7 +126,12 @@ class _BoardEditorState extends State<BoardEditor> {
         ],
       ),
     );
-    if (id != null && mounted) controller.addPanel(id);
+    if (id != null &&
+        mounted &&
+        widget.session.surfaceIds.contains(id) &&
+        !widget.session.peerUnavailable(id)) {
+      controller.addPanel(id);
+    }
   }
 
   String dimensionLabel(PanelDimension dimension) => switch (dimension) {
