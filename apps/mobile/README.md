@@ -119,10 +119,17 @@ For in-app AudioPlayer and Video controls install libmpv 2 on Linux
 (`libmpv.so.2`) or ship the matching `libmpv-2.dll` beside the Windows app.
 Desktop builds include the renderer FFI. Press Play to load an audio or video
 resource through the embedded Hub. Pause and resume preserve playback position.
-The embedded Hub accepts scoped Omochi resources and public HTTPS on port 443,
-with an audio or video MIME type and an 8 MiB limit. Remote dashboard Hub
-connections support images only. No media URL is handed to the decoder.
-Hub surfaces omit Video posters to keep image requests within the Hub policy.
+Both the embedded Hub and compatible remote Hubs accept scoped Omochi
+resources and public HTTPS on port 443, with an audio or video MIME type
+and an 8 MiB limit. A remote Hub must advertise media on the authenticated
+ping and publish the URI on the current Surface. Otherwise the connection
+cannot play the clip. No media URL is handed to the decoder.
+Android, iOS and macOS use the platform player with a temporary copy of
+the scoped clip in the app cache (WAV, MP3, AAC, MP4/M4A, WebM, Ogg or FLAC,
+subject to platform codec support). It is removed on close or suspension.
+Posters load as scoped images and never block playback. Animated images
+decode one frame at a time while visible. Under memory pressure, the first
+frame remains available even when there is no space for a second frame.
 
 To check the native player, set `OMOCHI_RENDERER_LIBRARY` to the absolute path
 of the bundled `libomochi_renderer_ffi.so` or `omochi_renderer_ffi.dll`,
@@ -182,7 +189,11 @@ has no custom QR scanner; use the existing CLI QR → web → app flow.
 - Limits are 2 Gateways / 8 services, 4 megapixels per image, 32 MiB of retained
   pixels, and 2 concurrent image loads. These are not a total RSS limit.
 
-The embedded Hub does not provide dashboard editing. The web scaffold is unsupported.
+With the embedded Hub, open **Boards** in the toolbar to create a board,
+add available surfaces, arrange or remove panels, and save the layout.
+Layouts are private to this device and Hub identity. They store panel titles
+and references, never form data, credentials or remote grants. Sharing and
+owner controls are available only on remote Hubs. The web scaffold is unsupported.
 
 The native catalog's Column scrolls content beyond the viewport and assigns
 finite heights to weighted children and implicit flex. Nested Columns and Modals

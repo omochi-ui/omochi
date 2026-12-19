@@ -1,7 +1,9 @@
 {
   "@@locale": "ja",
   "expansionExceeded": "表示できる件数を超えています。件数が減ると、この画面が再表示されます。",
+  "linkUnavailable": "このリンクを開けません。",
   "reviewDraft": "再接続しました。入力値がリセットされました。送信前に確認してください。",
+  "skippedDraft": "「{field}」は復元できないため、現在の値を使います。",
   "restoreDraft": "下書きを復元",
   "useNewValues": "現在の値を使う",
   "reconnectingApps": "接続が切れました。再接続しています…",
@@ -19,6 +21,7 @@
   "mediaVideo": "動画",
   "mediaFailed": "メディアを読み込めませんでした。",
   "mediaUnsupported": "このメディア形式には対応していません。",
+  "mediaConnectionUnsupported": "この接続ではメディアを再生できません。対応する Hub に接続してください。",
   "mediaPlay": "再生",
   "mediaPause": "一時停止",
   "mediaResume": "再開",

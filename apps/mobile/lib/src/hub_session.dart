@@ -12,6 +12,7 @@ import 'models.dart';
 import 'form_drafts.dart';
 import 'surface_update.dart';
 import 'log_redaction.dart';
+import 'native/catalog_actions.dart';
 import 'native/client.dart';
 import 'native/client_remote.dart';
 import 'native/modal.dart';
@@ -32,6 +33,7 @@ class WireEntry {
 class HubSession extends ChangeNotifier {
   HubSession({
     NativeHubStore? nativeStore,
+    this.launchLink = launchExternalLink,
     this.gatewayClientFactory = createSharedGatewayClient,
   }) : nativeStore = nativeStore ?? NativeHubStore() {
     _newRenderer();
@@ -42,6 +44,9 @@ class HubSession extends ChangeNotifier {
   int _epoch = 0;
   bool _disposed = false;
   final NativeHubStore nativeStore;
+  final LinkLauncher launchLink;
+  final _language = core.signal(messages.localeName);
+  void setLanguage(String language) => _language.value = language;
   final GatewayClientFactory gatewayClientFactory;
   RemoteClient? get remoteClient =>
       _native is RemoteClient ? _native as RemoteClient : null;
@@ -70,6 +75,9 @@ class HubSession extends ChangeNotifier {
   final _drafts = FormDrafts();
   bool needsReview(String id) => _drafts.pending(id);
   bool canRestore(String id) => _drafts.canRestore(id, contextForSurface(id));
+
+  List<String> skippedDrafts(String id) =>
+      _drafts.skipped(id, contextForSurface(id));
 
   void reviewInput(String id, {required bool restore}) {
     if (!needsReview(id) || !surfaceIds.contains(id)) return;
@@ -149,13 +157,17 @@ class HubSession extends ChangeNotifier {
             if (scope != null) return scope.image(uri);
             throw StateError(messages.errorImageNeedsNativeHub);
           },
+          canPlay: (surfaceId) =>
+              _renderScopes[surfaceId] is GatewayMediaSurface,
           media: (surfaceId, uri) {
             final scope = _renderScopes[surfaceId];
             if (scope is! GatewayMediaSurface) {
-              throw UnsupportedError('Desktop media requires the embedded Hub');
+              throw UnsupportedError('This connection does not support media');
             }
             return scope.media(uri);
           },
+          language: _language,
+          launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
           onEdit: (node, path, before, after) {

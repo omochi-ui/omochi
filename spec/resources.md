@@ -60,9 +60,11 @@ use `nosniff`. Requests can only read an application's registered IDs.
 
 Hosted owner/share clients do not receive a general resource HTTP proxy. Their
 image requests require a live Surface lease and publication, and use the native
-image validation policy; downstream audio/video is unavailable. Local browser
+image validation policy. Desktop Flutter can request published audio and video
+from Hubs that advertise media on ping. The same lease, publication, public
+HTTPS and 8 MiB limits apply with audio/video MIME validation. Local browser
 images may use the separate [images/1 subscription](hub-browser-images.md).
-See [dashboard sharing](dashboard-sharing-v1.md) and
+See [dashboard sharing](dashboard-sharing-v2.md) and
 [owner connections](owner-connection-v1.md) for downstream authorization.
 
 Registries take immutable copies at registration. The default TypeScript

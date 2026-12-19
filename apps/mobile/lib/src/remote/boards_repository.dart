@@ -3,15 +3,18 @@ import '../native/client_remote.dart';
 import 'board_models.dart';
 
 /// Board operations shared by controllers and their in-memory test adapter.
-abstract interface class BoardsRepository {
+abstract interface class BoardStorage {
   bool get owner;
   bool get interact;
   bool get editLayout;
   Future<List<RemoteBoard>> list();
   Future<RemoteBoard> get(String id);
-  Future<List<RemoteBoard>> presets();
   Future<void> save(RemoteBoard board, {required bool create});
   Future<void> delete(RemoteBoard board);
+}
+
+abstract interface class BoardsRepository implements BoardStorage {
+  Future<List<RemoteBoard>> presets();
   Future<List<RemoteConnectionSummary>> connections();
   Future<SharingConfiguration> sharing();
   Future<List<RemoteShare>> shares();

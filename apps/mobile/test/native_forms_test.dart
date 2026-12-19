@@ -302,6 +302,132 @@ void main() {
     hub.dispose();
   });
 
+  for (final change in [
+    'none',
+    'options',
+    'original',
+    'overflow',
+    'patch',
+    'dynamic',
+  ]) {
+    testWidgets('restore memo independently of picker change=$change', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      void show(bool fresh) {
+        client.scope = TestScope(fresh ? 'new' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': [
+                  'memo',
+                  'picker',
+                  if (change == 'overflow') 'group',
+                ],
+              },
+              if (change == 'overflow') ...[
+                {
+                  'id': 'group',
+                  'component': 'Column',
+                  'children': {'componentId': 'layer0', 'path': '/groups'},
+                },
+                for (var i = 0; i < 13; i++)
+                  {
+                    'id': 'layer$i',
+                    'component': 'Column',
+                    'children': {
+                      'componentId': 'layer${i + 1}',
+                      'path': '/picks',
+                    },
+                  },
+                {'id': 'layer13', 'component': 'Text', 'text': 'Selected'},
+              ],
+
+              {
+                'id': 'memo',
+                'component': 'TextField',
+                'label': 'Memo',
+                'value': {'@path': '/memo'},
+              },
+              {
+                'id': 'picker',
+                'component': 'ChoicePicker',
+                'variant': 'multipleSelection',
+                'options': [
+                  {'label': 'First', 'value': 'a'},
+                  {
+                    'label': change == 'dynamic'
+                        ? {'@path': '/choiceName'}
+                        : fresh && change == 'options'
+                        ? 'Different'
+                        : 'Second',
+                    'value': 'b',
+                  },
+                ],
+                'value': {'@path': '/picks'},
+              },
+            ],
+            data: {
+              'memo': 'original',
+              'groups': [if (fresh) {}],
+              'choiceName': fresh ? 'Different' : 'Second',
+              'picks': [if (!(fresh && change == 'original')) 'a'],
+            },
+          ),
+        );
+      }
+
+      show(false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(modern.TextField), 'unsaved');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Second'));
+      await tester.pumpAndSettle();
+      expect(hub.contextForSurface(counterId).dataModel.get('/picks'), [
+        'a',
+        'b',
+      ]);
+      if (change == 'patch') {
+        client.onMessage({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/picks/0',
+            'value': 'c',
+          },
+        });
+      }
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      show(true);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('/picks'),
+        change == 'none' || change == 'patch' ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text('Restore edits'));
+      await tester.pumpAndSettle();
+      final data = hub.contextForSurface(counterId).dataModel;
+      expect(data.get('/memo'), 'unsaved');
+      expect(data.get('/picks'), [
+        if (change != 'original') 'a',
+        if (change == 'none') 'b',
+      ]);
+      expect(client.scope!.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final change in ['none', 'default', 'parent', 'before retract']) {
     testWidgets('review unsent edits after reconnect with change=$change', (
       tester,
@@ -493,11 +619,13 @@ void main() {
       expect(find.text('#2'), findsOneWidget);
       expect(find.textContaining('private'), findsNothing);
       expect(find.byTooltip('Play'), findsNWidgets(3));
-      await tester.tap(find.byTooltip('Play').first);
-      await tester.pumpAndSettle();
       expect(
-        find.textContaining('Media playback is unavailable'),
-        findsOneWidget,
+        tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+        isNull,
+      );
+      expect(
+        find.textContaining('Media playback is unavailable on this connection'),
+        findsNWidgets(3),
       );
       await tester.pumpWidget(const SizedBox());
       hub.dispose();

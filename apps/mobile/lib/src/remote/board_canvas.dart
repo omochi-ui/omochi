@@ -545,9 +545,12 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                         child: ListenableBuilder(
                           listenable: widget.session,
                           builder: (context, _) {
-                            if (!widget.session.surfaceIds.contains(
-                              p.reference.id,
-                            )) {
+                            if (widget.session.peerUnavailable(
+                                  p.reference.id,
+                                ) ||
+                                !widget.session.surfaceIds.contains(
+                                  p.reference.id,
+                                )) {
                               return const Center(
                                 child: Icon(Icons.cloud_off_outlined),
                               );

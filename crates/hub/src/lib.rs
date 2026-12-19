@@ -171,6 +171,8 @@ pub struct Hub {
     diagnostics: remote::Diagnostics,
     peer_names: Arc<Mutex<BTreeMap<String, PeerName>>>,
     images: images::ImageResolver,
+    #[cfg(feature = "browser")]
+    downstream_transfers: Arc<tokio::sync::Semaphore>,
     capacity: Option<Arc<capacity::Capacity>>,
 }
 pub struct Subscription {
@@ -213,6 +215,8 @@ impl Hub {
             diagnostics: Arc::default(),
             peer_names: Arc::default(),
             images: images::ImageResolver::default(),
+            #[cfg(feature = "browser")]
+            downstream_transfers: Arc::new(tokio::sync::Semaphore::new(2)),
             capacity: None,
         }
     }

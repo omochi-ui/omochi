@@ -13,12 +13,14 @@ class DesktopMedia extends StatefulWidget {
   const DesktopMedia({
     required super.key,
     required this.video,
+    this.poster,
     required this.description,
     required this.load,
   });
   final bool video;
+  final Widget? poster;
   final String? description;
-  final GatewayImageRequest Function() load;
+  final GatewayImageRequest Function()? load;
 
   @override
   State<DesktopMedia> createState() => _DesktopMediaState();
@@ -108,7 +110,9 @@ class _DesktopMediaState extends State<DesktopMedia>
     }
     GatewayImageRequest? request;
     try {
-      request = widget.load();
+      final load = widget.load;
+      if (load == null) return;
+      request = load();
       setState(() {
         _request = request;
         _failure = null;
@@ -145,6 +149,8 @@ class _DesktopMediaState extends State<DesktopMedia>
       children: [
         Text(widget.video ? l.mediaVideo : l.mediaAudio),
         if (widget.description case final String label) Text(label),
+        if (_player == null && _request == null && widget.poster != null)
+          widget.poster!,
         if (_image case final ui.Image image)
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 360, maxWidth: 640),
@@ -156,6 +162,7 @@ class _DesktopMediaState extends State<DesktopMedia>
             _Failure.format => l.mediaUnsupported,
             _Failure.backend => l.mediaUnavailable,
           }),
+        if (widget.load == null) Text(l.mediaConnectionUnsupported),
         if (_request != null)
           const CircularProgressIndicator()
         else
@@ -166,7 +173,7 @@ class _DesktopMediaState extends State<DesktopMedia>
                 ? l.mediaResume
                 : l.mediaPause,
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-            onPressed: _toggle,
+            onPressed: widget.load == null ? null : _toggle,
           ),
       ],
     );

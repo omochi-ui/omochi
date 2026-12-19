@@ -113,6 +113,26 @@ mod wire_tests {
             write_frame(&mut updates, &json!({"kind":"message","message":{"version":"v0.9","createSurface":{"surfaceId":"node~counter/main"}},"lease":"lease-1","sequence":"1"})).await.unwrap();
             client.execute(Command::Next { ack: None }, store.clone(), CancellationToken::new()).await.unwrap();
             let lease = client.lease_token("lease-1").await.unwrap();
+            for mime in ["audio/wav","video/webm","text/plain"] {
+                let media=client.execute(Command::Rpc {value:Rpc::Media{lease:"lease-1".into(),uri:"https://example.com/demo".into()}},store.clone(),CancellationToken::new());
+                let send=async {
+                    let (mut tx,mut rx)=peer.accept_bi().await.unwrap();
+                    let message:Value=read_frame(&mut rx).await.unwrap().unwrap();
+                    assert_eq!(message["op"],"media");
+                    assert_eq!(message["lease"],"lease-1");
+                    for data in ["AQI=","Aw=="] {
+                        write_frame(&mut tx,&json!({"kind":"mediaChunk","mime":mime,"data":data})).await.unwrap();
+                    }
+                    write_frame(&mut tx,&json!({"kind":"mediaEnd"})).await.unwrap();
+                    tx.finish().unwrap();
+                };
+                let (result,_)=tokio::join!(media,send);
+                if mime=="text/plain" {
+                    assert!(result.is_err());
+                } else {
+                    assert_eq!(result.unwrap(),json!({"data":"AQID","mime":mime}));
+                }
+            }
 
             let polling = tokio::spawn({
                 let client = client.clone();
