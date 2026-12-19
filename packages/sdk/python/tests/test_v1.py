@@ -117,6 +117,40 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages(), case["replay"])
 
+    def test_replay_depth(self) -> None:
+        def nested(depth: int) -> Any:
+            value: Any = 1
+            for _ in range(depth):
+                value = {"a": value}
+            return value
+
+        create = {"surfaceId": "s", "catalogId": "custom"}
+
+        def message(component: bool, inline: bool, depth: int) -> dict[str, Any]:
+            if component:
+                node = {"id": "root", "component": "Panel", "payload": nested(depth)}
+                body: dict[str, Any] = {"components": [node]}
+            elif inline:
+                body = {"dataModel": nested(depth)}
+            else:
+                body = {"path": "/a" * depth, "value": 1}
+            if inline:
+                return {"version": "1.0", "createSurface": {**create, **body}}
+            kind = "updateComponents" if component else "updateDataModel"
+            return {"version": "1.0", kind: {"surfaceId": "s", **body}}
+
+        for component, limit in [(False, 124), (True, 122)]:
+            for inline in [True, False]:
+                snapshot = A2uiSnapshot()
+                if not inline:
+                    snapshot.apply({"version": "1.0", "createSurface": create})
+                before = snapshot.messages()
+                with self.assertRaisesRegex(ValueError, "depth"):
+                    snapshot.apply(message(component, inline, limit + 1))
+                self.assertEqual(snapshot.messages(), before)
+                snapshot.apply(message(component, inline, limit))
+                self.assertEqual(len(snapshot.messages()), 2)
+
     def test_static_custom_fields(self) -> None:
         snapshot = A2uiSnapshot()
         components = [
