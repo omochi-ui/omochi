@@ -43,6 +43,7 @@ enum Request {
     Action { lease: String, message: Value },
     Layout { value: Value },
     Image { lease: String, uri: String },
+    Media { lease: String, uri: String },
 }
 struct View {
     handle: SurfaceHandle,
@@ -470,8 +471,9 @@ async fn request(
         .context("Missing request")?;
     let result=async {
         session.authorize().await?;*session.alive.lock().await=Instant::now();
+        let media = matches!(req, Request::Media{..});
         match req {
-            Request::Ping=>Ok(json!({"kind":"ok","services":if session.owner {session.hub.services().await}else{vec![]}})),
+            Request::Ping=>Ok(json!({"kind":"ok","media":true,"services":if session.owner {session.hub.services().await}else{vec![]}})),
             Request::Control{command}=>{
                 if !session.owner {bail!("Not authorized");}
                 let control=crate::control::HubControl{hub:session.hub.clone(),boards:session.boards.clone()};
@@ -484,13 +486,21 @@ async fn request(
                 let result=control.shared_layout(session.hello.grant_id.clone(),session.hello.secret.clone().context("Missing share credential")?,value).await;
                 match result {Ok(board)=>Ok(json!({"kind":"board","board":board})),Err(e)=>Ok(error(match e.0 {409=>"Conflict",403=>"NotAuthorized",400|413=>"InvalidBoard",404=>"NotFound",_=>"StorageUnavailable"}))}
             },
-            Request::Image {lease,uri}=> {
+            Request::Image {lease,uri} | Request::Media {lease,uri}=> {
                 let handle=session.view(&lease,false).await?;
                 if !published(&session.hub,&handle,&uri).await? {bail!("Unpublished resource");}
                 let cancel=stop.child_token();
-                let fetch=handle.image(&uri,cancel.clone()); tokio::pin!(fetch);
+                let fetch=async {
+                    if media {
+                        let clip = handle.media(&uri, cancel.clone()).await?;
+                        Ok::<_,crate::images::ImageError>((clip.bytes,json!({"kind":"mediaChunk","mime":clip.mime})))
+                    } else {
+                        let image = handle.image(&uri,cancel.clone()).await?;
+                        Ok((image.bytes,json!({"kind":"imageChunk","mime":image.mime,"width":image.width,"height":image.height})))
+                    }
+                }; tokio::pin!(fetch);
                 let mut tick=tokio::time::interval(Duration::from_millis(100));
-                let image=loop {tokio::select! {
+                let (bytes,mut frame)=loop {tokio::select! {
                     result=&mut fetch=>break result?,
                     _=tick.tick()=> {
                         if session.view(&lease,false).await.is_err() || !published(&session.hub,&handle,&uri).await.unwrap_or(false) {
@@ -498,12 +508,13 @@ async fn request(
                         }
                     }
                 }};
-                for chunk in image.bytes.chunks(24576) {
+                for chunk in bytes.chunks(24576) {
                     session.view(&lease,false).await?;
                     if !published(&session.hub,&handle,&uri).await? {bail!("Resource withdrawn");}
-                    tokio::time::timeout(IO_TIMEOUT,write_frame(&mut tx,&json!({"kind":"imageChunk","mime":image.mime,"width":image.width,"height":image.height,"data":STANDARD.encode(chunk)}))).await??;
+                    frame["data"]=STANDARD.encode(chunk).into();
+                    tokio::time::timeout(IO_TIMEOUT,write_frame(&mut tx,&frame)).await??;
                 }
-                Ok(json!({"kind":"imageEnd"}))
+                Ok(json!({"kind":if media {"mediaEnd"} else {"imageEnd"}}))
             }
         }
     }.await;
@@ -587,6 +598,10 @@ mod tests {
             assert!(actions.try_recv().is_err());
             assert_eq!(req(&connection,json!({"op":"layout","value":{"revision":1,"name":"Injected","panels":[]}})).await["code"],"NotAuthorized");
             assert_eq!(req(&connection,json!({"op":"image","lease":lease,"uri":"omochi://resources/00000000000000000000000000000000"})).await["code"],"NotAuthorized");
+            assert_eq!(req(&connection,json!({"op":"ping"})).await["media"],true);
+            for id in [lease,"unknown"] {
+                assert_eq!(req(&connection,json!({"op":"media","lease":id,"uri":"https://example.com/not-published.mp4"})).await["code"],"NotAuthorized");
+            }
             // Invitations cannot be sent to the ordinary listener as authority.
             let rejected=client.connect(address.clone(),ALPN).await.unwrap();let (mut t,mut r)=rejected.open_bi().await.unwrap();write_frame(&mut t,&json!({"version":1,"grantId":private.id,"secret":invite})).await.unwrap();assert!(read_frame::<_,Value>(&mut r).await.is_err());
             // Adding another identity grant must not interrupt existing public viewers.

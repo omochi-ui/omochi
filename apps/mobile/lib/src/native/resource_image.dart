@@ -29,6 +29,7 @@ List<CatalogImplementation> nativeCatalogs(
   required bool Function() useHub,
   required NativeModalRegistry modals,
   required FormEdit onEdit,
+  required bool Function(String) canPlay,
   required GatewayImageRequest Function(String, String) media,
 }) {
   final clipNumbers = Expando<int>();
@@ -217,7 +218,9 @@ List<CatalogImplementation> nativeCatalogs(
                     key: ValueKey((surface, node.instanceId, uri, video)),
                     video: video,
                     description: label,
-                    load: () => media(surface.id, uri),
+                    load: canPlay(surface.id)
+                        ? () => media(surface.id, uri)
+                        : null,
                   );
                 }
                 // The stock Video widget passes this URL to Image.network.

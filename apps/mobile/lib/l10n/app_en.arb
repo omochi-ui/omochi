@@ -21,6 +21,7 @@
   "mediaVideo": "Video",
   "mediaFailed": "Media could not be loaded.",
   "mediaUnsupported": "This media format is not supported.",
+  "mediaConnectionUnsupported": "Media playback is unavailable on this connection. Connect to a compatible Hub.",
   "mediaPlay": "Play",
   "mediaPause": "Pause",
   "mediaResume": "Resume",

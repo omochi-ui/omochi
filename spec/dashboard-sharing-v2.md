@@ -60,6 +60,14 @@ Other bidirectional streams accept one request, followed by a response and FIN:
   with MIME, width, height and at most 24576 bytes encoded as standard base64,
   ending with `{kind:"imageEnd"}`. Publication removal cancels active fetching.
   Arbitrary client-provided resource IDs/URLs are never permission declarations.
+- For both sharing and owner sessions, an authenticated ping can include
+  `media:true` in its response. Only then may clients send
+  `{op:"media",lease,uri}`. The Hub applies the same lease, publication,
+  cancellation and resource policy as image reads. Audio/video MIME types
+  and at most 8 MiB are required. Replies use `mediaChunk` with `mime` and
+  `data` (up to 24576 bytes before standard base64 encoding), then
+  `{kind:"mediaEnd"}`. The MIME type must remain the same across all chunks.
+  A missing capability disables playback without affecting image reads.
 
 There are at most 128 connections per listener and 8 in-flight request streams per
 connection. Native image concurrency/byte/pixel limits and scoped snapshot queue

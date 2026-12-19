@@ -82,6 +82,10 @@ class AppMessagesEn extends AppMessages {
   String get mediaUnsupported => 'This media format is not supported.';
 
   @override
+  String get mediaConnectionUnsupported =>
+      'Media playback is unavailable on this connection. Connect to a compatible Hub.';
+
+  @override
   String get mediaPlay => 'Play';
 
   @override

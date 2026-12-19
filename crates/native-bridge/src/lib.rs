@@ -284,8 +284,8 @@ impl Session {
         match command {
             Command::Remote { request } => {
                 use base64::Engine;
-                let image_lease = request.image_lease().map(str::to_owned);
-                let image = image_lease.is_some();
+                let resource_lease = request.resource_lease().map(str::to_owned);
+                let image = resource_lease.is_some();
                 let permit = if image {
                     Some(
                         self.image_slots
@@ -299,7 +299,7 @@ impl Session {
                 let token = if image {
                     Some(
                         self.downstream
-                            .lease_token(image_lease.as_deref().unwrap())
+                            .lease_token(resource_lease.as_deref().unwrap())
                             .await?,
                     )
                 } else {
@@ -437,8 +437,8 @@ impl Session {
                     _=handle.render.cancelled()=>bail!("Surface handle expired"),
                     result=async {
                         if media {
-                            let bytes=handle.surface.media(&uri,cancel).await?;
-                            Ok::<_, anyhow::Error>((bytes, json!({})))
+                            let clip=handle.surface.media(&uri,cancel).await?;
+                            Ok::<_, anyhow::Error>((clip.bytes, json!({"mime":clip.mime})))
                         } else {
                             let image=handle.surface.image(&uri,cancel).await?;
                             Ok((image.bytes,json!({"mime":image.mime,"width":image.width,"height":image.height})))

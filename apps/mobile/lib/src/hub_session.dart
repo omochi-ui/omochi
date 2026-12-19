@@ -157,10 +157,12 @@ class HubSession extends ChangeNotifier {
             if (scope != null) return scope.image(uri);
             throw StateError(messages.errorImageNeedsNativeHub);
           },
+          canPlay: (surfaceId) =>
+              _renderScopes[surfaceId] is GatewayMediaSurface,
           media: (surfaceId, uri) {
             final scope = _renderScopes[surfaceId];
             if (scope is! GatewayMediaSurface) {
-              throw UnsupportedError('Desktop media requires the embedded Hub');
+              throw UnsupportedError('This connection does not support media');
             }
             return scope.media(uri);
           },

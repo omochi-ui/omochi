@@ -18,7 +18,7 @@ class DesktopMedia extends StatefulWidget {
   });
   final bool video;
   final String? description;
-  final GatewayImageRequest Function() load;
+  final GatewayImageRequest Function()? load;
 
   @override
   State<DesktopMedia> createState() => _DesktopMediaState();
@@ -108,7 +108,9 @@ class _DesktopMediaState extends State<DesktopMedia>
     }
     GatewayImageRequest? request;
     try {
-      request = widget.load();
+      final load = widget.load;
+      if (load == null) return;
+      request = load();
       setState(() {
         _request = request;
         _failure = null;
@@ -156,6 +158,7 @@ class _DesktopMediaState extends State<DesktopMedia>
             _Failure.format => l.mediaUnsupported,
             _Failure.backend => l.mediaUnavailable,
           }),
+        if (widget.load == null) Text(l.mediaConnectionUnsupported),
         if (_request != null)
           const CircularProgressIndicator()
         else
@@ -166,7 +169,7 @@ class _DesktopMediaState extends State<DesktopMedia>
                 ? l.mediaResume
                 : l.mediaPause,
             icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
-            onPressed: _toggle,
+            onPressed: widget.load == null ? null : _toggle,
           ),
       ],
     );

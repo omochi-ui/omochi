@@ -119,9 +119,11 @@ For in-app AudioPlayer and Video controls install libmpv 2 on Linux
 (`libmpv.so.2`) or ship the matching `libmpv-2.dll` beside the Windows app.
 Desktop builds include the renderer FFI. Press Play to load an audio or video
 resource through the embedded Hub. Pause and resume preserve playback position.
-The embedded Hub accepts scoped Omochi resources and public HTTPS on port 443,
-with an audio or video MIME type and an 8 MiB limit. Remote dashboard Hub
-connections support images only. No media URL is handed to the decoder.
+Both the embedded Hub and compatible remote Hubs accept scoped Omochi
+resources and public HTTPS on port 443, with an audio or video MIME type
+and an 8 MiB limit. A remote Hub must advertise media on the authenticated
+ping and publish the URI on the current Surface. Otherwise the connection
+cannot play the clip. No media URL is handed to the decoder.
 Hub surfaces omit Video posters to keep image requests within the Hub policy.
 
 To check the native player, set `OMOCHI_RENDERER_LIBRARY` to the absolute path

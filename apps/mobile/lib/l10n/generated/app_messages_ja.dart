@@ -80,6 +80,10 @@ class AppMessagesJa extends AppMessages {
   String get mediaUnsupported => 'このメディア形式には対応していません。';
 
   @override
+  String get mediaConnectionUnsupported =>
+      'この接続ではメディアを再生できません。対応する Hub に接続してください。';
+
+  @override
   String get mediaPlay => '再生';
 
   @override

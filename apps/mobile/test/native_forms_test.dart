@@ -619,11 +619,13 @@ void main() {
       expect(find.text('#2'), findsOneWidget);
       expect(find.textContaining('private'), findsNothing);
       expect(find.byTooltip('Play'), findsNWidgets(3));
-      await tester.tap(find.byTooltip('Play').first);
-      await tester.pumpAndSettle();
       expect(
-        find.textContaining('Media playback is unavailable'),
-        findsOneWidget,
+        tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+        isNull,
+      );
+      expect(
+        find.textContaining('Media playback is unavailable on this connection'),
+        findsNWidgets(3),
       );
       await tester.pumpWidget(const SizedBox());
       hub.dispose();

@@ -21,6 +21,7 @@
   "mediaVideo": "動画",
   "mediaFailed": "メディアを読み込めませんでした。",
   "mediaUnsupported": "このメディア形式には対応していません。",
+  "mediaConnectionUnsupported": "この接続ではメディアを再生できません。対応する Hub に接続してください。",
   "mediaPlay": "再生",
   "mediaPause": "一時停止",
   "mediaResume": "再開",

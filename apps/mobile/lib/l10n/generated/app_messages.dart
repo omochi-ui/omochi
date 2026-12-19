@@ -225,6 +225,12 @@ abstract class AppMessages {
   /// **'This media format is not supported.'**
   String get mediaUnsupported;
 
+  /// No description provided for @mediaConnectionUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Media playback is unavailable on this connection. Connect to a compatible Hub.'**
+  String get mediaConnectionUnsupported;
+
   /// No description provided for @mediaPlay.
   ///
   /// In en, this message translates to:
