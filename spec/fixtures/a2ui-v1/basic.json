@@ -355,7 +355,8 @@
       ],
       "meta": {
         "path": "literal"
-      }
+      },
+      "catalogId": "display-only"
     },
     "expected": {
       "id": "x62",
@@ -369,7 +370,8 @@
       ],
       "meta": {
         "path": "literal"
-      }
+      },
+      "catalogId": "display-only"
     }
   }
 }

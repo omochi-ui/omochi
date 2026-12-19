@@ -205,6 +205,8 @@ export function properties(
         name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
+      if (name === 'catalogId' && custom.has(name))
+        return [name, encode(name, value, custom.get(name))];
       if (name === 'catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
       return [

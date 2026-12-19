@@ -6,8 +6,11 @@ fn catalog_sites() {
     struct Badge(JsonObject);
     impl ComponentProps for Badge {
         const NAME: &'static str = "Badge";
-        const WIRE_SITES: &'static [(&'static str, &'static str)] =
-            &[("children", "children"), ("dynamic", "expression")];
+        const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("children", "children"),
+            ("dynamic", "expression"),
+            ("catalogId", "literal"),
+        ];
         fn into_props(self) -> JsonObject {
             self.0
         }

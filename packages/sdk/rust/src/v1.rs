@@ -229,9 +229,6 @@ fn properties(
             if matches!(name, "id" | "component") || name.starts_with('@') {
                 return Err(Error::Declaration("reserved component property".into()));
             }
-            if name == "catalogId" && v != catalog {
-                return Err(Error::Declaration("component catalog mismatch".into()));
-            }
             let mut value = v.clone();
             let kind = if catalog == BASIC_V1 {
                 None
@@ -243,8 +240,12 @@ fn properties(
                         .map(|(_, kind)| *kind)
                 })
             };
+            if name == "catalogId" && kind.is_none() && v != catalog {
+                return Err(Error::Declaration("component catalog mismatch".into()));
+            }
             encode(name, &mut value, component, catalog, kind, scope)?;
             let key = match name {
+                "catalogId" if kind.is_some() => name.to_owned(),
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.to_owned(),
             };

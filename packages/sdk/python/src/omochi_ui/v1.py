@@ -231,6 +231,9 @@ def properties(
             name = "checks"
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
+        if name == "catalogId" and name in custom:
+            result[name] = encode(name, value, custom[name])
+            continue
         if name == "catalogId" and value != catalog:
             raise DeclarationError("component catalog mismatch")
         result[
