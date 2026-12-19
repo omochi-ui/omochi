@@ -245,8 +245,15 @@ function validPattern(pattern: unknown): boolean {
     return false;
   }
   // Escapes and character classes are atoms, even when they contain '+'.
-  if (/\\(?:[1-9kpP])/u.test(pattern.replaceAll('\\\\', ''))) return false;
-  const syntax = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gu, 'x');
+  // Only allow escapes shared by all three engines. Match escaped
+  // backslashes first so a literal backslash followed by A stays legal.
+  for (const [, escape] of pattern.matchAll(/\\([a-zA-Z0-9])|\\\\/gu)) {
+    if (escape && !'bBdDfnrsStuvwWx'.includes(escape)) return false;
+  }
+  const atoms = /\\.|\[(?:\\.|[^\]\\])*\]/gu;
+  for (const [atom] of pattern.matchAll(atoms))
+    if (atom === '[]' || atom === '[^]') return false;
+  const syntax = pattern.replace(atoms, 'x');
   // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
   const groups = [false];
   let closed = false;
