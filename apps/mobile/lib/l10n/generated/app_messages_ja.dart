@@ -15,7 +15,15 @@ class AppMessagesJa extends AppMessages {
   String get expansionExceeded => '表示できる件数を超えています。件数が減ると、この画面が再表示されます。';
 
   @override
+  String get linkUnavailable => 'このリンクを開けません。';
+
+  @override
   String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
+
+  @override
+  String skippedDraft(Object field) {
+    return '「$field」は復元できないため、現在の値を使います。';
+  }
 
   @override
   String get restoreDraft => '下書きを復元';
@@ -70,6 +78,10 @@ class AppMessagesJa extends AppMessages {
 
   @override
   String get mediaUnsupported => 'このメディア形式には対応していません。';
+
+  @override
+  String get mediaConnectionUnsupported =>
+      'この接続ではメディアを再生できません。対応する Hub に接続してください。';
 
   @override
   String get mediaPlay => '再生';

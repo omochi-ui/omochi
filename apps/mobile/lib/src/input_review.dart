@@ -16,6 +16,8 @@ class InputReview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(labels.reviewDraft),
+          for (final field in hub.skippedDrafts(id))
+            Text(labels.skippedDraft(field)),
           Wrap(
             children: [
               if (hub.canRestore(id))

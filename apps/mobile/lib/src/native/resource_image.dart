@@ -1,9 +1,13 @@
 import 'package:material_ui/material_ui.dart' as modern;
 
+import 'dart:async';
 import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
@@ -11,19 +15,24 @@ import 'package:a2ui_flutter/basic_catalog.dart' as current;
 
 import '../messages.dart';
 import 'button.dart';
+import 'catalog_actions.dart';
 import 'client_api.dart';
 import 'column.dart';
 import 'desktop_media.dart';
 import 'image_budget.dart';
 import 'map_template.dart';
 import 'modal.dart';
+import 'platform_media.dart';
 import 'row.dart';
 
 List<CatalogImplementation> nativeCatalogs(
   GatewayImageRequest Function(String, String) read, {
+  required core.ReadonlySignal<String> language,
+  required LinkLauncher launchLink,
   required bool Function() useHub,
   required NativeModalRegistry modals,
   required FormEdit onEdit,
+  required bool Function(String) canPlay,
   required GatewayImageRequest Function(String, String) media,
 }) {
   final clipNumbers = Expando<int>();
@@ -109,6 +118,25 @@ List<CatalogImplementation> nativeCatalogs(
                 )
               : MarkdownBody(
                   data: text,
+                  onTapLink: (_, href, _) async {
+                    if (href == null ||
+                        node.disposed ||
+                        !context.mounted ||
+                        node.context!.surface.isDisposed) {
+                      return;
+                    }
+                    try {
+                      await openWebLink(Uri.parse(href), launchLink);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                          SnackBar(
+                            content: Text(messagesFor(context).linkUnavailable),
+                          ),
+                        );
+                      }
+                    }
+                  },
                   styleSheet: MarkdownStyleSheet.fromTheme(theme)
                       .copyWith(p: style),
                   imageBuilder: (uri, title, alt) => _ResourceImage(
@@ -173,31 +201,57 @@ List<CatalogImplementation> nativeCatalogs(
             allowedParents: component.allowedParents,
             allowedChildren: component.allowedChildren,
             builder: (context, node, props, buildChild) {
+              Widget? poster;
+              if (component.name == 'Video' && useHub()) {
+                final uri = props.string('posterUrl');
+                // The built-in player passes posterUrl directly to Image.network.
+                props = ComponentProps({...props}..remove('posterUrl'));
+                if (uri != null && uri.isNotEmpty) {
+                  final surface = node.context!.surface;
+                  poster = ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxHeight: 240,
+                      maxWidth: 360,
+                    ),
+                    child: _ResourceImage(
+                      key: ValueKey((surface, uri)),
+                      load: () => read(surface.id, uri),
+                      fit: BoxFit.contain,
+                    ),
+                  );
+                }
+              }
               if (component.name == 'Video' ||
                   component.name == 'AudioPlayer') {
+                final uri = props.string('url') ?? '';
+                final surface = node.context!.surface;
+                final video = component.name == 'Video';
+                final key = ValueKey((surface, node.instanceId, uri, video));
+                final load = canPlay(surface.id)
+                    ? () => media(surface.id, uri)
+                    : null;
                 if (defaultTargetPlatform == TargetPlatform.linux ||
                     defaultTargetPlatform == TargetPlatform.windows) {
-                  final uri = props.string('url') ?? '';
-                  final surface = node.context!.surface;
-                  final video = component.name == 'Video';
                   final description = props.string('description');
-                  // A per-instance number distinguishes unlabeled clips without
-                  // exposing URLs, resource IDs or model keys in the UI.
                   final label =
                       description != null && description.trim().isNotEmpty
                       ? description
                       : '#${clipNumbers[node] ??= nextClip++}';
                   return DesktopMedia(
-                    key: ValueKey((surface, node.instanceId, uri, video)),
+                    key: key,
                     video: video,
+                    poster: poster,
                     description: label,
-                    load: () => media(surface.id, uri),
+                    load: load,
                   );
                 }
-                // The stock Video widget passes this URL to Image.network.
-                // Never issue an unscoped poster request on a Hub connection.
-                if (component.name == 'Video' && useHub()) {
-                  props = ComponentProps({...props}..remove('posterUrl'));
+                if (useHub()) {
+                  return PlatformMedia(
+                    key: key,
+                    video: video,
+                    poster: poster,
+                    load: load,
+                  );
                 }
               }
               props = guardFormBinding(node, props, onEdit);
@@ -226,7 +280,29 @@ List<CatalogImplementation> nativeCatalogs(
     );
   }
 
-  return [adapt(current.basicCatalog())];
+  final base = current.basicCatalog(
+    locale: language.value,
+    openUrl: (uri) => openWebLink(uri, launchLink),
+  );
+  final dates = {language.value: base.functions['formatDate']!};
+  final localized = base.copyWith(
+    functions: [
+      for (final f in base.functions.values)
+        if (f.name == 'formatDate')
+          LocalDateFunction(
+            f,
+            language,
+            (locale) => dates.putIfAbsent(
+              locale,
+              () =>
+                  current.basicCatalog(locale: locale).functions['formatDate']!,
+            ),
+          )
+        else
+          f,
+    ],
+  );
+  return [adapt(localized)];
 }
 
 class _ResourceImage extends StatefulWidget {
@@ -247,6 +323,68 @@ class _ResourceImageState extends State<_ResourceImage> {
   GatewayImageRequest? _request;
   NativeDecodedImage? _image;
   int _generation = 0;
+  Timer? _frame;
+  bool _enabled = false;
+  bool _decoding = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _enabled =
+        TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
+    _schedule();
+  }
+
+  bool _visible() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return false;
+    final box = context.findRenderObject();
+    if (box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return false;
+    }
+    for (
+      var ancestor = box.parent;
+      ancestor != null;
+      ancestor = ancestor.parent
+    ) {
+      if (ancestor is RenderAbstractViewport) {
+        final bounds = MatrixUtils.transformRect(
+          box.getTransformTo(ancestor),
+          box.paintBounds,
+        );
+        if (!bounds.overlaps(ancestor.paintBounds)) return false;
+      }
+    }
+    return true;
+  }
+
+  void _schedule({bool offscreen = false}) {
+    _frame?.cancel();
+    final image = _image;
+    if (!_enabled || _decoding || image == null || !image.animated) return;
+    final delay = offscreen ? const Duration(milliseconds: 250) : image.delay;
+    _frame = Timer(
+      delay.inMilliseconds < 20 ? const Duration(milliseconds: 20) : delay,
+      () async {
+        if (!mounted || !_enabled || !identical(_image, image)) return;
+        if (!_visible()) {
+          _schedule(offscreen: true);
+          return;
+        }
+        _decoding = true;
+        await image.advance();
+        _decoding = false;
+        if (!mounted || !identical(_image, image)) return;
+        setState(() {});
+        _schedule();
+      },
+    );
+  }
+
   late Future<NativeDecodedImage> _future = _load();
   Future<NativeDecodedImage> _load() async {
     final generation = ++_generation;
@@ -262,7 +400,10 @@ class _ResourceImageState extends State<_ResourceImage> {
     try {
       final request = widget.load();
       _request = request;
-      final bytes = await request.bytes;
+      final bytes = await request.bytes.whenComplete(() {
+        // Completed futures retain their byte buffers.
+        if (identical(_request, request)) _request = null;
+      });
       if (!mounted || generation != _generation) {
         throw StateError('Image request cancelled');
       }
@@ -273,8 +414,6 @@ class _ResourceImageState extends State<_ResourceImage> {
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       releasePixels = budget.reservePixels(descriptor.width, descriptor.height);
       codec = await descriptor.instantiateCodec();
-      // Render one frame. Animated codecs otherwise retain additional unbounded
-      // frames in Flutter's global image cache. Video has its own component.
       final frame = await codec.getNextFrame();
       final result = NativeDecodedImage(frame.image, releasePixels);
       releasePixels = null;
@@ -282,7 +421,21 @@ class _ResourceImageState extends State<_ResourceImage> {
         result.dispose();
         throw StateError('Image request cancelled');
       }
+      if (codec.frameCount > 1) {
+        try {
+          final extra = budget.reserveAnimation(
+            bytes.length,
+            descriptor.width,
+            descriptor.height,
+          );
+          result.animate(codec, frame.duration, extra);
+          codec = null;
+        } on StateError {
+          // The static frame is still useful when a second frame cannot fit.
+        }
+      }
       _image = result;
+      _schedule();
       return result;
     } finally {
       codec?.dispose();
@@ -296,6 +449,7 @@ class _ResourceImageState extends State<_ResourceImage> {
   @override
   void dispose() {
     _generation++;
+    _frame?.cancel();
     _request?.cancel();
     _image?.dispose();
     super.dispose();

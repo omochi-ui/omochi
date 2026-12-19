@@ -21,7 +21,7 @@ class RemoteBoards extends StatefulWidget {
     required this.repository,
     required this.session,
   });
-  final BoardsRepository repository;
+  final BoardStorage repository;
   final HubSession session;
   @override
   State<RemoteBoards> createState() => _RemoteBoardsState();
@@ -50,6 +50,8 @@ class _RemoteBoardsState extends State<RemoteBoards> {
   }
 
   Future<void> menu(_BoardMenu item) async {
+    final remote = widget.repository;
+    if (remote is! BoardsRepository) return;
     switch (item) {
       case _BoardMenu.presets:
         final presets = await controller.presets();
@@ -71,10 +73,8 @@ class _RemoteBoardsState extends State<RemoteBoards> {
       case _BoardMenu.shares:
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => HubShares(
-              repository: widget.repository,
-              boards: controller.boards,
-            ),
+            builder: (_) =>
+                HubShares(repository: remote, boards: controller.boards),
           ),
         );
       case _BoardMenu.connections:
@@ -144,7 +144,7 @@ class _RemoteBoardsState extends State<RemoteBoards> {
       appBar: AppBar(
         title: Text(messagesFor(context).remoteBoards),
         actions: [
-          if (widget.repository.owner)
+          if (widget.repository.owner && widget.repository is BoardsRepository)
             PopupMenuButton<_BoardMenu>(
               onSelected: menu,
               itemBuilder: (context) => [

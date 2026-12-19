@@ -526,9 +526,15 @@ async fn read_resource<T>(
     decode(bytes, mime)
 }
 
+#[derive(Debug)]
+pub struct MediaData {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+}
+
 /// Only hand explicitly declared audio or video to the desktop decoder.
 /// No URI, redirects or credentials are forwarded to the playback backend.
-pub(crate) fn validate_media(bytes: Vec<u8>, mime: &str) -> Result<Vec<u8>> {
+pub fn validate_media(bytes: Vec<u8>, mime: &str) -> Result<MediaData> {
     let mime = mime
         .split(';')
         .next()
@@ -541,7 +547,7 @@ pub(crate) fn validate_media(bytes: Vec<u8>, mime: &str) -> Result<Vec<u8>> {
     {
         return Err(ImageError::InvalidImage);
     }
-    Ok(bytes)
+    Ok(MediaData { bytes, mime })
 }
 
 pub fn validate_image(bytes: Vec<u8>, mime: &str) -> Result<ImageData> {
@@ -668,6 +674,10 @@ pub(crate) mod tests {
         )
     }
 
+    #[cfg(feature = "browser")]
+    pub(crate) fn media_resolver() -> ImageResolver {
+        scripted(vec![response(vec![1, 2, 3], "audio/wav", "")], vec![]).0
+    }
     #[tokio::test]
     async fn desktop_media_uses_scoped_limits_and_requires_declared_media() {
         let (resolver, network) = scripted(
@@ -688,7 +698,8 @@ pub(crate) mod tests {
             resolver
                 .public_asset("https://example.com/clip", validate_media)
                 .await
-                .unwrap(),
+                .unwrap()
+                .bytes,
             [1, 2, 3]
         );
         assert!(

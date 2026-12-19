@@ -1,7 +1,9 @@
 {
   "@@locale": "en",
   "expansionExceeded": "This screen has too many items to display. It will reopen when the number of items decreases.",
+  "linkUnavailable": "This link cannot be opened.",
   "reviewDraft": "Reconnected. Input values were reset. Review before sending.",
+  "skippedDraft": "Cannot restore {field}. Its current value will be kept.",
   "restoreDraft": "Restore edits",
   "useNewValues": "Use current values",
   "reconnectingApps": "Connection lost. Reconnecting…",
@@ -19,6 +21,7 @@
   "mediaVideo": "Video",
   "mediaFailed": "Media could not be loaded.",
   "mediaUnsupported": "This media format is not supported.",
+  "mediaConnectionUnsupported": "Media playback is unavailable on this connection. Connect to a compatible Hub.",
   "mediaPlay": "Play",
   "mediaPause": "Pause",
   "mediaResume": "Resume",

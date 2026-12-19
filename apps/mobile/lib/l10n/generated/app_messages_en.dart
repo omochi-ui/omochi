@@ -16,8 +16,16 @@ class AppMessagesEn extends AppMessages {
       'This screen has too many items to display. It will reopen when the number of items decreases.';
 
   @override
+  String get linkUnavailable => 'This link cannot be opened.';
+
+  @override
   String get reviewDraft =>
       'Reconnected. Input values were reset. Review before sending.';
+
+  @override
+  String skippedDraft(Object field) {
+    return 'Cannot restore $field. Its current value will be kept.';
+  }
 
   @override
   String get restoreDraft => 'Restore edits';
@@ -72,6 +80,10 @@ class AppMessagesEn extends AppMessages {
 
   @override
   String get mediaUnsupported => 'This media format is not supported.';
+
+  @override
+  String get mediaConnectionUnsupported =>
+      'Media playback is unavailable on this connection. Connect to a compatible Hub.';
 
   @override
   String get mediaPlay => 'Play';

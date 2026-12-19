@@ -39,8 +39,7 @@ abstract class GatewaySurface {
   GatewayImageRequest image(String uri);
 }
 
-/// Desktop media is available from the embedded Hub only. Remote Hub
-/// subscriptions have a distinct, image-only resource contract.
+/// Only surfaces whose authenticated Hub supports media expose this capability.
 abstract interface class GatewayMediaSurface implements GatewaySurface {
   GatewayImageRequest media(String uri);
 }

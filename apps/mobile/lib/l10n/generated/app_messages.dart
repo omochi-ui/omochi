@@ -105,11 +105,23 @@ abstract class AppMessages {
   /// **'This screen has too many items to display. It will reopen when the number of items decreases.'**
   String get expansionExceeded;
 
+  /// No description provided for @linkUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This link cannot be opened.'**
+  String get linkUnavailable;
+
   /// No description provided for @reviewDraft.
   ///
   /// In en, this message translates to:
   /// **'Reconnected. Input values were reset. Review before sending.'**
   String get reviewDraft;
+
+  /// No description provided for @skippedDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot restore {field}. Its current value will be kept.'**
+  String skippedDraft(Object field);
 
   /// No description provided for @restoreDraft.
   ///
@@ -212,6 +224,12 @@ abstract class AppMessages {
   /// In en, this message translates to:
   /// **'This media format is not supported.'**
   String get mediaUnsupported;
+
+  /// No description provided for @mediaConnectionUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Media playback is unavailable on this connection. Connect to a compatible Hub.'**
+  String get mediaConnectionUnsupported;
 
   /// No description provided for @mediaPlay.
   ///

@@ -89,7 +89,7 @@ impl SurfaceHandle {
         &self,
         uri: &str,
         cancel: CancellationToken,
-    ) -> Result<Vec<u8>, crate::images::ImageError> {
+    ) -> Result<crate::images::MediaData, crate::images::ImageError> {
         self.hub
             .images
             .fetch(self, uri, cancel, crate::images::validate_media)

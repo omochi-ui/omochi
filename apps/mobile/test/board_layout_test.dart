@@ -27,6 +27,38 @@ BoardPanel panel(String id, int x, int y, int w, int h) => BoardPanel(
   h: h,
 );
 void main() {
+  testWidgets(
+    'a disconnected Gateway no longer exposes retained board controls',
+    (tester) async {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      for (final message in surfaceMessages(formId, [
+        {'id': 'root', 'component': 'Text', 'text': 'Online'},
+      ], {})) {
+        hub.receive(message);
+      }
+      hub.connections = [
+        {'id': demoNode, 'status': 'Reconnecting'},
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BoardCanvas(
+              panels: [panel('Offline', 0, 0, 12, 4)],
+              session: hub,
+              interact: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(hub.surfaceIds, contains(formId));
+      expect(find.byIcon(Icons.cloud_off_outlined), findsOneWidget);
+      expect(find.byType(A2uiSurface), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test(
     'packing preserves requested order and sizes, including uneven rows',
     () {
