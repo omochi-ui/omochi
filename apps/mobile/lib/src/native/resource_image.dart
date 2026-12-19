@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart' as modern;
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -33,11 +34,12 @@ List<CatalogImplementation> nativeCatalogs(
         'List': (context, node, data, buildChild) {
           final style =
               node.context!.componentModel.extensions?['omochiListStyle'];
+          final children = layoutChildren(node, data);
           if (style != 'ordered' && style != 'unordered') {
             return base.components['List']!.builder(
               context,
               node,
-              data,
+              ComponentProps({...data, 'children': children}),
               buildChild,
             );
           }
@@ -51,7 +53,7 @@ List<CatalogImplementation> nativeCatalogs(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final (index, child) in layoutChildren(node, data).indexed)
+                for (final (index, child) in children.indexed)
                   Row(
                     key: NodeKey(child.instanceId),
                     mainAxisSize: MainAxisSize.min,
@@ -69,6 +71,13 @@ List<CatalogImplementation> nativeCatalogs(
         final text = data.string('text') ?? '';
         final heading =
             node.context!.componentModel.extensions?['omochiHeading'];
+        final markdown =
+            node.context!.componentModel.extensions?['omochiMarkdown'];
+        final renderMarkdown =
+            !v1 ||
+            markdown == true ||
+            (markdown != false &&
+                RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text));
         final variant = heading ?? data.string('variant');
         final theme = Theme.of(context);
         final style = switch (variant) {
@@ -90,11 +99,7 @@ List<CatalogImplementation> nativeCatalogs(
         };
         return Padding(
           padding: EdgeInsets.symmetric(vertical: padding),
-          child:
-              v1 &&
-                  node.context!.componentModel.extensions?['omochiMarkdown'] !=
-                      true &&
-                  !RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text)
+          child: !renderMarkdown
               ? Semantics(
                   header: heading != null,
                   child: Text(text, style: style),
@@ -165,13 +170,32 @@ List<CatalogImplementation> nativeCatalogs(
             allowedParents: component.allowedParents,
             allowedChildren: component.allowedChildren,
             builder: (context, node, props, buildChild) {
+              if (component.name == 'Video' ||
+                  component.name == 'AudioPlayer') {
+                if (defaultTargetPlatform == TargetPlatform.linux ||
+                    defaultTargetPlatform == TargetPlatform.windows) {
+                  final description = props.string('description');
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (description != null) Text(description),
+                      Text(messagesFor(context).mediaUnavailable),
+                    ],
+                  );
+                }
+                // The stock Video widget passes this URL to Image.network.
+                // Never issue an unscoped poster request on a Hub connection.
+                if (component.name == 'Video' && useHub()) {
+                  props = ComponentProps({...props}..remove('posterUrl'));
+                }
+              }
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)
                   : Localizations.override(
                       context: context,
                       delegates: const [
-                        modern.DefaultMaterialLocalizations.delegate,
+                        modern.GlobalMaterialLocalizations.delegate,
                       ],
                       child: modern.Material(
                         type: modern.MaterialType.transparency,

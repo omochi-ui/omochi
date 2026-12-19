@@ -58,7 +58,9 @@ CMake が `tool/build_desktop_hub.dart` を実行し、同じ Rust Hub をビル
 
 Windows の開発には Flutter が対応する Visual Studio の Desktop development with C++、Windows SDK、MSVC の ATL（`Microsoft.VisualStudio.Component.VC.ATL`）、Rust MSVC target が必要です。プラグインの symlink 作成には Windows の Developer Mode を有効にします。配布は `build/windows/x64/runner/Release` 全体を使用します。Hub DLL と再配布可能な release C runtime を同梱し、アプリは exe と同じディレクトリーの Hub DLL をロードします。identity は `flutter_secure_storage` のユーザー単位の DPAPI 保護ストレージへ保存します。二重起動は同じ identity を別 Hub で開かず、招待 URL を起動済みの同じ exe へ転送します。
 
-Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。GenUI が依存する動画プラグインには Linux 実装がなく、Linux の Video 再生は未対応です。
+Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。
+
+同梱の video_player プラグインには Linux と Windows の実装がないため、両 OS では AudioPlayer と Video の再生操作を無効にしています。Hub 経由の画面では、画像の取得方針を守るため Video のポスターを表示しません。
 
 bundle を永続的な場所に展開した後、ブラウザーからの `omochi://` 起動を使う場合だけ、同梱の登録スクリプトを実行します。既存の `omochi://` ハンドラーを、このユーザーの Omochi アプリに変更します。
 

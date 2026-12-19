@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+// a2ui_flutter 0.7 exposes the lookup but not the scope needed by a new route.
+// ignore: implementation_imports
+import 'package:a2ui_flutter/src/surface_scope.dart';
 
 /// One registry per renderer; each token belongs to one Surface generation.
 class NativeModalRegistry {
@@ -97,6 +100,7 @@ class _NativeModalState extends State<_NativeModal> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final surface = A2uiSurface.of(context);
 
     final owner = widget.owner;
     return ElevatedButton(
@@ -135,7 +139,10 @@ class _NativeModalState extends State<_NativeModal> {
                   padding: EdgeInsets.only(
                     bottom: MediaQuery.viewInsetsOf(context).bottom,
                   ),
-                  child: SafeArea(child: current('content')),
+                  child: SurfaceScope(
+                    surface: surface,
+                    child: SafeArea(child: current('content')),
+                  ),
                 );
               },
             );

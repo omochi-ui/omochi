@@ -39,6 +39,10 @@ class AppMessagesEn extends AppMessages {
   String get retryImage => 'Retry image';
 
   @override
+  String get mediaUnavailable =>
+      'Media playback is unavailable on this platform.';
+
+  @override
   String get errorImageNeedsNativeHub =>
       'Connect the built-in Hub to load this image';
 

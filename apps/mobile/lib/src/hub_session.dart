@@ -217,8 +217,16 @@ class HubSession extends ChangeNotifier {
         if (key == 'createSurface' && body.containsKey('dataModel')) {
           patchedModel(null, {'value': body['dataModel']});
         }
+        if (key == 'createSurface' || key == 'updateComponents') {
+          validateExpansion(
+            key == 'createSurface' ? null : existing,
+            components: body['components'],
+            data: key == 'createSurface' ? body['dataModel'] : null,
+          );
+        }
         if (key == 'updateDataModel') {
           final root = patchedModel(existing!.dataModel.get('/'), body);
+          validateExpansion(existing, data: root);
           renderMessage = {
             ...j,
             key: {...body, 'surfaceId': renderId, 'path': '/', 'value': root},
