@@ -151,6 +151,178 @@
           }
         ]
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other"
+          }
+        ]
+      }
     }
   ],
   "inbound": [
@@ -173,6 +345,141 @@
     {
       "props": {
         "catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "accessibility": null
+      }
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "add",
+          "args": {
+            "value": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          },
+          "returnType": "number"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "@index",
+          "args": {},
+          "returnType": "number"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Card",
+      "props": {
+        "child": ""
+      },
+      "slots": []
+    },
+    {
+      "data": {
+        "": {
+          "flag": 1
+        }
+      }
+    },
+    {
+      "props": {
+        "accessibility": {
+          "live": [
+            "polite"
+          ]
+        }
+      }
+    },
+    {
+      "props": {
+        "checks": [
+          {
+            "condition": {
+              "path": "/allowed"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(?<=x)y",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "("
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "checks": [
+          {
+            "condition": {
+              "call": "regex",
+              "args": {
+                "pattern": "(a+)+",
+                "value": "xy"
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(a+)+"
       }
     },
     {
@@ -275,6 +582,20 @@
         "checks": [],
         "@checks": []
       }
+    }
+  ],
+  "timestamps": [
+    {
+      "value": "2026-12-17T00:00:00+24:00",
+      "valid": false
+    },
+    {
+      "value": "2026-12-17T00:00:00,123Z",
+      "valid": false
+    },
+    {
+      "value": "2026-12-17T00:00:00.1234567890Z",
+      "valid": true
     }
   ]
 }

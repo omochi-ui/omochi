@@ -222,3 +222,52 @@ function socketPath(transport: LocalServerTransport): string {
   assert.ok(endpoint?.kind === 'unix');
   return endpoint.path;
 }
+
+test('deleting a full queue releases stale actions without closing sibling surfaces', async (t) => {
+  const transport = new WebSocketServerTransport({ port: 0 });
+  t.after(() => transport.close());
+  await transport.ready;
+  const create = (surfaceId: string) =>
+    transport.send({
+      version: '1.0',
+      createSurface: {
+        surfaceId,
+        catalogId: 'test',
+        components: [{ id: 'go', component: 'Button' }],
+      },
+    });
+  await create('a');
+  await create('b');
+  const client = new WebSocket(transport.url!);
+  t.after(() => client.terminate());
+  await once(client, 'open');
+  const send = (surfaceId: string, name: string) =>
+    client.send(
+      JSON.stringify({
+        version: '1.0',
+        action: {
+          name,
+          surfaceId,
+          sourceComponentId: 'go',
+          context: {},
+          timestamp: '2026-12-17T00:00:00Z',
+        },
+      }),
+    );
+  const flush = async () => {
+    const reply = once(client, 'pong');
+    client.ping();
+    await reply;
+  };
+  for (let i = 0; i < MAX_PENDING_MESSAGES; i++) send('a', 'expired');
+  await flush();
+  await transport.send({ version: '1.0', deleteSurface: { surfaceId: 'a' } });
+  send('a', 'late');
+  send('b', 'sibling');
+  await flush();
+  await create('a');
+  send('a', 'fresh');
+  const actions = transport[Symbol.asyncIterator]();
+  for (const name of ['sibling', 'fresh'])
+    assert.equal((await actions.next()).value.action.name, name);
+});

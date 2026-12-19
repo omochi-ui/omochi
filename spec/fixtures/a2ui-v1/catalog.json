@@ -97,5 +97,35 @@
         ]
       }
     ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "^(\\+1 ){0,1}[0-9]{10}$",
+        "label": "Phone"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": "",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^(\\+1 ){0,1}[0-9]{10}$",
+                "value": ""
+              }
+            }
+          }
+        ],
+        "label": "Phone"
+      }
+    ]
   }
 ]

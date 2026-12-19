@@ -177,6 +177,72 @@ _FIELDS = {
 }
 
 
+def _expression(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "@path" in value:
+        return isinstance(value["@path"], str) and len(value) == 1
+    name = value.get("@call")
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and (
+            not name.startswith("@") or (name == "@index" and "catalogId" not in value)
+        )
+        and isinstance(value.get("args", {}), dict)
+        and isinstance(value.get("catalogId", ""), str)
+        and value.keys() <= {"@call", "catalogId", "args"}
+    )
+
+
+def _common(node: dict[str, Any], catalog: str) -> None:
+    access = node.get("@accessibility", {})
+    checks = node.get("@checks", [])
+    if (
+        node.get("@catalogId", catalog) != catalog
+        or not valid_metadata(node.get("@metadata", {}))
+        or not isinstance(access, dict)
+        or not access.keys() <= {"label", "description", "hidden", "live"}
+        or access.get("live", "off") not in ("assertive", "polite", "off")
+        or any(
+            not isinstance(access[k], bool if k == "hidden" else str)
+            and not _expression(access[k])
+            for k in access
+            if k != "live"
+        )
+        or not isinstance(checks, list)
+        or any(
+            not isinstance(c, dict)
+            or not _expression(c.get("condition"))
+            or not isinstance(c.get("message", ""), str)
+            or not c.keys() <= {"condition", "message"}
+            for c in checks
+        )
+    ):
+        raise ValueError("invalid component")
+    _calls(access, catalog)
+    _calls(checks, catalog)
+    if catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json":
+        if "catalogId" in node:
+            raise ValueError("legacy component catalog")
+        for key in (
+            "text",
+            "url",
+            "description",
+            "name",
+            "posterUrl",
+            "tabs",
+            "action",
+            "label",
+            "value",
+            "placeholder",
+            "options",
+            "min",
+            "max",
+        ):
+            _calls(node.get(key), catalog)
+
+
 def _components(
     nodes: Any, modern: bool, surface: _SurfaceSnapshot
 ) -> dict[str, dict[str, Any]]:
@@ -197,17 +263,7 @@ def _components(
         ):
             raise ValueError("invalid component")
         if modern:
-            catalog = surface.create["createSurface"]["catalogId"]
-            access = node.get("@accessibility", {})
-            if (
-                node.get("@catalogId", catalog) != catalog
-                or not isinstance(access, dict)
-                or access.get("live", "off") not in ("assertive", "polite", "off")
-            ):
-                raise ValueError("invalid component")
-            for k, v in node.items():
-                if k != "@metadata":
-                    _calls(v, catalog)
+            _common(node, surface.create["createSurface"]["catalogId"])
         replacement = _clone(node)
         previous = components.get(key, surface.components.get(key))
         if "component" not in replacement and previous and "component" in previous:
@@ -221,6 +277,9 @@ class A2uiSnapshot:
 
     def __init__(self) -> None:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
+
+    def has_component(self, surface_id: str, source: str) -> bool:
+        return source in self._surface(surface_id).components
 
     def catalog(self, surface_id: str) -> str:
         return self._surface(surface_id).create["createSurface"]["catalogId"]
@@ -250,7 +309,7 @@ class A2uiSnapshot:
         if kind == "createSurface":
             if surface_id in self._surfaces:
                 raise ValueError(f"surface already exists: {surface_id!r}")
-            surface = _SurfaceSnapshot(_clone(message))
+            surface = _SurfaceSnapshot(_clone(message, 1 if modern else 0))
             if modern:
                 create = surface.create[kind]
                 if (
@@ -283,7 +342,7 @@ class A2uiSnapshot:
                 update.get("value"),
                 modern,
             )
-            surface.data = _clone(candidate, 2) if modern else candidate
+            surface.data = _clone(candidate, 3) if modern else candidate
             surface.has_data = True
         else:
             self._surfaces.pop(surface_id, None)

@@ -145,12 +145,6 @@ impl Backend {
             events: crate::scoped::EventReceiver::scoped(state.events.subscribe()),
         }
     }
-    pub fn action(&self, message: Value) -> Result<()> {
-        self.enqueue_action(OutboundAction {
-            message,
-            scope: None,
-        })
-    }
     pub(crate) fn enqueue_action(&self, action: OutboundAction) -> Result<()> {
         let message = &action.message;
         if !matches!(message["version"].as_str(), Some("v0.9" | "1.0"))

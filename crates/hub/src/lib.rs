@@ -247,13 +247,18 @@ impl Hub {
             bail!("Hub stopped")
         }
         if let Some(backend) = &self.standalone {
-            backend
-                .state
-                .lock()
-                .await
-                .snapshot
-                .check_client(&message, None)?;
-            return backend.action(message);
+            let state = backend.state.lock().await;
+            state.snapshot.check_client(&message, None)?;
+            let id = message
+                .get("action")
+                .or_else(|| message.get("error"))
+                .and_then(|v| v["surfaceId"].as_str())
+                .context("missing surface")?;
+            let scope = state.scopes.get(id).context("surface expired")?;
+            return backend.enqueue_action(OutboundAction {
+                message,
+                scope: Some((scope.stop.clone(), self.stop.clone())),
+            });
         }
         let (route, message) = routing::route_action(message)?;
         let bytes = serde_json::to_vec(&message)?.len();

@@ -5,6 +5,8 @@ use crate::JsonObject;
 
 pub trait ComponentProps {
     const NAME: &'static str;
+    /// Top-level derived child and expression fields of a generated catalog.
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[];
     fn into_props(self) -> JsonObject;
     fn into_component(self, key: impl Into<String>) -> crate::CatalogComponent<Self>
     where

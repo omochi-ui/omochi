@@ -37,6 +37,15 @@ export class ReceiveQueue<T> {
     return entry.value;
   }
 
+  retain(keep: (value: T) => boolean): void {
+    let count = 0;
+    for (const entry of this.entries) {
+      if (keep(entry.value)) this.entries[count++] = entry;
+      else this.bytes -= entry.bytes;
+    }
+    this.entries.length = count;
+  }
+
   clear(): void {
     this.entries.length = 0;
     this.bytes = 0;
