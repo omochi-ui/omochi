@@ -113,6 +113,7 @@ void main() {
             ? {
                 'id': 'root',
                 'component': 'Video',
+                'description': 'My clip',
                 'url': 'https://example.com/clip',
                 'posterUrl': url,
               }
@@ -158,6 +159,7 @@ void main() {
         final budget = NativeImageBudget.shared;
         if (video) {
           expect(scope.clips, isEmpty);
+          expect(find.text('My clip'), findsOneWidget);
           expect(find.byTooltip('Play'), findsOneWidget);
         } else {
           expect(budget.decodedBytes, 8);

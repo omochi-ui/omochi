@@ -470,7 +470,19 @@ async fn stream_resource(
 ) -> Result<Value> {
     // Keep the response bytes charged after the resolver releases its fetch
     // slot. A slow reader cannot retain one complete file per open stream.
-    let _permit = session.hub.downstream_transfers.try_acquire()?;
+    // A cancelled poster may still hold a slot when its replacement clip
+    // reaches the Hub. Wait briefly, within the existing RPC concurrency cap.
+    let slots = &session.hub.downstream_transfers;
+    let _permit = if media {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => bail!("Session closed"),
+            _ = tx.stopped() => bail!("Reader cancelled"),
+            result = tokio::time::timeout(Duration::from_secs(2), slots.acquire()) => result??,
+        }
+    } else {
+        slots.try_acquire()?
+    };
     let handle = session.view(lease, false).await?;
     if !published(&session.hub, &handle, uri).await? {
         bail!("Unpublished resource");
@@ -641,10 +653,14 @@ mod tests {
             for id in [lease,"unknown"] {
                 assert_eq!(req(&connection,json!({"op":"media","lease":id,"uri":"https://example.com/not-published.mp4"})).await["code"],"NotAuthorized");
             }
+            let posters=hub.downstream_transfers.acquire_many(2).await.unwrap();
             let (mut out,mut incoming)=connection.open_bi().await.unwrap();
             write_frame(&mut out,&json!({"op":"media","lease":lease,"uri":uri})).await.unwrap();
             out.finish().unwrap();
-            assert_eq!(read_frame::<_,Value>(&mut incoming).await.unwrap().unwrap(),json!({"kind":"mediaChunk","mime":"audio/wav","data":"AQID"}));
+            let mut first=Box::pin(read_frame::<_,Value>(&mut incoming));
+            assert!(tokio::time::timeout(Duration::from_millis(100),&mut first).await.is_err());
+            drop(posters);
+            assert_eq!(first.await.unwrap().unwrap(),json!({"kind":"mediaChunk","mime":"audio/wav","data":"AQID"}));
             assert_eq!(read_frame::<_,Value>(&mut incoming).await.unwrap().unwrap(),json!({"kind":"mediaEnd"}));
             // Invitations cannot be sent to the ordinary listener as authority.
             let rejected=client.connect(address.clone(),ALPN).await.unwrap();let (mut t,mut r)=rejected.open_bi().await.unwrap();write_frame(&mut t,&json!({"version":1,"grantId":private.id,"secret":invite})).await.unwrap();assert!(read_frame::<_,Value>(&mut r).await.is_err());

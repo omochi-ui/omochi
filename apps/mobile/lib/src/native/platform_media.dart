@@ -36,10 +36,12 @@ class PlatformMedia extends StatefulWidget {
   const PlatformMedia({
     required super.key,
     required this.video,
+    required this.description,
     required this.load,
     this.poster,
   });
   final bool video;
+  final String description;
   final GatewayImageRequest Function()? load;
   final Widget? poster;
   @override
@@ -64,7 +66,7 @@ class _PlatformMediaState extends State<PlatformMedia>
     Directory? folder,
   ) async {
     try {
-      await player?.dispose();
+      await player?.dispose().timeout(const Duration(seconds: 3));
     } catch (_) {
       debugPrint('Could not release media controller');
     } finally {
@@ -126,7 +128,7 @@ class _PlatformMediaState extends State<PlatformMedia>
       player = VideoPlayerController.file(file);
       await player.initialize().timeout(const Duration(seconds: 15));
       if (!active()) return;
-      await player.play();
+      await player.play().timeout(const Duration(seconds: 15));
       if (!active()) return;
       setState(() {
         _player = player;
@@ -149,6 +151,21 @@ class _PlatformMediaState extends State<PlatformMedia>
 
   @override
   Widget build(BuildContext context) {
+    final l = messagesFor(context);
+    return LimitedBox(
+      maxWidth: 300,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.video ? l.mediaVideo : l.mediaAudio),
+          Text(widget.description),
+          _controls(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
     final l = messagesFor(context);
     final player = _player;
     if (player == null) {

@@ -233,13 +233,13 @@ List<CatalogImplementation> nativeCatalogs(
                 final load = canPlay(surface.id)
                     ? () => media(surface.id, uri)
                     : null;
+                final description = props.string('description');
+                final label =
+                    description != null && description.trim().isNotEmpty
+                    ? description
+                    : '#${clipNumbers[node] ??= nextClip++}';
                 if (defaultTargetPlatform == TargetPlatform.linux ||
                     defaultTargetPlatform == TargetPlatform.windows) {
-                  final description = props.string('description');
-                  final label =
-                      description != null && description.trim().isNotEmpty
-                      ? description
-                      : '#${clipNumbers[node] ??= nextClip++}';
                   return DesktopMedia(
                     key: key,
                     video: video,
@@ -251,6 +251,7 @@ List<CatalogImplementation> nativeCatalogs(
                 if (useHub()) {
                   return PlatformMedia(
                     key: key,
+                    description: label,
                     video: video,
                     poster: poster,
                     load: load,
