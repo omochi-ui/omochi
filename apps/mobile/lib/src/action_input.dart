@@ -27,10 +27,15 @@ class ActionInputFunction {
     if (name is String) {
       final args = value['args'] as Map? ?? const {};
       if (v1 && name == '@index') {
-        return context.resolveDynamicValue(<String, dynamic>{
+        if (context.index == null) {
+          throw StateError('@index requires a template instance');
+        }
+        final index = context.resolveDynamicValue(<String, dynamic>{
           '@call': name,
           'args': await _fields(args, depth),
         });
+        if (index is! num) throw StateError('Unable to evaluate @index');
+        return index;
       }
       if (functions != null && !functions!.contains(name)) {
         throw StateError('Unsupported action input function: $name');

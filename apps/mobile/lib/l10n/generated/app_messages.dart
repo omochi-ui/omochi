@@ -153,6 +153,12 @@ abstract class AppMessages {
   /// **'Retry image'**
   String get retryImage;
 
+  /// No description provided for @mediaUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Media playback is unavailable on this platform.'**
+  String get mediaUnavailable;
+
   /// No description provided for @errorImageNeedsNativeHub.
   ///
   /// In en, this message translates to:

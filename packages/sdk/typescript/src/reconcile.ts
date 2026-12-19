@@ -1,4 +1,9 @@
-import { assertDeclarationSurfaceId, CapabilityError } from './errors.js';
+import {
+  assertDeclarationSurfaceId,
+  CapabilityError,
+  DeclarationError,
+} from './errors.js';
+import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
@@ -101,7 +106,7 @@ export class Reconciler {
     this.capabilities = new Set(capabilities);
   }
 
-  render(declaration: Declaration): A2UIMessage[] {
+  render(declaration: Declaration, sites?: WireSites): A2UIMessage[] {
     const missing = declaration.requiredCapabilities.filter(
       (value) => !this.capabilities.has(value),
     );
@@ -124,6 +129,7 @@ export class Reconciler {
       this.version,
       declaration.root,
       declaration.catalogId,
+      sites,
     );
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
@@ -139,6 +145,11 @@ export class Reconciler {
         wire.data('/', initialData),
       );
     } else {
+      if (
+        this.version === '1.0' &&
+        !equal(previous.data[''], declaration.data[''])
+      )
+        throw new DeclarationError('cannot patch the empty root key');
       const changed = [...components]
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);

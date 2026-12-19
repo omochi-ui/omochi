@@ -797,6 +797,7 @@ mod tests {
         let mut state = running.state.lock().await;
         for name in ["expired", "fresh"] {
             state.snapshot.apply(&create).unwrap();
+            state.snapshot.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"go","component":"Button"}]}})).unwrap();
             let action = json!({"version":"1.0","action":{"surfaceId":"main","name":name,"timestamp":"2026-12-17T03:00:00Z","sourceComponentId":"go","context":{}}});
             let generation = state.snapshot.client_generation(&action);
             input

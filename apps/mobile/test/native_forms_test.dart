@@ -1,0 +1,311 @@
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' as modern;
+import 'package:omochi_mobile/src/app.dart';
+import 'package:omochi_mobile/src/hub_session.dart';
+import 'package:omochi_mobile/src/models.dart';
+
+import 'mobile_rendering_test.dart' show session;
+import 'scoped_renderer_test.dart' show TestClient, TestScope;
+import 'support/renderer_fixture.dart';
+
+Json _create(List<Json> components, {Json data = const {}}) => {
+  'version': '1.0',
+  'createSurface': {
+    'surfaceId': counterId,
+    'catalogId':
+        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+    'components': components,
+    'dataModel': data,
+  },
+};
+
+Future<void> _mount(WidgetTester tester, HubSession hub) async {
+  expect(hub.error, isNull);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: A2uiSurface(surface: hub.contextForSurface(counterId)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('client edits cannot over-expand an object template', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    hub.receive(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': {'componentId': 'row', 'path': '/items'},
+          },
+          {'id': 'row', 'component': 'Text', 'text': 'one'},
+        ],
+        data: {
+          'items': {'a': true},
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    expect(find.text('one'), findsOneWidget);
+    final data = hub.contextForSurface(counterId).dataModel;
+    data.set('/items', {for (var i = 0; i < 10000; i++) 'row$i': true});
+    await tester.pumpAndSettle();
+    expect(find.text('one'), findsNothing);
+    data.set('/items', {'b': true});
+    await tester.pumpAndSettle();
+    expect(find.text('one'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+  for (final language in ['ja', 'en']) {
+    testWidgets(
+      '$language form can edit bound values and confirm a date in a modal',
+      (tester) async {
+        final platform = tester.binding.platformDispatcher;
+        platform.localesTestValue = [Locale(language)];
+        addTearDown(platform.clearLocalesTestValue);
+        final client = TestClient();
+        final hub = session(client);
+        await tester.pumpWidget(
+          MobileApp(links: const Stream.empty(), session: hub),
+        );
+        await tester.pumpAndSettle();
+        client.scope = TestScope('modal');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Modal',
+                'trigger': 'open',
+                'content': 'form',
+              },
+              {'id': 'open', 'component': 'Text', 'text': 'Open form'},
+              {
+                'id': 'form',
+                'component': 'Column',
+                'children': ['name', 'active', 'date'],
+              },
+              {
+                'id': 'name',
+                'component': 'TextField',
+                'label': 'Name',
+                'value': {'@path': '/name'},
+              },
+              {
+                'id': 'active',
+                'component': 'CheckBox',
+                'label': 'Active',
+                'value': {'@path': '/active'},
+              },
+              {
+                'id': 'date',
+                'component': 'DateTimeInput',
+                'label': 'Date',
+                'value': {'@path': '/date'},
+              },
+            ],
+            data: {'name': 'Original', 'active': false, 'date': '2026-10-20'},
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('counter'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open form'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(modern.TextField), 'Edited');
+        await tester.tap(find.text('Active'));
+        await tester.pumpAndSettle();
+        final data = hub.contextForSurface(counterId).dataModel;
+        expect(data.get('/name'), 'Edited');
+        expect(data.get('/active'), true);
+        await tester.tap(find.byIcon(modern.Icons.calendar_today));
+        await tester.pumpAndSettle();
+        final picker = tester.element(find.byType(modern.DatePickerDialog));
+        expect(Localizations.localeOf(picker).languageCode, language);
+        final localizations = modern.MaterialLocalizations.of(picker);
+        expect(
+          localizations.cancelButtonLabel,
+          language == 'ja' ? 'キャンセル' : 'Cancel',
+        );
+        await tester.tap(find.text('21'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(localizations.okButtonLabel));
+        await tester.pumpAndSettle();
+        expect(data.get('/date'), '2026-10-21');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
+  testWidgets('index outside a template never dispatches an action', (
+    tester,
+  ) async {
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    client.scope = TestScope('index');
+    client.onMessage(
+      _create([
+        buttonComponent(
+          'root',
+          'label',
+          'send',
+          context: {
+            'input': {'@call': '@index', 'args': <String, dynamic>{}},
+          },
+        ),
+        {'id': 'label', 'component': 'Text', 'text': 'Send'},
+      ]),
+    );
+    await _mount(tester, hub);
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions, isEmpty);
+    expect(hub.surfaceErrors[counterId], contains('@index'));
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
+
+  testWidgets('map rows keep focus and use the new position after removal', (
+    tester,
+  ) async {
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    client.scope = TestScope('rows');
+    client.onMessage(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'List',
+            'children': {'componentId': 'row', 'path': '/items'},
+          },
+          {
+            'id': 'row',
+            'component': 'Row',
+            'children': ['name', 'pick'],
+          },
+          {
+            'id': 'name',
+            'component': 'TextField',
+            'label': 'Name',
+            'value': {'@path': 'name'},
+          },
+          buttonComponent(
+            'pick',
+            'label',
+            'pick',
+            context: {
+              'input': {'@call': '@index', 'args': <String, dynamic>{}},
+            },
+          ),
+          {'id': 'label', 'component': 'Text', 'text': 'Pick'},
+        ],
+        data: {
+          'items': {
+            'a': {'name': 'Tea'},
+            'b': {'name': 'Water'},
+          },
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    await tester.tap(find.text('Pick').last);
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions.single['action']['context']['input'], 1);
+    await tester.tap(find.text('Water'));
+    await tester.pumpAndSettle();
+    final focus = FocusManager.instance.primaryFocus;
+    expect(tester.testTextInput.isVisible, isTrue);
+    client.onMessage({
+      'version': '1.0',
+      'updateDataModel': {
+        'surfaceId': counterId,
+        'path': '/items/a',
+        'value': null,
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Tea'), findsNothing);
+    expect(find.text('Water'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+    await tester.tap(find.text('Pick'));
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions.last['action']['context']['input'], 0);
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
+
+  testWidgets('Hub video never loads its network poster', (tester) async {
+    final hub = HubSession();
+    hub.receive(
+      _create([
+        {
+          'id': 'root',
+          'component': 'Video',
+          'url': '',
+          'posterUrl': 'https://example.org/poster.png',
+        },
+      ]),
+    );
+    await _mount(tester, hub);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byTooltip('Play'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+
+  testWidgets(
+    'desktop without media backends omits playback controls',
+    (tester) async {
+      final hub = HubSession();
+      hub.receive(
+        _create([
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['audio', 'video'],
+          },
+          {
+            'id': 'video',
+            'component': 'Video',
+            'url': 'https://example.org/video.mp4',
+          },
+          {
+            'id': 'audio',
+            'component': 'AudioPlayer',
+            'url': 'https://example.org/clip.mp3',
+            'description': 'Clip',
+          },
+        ]),
+      );
+      await _mount(tester, hub);
+      expect(find.text('Clip'), findsOneWidget);
+      expect(
+        find.textContaining('Media playback is unavailable'),
+        findsNWidgets(2),
+      );
+      expect(find.byTooltip('Play'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      hub.dispose();
+    },
+    variant: TargetPlatformVariant(const {
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+}

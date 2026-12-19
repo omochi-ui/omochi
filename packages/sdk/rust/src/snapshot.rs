@@ -260,6 +260,73 @@ fn calls(value: &Value, catalog: &Value) -> bool {
         _ => true,
     }
 }
+fn expression(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if let Some(path) = obj.get("@path") {
+        return path.is_string() && obj.len() == 1;
+    }
+    obj.get("@call")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            !name.is_empty()
+                && (!name.starts_with('@') || (name == "@index" && !obj.contains_key("catalogId")))
+        })
+        && obj.get("args").is_none_or(Value::is_object)
+        && obj.get("catalogId").is_none_or(Value::is_string)
+        && obj
+            .keys()
+            .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_common(node: &Value, catalog: &Value) -> bool {
+    if node
+        .get("@metadata")
+        .is_some_and(|m| !crate::valid_metadata(m))
+        || node.get("@accessibility").is_some_and(|access| {
+            !access.as_object().is_some_and(|fields| {
+                fields.iter().all(|(k, v)| match k.as_str() {
+                    "live" => matches!(v.as_str(), Some("off" | "assertive" | "polite")),
+                    "label" | "description" => v.is_string() || expression(v),
+                    "hidden" => v.is_boolean() || expression(v),
+                    _ => false,
+                })
+            })
+        })
+        || node.get("@checks").is_some_and(|checks| {
+            !checks.as_array().is_some_and(|items| {
+                items.iter().all(|c| {
+                    expression(&c["condition"])
+                        && c.get("message").is_none_or(Value::is_string)
+                        && c.as_object().is_some_and(|o| {
+                            o.keys()
+                                .all(|k| matches!(k.as_str(), "message" | "condition"))
+                        })
+                })
+            })
+        })
+    {
+        return false;
+    }
+    let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+    (!basic || node.get("catalogId").is_none())
+        && node
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| match k.as_str() {
+                "@accessibility" | "@checks" => calls(v, catalog),
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "action"
+                | "label" | "value" | "placeholder" | "options" | "min" | "max"
+                    if basic =>
+                {
+                    calls(v, catalog)
+                }
+                _ => true,
+            })
+}
+
 fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
     let invalid = || Error::Protocol("invalid components".into());
     let mut seen = std::collections::HashSet::new();
@@ -280,17 +347,7 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
             || !node["component"].as_str().is_some_and(identifier)
             || node["component"] == "Surface"
             || node.get("@catalogId").is_some_and(|id| id != catalog)
-            || node.get("@accessibility").is_some_and(|a| {
-                !a.is_object()
-                    || a.get("live").is_some_and(|v| {
-                        !matches!(v.as_str(), Some("off" | "assertive" | "polite"))
-                    })
-            })
-            || !node
-                .as_object()
-                .unwrap()
-                .iter()
-                .all(|(k, v)| k == "@metadata" || calls(v, catalog))
+            || !valid_common(node, catalog)
         {
             return Err(invalid());
         }
@@ -322,6 +379,42 @@ pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// Validate the wire grammar before jiff, which also accepts extensions such
+// as comma fractions and 24-hour offsets. Precision is not limited on wire.
+fn valid_timestamp(value: &str) -> bool {
+    let Some(main) = value.get(..19) else {
+        return false;
+    };
+    if !main.is_ascii()
+        || !main.as_bytes().iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => matches!(c, b't' | b'T'),
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+        || &main[17..] >= "60"
+        || main.parse::<jiff::civil::DateTime>().is_err()
+    {
+        return false;
+    }
+    let mut suffix = &value[19..];
+    if let Some(rest) = suffix.strip_prefix('.') {
+        suffix = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if suffix.len() == rest.len() {
+            return false;
+        }
+    }
+    match suffix.as_bytes() {
+        [b'Z' | b'z'] => true,
+        [b'+' | b'-', h1, h2, b':', m1, m2] => {
+            [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
+                && &suffix[1..3] < "24"
+                && &suffix[4..] < "60"
+        }
+        _ => false,
+    }
 }
 
 pub fn validate_client(
@@ -379,13 +472,7 @@ pub fn validate_client(
         || !action
             .get("timestamp")
             .and_then(Value::as_str)
-            .is_some_and(|v| {
-                matches!(v.as_bytes().get(10), Some(b'T' | b't'))
-                    && v.as_bytes().get(16) == Some(&b':')
-                    && (v.ends_with(['Z', 'z'])
-                        || v.as_bytes().get(v.len().saturating_sub(3)) == Some(&b':'))
-                    && v.parse::<jiff::Timestamp>().is_ok()
-            })
+            .is_some_and(valid_timestamp)
         || action.get("userMessage").is_some_and(|v| !v.is_string())
         || action.get("catalogId").is_some_and(|v| v != catalog)
     {
@@ -458,7 +545,19 @@ impl A2uiSnapshot {
                 let catalog = surface.create["createSurface"]["catalogId"]
                     .as_str()
                     .ok_or_else(invalid)?;
-                validate_client(frame, |s| s == id, catalog)
+                validate_client(frame, |s| s == id, catalog)?;
+                if let Some(action) = frame.get("action") {
+                    let source = action["sourceComponentId"].as_str().ok_or_else(invalid)?;
+                    let (_, node) = surface
+                        .components
+                        .iter()
+                        .find(|(key, _)| key == source)
+                        .ok_or_else(invalid)?;
+                    if node.get("@catalogId").is_some_and(|id| id != catalog) {
+                        return Err(invalid());
+                    }
+                }
+                Ok(())
             }
             _ => Err(invalid()),
         }
@@ -564,7 +663,7 @@ impl A2uiSnapshot {
                     }
                     surface.data = create.remove("dataModel");
                     if let Some(data) = &surface.data {
-                        depth(data, 2)?;
+                        depth(data, 3)?;
                     }
                     surface.has_data = surface.data.is_some();
                 }
@@ -596,7 +695,7 @@ impl A2uiSnapshot {
                 let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
                 if modern {
                     if let Some(v) = &candidate {
-                        depth(v, 2)?;
+                        depth(v, 3)?;
                     }
                 }
                 surface.data = candidate;

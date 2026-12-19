@@ -34,6 +34,7 @@ function fixture(name) {
   return JSON.parse(readFileSync(join(dir, file)));
 }
 const basic = fixture('basic');
+const snapshot = fixture('snapshot');
 for (const message of [
   ...fixture('catalog').map(({ expected }) => ({
     version: '1.0',
@@ -41,7 +42,9 @@ for (const message of [
   })),
   ...basic.initialMessages,
   ...basic.afterActionMessages,
-  ...fixture('snapshot').messages,
+  ...snapshot.messages,
+  ...snapshot.generations.messages,
+  ...snapshot.generations.replay,
   ...fixture('data-model').flatMap((test) => test.messages),
 ]) {
   assert(outbound(message), ajv.errorsText(outbound.errors));
@@ -73,7 +76,26 @@ const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
+function validateCalls(value) {
+  if (!value || typeof value !== 'object') return;
+  if (Object.hasOwn(value, '@call')) {
+    const name = value['@call'];
+    assert(Object.hasOwn(catalog.functions, name), name);
+    const validate = ajv.getSchema(catalog.$id + '#/functions/' + name);
+    assert(validate(value), ajv.errorsText(validate.errors));
+    for (const argument of Object.values(value.args)) validateCalls(argument);
+  } else {
+    for (const item of Object.values(value)) validateCalls(item);
+  }
+}
+assert.throws(() =>
+  validateCalls({
+    '@call': 'formatString',
+    args: { value: { path: '/title' } },
+  }),
+);
 for (const { expected } of fixture('expressions')) {
+  validateCalls(expected);
   assert(dynamic(expected), ajv.errorsText(dynamic.errors));
 }
 assert.deepEqual([...remaining], []);

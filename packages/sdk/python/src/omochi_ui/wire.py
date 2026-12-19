@@ -47,7 +47,7 @@ class SurfaceWire:
                 (present and value is None)
                 or (path == "/" and not isinstance(value, dict))
                 or len(path.encode()) > 8192
-                or len(parts) > 125
+                or len(parts) > 124
                 or (
                     path != "/"
                     and any(
@@ -72,7 +72,10 @@ class SurfaceWire:
 
 
 def flatten(
-    version: WireVersion, root: Node, catalog_id: str
+    version: WireVersion,
+    root: Node,
+    catalog_id: str,
+    sites: tuple[tuple[str, str, str], ...] = (),
 ) -> dict[str, dict[str, Any]]:
     modern = version == "1.0"
     if modern and root.key != "root":
@@ -109,7 +112,7 @@ def flatten(
         else:
             current[last] = value
 
-    def visit(node: Node) -> str:
+    def visit(node: Node, in_template: bool = False) -> str:
         node_id = v1.component_id(node.key) if modern else node.key
         value: dict[str, Any] = {
             "id": node_id,
@@ -119,6 +122,8 @@ def flatten(
                     node.props,
                     node.component,
                     v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
+                    in_template,
+                    sites,
                 )
                 if modern
                 else deepcopy(node.props)
@@ -129,7 +134,10 @@ def flatten(
         if modern:
             v1.validate_checks(value)
         for slot in node.slots:
-            ids = [visit(child) for child in slot.nodes]
+            ids = [
+                visit(child, in_template or slot.kind == "template")
+                for child in slot.nodes
+            ]
             if slot.kind == "single":
                 if len(ids) != 1:
                     raise ValueError(

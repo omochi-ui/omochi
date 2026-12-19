@@ -39,6 +39,9 @@ class AppMessagesJa extends AppMessages {
   String get retryImage => '画像を再読み込み';
 
   @override
+  String get mediaUnavailable => 'この環境ではメディアを再生できません。';
+
+  @override
   String get errorImageNeedsNativeHub => 'この画像を読み込むには内蔵Hubを接続してください';
 
   @override

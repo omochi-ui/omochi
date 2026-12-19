@@ -1,12 +1,14 @@
 import 'dart:convert';
 
+import 'package:a2ui_core/a2ui_core.dart' as core;
+
 import 'models.dart';
 
 Never _invalid() => throw const FormatException('Invalid A2UI surface update');
 
 void _validate(Object? value, String? catalog, int depth) {
   if (value is! Map && value is! List) return;
-  if (depth > 125) _invalid();
+  if (depth >= 127) _invalid();
   if (value is Map) {
     if (catalog != null &&
         value.containsKey('@call') &&
@@ -24,22 +26,133 @@ void _validate(Object? value, String? catalog, int depth) {
   }
 }
 
+const _basic =
+    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+
+bool _expression(Object? value) =>
+    value is Map &&
+    (value['@path'] is String && value.length == 1 ||
+        value['@call'] is String &&
+            (!value.containsKey('args') || value['args'] is Map) &&
+            value.keys.every(const {'@call', 'args', 'catalogId'}.contains));
+
 void validateComponents(Object? components, String catalog) {
-  if (components is! List) _invalid();
+  if (components is! List || components.isEmpty) _invalid();
+  final ids = <String>{};
   for (final item in components) {
     if (item is! Map ||
-        !RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$')
-            .hasMatch(item['component'] as String) ||
+        !core.isValidUax31Identifier(item['component'] as String) ||
+        !core.isValidUax31Identifier(item['id'] as String) ||
+        !ids.add(item['id']) ||
+        catalog == _basic && item.containsKey('catalogId') ||
         item.containsKey('@catalogId') && item['@catalogId'] != catalog) {
       _invalid();
     }
-    final access = item['@accessibility'];
-    if (access is Map &&
-        access.containsKey('live') &&
-        !const {'assertive', 'polite', 'off'}.contains(access['live'])) {
-      _invalid();
+    if (item.containsKey('@metadata')) {
+      if (item['@metadata'] == null) _invalid();
+      core.validateMetadata(item['@metadata']);
     }
-    _validate(item, catalog, 1);
+    if (item.containsKey('@accessibility')) {
+      final access = item['@accessibility'];
+      if (access is! Map) _invalid();
+      for (final entry in access.entries) {
+        final value = entry.value;
+        final valid = switch (entry.key) {
+          'live' => const {'assertive', 'polite', 'off'}.contains(value),
+          'hidden' => value is bool || _expression(value),
+          'label' || 'description' => value is String || _expression(value),
+          _ => false,
+        };
+        if (!valid) _invalid();
+      }
+    }
+    if (item.containsKey('@checks')) {
+      final checks = item['@checks'];
+      if (checks is! List) _invalid();
+      for (final check in checks) {
+        if (check is! Map ||
+            !_expression(check['condition']) ||
+            check.containsKey('message') && check['message'] is! String ||
+            !check.keys.every(const {'condition', 'message'}.contains)) {
+          _invalid();
+        }
+      }
+    }
+    // Opaque metadata and unknown custom properties can contain arbitrary JSON.
+    for (final entry in item.entries) {
+      final expressions =
+          entry.key == '@accessibility' ||
+          entry.key == '@checks' ||
+          catalog == _basic && entry.key != '@metadata';
+      _validate(entry.value, expressions ? catalog : null, 5);
+    }
+  }
+}
+
+/// Count instances, including repeated references and every template row,
+/// before passing a candidate to Core's resolver or the object-list adapter.
+/// Only the active branch is a cycle: shared children remain legal.
+void validateExpansion(
+  core.SurfaceModel? surface, {
+  List? components,
+  Object? data,
+  int maxNodes = 10000,
+}) {
+  final changes = {
+    for (final item in components ?? const [])
+      item['id'] as String: item as Map,
+  };
+  final ancestors = <String>{};
+  core.DataModel? candidate;
+  var remaining = maxNodes;
+  void visit(String id, String path) {
+    if (--remaining < 0 || ancestors.length > 50 || !ancestors.add(id)) {
+      throw const FormatException('Surface expansion limit or cycle');
+    }
+    final props = changes[id] ?? surface?.componentsModel.get(id)?.properties;
+    if (props != null) {
+      for (final key in const ['child', 'trigger', 'content']) {
+        if (props[key] case final String child) visit(child, path);
+      }
+      if (props['tabs'] case final List tabs) {
+        for (final tab in tabs) {
+          visit(tab['child'] as String, path);
+        }
+      }
+      final children = props['children'];
+      if (children is List) {
+        for (final child in children) {
+          visit(child as String, path);
+        }
+      } else if (children is Map) {
+        final template = children['componentId'] as String;
+        final base = core.DataModel.resolvePath(
+          children['path'] as String,
+          path,
+        );
+        final model = data == null
+            ? surface?.dataModel
+            : candidate ??= core.DataModel(data);
+        final rows = model?.get(base);
+        if (rows is List) {
+          for (var i = 0; i < rows.length; i++) {
+            visit(template, core.DataModel.resolvePath('$i', base));
+          }
+        } else if (rows is Map) {
+          for (final key in rows.keys.cast<String>()) {
+            final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+            visit(template, '${base == '/' ? '' : base}/$segment');
+          }
+        }
+      }
+    }
+    ancestors.remove(id);
+  }
+
+  try {
+    visit(surface?.rootId ?? 'root', '/');
+  } finally {
+    candidate?.dispose();
   }
 }
 
@@ -71,6 +184,7 @@ Json patchedModel(Object? current, Json body) {
   final numeric = RegExp(r'^(0|[1-9][0-9]*)$');
   Object? patch(Object? node, int depth) {
     if (depth == parts.length) return value;
+    if (value == null && node == null) return null;
     final key = parts[depth];
     final last = depth + 1 == parts.length;
     if (node is List || node == null && numeric.hasMatch(key)) {
@@ -108,6 +222,7 @@ Json patchedModel(Object? current, Json body) {
 
   final root = patch(current ?? <String, dynamic>{}, 0);
   if (root is! Map) _invalid();
-  _validate(root, null, 1);
+  // Replay nests the model in updateDataModel, the message and ServiceFrame.
+  _validate(root, null, 3);
   return Map<String, dynamic>.from(root);
 }
