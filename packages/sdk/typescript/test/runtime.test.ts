@@ -315,6 +315,24 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
   const { runtime, state } = makeRuntime('1.0');
   const basic = read('basic');
   const [action] = read('actions');
+  const invalid = {
+    ...action,
+    action: { ...action.action, sourceComponentId: 'missing' },
+  };
+  const direct = makeRuntime('1.0');
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.state.temperature, 50);
+  const first = await direct.runtime.handle(action);
+  assert.ok(first[0]?.createSurface);
+  assert.equal(direct.state.temperature, 75);
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.runtime.appRevision, 1);
+  const receiving = makeRuntime('1.0');
+  await assert.rejects(
+    receiving.runtime.start(messagesTransport([invalid])),
+    ProtocolError,
+  );
+  assert.equal(receiving.state.temperature, 50);
   await assert.rejects(
     runtime.handle({ action: action.action }),
     ProtocolError,

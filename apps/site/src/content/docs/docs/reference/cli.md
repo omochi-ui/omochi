@@ -155,6 +155,8 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
   --typescript ./src/product.ts --python ./src/product.py --rust ./src/product.rs
 ```
 
+コンポーネントのスキーマを変更したときや A2UI 1.0 への移行時は、バインディングを再生成してください。SDK は生成されたフィールド定義を使って子の参照と動的な値を変換し、静的な JSON はそのまま保持します。
+
 出力先ディレクトリを先に作り、必要な言語を指定します。`--check`は書き込まず、生成物が存在しないか古ければ失敗します。全オプションとスキーマ対応は[カタログ生成](../catalog-generation/)を参照してください。
 
 保存先は[設定](../configuration/)、よくあるエラーは[トラブルシューティング](../../understand/troubleshooting/)を参照してください。

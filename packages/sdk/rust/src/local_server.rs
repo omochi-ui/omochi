@@ -516,6 +516,9 @@ async fn serve_connection(
                 continue;
             }
             let publication = shared.publication.lock().await;
+            if publication.snapshot.is_expired_client(&value) {
+                continue;
+            }
             if (value["version"] != "1.0" && !is_client_message(&value))
                 || publication.snapshot.check_client(&value, None).is_err()
             {

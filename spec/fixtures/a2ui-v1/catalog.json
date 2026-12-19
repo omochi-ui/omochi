@@ -157,5 +157,35 @@
         "label": "Phone"
       }
     ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "^\\\\A[^0-9]+$",
+        "label": "Literal backslash"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": "",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^\\\\A[^0-9]+$",
+                "value": ""
+              }
+            }
+          }
+        ],
+        "label": "Literal backslash"
+      }
+    ]
   }
 ]

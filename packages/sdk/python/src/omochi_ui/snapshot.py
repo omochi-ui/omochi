@@ -264,7 +264,8 @@ def _components(
             raise ValueError("invalid component")
         if modern:
             _common(node, surface.create["createSurface"]["catalogId"])
-        replacement = _clone(node)
+        # Account for the service frame, message, body and components array.
+        replacement = _clone(node, 4 if modern else 0)
         previous = components.get(key, surface.components.get(key))
         if "component" not in replacement and previous and "component" in previous:
             replacement["component"] = previous["component"]

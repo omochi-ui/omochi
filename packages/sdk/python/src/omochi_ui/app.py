@@ -407,11 +407,27 @@ class Runtime(Generic[StateType, UIType]):
                         future.set_exception(error)
 
     async def invoke(self, name: str, input: Any):
+        return await self._invoke(name, input)
+
+    async def _invoke(
+        self, name: str, input: Any, source: tuple[str, str] | None = None
+    ):
         try:
             handler, schema = self._actions[name]
         except KeyError as error:
             raise ProtocolError(f"unknown action: {name!r}") from error
         async with self._lock:
+            if source is not None:
+                exists = self._reconciler.has_component(*source)
+                if exists is None:
+                    # A preview must not consume the first render's initial diff.
+                    preview = Reconciler(
+                        self._reconciler.capabilities, version=self._version
+                    )
+                    preview.render(self.declaration(source[0]), self.catalog.wire_sites)
+                    exists = preview.has_component(*source)
+                if not exists:
+                    raise ProtocolError("unknown action source")
             context = ActionContext(self)
             try:
                 value = schema.parse(input)
@@ -480,7 +496,14 @@ class Runtime(Generic[StateType, UIType]):
         if not isinstance(name, str):
             raise ProtocolError("action must contain string name")
         context = payload.get("context") or {}
-        return await self.invoke(name, context.get("input", payload.get("input")))
+        source = (
+            (payload["surfaceId"], payload["sourceComponentId"])
+            if self._version == "1.0"
+            else None
+        )
+        return await self._invoke(
+            name, context.get("input", payload.get("input")), source
+        )
 
     dispatch = handle
 
