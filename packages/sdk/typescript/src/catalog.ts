@@ -223,7 +223,7 @@ export type ComponentMap = object;
 export type WireSites = readonly (readonly [
   string,
   string,
-  'expression' | 'child' | 'children',
+  'expression' | 'child' | 'children' | 'fields' | 'literal',
 ])[];
 export interface CatalogDefinition<_Components extends ComponentMap> {
   readonly id: string;

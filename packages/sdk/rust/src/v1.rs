@@ -112,14 +112,31 @@ fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()
     Ok(())
 }
 
+fn segment(key: &str) -> String {
+    key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
     component: &str,
     catalog: &str,
-    kind: Option<&str>,
+    roles: &[(&str, &str)],
     scope: &mut IndexScope,
 ) -> Result<()> {
+    let kind = roles
+        .iter()
+        .find(|(field, _)| *field == path)
+        .map(|(_, kind)| *kind);
+    if kind == Some("fields") {
+        if let Some(fields) = value.as_object_mut() {
+            for argument in fields.values_mut() {
+                *argument = expression(argument);
+                validate_calls(argument, catalog, scope)?;
+            }
+        }
+        return Ok(());
+    }
     let site = format!("{component}.{path}");
     if kind == Some("expression")
         || matches!(
@@ -195,17 +212,24 @@ fn encode(
     match value {
         Value::Object(o) => {
             for (k, v) in o {
-                let key = if path == "action.event.context" {
+                let key = if catalog == BASIC_V1 && path == "action.event.context" {
                     "*"
                 } else {
-                    k
+                    &segment(k)
                 };
-                encode(&format!("{path}.{key}"), v, component, catalog, None, scope)?
+                encode(
+                    &format!("{path}.{key}"),
+                    v,
+                    component,
+                    catalog,
+                    roles,
+                    scope,
+                )?
             }
         }
         Value::Array(a) => {
             for v in a {
-                encode(&format!("{path}.*"), v, component, catalog, None, scope)?
+                encode(&format!("{path}.*"), v, component, catalog, roles, scope)?
             }
         }
         _ => {}
@@ -229,21 +253,20 @@ fn properties(
             if matches!(name, "id" | "component") || name.starts_with('@') {
                 return Err(Error::Declaration("reserved component property".into()));
             }
-            if name == "catalogId" && v != catalog {
+            let roles = if catalog == BASIC_V1 {
+                &[][..]
+            } else {
+                sites.get(component).copied().unwrap_or_default()
+            };
+            let custom = roles.iter().any(|(field, _)| *field == name);
+            if name == "catalogId" && !custom && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
             let mut value = v.clone();
-            let kind = if catalog == BASIC_V1 {
-                None
-            } else {
-                sites.get(component).and_then(|entries| {
-                    entries
-                        .iter()
-                        .find(|(key, _)| *key == name)
-                        .map(|(_, kind)| *kind)
-                })
-            };
-            encode(name, &mut value, component, catalog, kind, scope)?;
+            encode(&segment(name), &mut value, component, catalog, roles, scope)?;
+            if custom {
+                return Ok((name.to_owned(), value));
+            }
             let key = match name {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.to_owned(),
@@ -455,8 +478,12 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     // Ordinary child IDs can alias template nodes. Follow only paths
     // that never cross a template edge, visiting each ID once.
     let mut pending = vec![node.key.clone()];
+    let mut visited = std::collections::BTreeSet::new();
     while let Some(id) = pending.pop() {
-        if let Some(scope) = scopes.remove(&id) {
+        if visited.insert(id.clone()) {
+            let scope = scopes
+                .remove(&id)
+                .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }

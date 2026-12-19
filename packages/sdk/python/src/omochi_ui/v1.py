@@ -161,10 +161,15 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     # An ordinary child ID can alias a template node. Follow all paths
     # from root that never cross a template edge, visiting each ID once.
     pending = ["root"]
+    visited: set[str] = set()
     while pending:
-        scope = scopes.pop(pending.pop(), None)
-        if scope is None:
+        key = pending.pop()
+        if key in visited:
             continue
+        visited.add(key)
+        if key not in scopes:
+            raise DeclarationError("undefined child reference " + key)
+        scope = scopes[key]
         if scope.uses_index:
             raise DeclarationError("@index outside a template")
         pending.extend(scope.children)
@@ -207,7 +212,15 @@ def properties(
         scope.children.append(key)
         return key
 
-    def encode(path: str, value: Any, kind: str | None = None) -> Any:
+    def segment(key: str) -> str:
+        return key.replace("~", "~0").replace(".", "~1").replace("*", "~2")
+
+    def encode(path: str, value: Any) -> Any:
+        kind = custom.get(path)
+        if kind == "fields" and isinstance(value, dict):
+            result = {k: expression(v) for k, v in value.items()}
+            _validate_calls(result, catalog, scope)
+            return result
         site = component + "." + path
         if (
             kind == "expression"
@@ -233,7 +246,14 @@ def properties(
         if isinstance(value, dict):
             return {
                 k: encode(
-                    path + "." + ("*" if path == "action.event.context" else k), v
+                    path
+                    + "."
+                    + (
+                        "*"
+                        if catalog == BASIC_V1 and path == "action.event.context"
+                        else segment(k)
+                    ),
+                    v,
                 )
                 for k, v in value.items()
             }
@@ -245,6 +265,9 @@ def properties(
             name = "checks"
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
+        if name in custom:
+            result[name] = encode(segment(name), value)
+            continue
         if name == "catalogId" and value != catalog:
             raise DeclarationError("component catalog mismatch")
         result[
@@ -253,7 +276,7 @@ def properties(
                 if name in {"metadata", "accessibility", "checks", "catalogId"}
                 else name
             )
-        ] = encode(name, value, custom.get(name))
+        ] = encode(segment(name), value)
     return result
 
 

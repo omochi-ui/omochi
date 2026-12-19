@@ -355,6 +355,25 @@
       ],
       "meta": {
         "path": "literal"
+      },
+      "metadata": "display",
+      "panels": [
+        {
+          "child": "a",
+          "title": {
+            "path": "/title"
+          }
+        }
+      ],
+      "action": {
+        "event": {
+          "name": "tap",
+          "context": {
+            "input": {
+              "path": "/title"
+            }
+          }
+        }
       }
     },
     "expected": {
@@ -369,6 +388,25 @@
       ],
       "meta": {
         "path": "literal"
+      },
+      "metadata": "display",
+      "panels": [
+        {
+          "child": "x61",
+          "title": {
+            "@path": "/title"
+          }
+        }
+      ],
+      "action": {
+        "event": {
+          "name": "tap",
+          "context": {
+            "input": {
+              "@path": "/title"
+            }
+          }
+        }
       }
     }
   }
