@@ -67,6 +67,7 @@ _DYNAMIC = {
     "ChoicePicker.options.*.label",
     "Slider.label",
     "Slider.value",
+    "DateTimeInput.label",
     "DateTimeInput.value",
     "DateTimeInput.min",
     "DateTimeInput.max",
@@ -106,8 +107,10 @@ def _valid_pattern(pattern: Any) -> bool:
     return not re.search(r"\(\?<|\([^)]*[*+][^)]*\)[*+{]", syntax)
 
 
-def _validate_calls(value: Any, catalog: str) -> None:
+def _validate_calls(value: Any, catalog: str, in_template: bool) -> None:
     if isinstance(value, dict):
+        if not in_template and value.get("@call") == "@index":
+            raise DeclarationError("@index outside a template")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise DeclarationError("function catalog mismatch")
         if catalog == BASIC_V1 and value.get("@call") == "regex":
@@ -115,20 +118,43 @@ def _validate_calls(value: Any, catalog: str) -> None:
             if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
                 raise DeclarationError("invalid regex check")
         for item in value.values():
-            _validate_calls(item, catalog)
+            _validate_calls(item, catalog, in_template)
     if isinstance(value, list):
         for item in value:
-            _validate_calls(item, catalog)
+            _validate_calls(item, catalog, in_template)
 
 
-def properties(props: dict[str, Any], component: str, catalog: str) -> dict[str, Any]:
-    def encode(path: str, value: Any) -> Any:
+def properties(
+    props: dict[str, Any],
+    component: str,
+    catalog: str,
+    in_template: bool,
+    sites: tuple[tuple[str, str, str], ...],
+) -> dict[str, Any]:
+    custom = {
+        field: kind
+        for name, field, kind in sites
+        if name == component and catalog != BASIC_V1
+    }
+
+    def encode(path: str, value: Any, kind: str | None = None) -> Any:
         site = component + "." + path
-        if path in _COMMON or (catalog == BASIC_V1 and site in _DYNAMIC):
+        if (
+            kind == "expression"
+            or path in _COMMON
+            or (catalog == BASIC_V1 and site in _DYNAMIC)
+        ):
             encoded = expression(value)
-            _validate_calls(encoded, catalog)
+            _validate_calls(encoded, catalog, in_template)
             return encoded
-        if catalog == BASIC_V1 and site in _CHILDREN and isinstance(value, str):
+        if kind == "children":
+            if isinstance(value, list):
+                return [component_id(v) if isinstance(v, str) else v for v in value]
+            if isinstance(value, dict) and isinstance(value.get("componentId"), str):
+                return {**value, "componentId": component_id(value["componentId"])}
+        if (
+            kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
+        ) and isinstance(value, str):
             return component_id(value)
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
@@ -155,7 +181,7 @@ def properties(props: dict[str, Any], component: str, catalog: str) -> dict[str,
                 if name in {"metadata", "accessibility", "checks", "catalogId"}
                 else name
             )
-        ] = encode(name, value)
+        ] = encode(name, value, custom.get(name))
     return result
 
 

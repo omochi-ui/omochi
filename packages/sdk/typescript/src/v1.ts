@@ -1,3 +1,4 @@
+import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
@@ -71,6 +72,7 @@ const dynamic = new Set([
   'ChoicePicker.options.*.label',
   'Slider.label',
   'Slider.value',
+  'DateTimeInput.label',
   'DateTimeInput.value',
   'DateTimeInput.min',
   'DateTimeInput.max',
@@ -94,7 +96,11 @@ const common = new Set([
   'accessibility.hidden',
   'checks.*.condition',
 ]);
-function validateCalls(value: JsonValue, catalog: string): void {
+function validateCalls(
+  value: JsonValue,
+  catalog: string,
+  inTemplate: boolean,
+): void {
   if (!value || typeof value !== 'object') return;
   if (
     !Array.isArray(value) &&
@@ -110,22 +116,51 @@ function validateCalls(value: JsonValue, catalog: string): void {
     (!record(value.args) || !validPattern(value.args.pattern))
   )
     throw new DeclarationError('invalid regex check');
-  for (const item of Object.values(value)) validateCalls(item, catalog);
+  if (!inTemplate && !Array.isArray(value) && value['@call'] === '@index')
+    throw new DeclarationError('@index outside a template');
+  for (const item of Object.values(value))
+    validateCalls(item, catalog, inTemplate);
 }
 export function properties(
   props: JsonObject,
   component: string,
   catalog: string,
+  inTemplate: boolean,
+  sites: WireSites = [],
 ): JsonObject {
-  function encode(path: string, value: JsonValue): JsonValue {
+  const custom = new Map<string, string>();
+  if (catalog !== BASIC_V1) {
+    for (const [name, field, kind] of sites)
+      if (name === component) custom.set(field, kind);
+  }
+  function encode(path: string, value: JsonValue, kind?: string): JsonValue {
     const site = component + '.' + path;
-    if (common.has(path) || (catalog === BASIC_V1 && dynamic.has(site))) {
+    if (
+      common.has(path) ||
+      kind === 'expression' ||
+      (catalog === BASIC_V1 && dynamic.has(site))
+    ) {
       const result = expression(value);
-      validateCalls(result, catalog);
+      validateCalls(result, catalog, inTemplate);
       return result;
     }
-    if (catalog === BASIC_V1 && children.has(site) && typeof value === 'string')
+    if (
+      (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
+      typeof value === 'string'
+    )
       return componentId(value);
+    if (kind === 'children') {
+      if (Array.isArray(value))
+        return value.map((id) =>
+          typeof id === 'string' ? componentId(id) : id,
+        );
+      if (
+        value &&
+        typeof value === 'object' &&
+        typeof value.componentId === 'string'
+      )
+        return { ...value, componentId: componentId(value.componentId) };
+    }
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));
     if (value && typeof value === 'object')
@@ -152,7 +187,7 @@ export function properties(
         ['metadata', 'accessibility', 'checks', 'catalogId'].includes(name)
           ? '@' + name
           : name,
-        encode(name, value),
+        encode(name, value, custom.get(name)),
       ];
     }),
   );

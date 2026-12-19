@@ -233,6 +233,43 @@
                 }
               ]
             }
+          },
+          {
+            "key": "d",
+            "component": "DateTimeInput",
+            "props": {
+              "value": "",
+              "label": {
+                "path": "/label"
+              }
+            }
+          },
+          {
+            "key": "l",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "path": "/children",
+                "kind": "template",
+                "dataPath": "/items",
+                "nodes": [
+                  {
+                    "key": "s",
+                    "component": "Slider",
+                    "props": {
+                      "min": 0,
+                      "max": 100,
+                      "value": {
+                        "call": "@index",
+                        "args": {},
+                        "returnType": "number"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       }
@@ -270,13 +307,69 @@
       ]
     },
     {
+      "id": "x64",
+      "component": "DateTimeInput",
+      "value": "",
+      "label": {
+        "@path": "/label"
+      }
+    },
+    {
+      "id": "x73",
+      "component": "Slider",
+      "min": 0,
+      "max": 100,
+      "value": {
+        "@call": "@index",
+        "args": {}
+      }
+    },
+    {
+      "id": "x6c",
+      "component": "List",
+      "children": {
+        "componentId": "x73",
+        "path": "/items"
+      }
+    },
+    {
       "id": "root",
       "component": "Column",
       "children": [
         "x61",
         "x783631",
-        "x62"
+        "x62",
+        "x64",
+        "x6c"
       ]
     }
-  ]
+  ],
+  "custom": {
+    "props": {
+      "label": "Badge",
+      "dynamic": {
+        "path": "/title"
+      },
+      "children": [
+        "a"
+      ],
+      "meta": {
+        "path": "literal"
+      }
+    },
+    "expected": {
+      "id": "x62",
+      "component": "Badge",
+      "label": "Badge",
+      "dynamic": {
+        "@path": "/title"
+      },
+      "children": [
+        "x61"
+      ],
+      "meta": {
+        "path": "literal"
+      }
+    }
+  }
 }
