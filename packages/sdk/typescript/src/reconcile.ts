@@ -53,6 +53,15 @@ function equal(
 
 type DataChange = { path: string; value?: JsonValue };
 
+// Relative bindings can be rooted at any template row. Match whole segments.
+function mayBind(path: string, bindings: Set<string>): boolean {
+  if (bindings.has(path) || bindings.has('')) return true;
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    if (bindings.has(path.slice(i + 1))) return true;
+  }
+  return false;
+}
+
 // A renderer can edit a bound value without changing the declaration.
 function protectsDraft(
   before: JsonValue,
@@ -61,7 +70,7 @@ function protectsDraft(
   bindings: Set<string>,
 ): boolean {
   if (
-    (path.startsWith('/inputs/') || bindings.has(path) || bindings.has('*')) &&
+    (path.startsWith('/inputs/') || mayBind(path, bindings)) &&
     equal(before, after)
   )
     return true;
@@ -207,7 +216,7 @@ export class Reconciler {
           typeof v['@path'] === 'string'
         ) {
           const path = v['@path'];
-          bindings.add(path.startsWith('/') ? path : '*');
+          bindings.add(path);
         }
       }
       for (const change of dataDiff(

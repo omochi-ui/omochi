@@ -392,5 +392,59 @@
         "name": "Edited"
       }
     ]
+  },
+  {
+    "binding": "profile/name",
+    "before": {
+      "profile": {
+        "name": "Initial"
+      },
+      "logs": [
+        1
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      },
+      "logs": [
+        1
+      ]
+    },
+    "after": {
+      "profile": {
+        "name": "Initial"
+      },
+      "logs": [
+        1,
+        2
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/logs",
+          "value": [
+            1,
+            2
+          ]
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited"
+    }
   }
 ]

@@ -106,7 +106,6 @@ impl Reconciler {
                 .components
                 .values()
                 .filter_map(|node| node.get("value")?.get("@path")?.as_str())
-                .map(|path| if path.starts_with('/') { path } else { "*" })
                 .collect();
             let before = Value::Object(previous.data);
             for change in data_diff(
@@ -241,7 +240,9 @@ fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
 }
 
 fn protects_draft(a: &Value, b: &Value, path: &str, bindings: &BTreeSet<&str>) -> bool {
-    if (path.starts_with("/inputs/") || bindings.contains(path) || bindings.contains("*"))
+    if (path.starts_with("/inputs/") || bindings.contains(path) || bindings.contains("")
+        // Relative bindings may start at any template row.
+        || path.match_indices('/').any(|(i, _)| bindings.contains(&path[i+1..])))
         && json_equal(a, b)
     {
         return true;
