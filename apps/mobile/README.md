@@ -124,6 +124,9 @@ resources and public HTTPS on port 443, with an audio or video MIME type
 and an 8 MiB limit. A remote Hub must advertise media on the authenticated
 ping and publish the URI on the current Surface. Otherwise the connection
 cannot play the clip. No media URL is handed to the decoder.
+Android, iOS and macOS use the platform player with a temporary copy of
+the scoped clip in the app cache (WAV, MP3, AAC, MP4/M4A, WebM, Ogg or FLAC,
+subject to platform codec support). It is removed on close or suspension.
 Posters load as scoped images and never block playback. Animated images
 decode one frame at a time while visible. Under memory pressure, the first
 frame remains available even when there is no space for a second frame.

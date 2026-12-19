@@ -23,6 +23,7 @@ import 'desktop_media.dart';
 import 'image_budget.dart';
 import 'map_template.dart';
 import 'modal.dart';
+import 'platform_media.dart';
 import 'row.dart';
 
 List<CatalogImplementation> nativeCatalogs(
@@ -225,26 +226,34 @@ List<CatalogImplementation> nativeCatalogs(
               }
               if (component.name == 'Video' ||
                   component.name == 'AudioPlayer') {
+                final uri = props.string('url') ?? '';
+                final surface = node.context!.surface;
+                final video = component.name == 'Video';
+                final key = ValueKey((surface, node.instanceId, uri, video));
+                final load = canPlay(surface.id)
+                    ? () => media(surface.id, uri)
+                    : null;
                 if (defaultTargetPlatform == TargetPlatform.linux ||
                     defaultTargetPlatform == TargetPlatform.windows) {
-                  final uri = props.string('url') ?? '';
-                  final surface = node.context!.surface;
-                  final video = component.name == 'Video';
                   final description = props.string('description');
-                  // A per-instance number distinguishes unlabeled clips without
-                  // exposing URLs, resource IDs or model keys in the UI.
                   final label =
                       description != null && description.trim().isNotEmpty
                       ? description
                       : '#${clipNumbers[node] ??= nextClip++}';
                   return DesktopMedia(
-                    key: ValueKey((surface, node.instanceId, uri, video)),
+                    key: key,
                     video: video,
                     poster: poster,
                     description: label,
-                    load: canPlay(surface.id)
-                        ? () => media(surface.id, uri)
-                        : null,
+                    load: load,
+                  );
+                }
+                if (useHub()) {
+                  return PlatformMedia(
+                    key: key,
+                    video: video,
+                    poster: poster,
+                    load: load,
                   );
                 }
               }
@@ -267,15 +276,7 @@ List<CatalogImplementation> nativeCatalogs(
                         ),
                       ),
                     );
-              return KeyedSubtree(
-                key: ValueKey(node.componentId),
-                child: poster == null
-                    ? body
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [poster, body],
-                      ),
-              );
+              return KeyedSubtree(key: ValueKey(node.componentId), child: body);
             },
           ),
       ],

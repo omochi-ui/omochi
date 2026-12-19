@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omochi_mobile/src/native/client_api.dart';
 import 'package:omochi_mobile/src/native/image_budget.dart';
+import 'package:omochi_mobile/src/native/platform_media.dart';
 
 import 'mobile_rendering_test.dart' show session;
 import 'scoped_renderer_test.dart' show TestClient, TestScope;
@@ -85,6 +86,15 @@ Future<void> _wait(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  test('platform player uses clip bytes and rejects text playlists', () {
+    expect(clipExtension('RIFF....WAVE'.codeUnits), 'wav');
+    expect(clipExtension('....ftypM4A '.codeUnits), 'm4a');
+    expect(clipExtension('....ftypisom'.codeUnits), 'mp4');
+    expect(clipExtension([0x1a, 0x45, 0xdf, 0xa3]), 'webm');
+    expect(clipExtension('#EXTM3U\nhttps://example.org'.codeUnits), isNull);
+    expect(clipExtension([]), isNull);
+  });
+
   for (final video in [false, true]) {
     testWidgets(
       video ? 'video poster is scoped and failure never disables playback' : 'GIF advances only while visible and releases pixels on replacement',
@@ -194,6 +204,7 @@ void main() {
       variant: TargetPlatformVariant(const {
         TargetPlatform.linux,
         TargetPlatform.windows,
+        TargetPlatform.android,
       }),
     );
   }
