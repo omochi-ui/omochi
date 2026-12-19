@@ -186,7 +186,11 @@ has no custom QR scanner; use the existing CLI QR → web → app flow.
 - Limits are 2 Gateways / 8 services, 4 megapixels per image, 32 MiB of retained
   pixels, and 2 concurrent image loads. These are not a total RSS limit.
 
-The embedded Hub does not provide dashboard editing. The web scaffold is unsupported.
+With the embedded Hub, open **Boards** in the toolbar to create a board,
+add available surfaces, arrange or remove panels, and save the layout.
+Layouts are private to this device and Hub identity. They store panel titles
+and references, never form data, credentials or remote grants. Sharing and
+owner controls are available only on remote Hubs. The web scaffold is unsupported.
 
 The native catalog's Column scrolls content beyond the viewport and assigns
 finite heights to weighted children and implicit flex. Nested Columns and Modals

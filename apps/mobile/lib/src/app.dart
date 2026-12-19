@@ -9,6 +9,7 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import '../l10n/generated/app_messages.dart';
 import 'hub_session.dart';
 import 'input_review.dart';
+import 'local_boards.dart';
 import 'messages.dart';
 import 'models.dart';
 import 'native/protocol.dart';
@@ -444,18 +445,23 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
               icon: const Icon(Icons.hub_outlined),
               onPressed: () => showHubConnections(),
             ),
-          if (hub.remoteClient != null)
+          if (hub.remoteClient != null ||
+              hub.canManageGateways && hub.nativeIdentity != null)
             IconButton(
               tooltip: messagesFor(context).remoteBoards,
               icon: const Icon(Icons.dashboard_outlined),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => RemoteBoards(
-                    repository: RemoteBoardsRepository(hub.remoteClient!),
-                    session: hub,
+              onPressed: () {
+                final remote = hub.remoteClient;
+                final BoardStorage repository = remote != null
+                    ? RemoteBoardsRepository(remote)
+                    : LocalBoards(hub.nativeIdentity!);
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        RemoteBoards(repository: repository, session: hub),
                   ),
-                ),
-              ),
+                );
+              },
             ),
 
           if (hub.status == 'Unavailable' && !storageError)

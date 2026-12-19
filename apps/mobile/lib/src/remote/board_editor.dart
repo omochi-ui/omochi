@@ -16,7 +16,7 @@ class BoardEditor extends StatefulWidget {
     required this.board,
     this.create = false,
   });
-  final BoardsRepository repository;
+  final BoardStorage repository;
   final HubSession session;
   final RemoteBoard board;
   final bool create;
