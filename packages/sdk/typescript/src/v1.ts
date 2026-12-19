@@ -105,11 +105,13 @@ export interface IndexScope {
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
   const pending = ['root'];
+  const visited = new Set<string>();
   while (pending.length) {
     const id = pending.pop()!;
     const scope = scopes.get(id);
-    if (!scope) continue;
-    scopes.delete(id);
+    if (!scope) throw new DeclarationError('undefined child reference ' + id);
+    if (visited.has(id)) continue;
+    visited.add(id);
     if (scope.usesIndex)
       throw new DeclarationError('@index outside a template');
     for (const child of scope.children) pending.push(child);
@@ -158,7 +160,24 @@ export function properties(
     scope.children.push(id);
     return id;
   }
-  function encode(path: string, value: JsonValue, kind?: string): JsonValue {
+  function segment(key: string) {
+    return key
+      .replaceAll('~', '~0')
+      .replaceAll('.', '~1')
+      .replaceAll('*', '~2');
+  }
+  function encode(path: string, value: JsonValue): JsonValue {
+    const kind = custom.get(path);
+    if (
+      kind === 'fields' &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      const result = fields(value);
+      validateCalls(result, catalog, scope);
+      return result;
+    }
     const site = component + '.' + path;
     if (
       common.has(path) ||
@@ -192,7 +211,11 @@ export function properties(
         Object.entries(value).map(([key, item]) => [
           key,
           encode(
-            path + '.' + (path === 'action.event.context' ? '*' : key),
+            path +
+              '.' +
+              (catalog === BASIC_V1 && path === 'action.event.context'
+                ? '*'
+                : segment(key)),
             item,
           ),
         ]),
@@ -205,15 +228,14 @@ export function properties(
         name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
-      if (name === 'catalogId' && custom.has(name))
-        return [name, encode(name, value, custom.get(name))];
+      if (custom.has(name)) return [name, encode(segment(name), value)];
       if (name === 'catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
       return [
         ['metadata', 'accessibility', 'checks', 'catalogId'].includes(name)
           ? '@' + name
           : name,
-        encode(name, value, custom.get(name)),
+        encode(segment(name), value),
       ];
     }),
   );
@@ -277,7 +299,86 @@ function validPattern(pattern: unknown): boolean {
     if (token !== ')') closed = false;
     quantified = repeat;
   }
-  return true;
+  return safeRepeats(pattern);
+}
+
+// The input has already passed the bounded syntax check. Test character
+// classes only against single code points at interval boundaries.
+function safeRepeats(pattern: string) {
+  const points = new Set(Array.from({ length: 129 }, (_, n) => n));
+  for (const ch of pattern.replace(
+    /\\(?:u([\da-f]{4})|x([\da-f]{2}))/gi,
+    (_, u, x) => String.fromCodePoint(parseInt(u ?? x, 16)),
+  )) {
+    const n = ch.codePointAt(0)!;
+    points.add(n);
+    if (n < 0x10ffff) points.add(n + 1);
+  }
+  const tokens =
+    pattern.match(
+      /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|./gsu,
+    ) ?? [];
+  const overlap = (a: Set<number>, b: Set<number>) =>
+    [...a].some((n) => b.has(n));
+  let i = 0,
+    safe = true;
+  function group(): {
+    first: Set<number>;
+    chars: Set<number>;
+    empty: boolean;
+    ambiguous: boolean;
+  } {
+    const first = new Set<number>(),
+      chars = new Set<number>();
+    let empty = false,
+      ambiguous = false;
+    do {
+      let nullable = true;
+      const branch = new Set<number>(),
+        previous = new Set<number>();
+      while (i < tokens.length && ![')', '|'].includes(tokens[i]!)) {
+        const token = tokens[i++]!;
+        let atom;
+        if (token.startsWith('(')) {
+          atom = group();
+          i++;
+          if (token === '(?=' || token === '(?!') continue;
+        } else {
+          if (['^', '$', '\\b', '\\B'].includes(token)) continue;
+          const re = new RegExp(token, 'u');
+          const matches = new Set(
+            [...points].filter((n) => re.test(String.fromCodePoint(n))),
+          );
+          atom = {
+            first: matches,
+            chars: matches,
+            empty: false,
+            ambiguous: false,
+          };
+        }
+        const q = /^[+*?{]/.test(tokens[i] ?? '') ? tokens[i++]! : '';
+        const unbounded = /^[+*]|,\}/.test(q);
+        if (unbounded && (atom.ambiguous || overlap(previous, atom.chars)))
+          safe = false;
+        const optional = atom.empty || /^[*?]|\{0[,}]/.test(q);
+        if (!optional) previous.clear();
+        if (unbounded) for (const n of atom.chars) previous.add(n);
+        if (!/^\{0(?:,0)?\}/.test(q)) {
+          if (nullable) for (const n of atom.first) branch.add(n);
+          for (const n of atom.chars) chars.add(n);
+        }
+        nullable &&= optional;
+      }
+      ambiguous ||= overlap(first, branch);
+      for (const n of branch) first.add(n);
+      empty ||= nullable;
+      if (tokens[i] !== '|') break;
+      i++;
+    } while (true);
+    return { first, chars, empty, ambiguous };
+  }
+  group();
+  return safe;
 }
 
 export function basic(component: string, props: JsonObject): void {
@@ -313,6 +414,8 @@ export function basic(component: string, props: JsonObject): void {
     if (props.validationRegexp !== undefined) {
       const checks = (props['@checks'] ??= []);
       if (
+        !record(props.value) ||
+        typeof props.value['@path'] !== 'string' ||
         !Array.isArray(checks) ||
         typeof props.validationRegexp !== 'string' ||
         !validPattern(props.validationRegexp)
@@ -350,11 +453,13 @@ export function basic(component: string, props: JsonObject): void {
     : {};
   if (
     !record(access) ||
-    Object.entries(access).some(([k, v]) =>
-      k === 'live'
-        ? typeof v !== 'string' || !['off', 'polite', 'assertive'].includes(v)
-        : !dynamicValue(v) &&
-          typeof v !== (k === 'hidden' ? 'boolean' : 'string'),
+    Object.entries(access).some(
+      ([k, v]) =>
+        !['label', 'description', 'live', 'hidden'].includes(k) ||
+        (k === 'live'
+          ? typeof v !== 'string' || !['off', 'polite', 'assertive'].includes(v)
+          : !dynamicValue(v) &&
+            typeof v !== (k === 'hidden' ? 'boolean' : 'string')),
     )
   )
     throw new DeclarationError('invalid accessibility');

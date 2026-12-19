@@ -334,6 +334,9 @@ async fn late_action_does_not_disconnect_another_surface() {
             .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
             .await
             .unwrap();
+        send(&mut client,&json!({"version":"1.0","error":{
+            "surfaceId":"","code":"VALIDATION_FAILED","path":"/version","message":"invalid version"
+        }})).await;
         for id in ["a", "b"] {
             send(
                 &mut client,

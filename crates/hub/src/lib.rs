@@ -248,6 +248,9 @@ impl Hub {
         }
         if let Some(backend) = &self.standalone {
             let state = backend.state.lock().await;
+            if state.snapshot.is_expired_client(&message) {
+                return Ok(());
+            }
             state.snapshot.check_client(&message, None)?;
             let id = message
                 .get("action")
@@ -270,6 +273,12 @@ impl Hub {
             bail!("gateway authorization revoked")
         }
         let channel = state.channels.get(&route).context("service unavailable")?;
+        if channel
+            .snapshot
+            .is_expired_client_on(&message, Some(&route))
+        {
+            return Ok(());
+        }
         channel.snapshot.check_client(&message, Some(&route))?;
         let id = message
             .get("action")

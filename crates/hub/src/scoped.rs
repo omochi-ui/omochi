@@ -493,6 +493,79 @@ pub(crate) mod tests {
         (surface, receive)
     }
 
+    fn click(surface: &str) -> Value {
+        json!({"version":"1.0","action":{"surfaceId":surface,"name":"click","sourceComponentId":"go","timestamp":"2026-12-17T03:00:00Z","context":{}}})
+    }
+
+    #[tokio::test]
+    async fn expired_routed_click_does_not_drop_a_live_sibling() {
+        let hub = Hub::new();
+        let (surface, mut rx) = install(&hub, PathBuf::new()).await;
+        let route = surface.split_once('/').unwrap().0;
+        let mut snapshot = A2uiSnapshot::new();
+        snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test","components":[{"id":"go","component":"Button"}]}})).unwrap();
+        hub.state
+            .lock()
+            .await
+            .channels
+            .get_mut(route)
+            .unwrap()
+            .snapshot = Arc::new(snapshot);
+        let expired = click(&format!("{route}/removed"));
+        hub.action(expired.clone()).await.unwrap();
+        let mut invalid = expired;
+        invalid["action"]["context"] = Value::Null;
+        assert!(hub.action(invalid).await.is_err());
+        hub.action(click(&surface)).await.unwrap();
+        let (action, _charge) = rx.recv().await.unwrap().into_parts();
+        assert_eq!(action.message, click("main"));
+    }
+
+    #[tokio::test]
+    async fn closing_a_tab_during_a_stdio_frame_preserves_the_frame_and_sibling() {
+        use futures_util::StreamExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_util::codec::{Framed, LinesCodec};
+        let (mut sdk, bridge) = tokio::io::duplex(512);
+        let (input, output) = tokio::io::split(bridge);
+        let (hub, backend) = Hub::attach_stdio(input, output);
+        let mut events = hub.subscribe().await.events;
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        sdk.write_all(format!("{create}\n").as_bytes())
+            .await
+            .unwrap();
+        events.recv().await.unwrap();
+        let mut tab = hub.subscribe_scoped().await.unwrap();
+        let mut large = click("main");
+        large["action"]["context"]["payload"] = json!("x".repeat(256 * 1024));
+        tab.next_batch()
+            .await
+            .unwrap()
+            .handle
+            .as_ref()
+            .unwrap()
+            .action(large.clone())
+            .await
+            .unwrap();
+        // Receiving the first byte proves that the writer admitted the action.
+        assert_eq!(sdk.read_u8().await.unwrap(), b'{');
+        tab.cancel();
+        hub.action(click("removed")).await.unwrap();
+        hub.action(click("main")).await.unwrap();
+        let mut sdk = Framed::new(sdk, LinesCodec::new());
+        let first = sdk.next().await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&format!("{{{first}")).unwrap(),
+            large
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&sdk.next().await.unwrap().unwrap()).unwrap(),
+            click("main")
+        );
+        drop(sdk);
+        backend.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn queued_browser_action_expires_before_writer_resumes() {
         let hub = Hub::new();

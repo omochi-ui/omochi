@@ -306,7 +306,7 @@ class LocalServerTransport(Transport):
                     break
                 if message.get("version") == "1.0":
                     try:
-                        if not surface_id:
+                        if not surface_id and "error" not in message:
                             break
                         catalog = (
                             self._snapshot.catalog(surface_id)

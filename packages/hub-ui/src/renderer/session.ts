@@ -198,6 +198,12 @@ export function createA2uiSession(source: LiveSession): RendererSession {
         if ('deleteSurface' in message) ids.delete(id);
       }
     } catch (failure) {
+      if (
+        event.kind === 'update' &&
+        failure instanceof SessionFault &&
+        failure.code === 'ProtocolError'
+      )
+        return { ok: false, code: 'ProtocolError' };
       return {
         ok: false,
         code:

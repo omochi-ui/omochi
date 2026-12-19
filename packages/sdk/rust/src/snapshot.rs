@@ -231,7 +231,7 @@ fn update_at_pointer(
     Ok(Some(result))
 }
 
-fn depth(value: &Value, n: usize) -> Result<()> {
+pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     if is_container(value) && n >= 127 {
         return Err(Error::Protocol("replay depth exceeded".into()));
     }
@@ -253,7 +253,8 @@ fn depth(value: &Value, n: usize) -> Result<()> {
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
         Value::Object(o) => {
-            (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
+            (value["@call"] != "@index" || expression(value))
+                && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && o.values().all(|v| calls(v, catalog))
         }
         Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
@@ -267,6 +268,16 @@ fn expression(value: &Value) -> bool {
     if let Some(path) = obj.get("@path") {
         return path.is_string() && obj.len() == 1;
     }
+    if value["@call"] == "@index"
+        && obj.get("args").is_some_and(|args| {
+            !args.as_object().is_some_and(|args| {
+                args.iter()
+                    .all(|(k, v)| k == "offset" && (v.is_number() || expression(v)))
+            })
+        })
+    {
+        return false;
+    }
     obj.get("@call")
         .and_then(Value::as_str)
         .is_some_and(|name| {
@@ -278,6 +289,43 @@ fn expression(value: &Value) -> bool {
         && obj
             .keys()
             .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_basic(node: &Value) -> bool {
+    let kind = node["component"].as_str().unwrap_or_default();
+    let required: &[&str] = match kind {
+        "Text" => &["text"],
+        "Image" => &["url"],
+        "Icon" => &["name"],
+        "Video" => &["url"],
+        "AudioPlayer" => &["url"],
+        "Row" => &["children"],
+        "Column" => &["children"],
+        "List" => &["children"],
+        "Card" => &["child"],
+        "Tabs" => &["tabs"],
+        "Modal" => &["trigger", "content"],
+        "Button" => &["child", "action"],
+        "TextField" => &["label", "value"],
+        "CheckBox" => &["label", "value"],
+        "ChoicePicker" => &["options", "value"],
+        "Slider" => &["value", "max"],
+        "DateTimeInput" => &["value"],
+
+        _ => &[],
+    };
+    required.iter().all(|key| !node[*key].is_null())
+        && !["checks", "catalogId", "accessibility", "metadata"]
+            .iter()
+            .any(|key| node.get(*key).is_some())
+        && (node.get("@checks").is_none()
+            || matches!(
+                kind,
+                "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
+            ))
+        && node["action"]
+            .get("functionCall")
+            .is_none_or(|v| v.get("@call").is_some() && expression(v))
 }
 
 fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -310,7 +358,7 @@ fn valid_common(node: &Value, catalog: &Value) -> bool {
         return false;
     }
     let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
-    (!basic || node.get("catalogId").is_none())
+    (!basic || valid_basic(node))
         && node
             .as_object()
             .unwrap()
@@ -494,13 +542,24 @@ fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 impl A2uiSnapshot {
+    /// Number of successful creates, including deleted surfaces. Subscribers
+    /// advance their delivery cursor once per ordered create after replay.
+    pub fn generation_watermark(&self) -> u64 {
+        self.next_generation
+    }
+
     /// Resolve a client frame against the active surface before dispatch.
-    /// Aggregators pass the namespace that was removed from the frame.
     pub fn client_generation(&self, message: &Value) -> Option<u64> {
         let id = message.get("action").or_else(|| message.get("error"))?["surfaceId"].as_str()?;
         Some(self.surfaces[self.index_of(id)?].1.generation)
     }
     pub fn is_expired_client(&self, message: &Value) -> bool {
+        self.is_expired_client_on(message, None)
+    }
+
+    /// Only ignore well-formed notifications or actions with no live owner.
+    /// A renderer may report an error before identifying a surface.
+    pub fn is_expired_client_on(&self, message: &Value, route: Option<&str>) -> bool {
         let Some(frame) = message.as_object() else {
             return false;
         };
@@ -511,7 +570,11 @@ impl A2uiSnapshot {
         else {
             return false;
         };
-        if id.is_empty() || self.version(id).is_some() {
+        let scoped = match route {
+            Some(route) => format!("{route}/{id}"),
+            None => id.to_owned(),
+        };
+        if (id.is_empty() && !frame.contains_key("error")) || self.version(&scoped).is_some() {
             return false;
         }
         let Some(body) = frame.get("action").or_else(|| frame.get("error")) else {

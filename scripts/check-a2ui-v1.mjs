@@ -56,6 +56,7 @@ for (const message of [
       catalog.$id + '#/components/' + node.component,
     );
     assert(validate(node), ajv.errorsText(validate.errors));
+    validateComponentCalls(node);
   }
 }
 for (const action of fixture('actions')) {
@@ -82,14 +83,49 @@ function validateCalls(value) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@call')) {
     const name = value['@call'];
-    assert(Object.hasOwn(catalog.functions, name), name);
-    const validate = ajv.getSchema(catalog.$id + '#/functions/' + name);
+    const validate =
+      name === '@index'
+        ? ajv.getSchema(common.$id + '#/$defs/IndexSystemFunction')
+        : Object.hasOwn(catalog.functions, name) &&
+          ajv.getSchema(catalog.$id + '#/functions/' + name);
+    assert(validate, name);
     assert(validate(value), ajv.errorsText(validate.errors));
-    for (const argument of Object.values(value.args)) validateCalls(argument);
+    for (const argument of Object.values(value.args ?? {}))
+      validateCalls(argument);
   } else {
     for (const item of Object.values(value)) validateCalls(item);
   }
 }
+// Visit only Basic expression sites. Metadata and static properties are data.
+function validateComponentCalls(node) {
+  for (const field of [
+    '@accessibility',
+    'text',
+    'url',
+    'description',
+    'posterUrl',
+    'name',
+    'label',
+    'value',
+    'placeholder',
+    'min',
+    'max',
+  ])
+    validateCalls(node[field]);
+  for (const check of node['@checks'] ?? []) validateCalls(check.condition);
+  for (const option of node.options ?? []) validateCalls(option.label);
+  for (const tab of node.tabs ?? []) validateCalls(tab.title);
+  validateCalls(node.action?.event?.userMessage);
+  validateCalls(node.action?.functionCall);
+  for (const argument of Object.values(node.action?.event?.context ?? {}))
+    validateCalls(argument);
+}
+const legacy = { '@call': 'formatString', args: { value: { path: '/title' } } };
+assert.throws(() => validateComponentCalls({ text: legacy }));
+assert.throws(() =>
+  validateComponentCalls({ '@checks': [{ condition: legacy }] }),
+);
+validateComponentCalls({ '@metadata': legacy, value: { '@call': '@index' } });
 assert.throws(() =>
   validateCalls({
     '@call': 'formatString',

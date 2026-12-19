@@ -41,7 +41,32 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
-def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool, Any]]:
+def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> bool:
+    if (
+        path.startswith("/inputs/") or path in bindings or "*" in bindings
+    ) and _json_equal(before, after):
+        return True
+    if isinstance(before, dict) and isinstance(after, dict):
+        return any(
+            _protects_draft(
+                before[k],
+                after[k],
+                path + "/" + k.replace("~", "~0").replace("/", "~1"),
+                bindings,
+            )
+            for k in before.keys() & after.keys()
+        )
+    if isinstance(before, list) and isinstance(after, list):
+        return any(
+            _protects_draft(x, y, f"{path}/{i}", bindings)
+            for i, (x, y) in enumerate(zip(before, after))
+        )
+    return False
+
+
+def _data_diff(
+    before: Any, after: Any, bindings: set[str], path: str = ""
+) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     if isinstance(before, dict) and isinstance(after, dict):
@@ -50,19 +75,13 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
             # Replacing unchanged inputs would overwrite client-side edits.
             # Fall through to leaf patches and reject unrepresentable values.
             and (
-                path != "/inputs"
-                or not any(
-                    _json_equal(before[key], after[key])
-                    for key in before.keys() & after.keys()
-                )
-            )
-            and (
                 not _json_equal(before.get("", ...), after.get("", ...))
                 or any(
                     value is None and (key not in before or before[key] is not None)
                     for key, value in after.items()
                 )
             )
+            and not _protects_draft(before, after, path, bindings)
         ):
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
@@ -74,7 +93,9 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
             elif key not in before:
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
-                changes.extend(_data_diff(before[key], after[key], child_path))
+                changes.extend(
+                    _data_diff(before[key], after[key], bindings, child_path)
+                )
         return changes
     return [(path or "/", True, deepcopy(after))]
 
@@ -134,7 +155,15 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            for path, has_value, value in _data_diff(previous.data, declaration.data):
+            bindings: set[str] = set()
+            for component in previous.components.values():
+                bound = component.get("value")
+                if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
+                    ref = bound["@path"]
+                    bindings.add(ref if ref.startswith("/") else "*")
+            for path, has_value, value in _data_diff(
+                previous.data, declaration.data, bindings
+            ):
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)

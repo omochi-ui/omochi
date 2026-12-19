@@ -112,14 +112,31 @@ fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()
     Ok(())
 }
 
+fn segment(key: &str) -> String {
+    key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
     component: &str,
     catalog: &str,
-    kind: Option<&str>,
+    roles: &[(&str, &str)],
     scope: &mut IndexScope,
 ) -> Result<()> {
+    let kind = roles
+        .iter()
+        .find(|(field, _)| *field == path)
+        .map(|(_, kind)| *kind);
+    if kind == Some("fields") {
+        if let Some(fields) = value.as_object_mut() {
+            for argument in fields.values_mut() {
+                *argument = expression(argument);
+                validate_calls(argument, catalog, scope)?;
+            }
+        }
+        return Ok(());
+    }
     let site = format!("{component}.{path}");
     if kind == Some("expression")
         || matches!(
@@ -195,17 +212,24 @@ fn encode(
     match value {
         Value::Object(o) => {
             for (k, v) in o {
-                let key = if path == "action.event.context" {
+                let key = if catalog == BASIC_V1 && path == "action.event.context" {
                     "*"
                 } else {
-                    k
+                    &segment(k)
                 };
-                encode(&format!("{path}.{key}"), v, component, catalog, None, scope)?
+                encode(
+                    &format!("{path}.{key}"),
+                    v,
+                    component,
+                    catalog,
+                    roles,
+                    scope,
+                )?
             }
         }
         Value::Array(a) => {
             for v in a {
-                encode(&format!("{path}.*"), v, component, catalog, None, scope)?
+                encode(&format!("{path}.*"), v, component, catalog, roles, scope)?
             }
         }
         _ => {}
@@ -229,23 +253,21 @@ fn properties(
             if matches!(name, "id" | "component") || name.starts_with('@') {
                 return Err(Error::Declaration("reserved component property".into()));
             }
-            let mut value = v.clone();
-            let kind = if catalog == BASIC_V1 {
-                None
+            let roles = if catalog == BASIC_V1 {
+                &[][..]
             } else {
-                sites.get(component).and_then(|entries| {
-                    entries
-                        .iter()
-                        .find(|(key, _)| *key == name)
-                        .map(|(_, kind)| *kind)
-                })
+                sites.get(component).copied().unwrap_or_default()
             };
-            if name == "catalogId" && kind.is_none() && v != catalog {
+            let custom = roles.iter().any(|(field, _)| *field == name);
+            if name == "catalogId" && !custom && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
-            encode(name, &mut value, component, catalog, kind, scope)?;
+            let mut value = v.clone();
+            encode(&segment(name), &mut value, component, catalog, roles, scope)?;
+            if custom {
+                return Ok((name.to_owned(), value));
+            }
             let key = match name {
-                "catalogId" if kind.is_some() => name.to_owned(),
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.to_owned(),
             };
@@ -278,10 +300,10 @@ fn valid_pattern(pattern: &str) -> bool {
             "[" => in_class = true,
             "]" => in_class = false,
             _ => {
-                if let Some(escape) = token.get(1).map(|m| m.as_str())
-                    && !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
-                    && !(escape == "-" && in_class)
-                {
+                if token.get(1).map(|m| m.as_str()).is_some_and(|escape| {
+                    !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
+                        && !(escape == "-" && in_class)
+                }) {
                     return false;
                 }
             }
@@ -344,10 +366,111 @@ fn valid_pattern(pattern: &str) -> bool {
         return false;
     }
     // Validate only, never match user data. Rust has no lookahead operator.
-    regex::bytes::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
-        .unicode(false)
+    regex::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
         .build()
         .is_ok()
+        && safe_repeats(pattern)
+}
+// As in the other SDKs, use interval boundaries as representatives. Only
+// single character atoms are ever matched, never the entire user pattern.
+fn safe_repeats(pattern: &str) -> bool {
+    use regex::Regex;
+    use std::{collections::BTreeSet, sync::LazyLock};
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{[0-9]+(?:,[0-9]*)?\})\??|.").unwrap()
+    });
+    static HEX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})").unwrap());
+    let mut points: BTreeSet<char> = (0..=128).filter_map(char::from_u32).collect();
+    for n in pattern.chars().map(u32::from).chain(
+        HEX.find_iter(pattern)
+            .filter_map(|m| u32::from_str_radix(&m.as_str()[2..], 16).ok()),
+    ) {
+        points.extend([n, n + 1].into_iter().filter_map(char::from_u32));
+    }
+    #[derive(Default)]
+    struct Summary {
+        first: BTreeSet<char>,
+        chars: BTreeSet<char>,
+        empty: bool,
+        ambiguous: bool,
+    }
+    fn group(
+        tokens: &mut std::iter::Peekable<impl Iterator<Item = impl AsRef<str>>>,
+        points: &BTreeSet<char>,
+    ) -> Option<Summary> {
+        let mut result = Summary::default();
+        loop {
+            let mut nullable = true;
+            let mut branch = BTreeSet::new();
+            let mut previous = BTreeSet::new();
+            while tokens
+                .peek()
+                .is_some_and(|t| !matches!(t.as_ref(), ")" | "|"))
+            {
+                let item = tokens.next()?;
+                let t = item.as_ref();
+                let atom = if t.starts_with('(') {
+                    let nested = group(tokens, points)?;
+                    tokens.next()?;
+                    if matches!(t, "(?=" | "(?!") {
+                        continue;
+                    }
+                    nested
+                } else {
+                    if matches!(t, "^" | "$" | r"\b" | r"\B") {
+                        continue;
+                    }
+                    let re = Regex::new(t).ok()?;
+                    let chars: BTreeSet<_> = points
+                        .iter()
+                        .copied()
+                        .filter(|c| re.is_match(c.encode_utf8(&mut [0; 4])))
+                        .collect();
+                    Summary {
+                        first: chars.clone(),
+                        chars,
+                        ..Default::default()
+                    }
+                };
+                let quantifier = tokens.next_if(|q| q.as_ref().starts_with(['+', '*', '?', '{']));
+                let q = quantifier.as_ref().map(AsRef::as_ref).unwrap_or("");
+                let unbounded = q.starts_with(['+', '*']) || q.contains(",}");
+                if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
+                    return None;
+                }
+                let optional = atom.empty
+                    || q.starts_with(['*', '?'])
+                    || q.starts_with("{0,")
+                    || q.starts_with("{0}");
+                if !optional {
+                    previous.clear()
+                }
+                if unbounded {
+                    previous.extend(&atom.chars)
+                }
+                if !q.starts_with("{0}") && !q.starts_with("{0,0}") {
+                    if nullable {
+                        branch.extend(atom.first)
+                    }
+                    result.chars.extend(atom.chars);
+                }
+                nullable &= optional;
+            }
+            result.ambiguous |= !result.first.is_disjoint(&branch);
+            result.first.extend(branch);
+            result.empty |= nullable;
+            if tokens.next_if(|t| t.as_ref() == "|").is_none() {
+                break;
+            }
+        }
+        Some(result)
+    }
+    group(
+        &mut TOKENS.find_iter(pattern).map(|m| m.as_str()).peekable(),
+        &points,
+    )
+    .is_some()
 }
 fn dynamic(v: &Value) -> bool {
     v["@path"].is_string() || v["@call"].is_string()
@@ -355,14 +478,15 @@ fn dynamic(v: &Value) -> bool {
 
 fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
     // Web Core rejects null expressions. A missing input resolves to null.
-    if component == "Button"
-        && let Some(context) = props
+    if component == "Button" {
+        if let Some(context) = props
             .get_mut("action")
             .and_then(|action| action.pointer_mut("/event/context"))
             .and_then(Value::as_object_mut)
-        && context.get("input") == Some(&Value::Null)
-    {
-        context.remove("input");
+            .filter(|ctx| ctx.get("input") == Some(&Value::Null))
+        {
+            context.remove("input");
+        }
     }
     let extension = match component {
         "Text"
@@ -403,7 +527,9 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
                 .entry("@checks")
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
-                .filter(|_| pattern.as_str().is_some_and(valid_pattern))
+                .filter(|_| {
+                    value["@path"].is_string() && pattern.as_str().is_some_and(valid_pattern)
+                })
                 .ok_or_else(|| Error::Declaration("invalid TextField check".into()))?;
             checks.push(
                 json!({"condition":{"@call":"regex","args":{"value":value,"pattern":pattern}}}),
@@ -428,7 +554,8 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
             o.iter().all(|(k, v)| match k.as_str() {
                 "live" => matches!(v.as_str(), Some("off" | "polite" | "assertive")),
                 "hidden" => v.is_boolean() || dynamic(v),
-                _ => v.is_string() || dynamic(v),
+                "label" | "description" => v.is_string() || dynamic(v),
+                _ => false,
             })
         }) {
             return Err(Error::Declaration("invalid accessibility".into()));
@@ -466,8 +593,12 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     // Ordinary child IDs can alias template nodes. Follow only paths
     // that never cross a template edge, visiting each ID once.
     let mut pending = vec![node.key.clone()];
+    let mut visited = std::collections::BTreeSet::new();
     while let Some(id) = pending.pop() {
-        if let Some(scope) = scopes.remove(&id) {
+        if visited.insert(id.clone()) {
+            let scope = scopes
+                .remove(&id)
+                .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }

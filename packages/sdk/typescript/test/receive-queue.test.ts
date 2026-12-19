@@ -243,18 +243,21 @@ for (const kind of ['websocket', 'unix'] as const) {
     await create('b');
     let write: (value: unknown) => void;
     let responded = barrier();
+    const disconnected = barrier();
     const inspect = (line: string) => {
       if (JSON.parse(line).id === stat.id) responded.resolve();
     };
     if (transport instanceof WebSocketServerTransport) {
       const client = new WebSocket(transport.url!);
       t.after(() => client.terminate());
+      client.on('close', disconnected.resolve);
       client.on('message', (data) => inspect(data.toString()));
       await once(client, 'open');
       write = (value) => client.send(JSON.stringify(value));
     } else {
       const client = createConnection(socketPath(transport));
       t.after(() => client.destroy());
+      client.on('close', disconnected.resolve);
       createInterface({ input: client }).on('line', inspect);
       await once(client, 'connect');
       write = (value) => {
@@ -280,6 +283,15 @@ for (const kind of ['websocket', 'unix'] as const) {
           MAX_PENDING_BYTES / Buffer.byteLength(JSON.stringify(expired)),
         ),
       );
+      write({
+        version: '1.0',
+        error: {
+          surfaceId: '',
+          code: 'VALIDATION_FAILED',
+          path: '/version',
+          message: 'invalid version',
+        },
+      });
       for (let i = 0; i < capacity; i++) write(expired);
       write(stat);
       await responded.promise;
@@ -287,8 +299,19 @@ for (const kind of ['websocket', 'unix'] as const) {
         version: '1.0',
         deleteSurface: { surfaceId: 'a' },
       });
+      responded = barrier();
       write(frame('a', 'late'));
       write(frame('b', 'sibling', payload));
+      // The sibling must fit before a read could drain stale entries.
+      write(stat);
+      assert.equal(
+        await Promise.race([
+          responded.promise.then(() => true),
+          disconnected.promise.then(() => false),
+        ]),
+        true,
+        'queue overflow before sibling admission',
+      );
       assert.equal((await actions.next()).value.action.name, 'sibling');
       await create('a');
       write(frame('a', 'fresh'));

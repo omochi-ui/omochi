@@ -69,6 +69,10 @@ class LocalServerTransportTests(unittest.TestCase):
                     await transport.send(
                         {"version": "1.0", "deleteSurface": {"surfaceId": "a"}}
                     )
+                    writer.write(
+                        b'{"version":"1.0","error":{"surfaceId":"","code":"VALIDATION_FAILED",'
+                        b'"path":"/version","message":"invalid version"}}\n'
+                    )
                     for surface in ["a", "b"]:
                         message = {
                             "version": "1.0",

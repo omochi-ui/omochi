@@ -365,3 +365,35 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
   ]);
   assert.equal(state.temperature, 75);
 });
+
+test('a queued click on a removed button is stale only in the receive loop', async () => {
+  const state = { calls: 0 };
+  const app = new App(state, undefined, undefined, '1.0');
+  const hit = app.action('hit', schema.literal(null), async (_, context) => {
+    await context.update((state) => {
+      state.calls++;
+    });
+  });
+  for (const id of ['main', 'sibling'])
+    app.surface(id, (ui, state) => {
+      ui.text('Ready', { key: 'title' });
+      if (id === 'sibling' || !state.calls)
+        ui.button('Hit', hit.call(null), { key: 'go' });
+    });
+  const click = (surfaceId: string) => ({
+    version: '1.0',
+    action: {
+      surfaceId,
+      name: 'hit',
+      sourceComponentId: 'x676f',
+      timestamp: '2026-12-17T00:00:00Z',
+      context: {},
+    },
+  });
+  const runtime = app.build();
+  await runtime.start(
+    messagesTransport([click('main'), click('main'), click('sibling')]),
+  );
+  assert.equal(state.calls, 2);
+  await assert.rejects(runtime.handle(click('main')), ProtocolError);
+});

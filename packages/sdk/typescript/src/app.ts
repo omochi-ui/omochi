@@ -115,6 +115,8 @@ export class Runtime<
   private reconciler: Reconciler;
   private transport: Transport | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  // A2UI retains sent definitions until the entire surface is deleted.
+  private readonly published = new Map<string, Set<string>>();
   private revision = 0;
   private started = false;
   private closed = false;
@@ -185,7 +187,17 @@ export class Runtime<
       const messages = this.render(surfaceId);
       all.push(...messages);
       if (this.transport)
-        for (const message of messages) await this.transport.send(message);
+        for (const message of messages) {
+          await this.transport.send(message);
+          if (message.version !== '1.0') continue;
+          if ('createSurface' in message)
+            this.published.set(surfaceId, new Set());
+          if ('deleteSurface' in message) this.published.delete(surfaceId);
+          const update = message.updateComponents as
+            { components: { id: string }[] } | undefined;
+          for (const { id } of update?.components ?? [])
+            this.published.get(surfaceId)?.add(id);
+        }
     }
     return all;
   }
@@ -222,6 +234,7 @@ export class Runtime<
     name: string,
     input: JsonValue,
     source?: ActionSource,
+    received = false,
   ): Promise<A2UIMessage[]> {
     const action = this.actions.get(name);
     if (!action)
@@ -239,7 +252,11 @@ export class Runtime<
           preview.render(this.declaration(surfaceId), this.catalog.wireSites);
           exists = preview.hasComponent(surfaceId, sourceComponentId);
         }
-        if (!exists) throw new ProtocolError('unknown action source');
+        if (!exists) {
+          if (received && this.published.get(surfaceId)?.has(sourceComponentId))
+            return [];
+          throw new ProtocolError('unknown action source');
+        }
       }
       const messages: A2UIMessage[] = [];
       let updates: Promise<void> = Promise.resolve();
@@ -273,6 +290,12 @@ export class Runtime<
     });
   }
   async handle(message: JsonObject): Promise<A2UIMessage[]> {
+    return this.handleChecked(message, false);
+  }
+  private async handleChecked(
+    message: JsonObject,
+    received: boolean,
+  ): Promise<A2UIMessage[]> {
     if ('version' in message && message.version !== this.version)
       throw new ProtocolError('A2UI version mismatch');
     let source: ActionSource | undefined;
@@ -313,6 +336,7 @@ export class Runtime<
         ? (context.input ?? null)
         : (payload.input ?? null),
       source,
+      received,
     );
   }
   dispatch(message: JsonObject): Promise<A2UIMessage[]> {
@@ -396,7 +420,7 @@ export class Runtime<
           const message = result.value;
           let responses: A2UIMessage[];
           try {
-            responses = await this.handle(message);
+            responses = await this.handleChecked(message, true);
           } catch (error) {
             if (error instanceof InputValidationError) continue;
             throw error;

@@ -50,6 +50,10 @@ class WireTests(unittest.TestCase):
         messages = Reconciler(version="1.0").render(
             declaration,
             (
+                ("Badge", "metadata", "literal"),
+                ("Badge", "panels.*.child", "child"),
+                ("Badge", "panels.*.title", "expression"),
+                ("Badge", "action.event.context", "fields"),
                 ("Badge", "children", "children"),
                 ("Badge", "dynamic", "expression"),
                 ("Badge", "catalogId", "literal"),
@@ -119,6 +123,39 @@ class WireTests(unittest.TestCase):
             else:
                 with self.assertRaises(ProtocolError):
                     validate_client(frame, {"main"}, "demo")
+
+    def test_tuple_replay_and_combined_depth(self) -> None:
+        snapshot = A2uiSnapshot()
+        rows = ({"n": 1},)
+        create = fixture("snapshot")["messages"][0]
+        create["createSurface"]["dataModel"] = {"rows": rows}
+        snapshot.apply(create)
+        rows[0]["n"] = 42
+        first = snapshot.messages()[-1]["updateDataModel"]["value"]["rows"]
+        self.assertEqual(first, [{"n": 1}])
+        first[0]["n"] = 75
+        self.assertEqual(
+            snapshot.messages()[-1]["updateDataModel"]["value"]["rows"], [{"n": 1}]
+        )
+
+        ir = fixture("basic")["declaration"]
+        r = Reconciler(version="1.0")
+
+        def render(data: dict[str, Any]) -> Any:
+            return r.render(
+                Declaration("main", ir["catalogId"], node(ir["root"]), data)
+            )
+
+        render({"z": 0})
+        deep: Any = 0
+        for _ in range(124):
+            deep = {"child": deep}
+        with self.assertRaisesRegex(DeclarationError, "depth"):
+            render({"a": deep, "z": 1})
+        self.assertEqual(
+            [m["updateDataModel"]["path"] for m in render({"a": 1, "z": 1})],
+            ["/a", "/z"],
+        )
 
     def test_generation_metadata(self) -> None:
         snapshot = A2uiSnapshot()
@@ -218,6 +255,12 @@ class WireTests(unittest.TestCase):
                 "main", ir["catalogId"], node(ir["root"]), case["before"]
             )
             reconciler = Reconciler(version="1.0")
+            if "binding" in case:
+                declaration.root = Node(
+                    "root",
+                    "TextField",
+                    {"label": "Input", "value": {"path": case["binding"]}},
+                )
             initial = reconciler.render(declaration)
             client = A2uiSnapshot()
             if "edit" in case:
@@ -236,7 +279,9 @@ class WireTests(unittest.TestCase):
                 for message in changes:
                     client.apply(message)
                 self.assertEqual(
-                    client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                    client.messages()[2]["updateDataModel"]["value"][
+                        case.get("expectedKey", "inputs")
+                    ],
                     case["expectedInputs"],
                 )
 

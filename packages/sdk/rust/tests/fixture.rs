@@ -346,3 +346,38 @@ async fn v1_actions() {
         .collect();
     assert_eq!(&sent.lock().unwrap()[1..], expected);
 }
+
+#[tokio::test]
+async fn queued_click_on_removed_button_is_stale_only_in_receive_loop() {
+    let mut app = App::new(0).with_version(omochi_ui::WireVersion::V1);
+    let hit = app
+        .action::<(), _, _>("hit", |_, ctx| async move {
+            ctx.update(|calls| *calls += 1).await
+        })
+        .unwrap();
+    for id in ["main", "sibling"] {
+        let hit = hit.clone();
+        app.surface(id, move |ui, calls| {
+            ui.add(Text::new("Ready").key("title"))?;
+            if id == "sibling" || *calls == 0 {
+                ui.add(Button::new("Hit").key("go").on_press(hit.call(())?))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    let click = |id| json!({"version":"1.0","action":{"surfaceId":id,"name":"hit","sourceComponentId":"x676f","timestamp":"2026-12-17T00:00:00Z","context":{}}});
+    let mut runtime = app.build();
+    runtime
+        .start_with(messages_transport(
+            vec![click("main"), click("main"), click("sibling")],
+            Arc::default(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(runtime.read(|calls| *calls).await, 2);
+    assert!(matches!(
+        runtime.handle(click("main")).await,
+        Err(Error::Protocol(_))
+    ));
+}

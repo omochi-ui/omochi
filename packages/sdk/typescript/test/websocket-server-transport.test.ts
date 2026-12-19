@@ -431,6 +431,8 @@ test('queued actions expire at surface recreation', async (t) => {
   send('expired');
   while (transport['received'].length < 2) await Bun.sleep(1);
   assert.deepEqual((await iterator.next()).value, action('first'));
+  // Still in the socket when the server publishes a new generation.
+  send('in-flight');
   await transport.send({
     version: '1.0',
     deleteSurface: { surfaceId: 'main' },

@@ -108,8 +108,6 @@ impl Backend {
                         let mut scope = None;
                         let message = match command {
                             Command::Action(action)=>{
-                                if let Some((surface, subscription)) = &action.scope
-                                    && (surface.is_cancelled() || subscription.is_cancelled()) { continue; }
                                 if shared.state.lock().await.snapshot.check_client(&action.message,None).is_err(){continue;}
                                 scope = action.scope;
                                 action.message
@@ -125,9 +123,11 @@ impl Backend {
                         };
                         let write = tokio::time::timeout(Duration::from_secs(5),output.send(message.to_string()));
                         if let Some((surface, subscription)) = scope {
+                            if surface.is_cancelled() || subscription.is_cancelled() { continue; }
+                            // Once admitted, complete this bounded JSONL frame even
+                            // if its browser closes. The writer is shared by all tabs.
                             tokio::select! {
                                 _ = surface.cancelled() => bail!("Surface expired during action write"),
-                                _ = subscription.cancelled() => bail!("subscription ended during action write"),
                                 result = write => result??,
                             }
                         } else { write.await??; }

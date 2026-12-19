@@ -6,6 +6,7 @@ from typing import Any, Literal
 from . import v1
 from .errors import DeclarationError
 from .ir import Node
+from .snapshot import _clone
 
 WireVersion = Literal["1.0"]
 PROTOCOL_VERSION = "1.0"
@@ -54,6 +55,10 @@ class SurfaceWire:
             )
         ):
             raise DeclarationError("unrepresentable data patch")
+        try:
+            value = _clone(value, 3 + (0 if path == "/" else len(parts)))
+        except ValueError as error:
+            raise DeclarationError("unrepresentable data patch depth") from error
         update["value"] = value if present else None
         return {"version": self.version, "updateDataModel": update}
 
