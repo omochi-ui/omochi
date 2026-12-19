@@ -327,17 +327,22 @@ function safeRepeats(pattern: string) {
     chars: Set<number>;
     empty: boolean;
     ambiguous: boolean;
+    repeated: boolean;
   } {
     const first = new Set<number>(),
       chars = new Set<number>();
     let empty = false,
       ambiguous = false;
+    let terms = 0,
+      repeated = false,
+      nestedAlternatives = false;
     do {
       let nullable = true;
       const branch = new Set<number>(),
         previous = new Set<number>();
       while (i < tokens.length && ![')', '|'].includes(tokens[i]!)) {
         const token = tokens[i++]!;
+        terms++;
         let atom;
         if (token.startsWith('(')) {
           atom = group();
@@ -354,10 +359,13 @@ function safeRepeats(pattern: string) {
             chars: matches,
             empty: false,
             ambiguous: false,
+            repeated: false,
           };
         }
         const q = /^[+*?{]/.test(tokens[i] ?? '') ? tokens[i++]! : '';
-        const unbounded = /^[+*]|,\}/.test(q);
+        nestedAlternatives = !q && atom.ambiguous;
+        const unbounded = (!q && atom.repeated) || /^[+*]|,\}/.test(q);
+        repeated = unbounded;
         if (unbounded && (atom.ambiguous || overlap(previous, atom.chars)))
           safe = false;
         const optional = atom.empty || /^[*?]|\{0[,}]/.test(q);
@@ -373,9 +381,16 @@ function safeRepeats(pattern: string) {
       for (const n of branch) first.add(n);
       empty ||= nullable;
       if (tokens[i] !== '|') break;
+      terms += 2;
       i++;
     } while (true);
-    return { first, chars, empty, ambiguous };
+    return {
+      first,
+      chars,
+      empty,
+      ambiguous: ambiguous || (terms === 1 && nestedAlternatives),
+      repeated: terms === 1 && repeated,
+    };
   }
   group();
   return safe;

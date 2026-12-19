@@ -67,6 +67,18 @@ impl Reconciler {
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
         }
         let (component_values, components) = flatten(&declaration.root);
+        if self.version == WireVersion::V1 {
+            let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
+                crate::v1::BASIC_V1
+            } else {
+                &declaration.catalog_id
+            });
+            for (_, node) in &component_values {
+                if !crate::snapshot::valid_common(&Value::Object(node.clone()), &catalog) {
+                    return Err(Error::Declaration("invalid component".into()));
+                }
+            }
+        }
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous
@@ -77,7 +89,8 @@ impl Reconciler {
             previous = None;
         }
         if let Some(previous) = previous {
-            if self.version == WireVersion::V1 && previous.data.get("") != declaration.data.get("")
+            if self.version == WireVersion::V1
+                && !optional_equal(previous.data.get(""), declaration.data.get(""))
             {
                 return Err(Error::Declaration("cannot patch the empty root key".into()));
             }
@@ -95,12 +108,26 @@ impl Reconciler {
                 .filter_map(|node| node.get("value")?.get("@path")?.as_str())
                 .map(|path| if path.starts_with('/') { path } else { "*" })
                 .collect();
+            let before = Value::Object(previous.data);
             for change in data_diff(
-                &Value::Object(previous.data),
+                &before,
                 &Value::Object(declaration.data.clone()),
                 "",
                 &bindings,
             ) {
+                if self.version == WireVersion::V1 && !bindings.contains(change.path.as_str()) {
+                    if let (Some(left), Some(right)) = (before.pointer(&change.path), &change.value)
+                    {
+                        if left.is_array()
+                            && right.is_array()
+                            && protects_draft(left, right, &change.path, &bindings)
+                        {
+                            return Err(Error::Declaration(
+                                "array replacement would reset an input".into(),
+                            ));
+                        }
+                    }
+                }
                 messages.push(wire.data(&change.path, change.value)?);
             }
             let local_keys: BTreeSet<_> = previous
@@ -204,6 +231,14 @@ fn json_equal(a: &Value, b: &Value) -> bool {
     }
 }
 
+fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => json_equal(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 fn protects_draft(a: &Value, b: &Value, path: &str, bindings: &BTreeSet<&str>) -> bool {
     if (path.starts_with("/inputs/") || bindings.contains(path) || bindings.contains("*"))
         && json_equal(a, b)
@@ -238,7 +273,7 @@ fn data_diff(before: &Value, after: &Value, path: &str, bindings: &BTreeSet<&str
         if !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
             // rejects null writes and empty keys on individual fields.
-            && (left.get("") != right.get("")
+            && (!optional_equal(left.get(""),right.get(""))
                 || right
                     .iter()
                     .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protects_draft(before,after,path,bindings)

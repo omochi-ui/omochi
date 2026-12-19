@@ -175,6 +175,11 @@ impl Gateway {
                 // create write advances the delivered generation exactly once.
                 let delivered = AtomicU64::new(watermark);
                 let mut events = subscription.events;
+                // v4 actions have no generation echo. A write can finish while
+                // the peer still displays the old surface. Never reuse an ID
+                // on this stream: the Hub reopens it with a fresh snapshot.
+                let mut retired = std::collections::HashSet::new();
+                let mut retired_bytes = 0;
                 let read = async {
                     while let Some(action) = read_frame::<_, Value>(&mut reader).await? {
                         self.action_from(
@@ -193,6 +198,24 @@ impl Gateway {
                         let message = events.recv().await.context(
                             "service closed or subscriber lagged; reconnect for a fresh snapshot",
                         )?;
+                        if let Some(id) = message
+                            .pointer("/deleteSurface/surfaceId")
+                            .and_then(Value::as_str)
+                        {
+                            if retired.insert(id.to_owned()) {
+                                retired_bytes += id.len();
+                            }
+                            if retired.len() > 1024 || retired_bytes > 64 * 1024 {
+                                return Ok(());
+                            }
+                        }
+                        if message
+                            .pointer("/createSurface/surfaceId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| retired.contains(id))
+                        {
+                            return Ok(());
+                        }
                         send(
                             &mut writer,
                             &ServiceFrame::Message {

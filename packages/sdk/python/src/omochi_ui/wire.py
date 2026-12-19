@@ -6,7 +6,7 @@ from typing import Any, Literal
 from . import v1
 from .errors import DeclarationError
 from .ir import Node
-from .snapshot import _clone
+from .snapshot import _clone, _common
 
 WireVersion = Literal["1.0"]
 PROTOCOL_VERSION = "1.0"
@@ -142,6 +142,10 @@ def flatten(
             set_pointer(value, slot.path, slot_value)
         if node_id in result:
             raise DeclarationError(f"duplicate component key {node.key}")
+        try:
+            _common(value, catalog_id)
+        except ValueError as error:
+            raise DeclarationError(str(error)) from error
         scopes[node_id] = scope
         result[node_id] = value
         return node_id

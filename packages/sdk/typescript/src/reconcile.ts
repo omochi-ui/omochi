@@ -123,6 +123,13 @@ function dataDiff(
       return dataDiff(left[key]!, right[key]!, bindings, childPath);
     });
   }
+  if (
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    !bindings.has(path) &&
+    protectsDraft(before, after, path, bindings)
+  )
+    throw new DeclarationError('array replacement would reset an input');
   return [{ path: path || '/', value: clone(after) }];
 }
 

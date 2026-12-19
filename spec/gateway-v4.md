@@ -83,6 +83,12 @@ The reverse direction carries A2UI client actions/errors. Hub browser surface ID
 are `<nodeId>~<serviceId>/<surfaceId>`; SDK-facing IDs remain unchanged. The client sends
 only the event context. Full model metadata is rejected.
 
+A v4 action cannot echo a Surface generation. Before reusing a deleted ID,
+the Gateway ends that service stream and the Hub resubscribes for a fresh
+snapshot. Other service streams stay connected. The Gateway also renews
+a stream when its deleted-ID history exceeds 1,024 entries or 64 KiB.
+An action from a previous subscription is never replayed.
+
 The snapshot retains one component definition per ID in first-insertion order.
 Replacements apply in wire order, including repeated IDs in a single batch.
 A replacement that omits `component` inherits the preceding type for that ID.
