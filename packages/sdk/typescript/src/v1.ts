@@ -96,10 +96,30 @@ const common = new Set([
   'accessibility.hidden',
   'checks.*.condition',
 ]);
+export interface IndexScope {
+  usesIndex: boolean;
+  children: string[];
+}
+
+// A node in a template slot can also be referenced by an ordinary child ID.
+// Only paths from root that never cross a template edge lack an index.
+export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
+  const pending = ['root'];
+  while (pending.length) {
+    const id = pending.pop()!;
+    const scope = scopes.get(id);
+    if (!scope) continue;
+    scopes.delete(id);
+    if (scope.usesIndex)
+      throw new DeclarationError('@index outside a template');
+    for (const child of scope.children) pending.push(child);
+  }
+}
+
 function validateCalls(
   value: JsonValue,
   catalog: string,
-  inTemplate: boolean,
+  scope: IndexScope,
 ): void {
   if (!value || typeof value !== 'object') return;
   if (
@@ -116,22 +136,27 @@ function validateCalls(
     (!record(value.args) || !validPattern(value.args.pattern))
   )
     throw new DeclarationError('invalid regex check');
-  if (!inTemplate && !Array.isArray(value) && value['@call'] === '@index')
-    throw new DeclarationError('@index outside a template');
-  for (const item of Object.values(value))
-    validateCalls(item, catalog, inTemplate);
+  if (!Array.isArray(value) && value['@call'] === '@index')
+    scope.usesIndex = true;
+  for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 export function properties(
   props: JsonObject,
   component: string,
   catalog: string,
-  inTemplate: boolean,
+  scope: IndexScope,
   sites: WireSites = [],
 ): JsonObject {
   const custom = new Map<string, string>();
   if (catalog !== BASIC_V1) {
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
+  }
+  function child(value: JsonValue): JsonValue {
+    if (typeof value !== 'string') return value;
+    const id = componentId(value);
+    scope.children.push(id);
+    return id;
   }
   function encode(path: string, value: JsonValue, kind?: string): JsonValue {
     const site = component + '.' + path;
@@ -141,19 +166,18 @@ export function properties(
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
       const result = expression(value);
-      validateCalls(result, catalog, inTemplate);
+      validateCalls(result, catalog, scope);
       return result;
     }
     if (
       (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
       typeof value === 'string'
     )
-      return componentId(value);
+      return path === 'children.componentId'
+        ? componentId(value)
+        : child(value);
     if (kind === 'children') {
-      if (Array.isArray(value))
-        return value.map((id) =>
-          typeof id === 'string' ? componentId(id) : id,
-        );
+      if (Array.isArray(value)) return value.map(child);
       if (
         value &&
         typeof value === 'object' &&
@@ -181,6 +205,8 @@ export function properties(
         name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
+      if (name === 'catalogId' && custom.has(name))
+        return [name, encode(name, value, custom.get(name))];
       if (name === 'catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
       return [
@@ -212,7 +238,30 @@ function validPattern(pattern: unknown): boolean {
   // Escapes and character classes are atoms, even when they contain '+'.
   if (/\\(?:[1-9kpP])/u.test(pattern.replaceAll('\\\\', ''))) return false;
   const syntax = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gu, 'x');
-  return !/\(\?<|\([^)]*[*+][^)]*\)[*+{]/u.test(syntax);
+  // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
+  const groups = [false];
+  let closed = false;
+  let quantified = false;
+  const tokens = /\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|./gsu;
+  for (const [token, min, range] of syntax.matchAll(tokens)) {
+    const repeat = '*+?{'.includes(token[0]);
+    if (token === '(?') return false;
+    if (token.startsWith('(')) groups.push(false);
+    else if (token === ')') {
+      closed = groups.pop()!;
+      groups[groups.length - 1] ||= closed;
+    } else if (repeat) {
+      if (quantified || token === '{') return false;
+      const upper = range === undefined ? min : range.slice(1);
+      const max = token[0] === '?' ? 1 : upper ? Number(upper) : Infinity;
+      if (Number(min) > 65535 || Number(upper) > 65535 || (closed && max > 1))
+        return false;
+      groups[groups.length - 1] ||= max === Infinity;
+    }
+    if (token !== ')') closed = false;
+    quantified = repeat;
+  }
+  return true;
 }
 
 export function basic(component: string, props: JsonObject): void {
