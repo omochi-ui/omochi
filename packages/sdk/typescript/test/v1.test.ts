@@ -214,6 +214,53 @@ test('model rows are independent JSON values even for shared inputs', () => {
   }
 });
 
+test('inline and incremental values leave room for their replay envelopes', () => {
+  function nested(depth: number) {
+    let value: JsonValue = 1;
+    while (depth-- > 0) value = { a: value };
+    return value;
+  }
+  for (const component of [false, true]) {
+    const limit = component ? 122 : 124;
+    for (const inline of [true, false]) {
+      const snapshot = new A2uiSnapshot();
+      const create = { surfaceId: 's', catalogId: 'custom' };
+      if (!inline) snapshot.apply({ version: '1.0', createSurface: create });
+      const apply = (depth: number) => {
+        const body: Record<string, JsonValue> = component
+          ? {
+              components: [
+                { id: 'root', component: 'Panel', payload: nested(depth) },
+              ],
+            }
+          : inline
+            ? { dataModel: nested(depth) }
+            : { path: '/a'.repeat(depth), value: 1 };
+        if (inline)
+          snapshot.apply({
+            version: '1.0',
+            createSurface: { ...create, ...body },
+          });
+        else if (component)
+          snapshot.apply({
+            version: '1.0',
+            updateComponents: { surfaceId: 's', ...body },
+          });
+        else
+          snapshot.apply({
+            version: '1.0',
+            updateDataModel: { surfaceId: 's', ...body },
+          });
+      };
+      const before = snapshot.messages();
+      assert.throws(() => apply(limit + 1), /depth/);
+      assert.deepEqual(snapshot.messages(), before);
+      apply(limit);
+      assert.equal(snapshot.messages().length, 2);
+    }
+  }
+});
+
 test('custom catalog static fields survive replay verbatim', () => {
   const snapshot = new A2uiSnapshot();
   const components = [

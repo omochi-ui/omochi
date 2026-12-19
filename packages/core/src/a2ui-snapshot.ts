@@ -182,11 +182,14 @@ export function parseSurfaceMessage(value: unknown): Message {
       ('dataModel' in payload && !record(payload.dataModel)))
   )
     throw new Error('invalid createSurface');
+  if (kind === 'createSurface') validateReplayDepth(payload.metadata);
   if (kind === 'updateComponents' || 'components' in payload) {
     if (!Array.isArray(payload.components) || !payload.components.length)
       throw new Error('expected components');
     const ids = new Set<string>();
     for (const node of payload.components) {
+      // Account for the service frame, message, body and components array.
+      validateReplayDepth(node, 4);
       if (
         !record(node) ||
         typeof node.id !== 'string' ||
