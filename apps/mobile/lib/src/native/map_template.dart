@@ -12,7 +12,18 @@ final _instances = Expando<_Children>();
 
 // Core writes form edits straight to DataModel. Preflight those bindings
 // before a selection or a write to an array index creates any new children.
-ComponentProps guardFormBinding(LayoutNode node, ComponentProps props) {
+typedef FormEdit = void Function(
+  LayoutNode node,
+  String path,
+  Object? before,
+  Object? after,
+);
+
+ComponentProps guardFormBinding(
+  LayoutNode node,
+  ComponentProps props,
+  FormEdit onEdit,
+) {
   final binding = props.writable('value');
   if (binding == null) return props;
   final context = node.context!;
@@ -26,7 +37,9 @@ ComponentProps guardFormBinding(LayoutNode node, ComponentProps props) {
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);
       }
+      final before = context.surface.dataModel.get(path);
       binding.set(value);
+      onEdit(node, path, before, context.surface.dataModel.get(path));
     }, binding.path),
   });
 }
@@ -52,6 +65,7 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   final context = parent.context!;
   final template = context.componentModel.properties['children'];
   if (template is! Map) {
+    _instances[parent]?.clear();
     return props.children('children');
   }
   final path = context.dataContext.resolvePath(template['path'] as String);
@@ -71,6 +85,9 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   for (final key in rows.keys.cast<String>().take(
     core.maxDynamicChildListSize,
   )) {
+    // Core trims a trailing slash, so a relative write from an empty
+    // segment would target the parent object. Never bind such a row.
+    if (key.isEmpty) continue;
     final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
     final child = children.get(
       template['componentId'] as String,

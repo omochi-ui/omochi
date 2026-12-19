@@ -22,6 +22,7 @@ List<CatalogImplementation> nativeCatalogs(
   GatewayImageRequest Function(String, String) read, {
   required bool Function() useHub,
   required NativeModalRegistry modals,
+  required FormEdit onEdit,
 }) {
   CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
@@ -186,7 +187,7 @@ List<CatalogImplementation> nativeCatalogs(
                   props = ComponentProps({...props}..remove('posterUrl'));
                 }
               }
-              props = guardFormBinding(node, props);
+              props = guardFormBinding(node, props, onEdit);
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)

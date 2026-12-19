@@ -89,6 +89,10 @@ void validateComponents(Object? components, String catalog) {
   }
 }
 
+class ExpansionExceeded extends FormatException {
+  const ExpansionExceeded() : super('Surface expansion limit exceeded');
+}
+
 /// Count instances, including repeated references and every template row,
 /// before passing a candidate to Core's resolver or the object-list adapter.
 /// Only the active branch is a cycle: shared children remain legal.
@@ -99,16 +103,14 @@ void validateExpansion(
   ({String path, Object? value})? edit,
   int maxNodes = 10000,
 }) {
-  final changes = {
-    for (final item in components ?? const [])
-      item['id'] as String: item as Map,
-  };
+  final changes = <String, Map>{};
   final ancestors = <String>{};
   core.DataModel? candidate;
   var remaining = maxNodes;
   void visit(String id, String path) {
-    if (--remaining < 0 || ancestors.length > 50 || !ancestors.add(id)) {
-      throw const FormatException('Surface expansion limit or cycle');
+    if (--remaining < 0) throw const ExpansionExceeded();
+    if (ancestors.length > 50 || !ancestors.add(id)) {
+      throw const FormatException('Surface depth limit or cycle');
     }
     final props = changes[id] ?? surface?.componentsModel.get(id)?.properties;
     if (props != null) {
@@ -155,6 +157,24 @@ void validateExpansion(
   }
 
   try {
+    // Component replacement notifies mounted resolvers synchronously, before
+    // later entries can shrink a temporarily oversized graph. Leaf updates
+    // cannot increase the number of instances (placeholders already count).
+    for (final item in components ?? const []) {
+      changes[item['id'] as String] = item as Map;
+      if (surface != null &&
+          const [
+            'child',
+            'children',
+            'trigger',
+            'content',
+            'tabs',
+          ].any(item.containsKey)) {
+        remaining = maxNodes;
+        visit(surface.rootId, '/');
+      }
+    }
+    remaining = maxNodes;
     visit(surface?.rootId ?? 'root', '/');
   } finally {
     candidate?.dispose();
@@ -166,6 +186,7 @@ void validateExpansion(
 Json patchedModel(Object? current, Json body) {
   final path = body['path'] ?? '/';
   final value = body['value'];
+  final deleting = value == null;
   if (!body.containsKey('value') ||
       path is! String ||
       path.isNotEmpty && !path.startsWith('/') ||
@@ -189,7 +210,7 @@ Json patchedModel(Object? current, Json body) {
   final numeric = RegExp(r'^(0|[1-9][0-9]*)$');
   Object? patch(Object? node, int depth) {
     if (depth == parts.length) return value;
-    if (value == null && node == null) return null;
+    if (deleting && node == null) return null;
     final key = parts[depth];
     final last = depth + 1 == parts.length;
     if (node is List || node == null && numeric.hasMatch(key)) {
@@ -198,11 +219,11 @@ Json patchedModel(Object? current, Json body) {
       if (!numeric.hasMatch(key) ||
           index == null ||
           index > 10000 ||
-          last && value == null) {
+          last && deleting) {
         _invalid();
       }
       if (index >= list.length) {
-        if (value == null) return node;
+        if (deleting) return node;
         gaps -= index - list.length;
         if (gaps < 0) _invalid();
         list.length = index + 1;
@@ -211,15 +232,15 @@ Json patchedModel(Object? current, Json body) {
       return list;
     }
     if (node != null && node is! Map) {
-      if (value == null) return node;
+      if (deleting) return node;
       _invalid();
     }
     final map = node is Map
         ? Map<String, dynamic>.from(node)
         : <String, dynamic>{};
-    if (value == null && last) {
+    if (deleting && last) {
       map.remove(key);
-    } else if (value != null || map[key] != null) {
+    } else if (!deleting || map[key] != null) {
       map[key] = patch(map[key], depth + 1);
     }
     return map;

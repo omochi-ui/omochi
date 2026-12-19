@@ -30,17 +30,19 @@ class ActionInputFunction {
         if (context.index == null) {
           throw StateError('@index requires a template instance');
         }
-        final index = context.resolveDynamicValue(<String, dynamic>{
-          '@call': name,
-          'args': await _fields(args, depth),
-        });
-        if (index is! num) throw StateError('Unable to evaluate @index');
-        return index;
+        if (args.isEmpty) return context.index;
+        final offset = await resolve(args['offset'], depth + 1);
+        if (args.length != 1 || offset is! num || !offset.isFinite) {
+          throw StateError('@index requires a finite offset');
+        }
+        return context.index! + offset;
       }
       if (functions != null && !functions!.contains(name)) {
         throw StateError('Unsupported action input function: $name');
       }
-      return invoke(name, await _fields(args, depth), context);
+      final output = invoke(name, await _fields(args, depth), context);
+      final result = output is Future ? await output : output;
+      return result is ReadonlySignal ? result.value : result;
     }
     return _fields(value, depth);
   }

@@ -99,6 +99,138 @@ abstract class AppMessages {
     Locale('ja'),
   ];
 
+  /// No description provided for @expansionExceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'This screen has too many items to display. It will reopen when the number of items decreases.'**
+  String get expansionExceeded;
+
+  /// No description provided for @reviewDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnected. Input values were reset. Review before sending.'**
+  String get reviewDraft;
+
+  /// No description provided for @restoreDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore edits'**
+  String get restoreDraft;
+
+  /// No description provided for @useNewValues.
+  ///
+  /// In en, this message translates to:
+  /// **'Use current values'**
+  String get useNewValues;
+
+  /// No description provided for @reconnectingApps.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection lost. Reconnecting…'**
+  String get reconnectingApps;
+
+  /// No description provided for @pasteInvitation.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste invitation'**
+  String get pasteInvitation;
+
+  /// No description provided for @keyringUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock the system keyring and retry. On Linux, start and unlock GNOME Keyring or another Secret Service provider.'**
+  String get keyringUnavailable;
+
+  /// No description provided for @hubReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready'**
+  String get hubReady;
+
+  /// No description provided for @hubConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get hubConnected;
+
+  /// No description provided for @hubStarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting'**
+  String get hubStarting;
+
+  /// No description provided for @hubUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get hubUnavailable;
+
+  /// No description provided for @hubSuspended.
+  ///
+  /// In en, this message translates to:
+  /// **'Suspended'**
+  String get hubSuspended;
+
+  /// No description provided for @hubStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get hubStopped;
+
+  /// No description provided for @hubReconnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnecting'**
+  String get hubReconnecting;
+
+  /// No description provided for @openApp.
+  ///
+  /// In en, this message translates to:
+  /// **'Open {app}'**
+  String openApp(Object app);
+
+  /// No description provided for @mediaAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get mediaAudio;
+
+  /// No description provided for @mediaVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get mediaVideo;
+
+  /// No description provided for @mediaFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Media could not be loaded.'**
+  String get mediaFailed;
+
+  /// No description provided for @mediaUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This media format is not supported.'**
+  String get mediaUnsupported;
+
+  /// No description provided for @mediaPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get mediaPlay;
+
+  /// No description provided for @mediaPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get mediaPause;
+
+  /// No description provided for @mediaResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume'**
+  String get mediaResume;
+
   /// No description provided for @apps.
   ///
   /// In en, this message translates to:
@@ -132,7 +264,7 @@ abstract class AppMessages {
   /// No description provided for @invitationExample.
   ///
   /// In en, this message translates to:
-  /// **'omochi://invite/…'**
+  /// **'omochi://invite/…  /  https://…/#g:…'**
   String get invitationExample;
 
   /// No description provided for @forget.
@@ -318,7 +450,7 @@ abstract class AppMessages {
   /// No description provided for @startWithInvitation.
   ///
   /// In en, this message translates to:
-  /// **'Open a gateway invitation or add one in Connections.'**
+  /// **'On the host, run omochi-ui gateway --remote --pair, then paste the invitation link here.'**
   String get startWithInvitation;
 
   /// No description provided for @waitingForApps.

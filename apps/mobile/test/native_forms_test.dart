@@ -302,6 +302,88 @@ void main() {
     hub.dispose();
   });
 
+  for (final changed in [false, true]) {
+    testWidgets(
+      'review unsent edits after reconnect with changed default=$changed',
+      (tester) async {
+        final client = TestClient();
+        final hub = session(client);
+        await tester.pumpWidget(
+          MobileApp(links: const Stream.empty(), session: hub),
+        );
+        await tester.pumpAndSettle();
+        void show(TestScope scope, String initial) {
+          client.scope = scope;
+          client.onMessage(
+            _create(
+              [
+                {
+                  'id': 'root',
+                  'component': 'Column',
+                  'children': ['entry', 'go'],
+                },
+                {
+                  'id': 'entry',
+                  'component': 'TextField',
+                  'label': 'Note',
+                  'value': {'@path': '/note'},
+                },
+                {
+                  'id': 'go',
+                  'component': 'Button',
+                  'child': 'label',
+                  'action': {
+                    'event': {
+                      'name': 'run',
+                      'userMessage': {
+                        '@call': 'formatString',
+                        'args': {'value': r'Selected ${/note}'},
+                      },
+                    },
+                  },
+                },
+                {'id': 'label', 'component': 'Text', 'text': 'Run'},
+              ],
+              data: {'note': initial},
+            ),
+          );
+        }
+
+        show(TestScope('old'), 'Original');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('counter'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(modern.TextField), '編集');
+        await tester.pumpAndSettle();
+        expect(hub.contextForSurface(counterId).dataModel.get('/note'), '編集');
+        client.onRetract(channelOf(counterId));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Reconnecting'), findsOneWidget);
+        final fresh = TestScope('new');
+        show(fresh, changed ? 'Changed' : 'Original');
+        await tester.pumpAndSettle();
+        expect(find.text('Run'), findsNothing);
+        expect(
+          find.text('Restore edits'),
+          changed ? findsNothing : findsOneWidget,
+        );
+        expect(fresh.actions, isEmpty);
+        await tester.tap(
+          find.text(changed ? 'Use current values' : 'Restore edits'),
+        );
+        await tester.pumpAndSettle();
+        expect(fresh.actions, isEmpty);
+        await tester.tap(find.text('Run'));
+        await tester.pumpAndSettle();
+        expect(
+          fresh.actions.single['action']['userMessage'],
+          changed ? 'Selected Changed' : 'Selected 編集',
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets('Hub video never loads its network poster', (tester) async {
     final hub = HubSession();
     hub.receive(

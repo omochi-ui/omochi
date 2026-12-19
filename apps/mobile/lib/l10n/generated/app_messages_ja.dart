@@ -12,6 +12,75 @@ class AppMessagesJa extends AppMessages {
   AppMessagesJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get expansionExceeded => '表示できる件数を超えています。件数が減ると、この画面が再表示されます。';
+
+  @override
+  String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
+
+  @override
+  String get restoreDraft => '下書きを復元';
+
+  @override
+  String get useNewValues => '現在の値を使う';
+
+  @override
+  String get reconnectingApps => '接続が切れました。再接続しています…';
+
+  @override
+  String get pasteInvitation => '招待を貼り付ける';
+
+  @override
+  String get keyringUnavailable =>
+      '端末の鍵ストアを解除してから再試行してください。Linux では GNOME Keyring などの Secret Service を起動してロックを解除します。';
+
+  @override
+  String get hubReady => '準備完了';
+
+  @override
+  String get hubConnected => '接続済み';
+
+  @override
+  String get hubStarting => '接続中';
+
+  @override
+  String get hubUnavailable => '利用できません';
+
+  @override
+  String get hubSuspended => '一時停止中';
+
+  @override
+  String get hubStopped => '停止中';
+
+  @override
+  String get hubReconnecting => '再接続中';
+
+  @override
+  String openApp(Object app) {
+    return '$appを開く';
+  }
+
+  @override
+  String get mediaAudio => '音声';
+
+  @override
+  String get mediaVideo => '動画';
+
+  @override
+  String get mediaFailed => 'メディアを読み込めませんでした。';
+
+  @override
+  String get mediaUnsupported => 'このメディア形式には対応していません。';
+
+  @override
+  String get mediaPlay => '再生';
+
+  @override
+  String get mediaPause => '一時停止';
+
+  @override
+  String get mediaResume => '再開';
+
+  @override
   String get apps => 'アプリ';
 
   @override
@@ -27,7 +96,7 @@ class AppMessagesJa extends AppMessages {
   String get gatewayInvitation => 'ゲートウェイへの招待';
 
   @override
-  String get invitationExample => 'omochi://invite/…';
+  String get invitationExample => 'omochi://invite/…  /  https://…/#g:…';
 
   @override
   String get forget => '登録を解除';
@@ -133,7 +202,8 @@ class AppMessagesJa extends AppMessages {
   String get continueButton => '続ける';
 
   @override
-  String get startWithInvitation => 'ゲートウェイへの招待を開くか、「接続」から追加してください。';
+  String get startWithInvitation =>
+      'ホストで omochi-ui gateway --remote --pair を実行し、発行された招待リンクを貼り付けてください。';
 
   @override
   String get waitingForApps => 'ゲートウェイのアプリを待っています…';
