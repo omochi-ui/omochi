@@ -1,5 +1,5 @@
 import * as v1 from './v1.js';
-import { BASIC_CATALOG } from './catalog.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { WireVersion } from './types.js';
 import { setOwn } from './json.js';
@@ -70,6 +70,7 @@ export function flatten(
   version: WireVersion,
   root: NodeIR,
   catalogId: string,
+  sites?: WireSites,
 ): Map<string, JsonObject> {
   const modern = version === '1.0';
   if (modern && root.key !== 'root')
@@ -110,7 +111,7 @@ export function flatten(
     if (Array.isArray(target)) target[Number(last)] = value;
     else setOwn(target, last, value);
   };
-  const visit = (node: NodeIR): string => {
+  const visit = (node: NodeIR, inTemplate = false): string => {
     const id = modern ? v1.componentId(node.key) : node.key;
     const value: JsonObject = {
       id,
@@ -120,6 +121,8 @@ export function flatten(
             node.props,
             node.component,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
+            inTemplate,
+            sites,
           )
         : structuredClone(node.props)),
     };
@@ -127,7 +130,9 @@ export function flatten(
       v1.basic(node.component, value);
     if (modern) v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
-      const ids = slot.nodes.map(visit);
+      const ids = slot.nodes.map((child) =>
+        visit(child, inTemplate || slot.kind === 'template'),
+      );
       if (slot.kind === 'single') {
         if (ids.length !== 1)
           throw new Error(

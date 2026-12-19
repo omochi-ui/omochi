@@ -1,6 +1,41 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
 use serde_json::{Value, json};
 #[test]
+fn catalog_sites() {
+    use omochi_ui::{ComponentProps, JsonObject, Ui};
+    struct Badge(JsonObject);
+    impl ComponentProps for Badge {
+        const NAME: &'static str = "Badge";
+        const WIRE_SITES: &'static [(&'static str, &'static str)] =
+            &[("children", "children"), ("dynamic", "expression")];
+        fn into_props(self) -> JsonObject {
+            self.0
+        }
+    }
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let custom = &basic["custom"];
+    let mut ui = Ui::new("main", "urn:test:catalog");
+    ui.text_with(
+        "A",
+        omochi_ui::TextOptions {
+            key: Some("a".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+        .unwrap();
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][1],
+        custom["expected"]
+    );
+}
+
+#[test]
 fn reconcile_v1() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();

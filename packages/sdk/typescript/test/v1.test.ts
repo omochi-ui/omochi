@@ -26,6 +26,21 @@ test('1.0 identities and dynamic values', () => {
     assert.deepEqual(expression(input as JsonValue), expected);
 });
 
+test('1.0 converts generated catalog sites and leaves static JSON alone', () => {
+  const { declaration, custom } = fixture('basic');
+  declaration.catalogId = 'urn:test:catalog';
+  declaration.root.slots[0].nodes = [
+    { key: 'a', component: 'Empty', props: {} },
+    { key: 'b', component: 'Badge', props: custom.props },
+  ];
+  const messages = new Reconciler([], '1.0').render(declaration, [
+    ['Badge', 'children', 'children'],
+    ['Badge', 'dynamic', 'expression'],
+  ]);
+  const update = messages[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(update.components[1], custom.expected);
+});
+
 test('1.0 reconciles a complete declaration and rejects duplicate keys atomically', () => {
   const { declaration, initialMessages } = fixture('basic') as {
     declaration: Declaration;
