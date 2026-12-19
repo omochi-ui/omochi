@@ -559,6 +559,22 @@ try {
     await recipient.evaluate(`!${button('Increment 0')}`),
   );
   passed('revoking one link stops every endpoint using it');
+  const revoked = await browser.tab();
+  await navigate(revoked, enabledLink.url);
+  await until(
+    async () =>
+      await revoked.evaluate(
+        `!!document.querySelector('[data-error-code="NotAuthorized"]')`,
+      ),
+    'revoked interactive share rejection',
+  );
+  passed(
+    'a revoked interactive link cannot reopen the 1.0 panel',
+    await revoked.evaluate(
+      `!document.querySelector('[data-surface]') && !${button('Increment 0')}`,
+    ),
+  );
+  await revoked.close();
   const invalid = new URL(publicLink.url);
   const bad = JSON.parse(
     Buffer.from(invalid.hash.slice(7), 'base64url').toString(),
