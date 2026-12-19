@@ -48,6 +48,19 @@ export function validMetadata(value: unknown) {
         Object.keys(value.extensions).every((k) => identifier.test(k))))
   );
 }
+function validIndex(value: Record<string, unknown>): boolean {
+  if ('catalogId' in value) return false;
+  if (!('args' in value)) return true;
+  const args = value.args;
+  return (
+    record(args) &&
+    Object.entries(args).every(
+      ([key, v]) =>
+        key === 'offset' &&
+        ((typeof v === 'number' && Number.isFinite(v)) || expression(v)),
+    )
+  );
+}
 function expression(value: unknown): boolean {
   if (!record(value)) return false;
   if ('@path' in value)
@@ -58,7 +71,7 @@ function expression(value: unknown): boolean {
   return (
     typeof name === 'string' &&
     !!name &&
-    (!name.startsWith('@') || (name === '@index' && !('catalogId' in value))) &&
+    (!name.startsWith('@') || (name === '@index' && validIndex(value))) &&
     (!('args' in value) || record(value.args)) &&
     (!('catalogId' in value) || typeof value.catalogId === 'string') &&
     Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
@@ -93,6 +106,29 @@ function validCommon(node: Record<string, unknown>) {
         )))
   );
 }
+// Required fields of the pinned Basic 1.0 catalog, before any view adaptation.
+const basicRequired = new Map<string, string[]>(
+  Object.entries({
+    Text: ['text'],
+    Image: ['url'],
+    Icon: ['name'],
+    Video: ['url'],
+    AudioPlayer: ['url'],
+    Row: ['children'],
+    Column: ['children'],
+    List: ['children'],
+    Card: ['child'],
+    Tabs: ['tabs'],
+    Modal: ['trigger', 'content'],
+    Divider: [],
+    Button: ['child', 'action'],
+    TextField: ['label', 'value'],
+    CheckBox: ['label', 'value'],
+    ChoicePicker: ['options', 'value'],
+    Slider: ['value', 'max'],
+    DateTimeInput: ['value'],
+  }),
+);
 export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
@@ -102,6 +138,8 @@ export function validateCatalog(
   function calls(v: unknown): void {
     if (Array.isArray(v)) v.forEach(calls);
     else if (record(v)) {
+      if (v['@call'] === '@index' && !validIndex(v))
+        throw new Error('invalid @index arguments');
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
       Object.values(v).forEach(calls);
@@ -115,7 +153,28 @@ export function validateCatalog(
     'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
   )
     return;
-  if ('catalogId' in node) throw new Error('legacy component catalog');
+  const kind = String(node.component);
+  if (
+    ['checks', 'catalogId', 'accessibility', 'metadata'].some((key) =>
+      Object.hasOwn(node, key),
+    ) ||
+    basicRequired.get(kind)?.some((key) => node[key] == null) ||
+    ('@checks' in node &&
+      ![
+        'Button',
+        'TextField',
+        'CheckBox',
+        'ChoicePicker',
+        'Slider',
+        'DateTimeInput',
+      ].includes(kind)) ||
+    (record(node.action) &&
+      'functionCall' in node.action &&
+      (!record(node.action.functionCall) ||
+        !('@call' in node.action.functionCall) ||
+        !expression(node.action.functionCall)))
+  )
+    throw new Error('invalid Basic component');
   for (const k of [
     'text',
     'url',
