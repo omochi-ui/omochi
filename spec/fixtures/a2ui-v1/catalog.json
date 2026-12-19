@@ -104,6 +104,36 @@
       "component": "TextField",
       "props": {
         "value": "",
+        "validationRegexp": "(a+){0,1}",
+        "label": "Optional"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": "",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "(a+){0,1}",
+                "value": ""
+              }
+            }
+          }
+        ],
+        "label": "Optional"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": "",
         "validationRegexp": "^(\\+1 ){0,1}[0-9]{10}$",
         "label": "Phone"
       }
