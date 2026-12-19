@@ -178,6 +178,9 @@ fn v1_data() {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         let mut r = Reconciler::with_version([], WireVersion::V1);
+        if let Some(path) = case.get("binding") {
+            declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();
+        }
         declaration.data = case["before"].as_object().unwrap().clone();
         let initial = r.render(declaration.clone()).unwrap();
         let mut client = omochi_ui::A2uiSnapshot::new();
@@ -198,7 +201,8 @@ fn v1_data() {
                 client.apply(message).unwrap();
             }
             assert_eq!(
-                client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                client.messages()[2]["updateDataModel"]["value"]
+                    [case["expectedKey"].as_str().unwrap_or("inputs")],
                 case["expectedInputs"]
             );
         }

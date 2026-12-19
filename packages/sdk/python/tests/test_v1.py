@@ -255,6 +255,12 @@ class WireTests(unittest.TestCase):
                 "main", ir["catalogId"], node(ir["root"]), case["before"]
             )
             reconciler = Reconciler(version="1.0")
+            if "binding" in case:
+                declaration.root = Node(
+                    "root",
+                    "TextField",
+                    {"label": "Input", "value": {"path": case["binding"]}},
+                )
             initial = reconciler.render(declaration)
             client = A2uiSnapshot()
             if "edit" in case:
@@ -273,7 +279,9 @@ class WireTests(unittest.TestCase):
                 for message in changes:
                     client.apply(message)
                 self.assertEqual(
-                    client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                    client.messages()[2]["updateDataModel"]["value"][
+                        case.get("expectedKey", "inputs")
+                    ],
                     case["expectedInputs"],
                 )
 

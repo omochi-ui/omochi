@@ -2,10 +2,15 @@
   {
     "before": {
       "old": 1,
-      "items": [0, 1]
+      "items": [
+        0,
+        1
+      ]
     },
     "after": {
-      "items": [1]
+      "items": [
+        1
+      ]
     },
     "messages": [
       {
@@ -13,7 +18,9 @@
         "updateDataModel": {
           "surfaceId": "main",
           "path": "/items",
-          "value": [1]
+          "value": [
+            1
+          ]
         }
       },
       {
@@ -206,6 +213,143 @@
     ],
     "expectedInputs": {
       "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "binding": "/inputs/profile/name",
+    "before": {
+      "inputs": {
+        "profile": {
+          "name": "Initial"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "profile": {
+          "name": "Initial",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "inputs": {
+        "profile": {
+          "name": "Initial",
+          "optional": "Added"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "profile": {
+        "name": "Edited",
+        "optional": "Added"
+      }
+    }
+  },
+  {
+    "binding": "/profile/name",
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "binding": "/inputs/temperature",
+    "before": {
+      "inputs": {
+        "temperature": 50
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/temperature",
+        "value": 75
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "temperature": 50.0,
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "temperature": 50,
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "temperature": 75,
       "optional": "Added"
     }
   }

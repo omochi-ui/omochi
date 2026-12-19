@@ -89,10 +89,17 @@ impl Reconciler {
             if !changed.is_empty() {
                 messages.push(wire.components(changed));
             }
+            let bindings = previous
+                .components
+                .values()
+                .filter_map(|node| node.get("value")?.get("@path")?.as_str())
+                .map(|path| if path.starts_with('/') { path } else { "*" })
+                .collect();
             for change in data_diff(
                 &Value::Object(previous.data),
                 &Value::Object(declaration.data.clone()),
                 "",
+                &bindings,
                 self.version == WireVersion::V1,
             ) {
                 messages.push(wire.data(&change.path, change.value)?);
@@ -174,8 +181,64 @@ struct Change {
     value: Option<Value>,
 }
 
-fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Change> {
-    if before == after {
+// Compare an integer and float without rounding a large integer through f64.
+fn json_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
+            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
+            let f = f.as_f64().unwrap();
+            f.fract() == 0.0
+                && f as i128
+                    == n.as_i64()
+                        .map(i128::from)
+                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
+        }
+        _ => a == b,
+    }
+}
+
+fn protects_draft(a: &Value, b: &Value, path: &str, bindings: &BTreeSet<&str>) -> bool {
+    if (path.starts_with("/inputs/") || bindings.contains(path) || bindings.contains("*"))
+        && json_equal(a, b)
+    {
+        return true;
+    }
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => x.iter().any(|(k, v)| {
+            y.get(k).is_some_and(|w| {
+                protects_draft(
+                    v,
+                    w,
+                    &format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")),
+                    bindings,
+                )
+            })
+        }),
+        (Value::Array(x), Value::Array(y)) => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .any(|(i, (v, w))| protects_draft(v, w, &format!("{path}/{i}"), bindings)),
+        _ => false,
+    }
+}
+
+fn data_diff(
+    before: &Value,
+    after: &Value,
+    path: &str,
+    bindings: &BTreeSet<&str>,
+    modern: bool,
+) -> Vec<Change> {
+    if json_equal(before, after) {
         return vec![];
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
@@ -183,11 +246,10 @@ fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Cha
             && !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
             // rejects null writes and empty keys on individual fields.
-            && (path != "/inputs" || !left.iter().any(|(key, value)| right.get(key) == Some(value)))
             && (left.get("") != right.get("")
                 || right
                     .iter()
-                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value)))
+                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protects_draft(before,after,path,bindings)
         {
             return vec![Change {
                 path: path.into(),
@@ -208,7 +270,7 @@ fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Cha
                         path: child_path,
                         value: Some(value.clone()),
                     }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path, modern),
+                    (Some(a), Some(b)) => data_diff(a, b, &child_path, bindings, modern),
                 }
             })
             .collect();
