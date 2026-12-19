@@ -27,6 +27,7 @@ struct PendingAction {
 pub struct LocalTransport {
     state: Arc<Mutex<State>>,
     input: mpsc::Receiver<queue::Entry<PendingAction>>,
+    pending: Option<queue::Entry<PendingAction>>,
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
     endpoint: LocalEndpoint,
@@ -78,6 +79,7 @@ impl LocalTransport {
         Ok(Self {
             state,
             input,
+            pending: None,
             stop,
             task: Some(task),
             endpoint,
@@ -93,14 +95,21 @@ impl LocalTransport {
         Ok(())
     }
     pub async fn receive(&mut self) -> Result<Option<Value>> {
-        while let Some(entry) = self.input.recv().await {
-            let (pending, _charge) = entry.into_parts();
+        loop {
+            if self.pending.is_none() {
+                let Some(entry) = self.input.recv().await else {
+                    return Ok(None);
+                };
+                // Publisher can select a command while we wait for the lock.
+                // Keep both the action and its byte permit until we can commit.
+                self.pending = Some(entry);
+            }
             let state = self.state.lock().await;
+            let (pending, _charge) = self.pending.take().unwrap().into_parts();
             if pending.generation == state.snapshot.client_generation(&pending.message) {
                 return Ok(Some(pending.message));
             }
         }
-        Ok(None)
     }
     pub async fn close(&mut self) {
         self.stop.cancel();
@@ -109,6 +118,7 @@ impl LocalTransport {
             let _ = task.await;
         }
         self.task.take();
+        self.pending = None;
         self.input.close();
     }
 }
@@ -319,6 +329,50 @@ mod tests {
         transport.close().await;
         announce("CLOSED");
         command();
+        transport.close().await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_generation_check_preserves_order_and_byte_reservations() {
+        use serde_json::json;
+        let dir = private_root();
+        let options = LocalServerOptions::new("demo").with_runtime_dir(dir.path());
+        let mut transport = LocalTransport::bind(options).await.unwrap();
+        transport
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+            .await
+            .unwrap();
+        let (sender, input) = queue::channel(3, 200, 100);
+        transport.input = input;
+        let shared = transport.state.clone();
+        let state = shared.lock().await;
+        let action = |name| {
+            let message = json!({"action":{"name":name,"surfaceId":"main"}});
+            PendingAction {
+                generation: state.snapshot.client_generation(&message),
+                message,
+            }
+        };
+        sender.try_send(action("A"), 100).unwrap();
+        sender.try_send(action("B"), 100).unwrap();
+        tokio::select! {
+            biased;
+            value = transport.receive() => panic!("expected lock contention: {value:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(
+            sender.try_send(action("C"), 100),
+            Err(queue::SendError::Busy)
+        );
+        drop(state);
+        drop(sender);
+        for expected in ["A", "B"] {
+            assert_eq!(
+                transport.receive().await.unwrap().unwrap()["action"]["name"],
+                expected
+            );
+        }
+        assert_eq!(transport.receive().await.unwrap(), None);
         transport.close().await;
     }
 
