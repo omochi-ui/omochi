@@ -64,15 +64,23 @@ try {
         ? Promise.reject(closeError)
         : new Promise((resolve, reject) => waiters.push({ resolve, reject }));
   await once(client, 'open');
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
+  const sourceComponentId = definitions.updateComponents.components.find(
+    (node) => node.component === 'Button',
+  ).id;
 
   const invoke = async (expectedCount, action = actions.actions[0]) => {
-    client.send(JSON.stringify(action));
+    client.send(
+      JSON.stringify({
+        ...action,
+        action: { ...action.action, sourceComponentId },
+      }),
+    );
     const update = await next();
     assert.equal(state.count, expectedCount);
     assert.equal(
       update.updateComponents.components.find(
-        (component) => component.id === 'count',
+        (component) => component.id === 'x636f756e74',
       ).text,
       `Count: ${expectedCount}`,
     );
@@ -91,7 +99,11 @@ try {
     clients.push(invalid);
     await once(invalid, 'open');
     const closed = once(invalid, 'close');
-    invalid.send(JSON.stringify(message));
+    const frame =
+      message?.action?.sourceComponentId === 'increment'
+        ? { ...message, action: { ...message.action, sourceComponentId } }
+        : message;
+    invalid.send(JSON.stringify(frame));
     assert.equal((await closed)[0], 1007, JSON.stringify(message));
   }
   await invoke(fixture.reports.length + actions.actions.length + 1);

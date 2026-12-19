@@ -1,6 +1,5 @@
-import { BASIC_V1 } from './v1.js';
 import { Schema } from './schema.js';
-import { A2uiClientErrorSchema } from '@a2ui/web_core/v0_9';
+
 import { encodeInput, type InputExpr } from './expression.js';
 import { resourceHello, isV1Client } from '@omochi-ui/core/browser';
 import { ResourceRegistry, type ResourceStore } from './resources.js';
@@ -57,7 +56,7 @@ export class App<State, Components extends ComponentMap = BasicComponentMap> {
     readonly state: State,
     readonly catalog: CatalogDefinition<Components> = BASIC_CATALOG as CatalogDefinition<Components>,
     readonly resources: ResourceStore = new ResourceRegistry(),
-    readonly version: WireVersion = 'v0.9',
+    readonly version: WireVersion = '1.0',
   ) {}
   surface(surfaceId: string, view: View<State, Components>): this {
     if (this.built) throw new DeclarationError('app is already built');
@@ -145,7 +144,7 @@ export class Runtime<
     private readonly views: Map<string, View<State, Components>>,
     private readonly actions: Map<string, RegisteredAction<State>>,
     readonly resources: ResourceStore = new ResourceRegistry(),
-    readonly version: WireVersion = 'v0.9',
+    readonly version: WireVersion = '1.0',
   ) {
     this.reconciler = new Reconciler([], version);
   }
@@ -302,13 +301,7 @@ export class Runtime<
     let source: ActionSource | undefined;
     if (message.version === '1.0') {
       const frame: unknown = message;
-      if (
-        !isV1Client(
-          frame,
-          this.views,
-          this.catalog.id === BASIC_CATALOG.id ? BASIC_V1 : this.catalog.id,
-        )
-      )
+      if (!isV1Client(frame, this.views, this.catalog.id))
         throw new ProtocolError('invalid A2UI 1.0 client message');
       if ('error' in frame) return [];
       const { surfaceId, sourceComponentId } = frame.action;
@@ -324,19 +317,8 @@ export class Runtime<
         throw new ProtocolError('invoke must contain string action');
       return this.invoke(message.action, message.input ?? null);
     }
-    if ('error' in message) {
-      const error = objectValue(message.error);
-      if (
-        message.version !== 'v0.9' ||
-        'action' in message ||
-        !error ||
-        !('code' in error) ||
-        !A2uiClientErrorSchema.safeParse(error).success
-      )
-        throw new ProtocolError('invalid client error report');
-      // Client reports describe renderer failures; they do not invoke an action.
-      return [];
-    }
+    if ('error' in message)
+      throw new ProtocolError('invalid client error report');
     const payload = objectValue(message.action);
     if (
       !payload ||

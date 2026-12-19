@@ -187,7 +187,7 @@ mod tests {
         let (sdk, _) = listener.accept().await.unwrap();
         let mut sdk = Framed::new(sdk, LinesCodec::new());
         sdk.send(
-            json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})
                 .to_string(),
         )
         .await
@@ -242,7 +242,7 @@ mod tests {
                 .unwrap(),
             ServiceFrame::SnapshotEnd
         ) {}
-        let first = json!({"version":"v0.9","action":{"surfaceId":"main","name":"dispatched","payload":"x".repeat(1024 * 1024)}});
+        let first = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{"payload":"x".repeat(1024 * 1024)},"surfaceId":"main","name":"dispatched"}});
         write_frame(&mut tx, &first).await.unwrap();
         let mut first_byte = [0u8; 1];
         tokio::time::timeout(Duration::from_secs(3), sdk.read_exact(&mut first_byte))
@@ -251,11 +251,11 @@ mod tests {
             .unwrap();
         write_frame(
             &mut tx,
-            &json!({"version":"v0.9","action":{"surfaceId":"main","name":"revoked"}}),
+            &json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"revoked"}}),
         )
         .await
         .unwrap();
-        let local = json!({"version":"v0.9","action":{"surfaceId":"main","name":"local"}});
+        let local = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"local"}});
         gateway
             .action("app", service.generation, local.clone())
             .await

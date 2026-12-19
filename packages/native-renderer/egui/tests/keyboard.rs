@@ -46,7 +46,7 @@ fn streamed_rows_preserve_focus_across_repeated_buttons_and_panel_mounts() {
         panel.apply(message).unwrap();
     }
     let children = |ids: &[&str]| {
-        json!({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Column","children":ids}
         ]}})
     };

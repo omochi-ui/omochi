@@ -121,6 +121,18 @@ fn visit_children(node: &Node, style: TextStyle, list_depth: usize, runs: &mut V
     }
 }
 
+/// Respect the producer's plain-text override for logs and command output.
+pub fn component_text_runs(props: &serde_json::Value) -> Vec<TextRun> {
+    let text = props["text"].as_str().unwrap_or_default();
+    if props["omochiMarkdown"] == false {
+        return vec![TextRun {
+            text: text.into(),
+            style: TextStyle::default(),
+        }];
+    }
+    text_runs(text)
+}
+
 pub fn text_runs(source: &str) -> Vec<TextRun> {
     let mut runs = Vec::new();
     match markdown::to_mdast(source, &ParseOptions::gfm()) {

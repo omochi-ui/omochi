@@ -3,7 +3,7 @@ import 'package:omochi_mobile/src/messages.dart';
 import 'package:omochi_mobile/src/models.dart';
 
 const basicCatalog =
-    'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json';
+    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 const demoNode =
     '0000000000000000000000000000000000000000000000000000000000000001';
 const counterId = '$demoNode~playground/counter';
@@ -25,7 +25,7 @@ List<HubService> demoServices() => ['playground', 'notes']
 
 List<Json> surfaceMessages(String id, List<Json> components, Json data) => [
   {
-    'version': 'v0.9',
+    'version': '1.0',
     'createSurface': {
       'surfaceId': id,
       'catalogId': basicCatalog,
@@ -33,20 +33,25 @@ List<Json> surfaceMessages(String id, List<Json> components, Json data) => [
     },
   },
   {
-    'version': 'v0.9',
+    'version': '1.0',
     'updateComponents': {'surfaceId': id, 'components': components},
   },
   dataMessage(id, data),
 ];
 Json dataMessage(String id, Json data) => {
-  'version': 'v0.9',
+  'version': '1.0',
   'updateDataModel': {'surfaceId': id, 'path': '/', 'value': data},
 };
 Json textComponent(String id, dynamic text, {String variant = 'body'}) => {
   'id': id,
   'component': 'Text',
   'text': text,
-  'variant': variant,
+  if (variant.startsWith('h'))
+    '@metadata': {
+      'extensions': {'omochiHeading': variant},
+    }
+  else
+    'variant': variant,
 };
 Json buttonComponent(
   String id,
@@ -67,9 +72,9 @@ List<Json> demoMessages() => [
   ...surfaceMessages(
     counterId,
     [
-      textComponent('count', {'path': '/label'}, variant: 'h1'),
-      textComponent('inc-label', messages.demoAddOne),
-      buttonComponent('increment', 'inc-label', 'increment'),
+      textComponent('count', {'@path': '/label'}, variant: 'h1'),
+      textComponent('inc_label', messages.demoAddOne),
+      buttonComponent('increment', 'inc_label', 'increment'),
       {
         'id': 'root',
         'component': 'Column',
@@ -85,28 +90,28 @@ List<Json> demoMessages() => [
         'id': 'task',
         'component': 'TextField',
         'label': messages.demoTask,
-        'value': {'path': r'/$local/task'},
+        'value': {'@path': r'/$local/task'},
       },
       {
         'id': 'minutes',
         'component': 'Slider',
         'min': 5,
         'max': 60,
-        'value': {'path': r'/$local/minutes'},
+        'value': {'@path': r'/$local/minutes'},
       },
-      textComponent('start-label', messages.demoSetIntention),
+      textComponent('start_label', messages.demoSetIntention),
       buttonComponent(
         'start',
-        'start-label',
+        'start_label',
         'focus',
         context: {
           'input': {
-            'task': {'path': r'/$local/task'},
-            'minutes': {'path': r'/$local/minutes'},
+            'task': {'@path': r'/$local/task'},
+            'minutes': {'@path': r'/$local/minutes'},
           },
         },
       ),
-      textComponent('result', {'path': '/result'}),
+      textComponent('result', {'@path': '/result'}),
       {
         'id': 'root',
         'component': 'Column',

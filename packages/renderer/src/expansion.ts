@@ -4,7 +4,6 @@ import {
   extractRefFields,
   MAX_GLOBAL_DEPTH,
   V10_CHILD_REF_OPTIONS,
-  V09_CHILD_REF_OPTIONS,
   type ComponentApi,
   type SurfaceModel,
 } from '@a2ui/web_core';
@@ -28,8 +27,6 @@ export function validateExpansion<T extends ComponentApi>(
   updates: readonly Definition[] = [],
   candidate: () => DataModel = () => surface.dataModel,
 ): number {
-  const legacy = surface.protocolVersion === 'v0.9';
-  const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
   let instances = 0;
@@ -48,11 +45,7 @@ export function validateExpansion<T extends ComponentApi>(
     const current = surface.componentsModel.get(id);
     const type = change?.component ?? current?.type;
     if (typeof type !== 'string') return;
-    const catalog =
-      legacy && typeof change?.catalogId === 'string'
-        ? surface.availableCatalogs.get(change.catalogId)
-        : (current?.catalog ?? surface.defaultCatalog);
-    const api = catalog?.components.get(type);
+    const api = surface.defaultCatalog?.components.get(type);
     const props = change ?? current?.properties;
     if (!api || !props) return;
 
@@ -74,7 +67,10 @@ export function validateExpansion<T extends ComponentApi>(
         }
       }
     }
-    for (const [key, ref] of extractRefFields(api.schema, options)) {
+    for (const [key, ref] of extractRefFields(
+      api.schema,
+      V10_CHILD_REF_OPTIONS,
+    )) {
       const value: unknown = props[key];
       if (!Array.isArray(value)) {
         child(value);
@@ -102,8 +98,10 @@ export function validateExpansion<T extends ComponentApi>(
     if (
       changes.size &&
       old &&
-      extractRefFields(old.catalog.components.get(old.type)?.schema, options)
-        .size
+      extractRefFields(
+        old.catalog.components.get(old.type)?.schema,
+        V10_CHILD_REF_OPTIONS,
+      ).size
     ) {
       visit(surface.rootId, '/');
       instances = 0;

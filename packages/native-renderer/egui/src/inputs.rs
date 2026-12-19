@@ -42,6 +42,7 @@ impl View<'_> {
                 let r = ui.add(
                     widget
                         .id(id.with("input"))
+                        .hint_text(string(node, "placeholder"))
                         .desired_width(ui.available_width().min(320.)),
                 );
                 if r.changed()

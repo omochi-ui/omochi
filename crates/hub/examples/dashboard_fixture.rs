@@ -105,12 +105,7 @@ async fn run() -> Result<()> {
     for index in 0..2 {
         let runtime = sockets.path().join(index.to_string());
         std::fs::create_dir_all(&runtime)?;
-        let version = if index == 0 {
-            omochi_ui::WireVersion::V1
-        } else {
-            omochi_ui::WireVersion::V0_9
-        };
-        let mut app = App::new(State::default()).with_version(version);
+        let mut app = App::new(State::default());
         let mut png = vec![];
         image::codecs::png::PngEncoder::new(&mut png).write_image(
             &[255, 0, 0, 255, 255, 0, 0, 255],
@@ -208,7 +203,7 @@ async fn run() -> Result<()> {
     })
     .await?;
     let published = hub.subscribe().await.snapshot;
-    for (node, expected) in ids.iter().zip(["1.0", "v0.9"]) {
+    for (node, expected) in ids.iter().zip(["1.0", "1.0"]) {
         let surface = format!("{node}~app/main");
         anyhow::ensure!(
             published

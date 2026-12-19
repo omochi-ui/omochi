@@ -85,7 +85,7 @@ test('documented composition serves the dashboard and routes all four demo decis
   for (const [index, [id, componentId]] of [...requests].entries()) {
     socket.send(
       JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         action: {
           name: 'decide',
           surfaceId,

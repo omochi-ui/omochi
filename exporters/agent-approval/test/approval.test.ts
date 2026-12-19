@@ -228,7 +228,7 @@ test('browser actions cross A2UI and resolve only the selected hook socket', asy
   const invoke = (id: string, outcome: string, note?: string) =>
     browser.write(
       `${JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         action: {
           name: 'decide',
           surfaceId: 'main',

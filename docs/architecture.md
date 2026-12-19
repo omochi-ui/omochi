@@ -10,10 +10,9 @@ linked where they apply. User instructions live in the bilingual documentation
 site; dated acceptance records and archived designs have their own scope.
 
 Omochi attaches declarative UIs to running programs. Applications own state and
-action handlers, SDKs emit A2UI v0.9, and clients render and return concrete action
-input. Renderers keep a local representation of each Surface. A host chooses how
-to deliver messages to the renderer and route an Action back to the application
-that owns the Surface.
+action handlers, SDKs emit A2UI 1.0, and clients render and return concrete action
+input. The server implementation is Rust. React and Flutter are separate
+rendering adapters. npm CLI packages launch native executables.
 
 ## System paths
 
@@ -31,7 +30,7 @@ For Dashboard, the Hub and Gateway add discovery, routing and board ownership.
 
 ```text
 TypeScript / Python / Rust app
-    │ manifest + local JSONL (A2UI v0.9 and resources/1)
+    │ manifest + local JSONL (A2UI 1.0 and resources/1)
     ▼
 Rust Gateway
     │ Gateway v4: local IPC or authenticated iroh streams
@@ -39,7 +38,7 @@ Rust Gateway
 Rust Hub ── HTTP / WebSocket / SSE ── local React dashboard
     └────── iroh owner/share protocols ── hosted React / external-Hub Flutter client
 
-Rust Gateway ── authenticated iroh ── Flutter app's embedded Rust Hub ── GenUI
+Rust Gateway ── authenticated iroh ── Flutter app's embedded Rust Hub ── a2ui_flutter
 
 Single app ── stdio JSONL ── Rust dev bridge ── WebSocket / HTTP resources ── preview
 ```
@@ -61,8 +60,8 @@ orders changes for review. Adjacent PRs can implement independent paths.
 | Exporter [#17](https://github.com/omochi-ui/omochi/issues/17) | Follows the independently packaged Agent Approval example from [PR #20](https://github.com/omochi-ui/omochi/pull/20). The existing Dashboard and standalone Web Renderer replay the same messages and emit the same receipt-selection Action. [Compatibility fixture and checks](../exporters/README.md#compatibility-checks) |
 | Dashboard [#18](https://github.com/omochi-ui/omochi/issues/18) | Builds on PR #20's SDK/Web Renderer separation and direct example. The existing Gateway/Hub path accepts compatible publishers, including the #17 exporters. [Migration guide](migrations/sdk-renderer-separation.md) |
 
-The four native renderers implement the A2UI v0.9.1 Basic Catalog and accept the
-v0.9 messages used by the Plugin and Wasm examples. See the [native panel
+The four native renderers implement the A2UI 1.0 Basic Catalog and accept the
+messages used by the Plugin and Wasm examples. See the [native panel
 integration guide](../packages/native-renderer/README.md) for host dependencies,
 bindings and media playback.
 
@@ -112,7 +111,7 @@ domains. None promotes a peer into another role implicitly.
 | `crates/utils` | `omochi-utils` publishers, command/process/watch/stream/tail/HTTP modes and MCP server |
 | `crates/native-bridge` | C ABI v2 for Flutter's embedded Hub and external-Hub client |
 | `packages/renderer` | React A2UI session/model application, Surface rendering, input expressions and media adapters |
-| `packages/native-renderer` | Shared v0.9.1 and v0.9 panel state and Rust/C++ embedding adapters |
+| `packages/native-renderer` | Shared A2UI 1.0 panel state and Rust/C++ embedding adapters |
 | `packages/plugin` | Host-owned plugin connections and the subprocess host/worker example |
 | `packages/wasm-app` | Wasmtime host and the `omochi pack` command |
 | `packages/hub-ui` | Local/hosted dashboard entries, board repositories, layout editor, owner/share UI and client identity/recovery |
@@ -120,7 +119,7 @@ domains. None promotes a peer into another role implicitly.
 | `packages/hub-transport` | Hosted client's WASM iroh transport to a native Hub; independent Cargo workspace |
 | `packages/npm/{cli,utils}`, `packages/npm/launcher.cjs` | Private checkout stubs, release templates and native executable selection/forwarding |
 | `apps/dashboard` | Static hosted dashboard Worker and HTTP header policy |
-| `apps/mobile` | Flutter/GenUI, native library build, OS storage, deep links and lifecycle adapters |
+| `apps/mobile` | Flutter/a2ui_flutter, native library build, OS storage, deep links and lifecycle adapters |
 | `apps/site`, `apps/mobile-site` | Bilingual documentation and mobile landing page |
 | `examples` | SDK programs, media, quickstart compositions and direct-renderer and Wasm counter examples |
 | `exporters` | Independently installable Agent Approval, Webhook and PyTorch publishers |
@@ -384,8 +383,9 @@ grant records and live application state. See the
 [`packages/renderer`](../packages/renderer/src/a2ui.tsx) consumes A2UI messages
 synchronously and emits client messages without knowing the SDK, Hub, or service
 addresses. Catalogs and media resolution are supplied by the consuming app.
-Its standalone controller stores explicit `null` in v0.9 data model updates and
-deletes an entry when `value` is omitted. Array deletion shifts later items.
+The controller requires a `value` on each update. A null patch deletes an
+object entry. Replace the containing object to preserve an explicit null or
+replace the array to remove an array element.
 A pointer edit can fill up to 100,000 skipped array slots with JSON `null`.
 See the [shared snapshot fixture](../spec/fixtures/snapshot.json) for replay
 examples and boundary cases.
@@ -414,7 +414,7 @@ grant. The static Worker supplies no API, WS or resource proxy fallback.
 The Flutter app embeds the common Rust Hub through
 [`omochi_hub.h`](../crates/native-bridge/include/omochi_hub.h), ABI version 2.
 The host polls nonblocking commands/events and replies to storage requests until
-close settles. Dart owns protected OS storage, lifecycle, GenUI input adaptation
+close settles. Dart owns protected OS storage, lifecycle, a2ui_flutter input adaptation
 and image decoding; Rust owns transport, enrollment, authorization, subscriptions
 and image policy. A selected external owner/share connection suspends the
 embedded Hub. External identity/storage uses a separate namespace; explicitly

@@ -40,20 +40,26 @@ class LiteralJsonKeyTests(unittest.TestCase):
         ui.component(component="Named", key="keyword", self="keyword")
         result = ui.build()
         self.assertEqual(
-            Reconciler().render(result)[1]["updateComponents"]["components"],
+            Reconciler(version="1.0").render(result)[1]["updateComponents"][
+                "components"
+            ],
             [
-                {"id": "positional", "component": "Named", "self": "positional"},
-                {"id": "keyword", "component": "Named", "self": "keyword"},
+                {
+                    "id": "x706f736974696f6e616c",
+                    "component": "Named",
+                    "self": "positional",
+                },
+                {"id": "x6b6579776f7264", "component": "Named", "self": "keyword"},
                 {
                     "id": "root",
                     "component": "Column",
-                    "children": ["positional", "keyword"],
+                    "children": ["x706f736974696f6e616c", "x6b6579776f7264"],
                 },
             ],
         )
 
     def test_shared_reconciliation(self):
-        reconciler = Reconciler()
+        reconciler = Reconciler(version="1.0")
         for step in FIXTURE["steps"]:
             with self.subTest(step=step["name"]):
                 value = declaration(FIXTURE["root"], step["state"])
@@ -78,7 +84,7 @@ class LiteralJsonKeyTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(json.dumps(result.to_dict())), result.to_dict())
         self.assertEqual(
-            Reconciler().render(result)[-1]["updateDataModel"],
+            Reconciler(version="1.0").render(result)[-1]["updateDataModel"],
             {
                 "surfaceId": "main",
                 "path": "/",
@@ -98,7 +104,7 @@ class LiteralJsonKeyTests(unittest.TestCase):
         )
 
     def test_shared_slot_pointers(self):
-        messages = Reconciler().render(
+        messages = Reconciler(version="1.0").render(
             declaration(FIXTURE["flatten"]["root"], {"data": {}, "locals": {}})
         )
         self.assertEqual(

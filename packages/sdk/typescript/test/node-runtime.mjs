@@ -58,19 +58,15 @@ test(
 
       client.send(
         JSON.stringify({
-          version: 'v0.9',
+          version: '1.0',
           action: {
             name: 'increment',
             surfaceId: 'main',
-            sourceComponentId: 'increment',
+            sourceComponentId: snapshot[1].updateComponents.components.find(
+              (node) => node.component === 'Button',
+            ).id,
             timestamp: '2026-08-12T00:00:00.000Z',
             context: {},
-          },
-          metadata: {
-            a2uiClientDataModel: {
-              version: 'v0.9',
-              surfaces: { main: { inputs: {} } },
-            },
           },
         }),
       );
@@ -78,7 +74,7 @@ test(
       assert.equal(state.count, 1);
       assert.equal(
         update.updateComponents.components.find(
-          (component) => component.id === 'count',
+          (component) => component.id === 'x636f756e74',
         ).text,
         'Count: 1',
       );

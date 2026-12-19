@@ -36,6 +36,29 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"]["format"] =
         json!("uri-reference");
     let mut common = bundled(include_str!("../schema/common_types.json"), "common");
+    // These 1.0 properties survive conversion to the normalized names used
+    // by the offline validators. Display-only extensions are added later.
+    let string = json!({"$ref":"#/$defs/common/$defs/DynamicString"});
+    let text_field = &mut basic["components"]["TextField"]["allOf"][3];
+    text_field["required"] = json!(["component", "label", "value"]);
+    text_field["properties"]["placeholder"] = string.clone();
+    basic["components"]["Video"]["allOf"][2]["properties"]["posterUrl"] = string.clone();
+    common["$defs"]["Action"]["oneOf"][0]["properties"]["event"]["properties"]["userMessage"] =
+        string.clone();
+    basic["functions"]["length"]["properties"]["args"]["properties"]["value"] = json!({"anyOf":[string,{"type":"array","items":{"$ref":"#/$defs/common/$defs/DynamicValue"}}]});
+    basic["$defs"]["anyFunction"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "type":"object","required":["call"],"additionalProperties":false,
+            "properties":{
+                "call":{"const":"@index"},
+                "args":{"type":"object","additionalProperties":false,
+                        "properties":{"offset":{"$ref":"#/$defs/common/$defs/DynamicNumber"}}}
+            }
+        }));
+    // In 1.0 a rule can use a message from the evaluated ValidationResult.
+    common["$defs"]["CheckRule"]["required"] = json!(["condition"]);
     // Preserve the SDK's nested JSON action inputs and object construction helpers.
     let choices = common["$defs"]["DynamicValue"]["oneOf"]
         .as_array_mut()
@@ -136,6 +159,9 @@ fn validate_paths(component: &Value) -> Result<(), String> {
                     paths(expr)?;
                 }
             }
+            if let Some(message) = value.pointer("/event/userMessage") {
+                paths(message)?;
+            }
             if let Some(call) = value.get("functionCall") {
                 paths(call)?;
             }
@@ -153,6 +179,11 @@ fn validate_paths(component: &Value) -> Result<(), String> {
 }
 
 pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
+    if component["component"] == "TextField" && component.get("value").is_none() {
+        return Err(("/value".into(), "TextField requires value".into()));
+    }
+    let normalized = normalized_props(component.clone());
+    let component = &normalized;
     let kind = component["component"].as_str().unwrap_or("");
     let validator = VALIDATORS.get(kind).ok_or_else(|| {
         (
@@ -164,4 +195,67 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
         .validate(component)
         .map_err(|e| (e.instance_path().to_string(), e.to_string()))?;
     validate_paths(component).map_err(|message| (String::new(), message))
+}
+
+/// Translate wire expressions to the native view model. The snapshot retains
+/// the original 1.0 keys for replay and validation.
+fn normalized_props(mut node: Value) -> Value {
+    fn expression(value: &mut Value, in_context: bool) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|v| expression(v, in_context)),
+            Value::Object(fields) => {
+                // Protect literal path/call keys from the legacy view evaluator.
+                // Decode these and doubled @ keys only when producing the result.
+                for (key, mut child) in std::mem::take(fields) {
+                    expression(&mut child, in_context || key == "context");
+                    let name = match key.as_str() {
+                        "@path" | "@call" => key[1..].to_owned(),
+                        "path" | "call" if in_context => format!("@{key}"),
+                        _ => key,
+                    };
+                    fields.insert(name, child);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(props) = node.as_object_mut() {
+        props.remove("@catalogId");
+        props.remove("@metadata");
+        for name in ["accessibility", "checks"] {
+            if let Some(v) = props.remove(&format!("@{name}")) {
+                props.insert(name.into(), v);
+            }
+        }
+        props.values_mut().for_each(|v| expression(v, false));
+    }
+    node
+}
+
+/// Apply Omochi presentation hints only after validating the wire fields.
+pub(super) fn view_props(mut node: Value) -> Value {
+    let metadata = node["@metadata"].take();
+    let mut view = normalized_props(node);
+    let extensions = &metadata["extensions"];
+    match view["component"].as_str() {
+        Some("List") => {
+            if let Some(style @ ("ordered" | "unordered" | "none")) =
+                extensions["omochiListStyle"].as_str()
+            {
+                view["listStyle"] = json!(style);
+            }
+        }
+        Some("Text") => {
+            if let Some(heading @ ("h1" | "h2" | "h3" | "h4" | "h5")) =
+                extensions["omochiHeading"].as_str()
+            {
+                view["variant"] = json!(heading);
+            }
+            if let Some(markdown) = extensions["omochiMarkdown"].as_bool() {
+                view["omochiMarkdown"] = json!(markdown);
+            }
+        }
+        _ => {}
+    }
+    view
 }

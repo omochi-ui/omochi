@@ -6,6 +6,16 @@ Python・TypeScript・Rustのプログラムに、ブラウザーで操作でき
 アプリケーションの言語で状態・アクション・ビューを定義し、
 複数のアプリのビューを1つのダッシュボードにまとめられます。
 
+## A2UI 1.0 への移行
+
+この版は v0.9 と通信できません。サービス、Gateway、Hub、レンダラーを一緒に更新してください。
+
+1. 段階的に切り替える場合は、まず [両バージョンに対応した #43](https://github.com/omochi-ui/omochi/pull/43) を両端に導入します。
+2. すべての送信側を 1.0 に切り替えます。カスタムカタログのバインディングを再生成し、送信する入力値をボタンのイベントの `context.input` に明示します。データモデル全体は自動送信されません。
+3. 1.0 専用版を両端に導入し、旧版の明示設定を取り除きます。サービスを再接続して画面を作り直してください。
+
+[対応範囲と仕様の詳細（英語）](spec/a2ui-v1.md)
+
 ## 全体の仕組み
 
 ```mermaid
@@ -18,7 +28,7 @@ flowchart LR
 
   subgraph NativeApp["モバイル・デスクトップアプリ"]
     EmbeddedHub["内蔵Hub"]
-    Flutter["Flutter / GenUI"]
+    Flutter["Flutter / a2ui_flutter"]
   end
 
   App <--> Gateway

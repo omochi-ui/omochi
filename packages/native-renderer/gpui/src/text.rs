@@ -1,15 +1,16 @@
 use gpui::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, StyledText, px};
-use omochi_renderer_core::text_runs;
+use omochi_renderer_core::component_text_runs;
+use serde_json::Value;
 
-pub(super) fn formatted(source: &str) -> StyledText {
-    let (text, highlights) = label(source);
+pub(super) fn formatted(props: &Value) -> StyledText {
+    let (text, highlights) = label(props);
     StyledText::new(text).with_highlights(highlights)
 }
 
-fn label(source: &str) -> (String, Vec<(std::ops::Range<usize>, HighlightStyle)>) {
+fn label(props: &Value) -> (String, Vec<(std::ops::Range<usize>, HighlightStyle)>) {
     let mut text = String::new();
     let mut highlights = Vec::new();
-    for run in text_runs(source) {
+    for run in component_text_runs(props) {
         let start = text.len();
         text.push_str(&run.text);
         let mut style = HighlightStyle::default();
@@ -40,7 +41,7 @@ mod tests {
     use super::*;
     #[test]
     fn nested_emphasis_has_disjoint_utf8_byte_ranges() {
-        let (text, runs) = label("**日 *月*** and `code`");
+        let (text, runs) = label(&serde_json::json!({"text":"**日 *月*** and `code`"}));
         assert_eq!(text, "日 月 and code");
         assert_eq!(runs[0].0, 0..4);
         assert_eq!(runs[1].0, 4..7);

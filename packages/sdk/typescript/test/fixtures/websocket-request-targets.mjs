@@ -82,7 +82,7 @@ try {
       : new Promise((resolve) => waiters.push(resolve));
   await once(healthy, 'open');
   assert.deepEqual(await next(), { omochi: 'resources/1', kind: 'hello' });
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
 
   for (const target of ['//[', 'http://[', '//localhost:65536', '//%zz']) {
     for (const upgrade of [false, true]) {
@@ -104,11 +104,13 @@ try {
   assert.equal(healthy.readyState, WebSocket.OPEN);
   healthy.send(
     JSON.stringify({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'increment',
+        sourceComponentId: definitions.updateComponents.components.find(
+          (node) => node.component === 'Button',
+        ).id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },
@@ -118,7 +120,7 @@ try {
   assert.equal(state.count, 1);
   assert.equal(
     update.updateComponents.components.find(
-      (component) => component.id === 'count',
+      (component) => component.id === 'x636f756e74',
     ).text,
     'Count: 1',
   );

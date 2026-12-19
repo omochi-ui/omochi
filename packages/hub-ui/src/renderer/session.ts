@@ -13,9 +13,7 @@ import {
   type Unsubscribe,
 } from '@omochi-ui/core/browser';
 import { BrowserImages } from './images.js';
-import { createResourceCatalog, preserveDataRoot } from '@omochi-ui/renderer';
 import { messageSurfaceId } from '@omochi-ui/renderer';
-import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 
 export type { Processor } from '@omochi-ui/renderer';
 export interface A2uiSession {
@@ -52,13 +50,9 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     source.imagePolicy === 'sdk-png' ? 'Disconnected' : 'Connecting…';
   let error: string | null = null;
   let errorCode: SessionErrorCode | null = null;
-  const catalog = createResourceCatalog(
-    source.imagePolicy === 'native' ? 'url' : 'scoped',
-  );
-  const modern = createV1Catalog(source.imagePolicy);
+  const catalog = createV1Catalog(source.imagePolicy);
   const renderer = createA2uiRenderer({
-    catalogs: [catalog, modern],
-    dataModelUpdates: 'processor',
+    catalogs: [catalog],
     onMessage: (message) => {
       if (!('action' in message)) return;
       const action = message.action;
@@ -132,7 +126,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     images?.update(lease.surfaceId, lease.id);
   }
   function checkCatalog(message: ServerMessage): void {
-    const selected = message.version === '1.0' ? modern : catalog;
+    const selected = catalog;
     if (
       'createSurface' in message &&
       message.version === '1.0' &&
@@ -201,21 +195,6 @@ export function createA2uiSession(source: LiveSession): RendererSession {
           images?.update(id, null);
           leases.delete(id);
         } else if (event.lease) bind(event.lease);
-        if (message.version !== '1.0') {
-          if (
-            source.imagePolicy === 'sdk-png' &&
-            event.budget &&
-            'updateDataModel' in message
-          )
-            applyDirectDataPatch(processor, message, event.budget);
-          else if (
-            source.imagePolicy === 'sdk-png' &&
-            event.budget &&
-            'createSurface' in message
-          )
-            applyDirectCreate(processor, message, event.budget);
-          else renderer.apply([message]);
-        }
         if ('deleteSurface' in message) ids.delete(id);
       }
     } catch (failure) {
@@ -239,10 +218,6 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     return { ok: true };
   }
   const created = processor.onSurfaceCreated((surface) => {
-    // Commit replay already reserves its root initialization; preserve it before
-    // the processor applies those messages without adding incremental scratch.
-    if (source.imagePolicy === 'sdk-png' && surface.protocolVersion !== '1.0')
-      preserveDataRoot(surface.dataModel);
     surface.onError.subscribe((failure) => {
       error = String(failure.message);
       publish();

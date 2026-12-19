@@ -43,7 +43,7 @@ try {
       ? Promise.resolve(pending.shift())
       : new Promise((resolve) => waiters.push(resolve));
   await once(healthy, 'open');
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
 
   // A raw peer works in Node and Bun and deliberately never answers a close frame.
   const address = new URL(transport.url);
@@ -81,11 +81,13 @@ try {
   assert.equal(healthy.readyState, WebSocket.OPEN);
   healthy.send(
     JSON.stringify({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'increment',
+        sourceComponentId: definitions.updateComponents.components.find(
+          (node) => node.component === 'Button',
+        ).id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },
@@ -95,7 +97,7 @@ try {
   assert.equal(state.count, 1);
   assert.equal(
     update.updateComponents.components.find(
-      (component) => component.id === 'count',
+      (component) => component.id === 'x636f756e74',
     ).text,
     'Count: 1',
   );

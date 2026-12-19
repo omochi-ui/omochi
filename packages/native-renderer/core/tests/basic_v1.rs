@@ -1,0 +1,208 @@
+use omochi_renderer_core::{BASIC_CATALOG, Panel, TextStyle, component_text_runs};
+use serde_json::{Value, json};
+
+fn create(components: Value, data: Value) -> Value {
+    json!({"version":"1.0","createSurface":{
+        "surfaceId":"main", "catalogId": BASIC_CATALOG, "components": components, "dataModel":data
+    }})
+}
+
+fn update(components: Value) -> Value {
+    json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}})
+}
+
+#[test]
+fn shared_list_style_and_reference_fixtures_render_each_index() {
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut panel = Panel::default();
+    panel
+        .apply(&create(
+            catalog[0]["expected"].clone(),
+            json!({"items":[{"name":"Tea", "delta":2}, {"name":"Cake", "delta":5}]}),
+        ))
+        .unwrap();
+    let list = panel.tree("main").unwrap();
+    assert_eq!(list.props["listStyle"], "ordered");
+    assert_eq!(list.list_marker(0).as_deref(), Some("1."));
+    assert_eq!(list.list_marker(1).as_deref(), Some("2."));
+    assert_eq!(list.children[0].props["text"], "Tea");
+    assert_eq!(list.children[1].props["variant"], "h2");
+
+    panel
+        .apply(&update(basic["expectedReferences"].clone()))
+        .unwrap();
+    let tree = panel.tree("main").unwrap();
+    let rows = &tree.children.last().unwrap().children;
+    assert_eq!(rows[0].props["value"], 0);
+    assert_eq!(rows[1].props["value"], 1);
+    let slider = |args: Value| {
+        update(json!([{
+            "id":"x73", "component":"Slider", "max":100,
+            "value":{"@call":"@index", "args":args}
+        }]))
+    };
+    panel
+        .apply(&slider(json!({"offset":{"@path":"delta"}})))
+        .unwrap();
+    for invalid in [json!({"offset":"oops"}), json!({"extra":true})] {
+        assert!(panel.apply(&slider(invalid)).is_err());
+    }
+    let tree = panel.tree("main").unwrap();
+    let rows = &tree.children.last().unwrap().children;
+    assert_eq!(rows[0].props["value"], 2);
+    assert_eq!(rows[1].props["value"], 6);
+}
+
+#[test]
+fn text_field_requires_value_and_accepts_placeholder_in_create_and_update() {
+    let mut panel = Panel::default();
+    let missing = json!([{"id":"root","component":"TextField","label":"Name"}]);
+    assert!(panel.apply(&create(missing.clone(), json!({}))).is_err());
+    assert!(panel.surface_ids().is_empty());
+    let field = |placeholder: Value| {
+        json!([{
+            "id":"root","component":"TextField","label":"Name","value":"","placeholder":placeholder
+        }])
+    };
+    panel
+        .apply(&create(
+            field(json!("Type your name")),
+            json!({"hint":"Name here"}),
+        ))
+        .unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().props["placeholder"],
+        "Type your name"
+    );
+    panel
+        .apply(&update(field(json!({"@path":"/hint"}))))
+        .unwrap();
+    assert!(panel.apply(&update(missing)).is_err());
+    assert!(panel.apply(&update(field(json!(12)))).is_err());
+    assert_eq!(
+        panel.tree("main").unwrap().props["placeholder"],
+        "Name here"
+    );
+}
+
+#[test]
+fn array_length_and_logical_checks_consume_structured_validation_results() {
+    let mut panel = Panel::default();
+    let message = |picks: Value| {
+        json!([
+            {"id":"root","component":"Button","child":"label",
+                "action":{"event":{"name":"submit","context":{
+                    "input":{"@call":"required","args":{"value":"text"}},
+                    "empty":{"@call":"required","args":{"value":""}}
+                }}},
+                "@checks":[
+                    {"condition":{"@call":"length","args":{"value":picks,"min":1,"max":1}}},
+                    {"condition":{"@call":"and","args":{"values":[{"@path":"/verdict"},true]}}},
+                    {"condition":{"@call":"or","args":{"values":[false,{"@path":"/verdict"}]}}},
+                    {"condition":{"@call":"not","args":{"value":{"@call":"required","args":{"value":""}}}}}
+                ]},
+            {"id":"label","component":"Text","text":"Submit"}
+        ])
+    };
+    panel
+        .apply(&create(
+            message(json!(["A"])),
+            json!({"picks":["B"],"verdict":{"valid":true}}),
+        ))
+        .unwrap();
+    let context = panel.action("main", "root").unwrap()["action"]["context"].clone();
+    assert_eq!(context["input"], json!({"valid":true}));
+    assert_eq!(
+        context["empty"],
+        json!({"valid":false,"message":"This field is required."})
+    );
+    panel
+        .apply(&update(message(json!({"@path":"/picks"}))))
+        .unwrap();
+    assert!(panel.can_activate("main", "root"));
+    for picks in [json!([]), json!(["A", "B"])] {
+        panel.apply(&update(message(picks))).unwrap();
+        assert!(!panel.can_activate("main", "root"));
+    }
+    panel.apply(&update(message(json!(["C"])))).unwrap();
+    panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/verdict","value":{"valid":false}}})).unwrap();
+    assert!(!panel.can_activate("main", "root"));
+}
+
+#[test]
+fn user_message_is_resolved_in_the_clicked_row() {
+    let mut panel = Panel::default();
+    let button = |value: Value| {
+        json!({
+            "id":"send","component":"Button","child":"label",
+            "action":{"event":{"name":"send","userMessage":value,"context":{"row":{"@call":"@index","args":{"offset":1}}}}}
+        })
+    };
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+                {"id":"row","component":"Card","child":"send"},
+                button(json!({"@path":"name"})),
+                {"id":"label","component":"Text","text":"Send"}
+            ]),
+            json!({"items":[{"name":"A"},{"name":"B"}]}),
+        ))
+        .unwrap();
+    let key = panel.tree("main").unwrap().children[1].children[0]
+        .key
+        .clone();
+    let action = panel.activate_instance("main", &key).unwrap().unwrap();
+    assert_eq!(action["action"]["userMessage"], "B");
+    assert_eq!(action["action"]["context"]["row"], 2);
+    panel
+        .apply(&update(json!([button(json!("Send"))])))
+        .unwrap();
+    assert_eq!(
+        panel.activate_instance("main", &key).unwrap().unwrap()["action"]["userMessage"],
+        "Send"
+    );
+}
+
+#[test]
+fn video_poster_and_plain_output_survive_the_same_batch() {
+    let mut panel = Panel::default();
+    let log = "![log](report.png) **failed**";
+    panel.apply(&create(json!([
+        {"id":"root","component":"Column","children":["clip","output"]},
+        {"id":"clip","component":"Video","url":"https://example.org/a.mp4","posterUrl":{"@path":"/image"}},
+        {"id":"output","component":"Text","text":log,"@metadata":{"extensions":{"omochiMarkdown":false}}}
+    ]), json!({"image":"https://example.org/a.jpg"}))).unwrap();
+    let tree = panel.tree("main").unwrap();
+    assert_eq!(tree.children[0].props["url"], "https://example.org/a.mp4");
+    assert_eq!(
+        tree.children[0].props["posterUrl"],
+        "https://example.org/a.jpg"
+    );
+    let runs = component_text_runs(&tree.children[1].props);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].text, log);
+    assert_eq!(runs[0].style, TextStyle::default());
+    panel.set_network_media(false).unwrap();
+    assert!(panel.tree("main").unwrap().children[0].props["posterUrl"].is_null());
+}
+
+#[test]
+fn parent_and_child_errors_keep_the_requested_path() {
+    let panel = Panel::default();
+    for code in ["VALIDATION_FAILED", "UNALLOWED_CHILD", "UNALLOWED_PARENT"] {
+        assert_eq!(
+            panel.client_error("main", code, "/child", "Invalid")["error"]["path"],
+            "/child"
+        );
+        assert_eq!(
+            omochi_renderer_core::PanelHandle::error("main", code, "Invalid")["error"]["path"],
+            ""
+        );
+    }
+}

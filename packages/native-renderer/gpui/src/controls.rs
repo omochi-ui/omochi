@@ -17,6 +17,7 @@ use std::rc::Rc;
 type Change = Rc<dyn Fn(String, &mut Window, &mut App)>;
 struct Field {
     input: Entity<InputState>,
+    placeholder: String,
     last_value: String,
     last_model: Option<String>,
     change: Change,
@@ -43,6 +44,7 @@ fn commit_clock_draft(
 fn editor(
     variant: &str,
     value: Option<&str>,
+    placeholder: &str,
     change: Change,
     w: &mut Window,
     cx: &mut App,
@@ -55,11 +57,7 @@ fn editor(
         |w, cx| {
             let input = cx.new(|cx| {
                 let mut field = InputState::new(w, cx)
-                    .placeholder(if variant == "filter" {
-                        "Filter choices"
-                    } else {
-                        ""
-                    })
+                    .placeholder(placeholder.to_owned())
                     .masked(variant == "obscured")
                     .multi_line(variant == "longText")
                     .default_value(value.unwrap_or("").to_owned());
@@ -122,6 +120,7 @@ fn editor(
             }
             Field {
                 input,
+                placeholder: placeholder.to_owned(),
                 last_model: value.map(str::to_owned),
                 last_value: value.unwrap_or("").into(),
                 change: change.clone(),
@@ -131,6 +130,12 @@ fn editor(
     );
     state.update(cx, |field, cx| {
         field.change = change;
+        if field.placeholder != placeholder {
+            field.placeholder = placeholder.to_owned();
+            field.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder.to_owned(), w, cx)
+            });
+        }
         if let Some(text) = value
             && field.last_model.as_deref() != Some(text)
         {
@@ -172,6 +177,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             let input = editor(
                 variant,
                 Some(string(p, "value")),
+                string(p, "placeholder"),
                 Rc::new(move |text, w, cx| edit(json!(text), w, cx)),
                 w,
                 cx,
@@ -253,7 +259,14 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
         }
         "ChoicePicker" => {
             let filter = if p["filterable"].as_bool() == Some(true) {
-                let input = editor("filter", None, Rc::new(|_, _, _| {}), w, cx);
+                let input = editor(
+                    "filter",
+                    None,
+                    "Filter choices",
+                    Rc::new(|_, _, _| {}),
+                    w,
+                    cx,
+                );
                 group = group.child(Input::new(&input));
                 input.read(cx).value().to_lowercase()
             } else {
@@ -508,6 +521,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                 let input = editor(
                     "clock",
                     Some(&format!("{value:02}")),
+                    "",
                     Rc::new(move |v, w, cx| {
                         if let Ok(v) = v.parse::<i32>() {
                             write(v.clamp(0, limit), w, cx);

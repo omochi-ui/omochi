@@ -97,7 +97,6 @@ function dataDiff(
   before: JsonValue,
   after: JsonValue,
   bindings: Set<string>,
-  modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
@@ -111,7 +110,6 @@ function dataDiff(
     // A null patch deletes a field. Keep nullable fields by replacing only
     // their server-owned parent, never the root containing client drafts.
     if (
-      modern &&
       path &&
       // Unchanged input declarations can have different live values. Keep
       // leaf patches here so the wire codec rejects unrepresentable edits.
@@ -131,11 +129,10 @@ function dataDiff(
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
       if (!Object.hasOwn(left, key))
         return [{ path: childPath, value: clone(right[key]!) }];
-      return dataDiff(left[key]!, right[key]!, bindings, modern, childPath);
+      return dataDiff(left[key]!, right[key]!, bindings, childPath);
     });
   }
   if (
-    modern &&
     Array.isArray(before) &&
     Array.isArray(after) &&
     !bindings.has(path) &&
@@ -151,10 +148,9 @@ export class Reconciler {
 
   constructor(
     capabilities: Iterable<string> = [],
-    readonly version: WireVersion = 'v0.9',
+    readonly version: WireVersion = '1.0',
   ) {
-    if (version !== 'v0.9' && version !== '1.0')
-      throw new Error('unsupported A2UI version');
+    if (version !== '1.0') throw new Error('unsupported A2UI version');
     this.capabilities = new Set(capabilities);
   }
 
@@ -177,12 +173,7 @@ export class Reconciler {
         clone(local.initial),
       ]),
     );
-    const components = flatten(
-      this.version,
-      declaration.root,
-      declaration.catalogId,
-      sites,
-    );
+    const components = flatten(declaration.root, declaration.catalogId, sites);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -223,7 +214,6 @@ export class Reconciler {
         previous.data,
         declaration.data,
         bindings,
-        this.version === '1.0',
       )) {
         messages.push(wire.data(change.path, change.value));
       }

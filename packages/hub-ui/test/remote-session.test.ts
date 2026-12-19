@@ -154,7 +154,7 @@ class FakeConnection implements Connection {
 }
 function setup(interact = false, editLayout = false, owner = false) {
   const create = {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: surface, catalogId: BASIC_CATALOG_ID },
   };
   const connection = new FakeConnection(
@@ -245,7 +245,7 @@ test('shared sessions commit before acknowledgement, expose only the board, and 
   assert.deepEqual(await f.repo.list(), [board()]);
   await assert.rejects(
     f.source.action('lease1', {
-      version: 'v0.9',
+      version: '1.0',
       action: {
         surfaceId: surface,
         name: 'click',
@@ -272,7 +272,7 @@ test('permitted operations use captured leases, preserve conflicts and assemble 
   await f.source.start();
   await waitFor(() => !!f.view);
   await f.source.action('lease1', {
-    version: 'v0.9',
+    version: '1.0',
     action: {
       surfaceId: surface,
       name: 'click',
@@ -334,7 +334,7 @@ test('a saturated session skips heartbeat ticks without cancelling actions and r
     held.push(stream);
   };
   const message = {
-    version: 'v0.9' as const,
+    version: '1.0' as const,
     action: {
       surfaceId: surface,
       name: 'click',
@@ -494,7 +494,7 @@ test('the installed renderer consumes hub snapshots and same-ID recreation expir
     kind: 'message',
     sequence: '3',
     lease: null,
-    message: { version: 'v0.9', deleteSurface: { surfaceId: surface } },
+    message: { version: '1.0', deleteSurface: { surfaceId: surface } },
   });
   await waitFor(() => !controller.getSnapshot().surfaceIds.includes(surface));
   assert.equal(oldImage.signal.aborted, true);
@@ -503,7 +503,7 @@ test('the installed renderer consumes hub snapshots and same-ID recreation expir
     sequence: '4',
     lease: 'lease2',
     message: {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: surface, catalogId: BASIC_CATALOG_ID },
     },
   });
@@ -533,7 +533,7 @@ test('an unauthorized Surface retracts partial state and never requests an HTTP 
     sequence: '3',
     lease: 'stolen',
     message: {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: {
         surfaceId: `${hubId}~private/secret`,
         catalogId: BASIC_CATALOG_ID,

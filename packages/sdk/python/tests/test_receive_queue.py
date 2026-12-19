@@ -18,19 +18,13 @@ from omochi_ui.transport import CallbackTransport
 
 def action_message(payload=""):
     return {
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "name": "block",
             "surfaceId": "main",
-            "sourceComponentId": "block",
+            "sourceComponentId": "x626c6f636b",
             "timestamp": "2026-08-12T00:00:00.000Z",
-            "context": {},
-        },
-        "metadata": {
-            "a2uiClientDataModel": {
-                "version": "v0.9",
-                "surfaces": {"main": {"inputs": {"payload": payload}}},
-            }
+            "context": {"payload": payload},
         },
     }
 
@@ -41,7 +35,7 @@ def encoded(message):
 
 class ReceiveQueueTests(unittest.IsolatedAsyncioTestCase):
     def blocked_app(self):
-        app = App({})
+        app = App({}, version="1.0")
         entered, release = asyncio.Event(), asyncio.Event()
         calls = []
 

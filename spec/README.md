@@ -1,5 +1,7 @@
 # Specification index
 
+[A2UI 1.0 migration, compatibility and fixtures](a2ui-v1.md)
+
 Specifications are maintained in English only. See the
 [documentation language policy](../CONTRIBUTING.md#documentation-changes).
 

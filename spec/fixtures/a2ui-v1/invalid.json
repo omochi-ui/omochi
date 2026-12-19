@@ -708,6 +708,31 @@
       }
     },
     {
+      "data": {
+        "nested": {
+          "x": 2
+        },
+        "__proto__": {
+          "test": true
+        }
+      }
+    },
+    {
+      "data": {
+        "inputs": {
+          "prototype": "bad"
+        }
+      }
+    },
+    {
+      "locals": {
+        "constructor": {
+          "initial": "reset",
+          "resetKey": 2
+        }
+      }
+    },
+    {
       "props": {
         "accessibility": null
       }

@@ -1,21 +1,38 @@
 {
   "name": "state surface action separation",
   "initialMessages": [
-    { "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json", "sendDataModel": true } },
-    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [
-      { "id": "hello", "component": "Text", "text": "Hello" },
-      { "id": "input:temperature", "component": "Slider", "min": 0, "max": 100, "value": { "path": "/$local/form/temperature" } },
-      { "id": "action:run:label", "component": "Text", "text": "Run" },
-      { "id": "action:run", "component": "Button", "action": { "event": { "name": "run", "context": { "input": { "temperature": { "path": "/$local/form/temperature" } } } } }, "child": "action:run:label" },
-      { "id": "root", "component": "Column", "children": ["hello", "input:temperature", "action:run"] }
-    ] } },
-    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "inputs": {}, "$local": { "form": { "temperature": 50 } } } } }
+    {"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {"id": "x68656c6c6f", "component": "Text", "text": "Hello"},
+          {"id": "x696e7075743a74656d7065726174757265", "component": "Slider", "min": 0, "max": 100, "value": {"@path": "/$local/form/temperature"}},
+          {"id": "x616374696f6e3a72756e3a6c6162656c", "component": "Text", "text": "Run"},
+          {
+            "id": "x616374696f6e3a72756e",
+            "component": "Button",
+            "action": {"event": {"name": "run", "context": {"input": {"temperature": {"@path": "/$local/form/temperature"}}}}},
+            "child": "x616374696f6e3a72756e3a6c6162656c"
+          },
+          {"id": "root", "component": "Column", "children": ["x68656c6c6f", "x696e7075743a74656d7065726174757265", "x616374696f6e3a72756e"]}
+        ]
+      }
+    },
+    {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/", "value": {"inputs": {}, "$local": {"form": {"temperature": 50}}}}}
   ],
-  "action": { "type": "invoke", "action": "run", "input": { "temperature": 75 } },
+  "action": {"type": "invoke", "action": "run", "input": {"temperature": 75}},
   "afterActionMessages": [
-    { "version": "v0.9", "updateComponents": { "surfaceId": "main", "components": [
-      { "id": "result", "component": "Text", "text": "Result: 75" },
-      { "id": "root", "component": "Column", "children": ["hello", "input:temperature", "action:run", "result"] }
-    ] } }
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {"id": "x726573756c74", "component": "Text", "text": "Result: 75"},
+          {"id": "root", "component": "Column", "children": ["x68656c6c6f", "x696e7075743a74656d7065726174757265", "x616374696f6e3a72756e", "x726573756c74"]}
+        ]
+      }
+    }
   ]
 }

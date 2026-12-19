@@ -10,8 +10,9 @@ const CHILD: &str = r#"
 import json, sys, base64, threading
 def send(v): print(json.dumps(v),flush=True)
 send({"omochi":"resources/1","kind":"hello"})
-send({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})
-send({"version":"v0.9","updateDataModel":{"surfaceId":"main","value":{"count":1}}})
+send({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})
+send({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button"}]}})
+send({"version":"1.0","updateDataModel":{"surfaceId":"main","value":{"count":1}}})
 for line in sys.stdin:
     message=json.loads(line)
     if message.get("omochi")=="resources/1":
@@ -26,7 +27,7 @@ for line in sys.stdin:
         if action["name"]=="bad":
             print("not json",flush=True)
             threading.Event().wait()
-        send({"version":"v0.9","updateDataModel":{"surfaceId":action["surfaceId"],"path":"/echo","value":message}})
+        send({"version":"1.0","updateDataModel":{"surfaceId":action["surfaceId"],"path":"/echo","value":message}})
 "#;
 #[tokio::test]
 async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_child_failure() {
@@ -56,10 +57,16 @@ async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_chi
         let first: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(first["createSurface"]["surfaceId"], "main");
+        let components: Value =
+            serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            components["updateComponents"]["components"][0]["id"],
+            "root"
+        );
         let second: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(second["updateDataModel"]["value"]["count"], 1);
-        let action = json!({"version":"v0.9","action":{"surfaceId":"main","name":"echo","context":{"answer":"yes"}},"metadata":{"a2uiClientDataModel":{"surfaces":{"main":{"draft":"untouched"}}}}});
+        let action = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","surfaceId":"main","name":"echo","context":{"answer":"yes"}}});
         ws.send(Message::Text(action.to_string().into()))
             .await
             .unwrap();
@@ -70,6 +77,12 @@ async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_chi
         let first: Value =
             serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(first["createSurface"]["surfaceId"], "main");
+        let components: Value =
+            serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(
+            components["updateComponents"]["components"][0]["id"],
+            "root"
+        );
         let snapshot: Value =
             serde_json::from_str(late.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(snapshot["updateDataModel"]["value"]["echo"], action);
@@ -100,7 +113,7 @@ async fn native_dev_replays_unprefixed_stdio_routes_resources_and_propagates_chi
         assert!(response.starts_with("HTTP/1.1 206"));
         assert!(response.contains("ell"));
         ws.send(Message::Text(
-            json!({"version":"v0.9","action":{"surfaceId":"main","name":ending,"context":{}}})
+            json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","surfaceId":"main","name":ending,"context":{}}})
                 .to_string()
                 .into(),
         ))

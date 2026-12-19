@@ -376,15 +376,11 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             if version != self.version.as_str() {
                 return Err(Error::Protocol("A2UI version mismatch".into()));
             }
-            if self.version == crate::WireVersion::V1 {
+            {
                 crate::snapshot::validate_client(
                     object,
                     |id| self.views.contains_key(id),
-                    if self.catalog_id == STANDARD_CATALOG {
-                        crate::v1::BASIC_V1
-                    } else {
-                        &self.catalog_id
-                    },
+                    &self.catalog_id,
                 )?;
                 if object.contains_key("error") {
                     return Ok(vec![]);
@@ -406,22 +402,8 @@ impl<S: Send + Sync + 'static> Runtime<S> {
                 )
                 .await;
         }
-        if let Some(error) = object.get("error") {
-            let valid = object.get("version").and_then(Value::as_str) == Some("v0.9")
-                && !object.contains_key("action")
-                && error.as_object().is_some_and(|error| {
-                    error.contains_key("code")
-                        && error.get("surfaceId").is_some_and(Value::is_string)
-                        && error.get("message").is_some_and(Value::is_string)
-                        && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
-                            || (error.len() == 4
-                                && error.get("path").is_some_and(Value::is_string)))
-                });
-            if !valid {
-                return Err(Error::Protocol("invalid client error report".into()));
-            }
-            // Client reports describe renderer failures; they do not invoke an action.
-            return Ok(Vec::new());
+        if object.contains_key("error") {
+            return Err(Error::Protocol("invalid client error report".into()));
         }
         let payload = object
             .get("action")
@@ -434,29 +416,27 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             })
             .ok_or_else(|| Error::Protocol("invalid action surface or version".into()))?;
         let name = string_field(payload, "name")?;
-        if self.version == crate::WireVersion::V1 {
-            let id = string_field(payload, "surfaceId")?;
-            let source = string_field(payload, "sourceComponentId")?;
-            let exists = match self.reconciler.has_component(&id, &source) {
-                Some(exists) => exists,
-                None => {
-                    // Inspect unrendered views without consuming the first render's initial diff.
-                    let mut preview = self.reconciler.fresh();
-                    self.build_ui(&id).await?.render(&mut preview)?;
-                    preview.has_component(&id, &source) == Some(true)
-                }
-            };
-            if !exists {
-                if skip_invalid_input
-                    && self
-                        .published
-                        .get(&id)
-                        .is_some_and(|ids| ids.contains(&source))
-                {
-                    return Ok(Vec::new());
-                }
-                return Err(Error::Protocol("unknown action source".into()));
+        let id = string_field(payload, "surfaceId")?;
+        let source = string_field(payload, "sourceComponentId")?;
+        let exists = match self.reconciler.has_component(&id, &source) {
+            Some(exists) => exists,
+            None => {
+                // Inspect unrendered views without consuming the first render's initial diff.
+                let mut preview = self.reconciler.fresh();
+                self.build_ui(&id).await?.render(&mut preview)?;
+                preview.has_component(&id, &source) == Some(true)
             }
+        };
+        if !exists {
+            if skip_invalid_input
+                && self
+                    .published
+                    .get(&id)
+                    .is_some_and(|ids| ids.contains(&source))
+            {
+                return Ok(Vec::new());
+            }
+            return Err(Error::Protocol("unknown action source".into()));
         }
         let input = payload
             .get("context")

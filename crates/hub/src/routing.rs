@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use omochi_protocol::session::{valid_node_id, valid_service_id};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 pub fn split_route(route: &str) -> Result<(&str, &str)> {
     let (node, service) = route.split_once('~').context("missing node")?;
@@ -11,7 +11,7 @@ pub fn split_route(route: &str) -> Result<(&str, &str)> {
 }
 pub fn prefix(route: &str, mut message: Value) -> Result<Value> {
     split_route(route)?;
-    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
+    if !matches!(message["version"].as_str(), Some("1.0")) {
         bail!("unsupported A2UI version")
     }
     for key in [
@@ -32,7 +32,7 @@ pub fn prefix(route: &str, mut message: Value) -> Result<Value> {
     bail!("invalid server message")
 }
 pub fn route_action(mut message: Value) -> Result<(String, Value)> {
-    if !matches!(message["version"].as_str(), Some("v0.9" | "1.0")) {
+    if !matches!(message["version"].as_str(), Some("1.0")) {
         bail!("unsupported A2UI version")
     }
     for key in ["action", "error"] {
@@ -48,17 +48,8 @@ pub fn route_action(mut message: Value) -> Result<(String, Value)> {
             }
             let route = route.to_owned();
             body["surfaceId"] = surface.into();
-            if let Some(surfaces) = message.pointer_mut("/metadata/a2uiClientDataModel/surfaces") {
-                let object = surfaces.as_object().context("invalid client data model")?;
-                let mut scoped = Map::new();
-                for (key, value) in object {
-                    if let Some((channel, surface)) = key.split_once('/')
-                        && channel == route
-                    {
-                        scoped.insert(surface.into(), value.clone());
-                    }
-                }
-                *surfaces = Value::Object(scoped);
+            if message.get("metadata").is_some() {
+                bail!("unexpected client metadata")
             }
             return Ok((route, message));
         }
@@ -70,19 +61,17 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn scopes_drafts_to_only_the_target_service_and_preserves_nested_surface_ids() {
+    fn rejects_full_models_and_preserves_nested_surface_ids() {
         let route = format!("{}~app", "a".repeat(64));
         let other = format!("{}~other", "a".repeat(64));
-        let input = json!({"version":"v0.9","action":{"surfaceId":format!("{route}/nested/main"),"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{format!("{route}/nested/main"): {"draft":"mine"},format!("{other}/main"): {"secret":"other"}}}}});
-        let (target, output) = route_action(input).unwrap();
+        let input = json!({"version":"1.0","action":{"surfaceId":format!("{route}/nested/main"),"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{format!("{route}/nested/main"): {"draft":"mine"},format!("{other}/main"): {"secret":"other"}}}}});
+        assert!(route_action(input.clone()).is_err());
+        let mut clean = input;
+        clean.as_object_mut().unwrap().remove("metadata");
+        let (target, output) = route_action(clean).unwrap();
         assert_eq!(target, route);
         assert_eq!(output["action"]["surfaceId"], "nested/main");
-        assert_eq!(
-            output
-                .pointer("/metadata/a2uiClientDataModel/surfaces")
-                .unwrap(),
-            &json!({"nested/main":{"draft":"mine"}})
-        );
+        assert!(output.get("metadata").is_none());
     }
 }
 
@@ -93,7 +82,7 @@ mod version_tests {
     use serde_json::json;
 
     #[test]
-    fn mixed_services_keep_their_version_and_action_namespace() {
+    fn legacy_frames_are_rejected_without_disturbing_live_services() {
         let legacy = format!("{}~one", "a".repeat(64));
         let current = format!("{}~two", "a".repeat(64));
         let mut state = A2uiSnapshot::new();
@@ -103,7 +92,13 @@ mod version_tests {
         let mut actions: Vec<Value> =
             serde_json::from_str(include_str!("../../../spec/fixtures/a2ui-v1/actions.json"))
                 .unwrap();
-        state.apply(&prefix(&legacy,json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})).unwrap()).unwrap();
+        assert!(
+            prefix(
+                &legacy,
+                json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})
+            )
+            .is_err()
+        );
         for message in fixture["initialMessages"].as_array().unwrap() {
             state
                 .apply(&prefix(&current, message.clone()).unwrap())
@@ -129,6 +124,6 @@ mod version_tests {
             )
             .unwrap();
         assert!(state.check_client(&local, Some(&current)).is_err());
-        assert_eq!(state.surface_ids(), [format!("{legacy}/main")]);
+        assert!(state.surface_ids().is_empty());
     }
 }

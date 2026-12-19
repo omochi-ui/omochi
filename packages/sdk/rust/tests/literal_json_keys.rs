@@ -20,7 +20,7 @@ fn declaration(fixture: &Value, root: &Value, state: &Value) -> Declaration {
 #[test]
 fn reconciles_shared_literal_json_keys() {
     let fixture = fixture();
-    let mut reconciler = Reconciler::default();
+    let mut reconciler = Reconciler::new([]);
     for step in fixture["steps"].as_array().unwrap() {
         let value = declaration(&fixture, &fixture["root"], &step["state"]);
         assert_eq!(
@@ -65,7 +65,7 @@ fn public_builder_preserves_literal_json_keys() {
         .map(|(key, value)| (key.clone(), json!({"initial": value})))
         .collect();
     assert_eq!(serialized["locals"], Value::Object(locals));
-    let messages = Reconciler::default().render(declaration).unwrap();
+    let messages = Reconciler::new([]).render(declaration).unwrap();
     assert_eq!(
         messages.last().unwrap()["updateDataModel"],
         json!({
@@ -84,7 +84,7 @@ fn flattens_shared_literal_slot_pointers() {
         &fixture["flatten"]["root"],
         &json!({"data": {}, "locals": {}}),
     );
-    let messages = Reconciler::default().render(value).unwrap();
+    let messages = Reconciler::new([]).render(value).unwrap();
     assert_eq!(
         messages[1]["updateComponents"],
         json!({

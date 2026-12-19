@@ -44,7 +44,7 @@ If the connection drops or `apply` throws during replay, call `renderer.reset()`
 
 ## Embed a panel in a native window
 
-egui, GPUI, Qt Widgets, and Dear ImGui render the A2UI v0.9.1 Basic Catalog and accept v0.9 messages. The host owns the window, event loop, and connection. Keep one panel per producer, apply JSON updates in order, and route each Action to the producer that owns the Surface.
+egui, GPUI, Qt Widgets, and Dear ImGui render the A2UI 1.0 Basic Catalog. The host owns the window, event loop, and connection. Keep one panel per producer, apply JSON updates in order, and route each Action to the producer that owns the Surface.
 
 On a Linux x86_64 desktop with the documented graphics build dependencies, try the egui example below. Open the full catalog demo by replacing `--example sdk` with `--example panel -- --catalog`.
 

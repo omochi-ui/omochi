@@ -1,9 +1,10 @@
 // Browser-safe graph only: do not re-export the Node transport entry point.
-export type {
-  A2uiMessage,
-  A2uiClientMessage,
-  CreateSurfaceMessage,
-} from '@a2ui/web_core/v0_9';
+export type { V1Message as A2uiMessage } from './a2ui-snapshot.js';
+export type { V1Client as A2uiClientMessage } from './client-frame.js';
+export type CreateSurfaceMessage = Extract<
+  import('./a2ui-snapshot.js').V1Message,
+  { createSurface: unknown }
+>;
 export * from './browser-session.js';
 export * from './service-id.js';
 export * from './prefix.js';

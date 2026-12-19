@@ -72,14 +72,13 @@ def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> b
 
 
 def _data_diff(
-    before: Any, after: Any, bindings: set[str], modern: bool, path: str = ""
+    before: Any, after: Any, bindings: set[str], path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     if isinstance(before, dict) and isinstance(after, dict):
         if (
-            modern
-            and path
+            path
             # Replacing unchanged inputs would overwrite client-side edits.
             # Fall through to leaf patches and reject unrepresentable values.
             and (
@@ -102,12 +101,11 @@ def _data_diff(
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
                 changes.extend(
-                    _data_diff(before[key], after[key], bindings, modern, child_path)
+                    _data_diff(before[key], after[key], bindings, child_path)
                 )
         return changes
     if (
-        modern
-        and isinstance(before, (list, tuple))
+        isinstance(before, (list, tuple))
         and isinstance(after, (list, tuple))
         and path not in bindings
         and _protects_draft(before, after, path, bindings)
@@ -118,9 +116,9 @@ def _data_diff(
 
 class Reconciler:
     def __init__(
-        self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
+        self, capabilities: set[str] | None = None, *, version: WireVersion = "1.0"
     ):
-        if version not in ("v0.9", "1.0"):
+        if version != "1.0":
             raise ValueError("unsupported A2UI version")
         self._version = version
         self.capabilities = capabilities or set()
@@ -138,9 +136,7 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components = flatten(
-            self._version, declaration.root, declaration.catalog_id, sites
-        )
+        components = flatten(declaration.root, declaration.catalog_id, sites)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -180,7 +176,7 @@ class Reconciler:
                     ref = bound["@path"]
                     bindings.add(ref)
             for path, has_value, value in _data_diff(
-                previous.data, declaration.data, bindings, self._version == "1.0"
+                previous.data, declaration.data, bindings
             ):
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):

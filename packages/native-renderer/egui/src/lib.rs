@@ -281,7 +281,7 @@ fn text_widget(
         _ => 1.0,
     };
     let size = egui::TextStyle::Body.resolve(ui.style()).size * scale;
-    let runs = omochi_renderer_core::text_runs(string(node, "text"));
+    let runs = omochi_renderer_core::component_text_runs(&node.props);
     let bold = runs.iter().any(|r| r.style.bold).then(|| {
         runs.iter()
             .flat_map(|r| r.text.chars().map(|_| r.style.bold))

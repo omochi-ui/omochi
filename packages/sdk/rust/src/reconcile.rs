@@ -27,7 +27,7 @@ impl Reconciler {
     }
 
     pub fn new(capabilities: impl IntoIterator<Item = String>) -> Self {
-        Self::with_version(capabilities, WireVersion::V0_9)
+        Self::with_version(capabilities, WireVersion::default())
     }
     pub fn with_version(
         capabilities: impl IntoIterator<Item = String>,
@@ -60,7 +60,7 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        if self.version == WireVersion::V1 {
+        {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
@@ -113,7 +113,6 @@ impl Reconciler {
                 &Value::Object(declaration.data.clone()),
                 "",
                 &bindings,
-                self.version == WireVersion::V1,
             ) {
                 if self.version == WireVersion::V1 && !bindings.contains(change.path.as_str()) {
                     if let (Some(left), Some(right)) = (before.pointer(&change.path), &change.value)
@@ -267,19 +266,12 @@ fn protects_draft(a: &Value, b: &Value, path: &str, bindings: &BTreeSet<&str>) -
     }
 }
 
-fn data_diff(
-    before: &Value,
-    after: &Value,
-    path: &str,
-    bindings: &BTreeSet<&str>,
-    modern: bool,
-) -> Vec<Change> {
+fn data_diff(before: &Value, after: &Value, path: &str, bindings: &BTreeSet<&str>) -> Vec<Change> {
     if json_equal(before, after) {
         return vec![];
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
-        if modern
-            && !path.is_empty()
+        if !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
             // rejects null writes and empty keys on individual fields.
             && (!optional_equal(left.get(""),right.get(""))
@@ -306,7 +298,7 @@ fn data_diff(
                         path: child_path,
                         value: Some(value.clone()),
                     }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path, bindings, modern),
+                    (Some(a), Some(b)) => data_diff(a, b, &child_path, bindings),
                 }
             })
             .collect();

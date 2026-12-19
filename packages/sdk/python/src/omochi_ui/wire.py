@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -9,9 +8,9 @@ from .errors import DeclarationError
 from .ir import Node
 from .snapshot import _clone, _common
 
-WireVersion = Literal["v0.9", "1.0"]
-PROTOCOL_VERSION = "v0.9"
-STANDARD_CATALOG = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+WireVersion = Literal["1.0"]
+PROTOCOL_VERSION = "1.0"
+STANDARD_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,10 +23,7 @@ class SurfaceWire:
             "version": self.version,
             "createSurface": {
                 "surfaceId": self.surface_id,
-                "catalogId": v1.BASIC_V1
-                if self.version == "1.0" and catalog_id == STANDARD_CATALOG
-                else catalog_id,
-                **({"sendDataModel": True} if self.version == "v0.9" else {}),
+                "catalogId": catalog_id,
             },
         }
 
@@ -42,31 +38,28 @@ class SurfaceWire:
 
     def data(self, path: str, present: bool, value: Any) -> dict[str, Any]:
         update: dict[str, Any] = {"surfaceId": self.surface_id, "path": path}
-        if self.version == "1.0":
-            parts = path[1:].split("/")
-            if (
-                (present and value is None)
-                or (path == "/" and not isinstance(value, dict))
-                or len(path.encode()) > 8192
-                or len(parts) > 124
-                or (
-                    path != "/"
-                    and any(
-                        not part
-                        or len(part.replace("~1", "/").replace("~0", "~").encode())
-                        > 1024
-                        or part in {"__proto__", "constructor", "prototype"}
-                        for part in parts
-                    )
+        parts = path[1:].split("/")
+        if (
+            (present and value is None)
+            or (path == "/" and not isinstance(value, dict))
+            or len(path.encode()) > 8192
+            or len(parts) > 124
+            or (
+                path != "/"
+                and any(
+                    not part
+                    or part in {"__proto__", "constructor", "prototype"}
+                    or len(part.replace("~1", "/").replace("~0", "~").encode()) > 1024
+                    for part in parts
                 )
-            ):
-                raise DeclarationError("unrepresentable data patch")
-            try:
-                value = _clone(value, 3 + (0 if path == "/" else len(parts)))
-            except ValueError as error:
-                raise DeclarationError("unrepresentable data patch depth") from error
-        if present or self.version == "1.0":
-            update["value"] = value
+            )
+        ):
+            raise DeclarationError("unrepresentable data patch")
+        try:
+            value = _clone(value, 3 + (0 if path == "/" else len(parts)))
+        except ValueError as error:
+            raise DeclarationError("unrepresentable data patch depth") from error
+        update["value"] = value if present else None
         return {"version": self.version, "updateDataModel": update}
 
     def delete(self) -> dict[str, Any]:
@@ -77,13 +70,11 @@ class SurfaceWire:
 
 
 def flatten(
-    version: WireVersion,
     root: Node,
     catalog_id: str,
     sites: tuple[tuple[str, str, str], ...] = (),
 ) -> dict[str, dict[str, Any]]:
-    modern = version == "1.0"
-    if modern and root.key != "root":
+    if root.key != "root":
         raise DeclarationError("expected root component")
     result: dict[str, dict[str, Any]] = {}
 
@@ -92,7 +83,7 @@ def flatten(
             part.replace("~1", "/").replace("~0", "~")
             for part in pointer.split("/")[1:]
         ]
-        if modern and parts and parts[0] in {"id", "component", "@catalogId"}:
+        if parts and parts[0] in {"id", "component", "@catalogId"}:
             raise DeclarationError("reserved slot")
         if not parts:
             raise ValueError("slot path must be a non-root JSON Pointer")
@@ -121,29 +112,18 @@ def flatten(
 
     def visit(node: Node) -> str:
         scope = v1.IndexScope()
-        node_id = v1.component_id(node.key) if modern else node.key
+        node_id = v1.component_id(node.key)
         value: dict[str, Any] = {
             "id": node_id,
             "component": node.component,
-            **(
-                v1.properties(
-                    node.props,
-                    node.component,
-                    v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
-                    scope,
-                    sites,
-                )
-                if modern
-                else deepcopy(node.props)
-            ),
+            **v1.properties(node.props, node.component, catalog_id, scope, sites),
         }
-        if modern and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
+        if catalog_id == STANDARD_CATALOG:
             v1.basic(node.component, value)
-        if modern:
-            v1.validate_checks(value)
+        v1.validate_checks(value)
         for slot in node.slots:
             ids = [visit(child) for child in slot.nodes]
-            if modern and slot.kind != "template":
+            if slot.kind != "template":
                 scope.children.extend(ids)
             if slot.kind == "single":
                 if len(ids) != 1:
@@ -160,20 +140,16 @@ def flatten(
             else:
                 slot_value = ids
             set_pointer(value, slot.path, slot_value)
-        if modern and node_id in result:
+        if node_id in result:
             raise DeclarationError(f"duplicate component key {node.key}")
-        if modern:
-            try:
-                _common(
-                    value, v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id
-                )
-            except ValueError as error:
-                raise DeclarationError(str(error)) from error
-            scopes[node_id] = scope
+        try:
+            _common(value, catalog_id)
+        except ValueError as error:
+            raise DeclarationError(str(error)) from error
+        scopes[node_id] = scope
         result[node_id] = value
         return node_id
 
     visit(root)
-    if modern:
-        v1.validate_index_scopes(scopes)
+    v1.validate_index_scopes(scopes)
     return result

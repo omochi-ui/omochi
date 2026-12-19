@@ -16,11 +16,11 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
             .await
             .unwrap();
     let create = json!({
-        "version": "v0.9",
-        "createSurface": { "surfaceId": "main", "catalogId": "test" }
+        "version": "1.0",
+        "createSurface": { "surfaceId": "main", "catalogId": "test", "components":[{"id":"root","component":"Button"}] }
     });
     let update = json!({
-        "version": "v0.9",
+        "version": "1.0",
         "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "count": 1 } }
     });
     if update_existing {
@@ -60,7 +60,7 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
     // A following marker bounds the exact output prefix; no quiet-time assertion.
     let mut client = BufReader::new(client);
     let ready = json!({
-        "version": "v0.9",
+        "version": "1.0",
         "action": {
             "name": "ready", "surfaceId": "main", "sourceComponentId": "root",
             "timestamp": "2026-08-12T00:00:00.000Z", "context": {}
@@ -76,8 +76,8 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
         "ready"
     );
     let marker = json!({
-        "version": "v0.9",
-        "updateDataModel": { "surfaceId": "main", "path": "/", "value": "marker" }
+        "version": "1.0",
+        "updateDataModel": { "surfaceId": "main", "path": "/", "value": {"marker":true} }
     });
     transport.send(&marker).await.unwrap();
     let mut received = Vec::new();
@@ -91,11 +91,18 @@ async fn assert_atomic_subscription(publish_first: bool, update_existing: bool) 
             break;
         }
     }
-    let expected = if update_existing {
-        vec![create, update, marker]
+    // Replay separates inline components from the create message.
+    let mut expected = if update_existing || publish_first {
+        let mut replay = A2uiSnapshot::new();
+        replay.apply(&create).unwrap();
+        replay.messages()
     } else {
-        vec![create, marker]
+        vec![create]
     };
+    if update_existing {
+        expected.push(update);
+    }
+    expected.push(marker);
     assert_eq!(received, expected);
     let mut snapshot = A2uiSnapshot::new();
     for message in &received {

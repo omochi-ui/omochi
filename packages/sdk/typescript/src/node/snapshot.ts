@@ -49,23 +49,18 @@ export class A2uiSnapshot {
       return false;
     }
     const version = this.snapshot.version(id);
-    if (version && version !== frame.version)
+    if (
+      (!id && !('error' in frame)) ||
+      !isV1Client(value, undefined, this.snapshot.catalog(id))
+    )
       throw new Error('invalid client frame');
-    if (frame.version === '1.0') {
-      if (
-        (!id && !('error' in frame)) ||
-        !isV1Client(value, undefined, this.snapshot.catalog(id))
-      )
-        throw new Error('invalid client frame');
-      if (!version) return false;
-      if (
-        'action' in value &&
-        !this.snapshot.hasComponent(id, value.action.sourceComponentId)
-      )
-        throw new Error('unknown action source');
-    }
-    if (stale) return false;
-    this.pending.set(value, generation);
+    if (!version) return false;
+    if (
+      'action' in value &&
+      !this.snapshot.hasComponent(id, value.action.sourceComponentId)
+    )
+      throw new Error('unknown action source');
+    this.pending.set(value, this.generations.get(id));
     return true;
   }
 }

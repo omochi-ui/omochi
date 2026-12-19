@@ -1,18 +1,21 @@
 {
   "initial": [
     {
-      "version": "v0.9.1",
+      "version": "1.0",
       "createSurface": {
         "surfaceId": "main",
-        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-        "sendDataModel": true,
-        "theme": {
-          "primaryColor": "#24568A"
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "metadata": {
+          "extensions": {
+            "omochiTheme": {
+              "primaryColor": "#24568A"
+            }
+          }
         }
       }
     },
     {
-      "version": "v0.9.1",
+      "version": "1.0",
       "updateComponents": {
         "surfaceId": "main",
         "components": [
@@ -46,7 +49,11 @@
             "id": "title",
             "component": "Text",
             "text": "Contact directory",
-            "variant": "h2",
+            "@metadata": {
+              "extensions": {
+                "omochiHeading": "h2"
+              }
+            },
             "weight": 1
           },
           {
@@ -99,7 +106,7 @@
             "id": "label",
             "component": "Text",
             "text": {
-              "call": "formatString",
+              "@call": "formatString",
               "args": {
                 "value": "Name: ${name}"
               }
@@ -110,15 +117,15 @@
             "component": "TextField",
             "label": "Name",
             "value": {
-              "path": "name"
+              "@path": "name"
             },
-            "checks": [
+            "@checks": [
               {
                 "condition": {
-                  "call": "required",
+                  "@call": "required",
                   "args": {
                     "value": {
-                      "path": "name"
+                      "@path": "name"
                     }
                   }
                 },
@@ -131,7 +138,7 @@
             "component": "CheckBox",
             "label": "Subscribe",
             "value": {
-              "path": "subscribed"
+              "@path": "subscribed"
             }
           },
           {
@@ -149,7 +156,7 @@
               }
             ],
             "value": {
-              "path": "channels"
+              "@path": "channels"
             },
             "variant": "multipleSelection",
             "displayStyle": "chips",
@@ -162,7 +169,7 @@
             "min": 0,
             "max": 1,
             "value": {
-              "path": "volume"
+              "@path": "volume"
             }
           },
           {
@@ -171,20 +178,20 @@
             "label": "Date",
             "enableDate": true,
             "value": {
-              "path": "date"
+              "@path": "date"
             }
           },
           {
             "id": "save",
             "component": "Button",
             "child": "saveLabel",
-            "checks": [
+            "@checks": [
               {
                 "condition": {
-                  "call": "required",
+                  "@call": "required",
                   "args": {
                     "value": {
-                      "path": "name"
+                      "@path": "name"
                     }
                   }
                 },
@@ -196,7 +203,7 @@
                 "name": "save",
                 "context": {
                   "contact": {
-                    "path": ""
+                    "@path": ""
                   }
                 }
               }
@@ -259,7 +266,7 @@
       }
     },
     {
-      "version": "v0.9.1",
+      "version": "1.0",
       "updateDataModel": {
         "surfaceId": "main",
         "value": {

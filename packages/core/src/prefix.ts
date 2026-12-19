@@ -1,5 +1,6 @@
+import { isV1Client } from './client-frame.js';
 /**
- * A2UI v0.9 carries no service envelope, so every aggregation layer namespaces surface
+ * A2UI 1.0 carries no service envelope, so every aggregation layer namespaces surface
  * ids as `<channelId>/<surfaceId>` on the way out and strips the prefix on the way back.
  *
  * A gateway namespaces by service id. A hub receives an already-namespaced stream and
@@ -15,7 +16,7 @@ import {
 import { SERVER_SURFACE_KEYS } from './surface-message.js';
 
 /**
- * Surface id carriers in A2UI v0.9 client messages. `A2uiClientMessageSchema` is
+ * Surface id carriers in A2UI 1.0 client messages. `A2uiClientMessageSchema` is
  * `{version} & ({action} | {error})` and both error variants carry a surfaceId too.
  */
 const CLIENT_SURFACE_KEYS = ['action', 'error'] as const;
@@ -44,19 +45,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function setSurface(
-  target: Record<string, unknown>,
-  id: string,
-  value: unknown,
-): void {
-  Object.defineProperty(target, id, {
-    value,
-    enumerable: true,
-    configurable: true,
-    writable: true,
-  });
-}
-
 /** Namespaces the surface id of one backend message before it reaches a renderer. */
 export function prefixServerMessage(
   channelId: string,
@@ -65,7 +53,7 @@ export function prefixServerMessage(
   const record = asRecord(message);
   if (!record) return message;
   for (const key of SERVER_SURFACE_KEYS) {
-    const body = asRecord(record[key]);
+    const body = asRecord((record as Record<string, unknown>)[key]);
     if (!body || typeof body.surfaceId !== 'string') continue;
     return {
       ...record,
@@ -88,7 +76,7 @@ export function readdressServerMessage(
   const record = asRecord(message);
   if (!record) return message;
   for (const key of SERVER_SURFACE_KEYS) {
-    const body = asRecord(record[key]);
+    const body = asRecord((record as Record<string, unknown>)[key]);
     if (!body || typeof body.surfaceId !== 'string') continue;
     const split = splitSurfaceId(body.surfaceId);
     if (!split) return null;
@@ -101,64 +89,6 @@ export function readdressServerMessage(
   return message;
 }
 
-/**
- * Restricts the renderer's client data model to one channel.
- *
- * The SPA keeps a single MessageProcessor, so `getClientDataModel()` returns the union
- * across every service. Forwarding it verbatim would hand one backend the other backends'
- * surfaces, including the `/$local` drafts the user is still typing.
- */
-function scopeClientDataModel(
-  dataModel: Record<string, unknown>,
-  channelId: string,
-): Record<string, unknown> {
-  const surfaces = asRecord(dataModel.surfaces);
-  if (!surfaces) return dataModel;
-  const scoped: Record<string, unknown> = {};
-  for (const [prefixed, value] of Object.entries(surfaces)) {
-    const split = splitSurfaceId(prefixed);
-    if (split?.channelId === channelId)
-      setSurface(scoped, split.surfaceId, value);
-  }
-  return { ...dataModel, surfaces: scoped };
-}
-
-function scopeMetadata(
-  metadata: Record<string, unknown>,
-  channelId: string,
-): Record<string, unknown> {
-  const dataModel = asRecord(metadata.a2uiClientDataModel);
-  if (!dataModel) return metadata;
-  return {
-    ...metadata,
-    a2uiClientDataModel: scopeClientDataModel(dataModel, channelId),
-  };
-}
-
-function prefixClientDataModel(
-  dataModel: Record<string, unknown>,
-  channelId: string,
-): Record<string, unknown> {
-  const surfaces = asRecord(dataModel.surfaces);
-  if (!surfaces) return dataModel;
-  const prefixed: Record<string, unknown> = {};
-  for (const [surfaceId, value] of Object.entries(surfaces))
-    setSurface(prefixed, joinSurfaceId(channelId, surfaceId), value);
-  return { ...dataModel, surfaces: prefixed };
-}
-
-function prefixMetadata(
-  metadata: Record<string, unknown>,
-  channelId: string,
-): Record<string, unknown> {
-  const dataModel = asRecord(metadata.a2uiClientDataModel);
-  if (!dataModel) return metadata;
-  return {
-    ...metadata,
-    a2uiClientDataModel: prefixClientDataModel(dataModel, channelId),
-  };
-}
-
 export interface RoutedClientMessage {
   channelId: string;
   message: Record<string, unknown>;
@@ -169,9 +99,9 @@ export function routeClientMessage(
   message: unknown,
 ): RoutedClientMessage | null {
   const record = asRecord(message);
-  if (!record) return null;
+  if (!record || !isV1Client(record)) return null;
   for (const key of CLIENT_SURFACE_KEYS) {
-    const body = asRecord(record[key]);
+    const body = asRecord((record as Record<string, unknown>)[key]);
     if (!body || typeof body.surfaceId !== 'string') continue;
     const split = splitSurfaceId(body.surfaceId);
     if (!split) return null;
@@ -179,8 +109,6 @@ export function routeClientMessage(
       ...record,
       [key]: { ...body, surfaceId: split.surfaceId },
     };
-    const metadata = asRecord(record.metadata);
-    if (metadata) routed.metadata = scopeMetadata(metadata, split.channelId);
     return { channelId: split.channelId, message: routed };
   }
   return null;
@@ -194,15 +122,14 @@ export function prefixClientMessage(
   channelId: string,
   message: Record<string, unknown>,
 ): Record<string, unknown> {
+  if (!isV1Client(message)) throw new Error('invalid client message');
   for (const key of CLIENT_SURFACE_KEYS) {
-    const body = asRecord(message[key]);
+    const body = asRecord((message as Record<string, unknown>)[key]);
     if (!body || typeof body.surfaceId !== 'string') continue;
     const prefixed: Record<string, unknown> = {
       ...message,
       [key]: { ...body, surfaceId: joinSurfaceId(channelId, body.surfaceId) },
     };
-    const metadata = asRecord(message.metadata);
-    if (metadata) prefixed.metadata = prefixMetadata(metadata, channelId);
     return prefixed;
   }
   return message;

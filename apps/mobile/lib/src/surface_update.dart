@@ -191,10 +191,10 @@ void validateExpansion(
 
 // Core's patch semantics differ for object deletion and sparse arrays. Build a
 // replacement root without writing into the renderer's live data on failure.
-Json patchedModel(Object? current, Json body, {bool legacyNull = false}) {
+Json patchedModel(Object? current, Json body) {
   final path = body['path'] ?? '/';
   final value = body['value'];
-  final deleting = value == null && !legacyNull;
+  final deleting = value == null;
   if (!body.containsKey('value') ||
       path is! String ||
       path.isNotEmpty && !path.startsWith('/') ||

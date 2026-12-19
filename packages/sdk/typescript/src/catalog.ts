@@ -231,6 +231,6 @@ export interface CatalogDefinition<_Components extends ComponentMap> {
   readonly wireSites?: WireSites;
 }
 export const BASIC_CATALOG: CatalogDefinition<BasicComponentMap> = {
-  id: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+  id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
   name: 'BasicCatalog',
 };

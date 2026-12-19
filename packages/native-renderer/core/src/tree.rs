@@ -18,6 +18,18 @@ pub struct Node {
 }
 
 impl Node {
+    /// Marker for a visible, zero-based list item.
+    pub fn list_marker(&self, index: usize) -> Option<String> {
+        if self.kind != "List" || self.children.get(index)?.kind == "Missing" {
+            return None;
+        }
+        match self.props["listStyle"].as_str()? {
+            "ordered" => Some(format!("{}.", index + 1)),
+            "unordered" => Some("•".into()),
+            _ => None,
+        }
+    }
+
     pub(super) fn items(&self, items: &mut Vec<Item>) {
         match self.kind.as_str() {
             "Text" => items.push(Item::Text {
@@ -41,6 +53,7 @@ pub(super) enum Interaction {
         id: String,
         name: String,
         context: Value,
+        user_message: Option<String>,
     },
     Local {
         url: Option<String>,
@@ -63,8 +76,6 @@ pub(super) struct Surface {
     pub root: Option<Node>,
     pub version: String,
     pub theme: Value,
-    pub model: Option<Value>,
-    pub send_model: bool,
     pub generation: u64,
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
@@ -101,7 +112,10 @@ impl Surface {
                 .and_then(Value::as_array_mut)
             {
                 for wire in batch {
-                    defs.insert(wire["id"].as_str().unwrap().to_owned(), wire.take());
+                    defs.insert(
+                        wire["id"].as_str().unwrap().to_owned(),
+                        crate::schema::view_props(wire.take()),
+                    );
                 }
             }
         }
@@ -116,7 +130,7 @@ impl Surface {
             remaining: 100_000,
         };
         let root = if defs.contains_key("root") {
-            Some(builder.visit("root", format!("@{generation}/root"), "")?)
+            Some(builder.visit("root", format!("@{generation}/root"), "", None)?)
         } else {
             None
         };
@@ -127,7 +141,10 @@ impl Surface {
         } = builder;
         local.retain(|k, _| interactions.contains_key(k));
         let body = &create["createSurface"];
-        let mut theme = body.get("theme").cloned().unwrap_or_else(|| json!({}));
+        let mut theme = body
+            .pointer("/metadata/extensions/omochiTheme")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         if let Some(icon) = theme.get_mut("iconUrl") {
             *icon = icon
                 .as_str()
@@ -138,10 +155,8 @@ impl Surface {
         Ok(Self {
             snapshot,
             root,
-            version: create["version"].as_str().unwrap_or("v0.9.1").into(),
+            version: create["version"].as_str().unwrap_or("1.0").into(),
             theme,
-            send_model: body["sendDataModel"] == true,
-            model,
             generation,
             local,
             interactions,
@@ -162,7 +177,13 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn visit(&mut self, id: &str, key: String, scope: &str) -> Result<Node, String> {
+    fn visit(
+        &mut self,
+        id: &str,
+        key: String,
+        scope: &str,
+        index: Option<usize>,
+    ) -> Result<Node, String> {
         self.remaining = self
             .remaining
             .checked_sub(1)
@@ -193,6 +214,7 @@ impl Builder<'_> {
         }
         node.kind = wire["component"].as_str().unwrap().into();
         let ctx = Context {
+            index,
             model: self.model,
             scope,
             settings: self.settings,
@@ -215,18 +237,33 @@ impl Builder<'_> {
         if let Some((_, v)) = self.local.get(&key) {
             node.props["value"] = v.clone();
         }
-        if let Some(url) = node.props.get_mut("url") {
+        for field in ["url", "posterUrl"] {
+            let Some(url) = node.props.get_mut(field) else {
+                continue;
+            };
             *url = url
                 .as_str()
                 .and_then(|u| self.settings.media_url(u))
                 .map(Value::String)
                 .unwrap_or_default();
         }
+        if node.kind == "CheckBox" {
+            node.props["value"] = json!(crate::expressions::boolean(&node.props["value"]));
+        }
         if let Some(checks) = wire["checks"].as_array() {
             for check in checks {
-                if ctx.eval(&check["condition"]) != Some(Value::Bool(true)) {
+                let condition = &check["condition"];
+                let result = ctx.eval(condition).unwrap_or_default();
+                if !crate::expressions::boolean(&result).unwrap_or(false) {
+                    let explicit = check["message"].as_str();
+                    let returned = result["message"].as_str();
+                    let message = if condition.get("path").is_some() {
+                        returned.or(explicit)
+                    } else {
+                        explicit.or(returned)
+                    };
                     node.errors
-                        .push(check["message"].as_str().unwrap().to_owned());
+                        .push(message.unwrap_or("Invalid value").to_owned());
                 }
             }
         }
@@ -238,7 +275,11 @@ impl Builder<'_> {
             }
         }
         let mut occurrences = HashMap::new();
-        let mut add = |this: &mut Self, child: &str, scope: &str| -> Result<(), String> {
+        let mut add = |this: &mut Self,
+                       child: &str,
+                       scope: &str,
+                       index: Option<usize>|
+         -> Result<(), String> {
             let count = occurrences.entry(child.to_owned()).or_insert(0usize);
             let escaped = child
                 .replace('~', "~0")
@@ -246,7 +287,7 @@ impl Builder<'_> {
                 .replace('#', "~2");
             let key = format!("{key}/{escaped}#{}", *count);
             *count += 1;
-            node.children.push(this.visit(child, key, scope)?);
+            node.children.push(this.visit(child, key, scope, index)?);
             Ok(())
         };
         match node.kind.as_str() {
@@ -254,7 +295,7 @@ impl Builder<'_> {
                 let children = &wire["children"];
                 if let Some(array) = children.as_array() {
                     for child in array {
-                        add(self, child.as_str().unwrap(), scope)?;
+                        add(self, child.as_str().unwrap(), scope, index)?;
                     }
                 } else {
                     let path = absolute(scope, children["path"].as_str().unwrap());
@@ -267,21 +308,22 @@ impl Builder<'_> {
                             self,
                             children["componentId"].as_str().unwrap(),
                             &format!("{path}/{i}"),
+                            Some(i),
                         )?;
                     }
                 }
             }
             "Tabs" => {
                 for tab in wire["tabs"].as_array().unwrap() {
-                    add(self, tab["child"].as_str().unwrap(), scope)?;
+                    add(self, tab["child"].as_str().unwrap(), scope, index)?;
                 }
             }
             "Modal" => {
                 for field in ["trigger", "content"] {
-                    add(self, wire[field].as_str().unwrap(), scope)?;
+                    add(self, wire[field].as_str().unwrap(), scope, index)?;
                 }
             }
-            "Card" | "Button" => add(self, wire["child"].as_str().unwrap(), scope)?,
+            "Card" | "Button" => add(self, wire["child"].as_str().unwrap(), scope, index)?,
             _ => {}
         }
         node.enabled = true;
@@ -295,6 +337,9 @@ impl Builder<'_> {
                         .get("context")
                         .map_or_else(|| Some(json!({})), |v| ctx.fields(v))
                         .map(|context| Interaction::Event {
+                            user_message: event
+                                .get("userMessage")
+                                .and_then(|expr| ctx.eval(expr)?.as_str().map(str::to_owned)),
                             id: id.into(),
                             name: event["name"].as_str().unwrap().into(),
                             context,

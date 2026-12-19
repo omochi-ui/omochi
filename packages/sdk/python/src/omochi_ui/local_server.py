@@ -101,38 +101,6 @@ class _OutboundPeer:
             self.abort()
 
 
-def _is_client_message(message: Any) -> bool:
-    """Validate the v0.9 envelope before it can reach the shared Runtime."""
-    if not isinstance(message, dict) or message.get("version") != "v0.9":
-        return False
-    if ("action" in message) == ("error" in message):
-        return False
-    if "action" in message:
-        action = message["action"]
-        return (
-            isinstance(action, dict)
-            and all(
-                isinstance(action.get(key), str)
-                for key in ("name", "surfaceId", "sourceComponentId", "timestamp")
-            )
-            and isinstance(action.get("context"), dict)
-        )
-    error = message["error"]
-    return (
-        isinstance(error, dict)
-        and "code" in error
-        and isinstance(error.get("surfaceId"), str)
-        and isinstance(error.get("message"), str)
-        and (
-            error["code"] != "VALIDATION_FAILED"
-            or (
-                isinstance(error.get("path"), str)
-                and set(error) == {"code", "surfaceId", "path", "message"}
-            )
-        )
-    )
-
-
 def validate_service_id(service_id: str) -> str:
     # "." and ".." match the character class but would collapse or escape the service directory.
     if service_id in (".", "..") or not SERVICE_ID_PATTERN.fullmatch(service_id):
@@ -356,7 +324,7 @@ class LocalServerTransport(Transport):
                             break
                     except ProtocolError:
                         break
-                elif not _is_client_message(message):
+                else:
                     break
                 # Valid client error reports carry no action; keep the connection open.
                 if "error" in message:

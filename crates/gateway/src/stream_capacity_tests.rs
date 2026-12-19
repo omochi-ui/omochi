@@ -27,7 +27,7 @@ async fn fixture(root: &std::path::Path) -> (Gateway, JoinHandle<Result<()>>, Jo
             let (socket, _) = listener.accept().await.unwrap();
             let mut frames = Framed::new(socket, LinesCodec::new());
             frames.send(json!({"omochi":"resources/1","kind":"hello"}).to_string()).await.unwrap();
-            frames.send(json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
+            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
             while let Some(Ok(line)) = frames.next().await {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 assert_eq!(request["op"], "stat");

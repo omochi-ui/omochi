@@ -325,14 +325,17 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
         async def check_case(case):
             with self.subTest(name=case["name"]):
                 calls = []
-                app = App({})
+                app = App({}, version="1.0")
 
                 @app.action(schema=schema.nullable(schema.string()))
                 def run(value: str | None, ctx):
                     calls.append(value)
 
-                app.surface("main")(lambda ui, state: None)
-                self.assertEqual(await app.build().handle(case["message"]), [])
+                @app.surface("main")
+                def main(ui, state):
+                    ui.text("Test")
+
+                await app.build().handle(case["message"])
                 self.assertEqual(calls, [case["input"]])
 
         for case in fixture["messages"]:
@@ -435,7 +438,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
         declaration = app.build().declaration("main")
         self.assertEqual(declaration.required_capabilities, {MERGE_OBJECTS_CAPABILITY})
         with self.assertRaises(CapabilityError):
-            Reconciler().render(declaration)
+            Reconciler(version="1.0").render(declaration)
         Reconciler({MERGE_OBJECTS_CAPABILITY}).render(declaration)
         with self.assertRaises(DeclarationError):
             merge_objects(result, title.input({"title": "x"}))

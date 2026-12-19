@@ -47,7 +47,7 @@ RUN_INPUT = InputSchema(RunInput, RunInputExpr)
 TEMPERATURE = RUN_INPUT.field("temperature", schema.number())
 
 
-def make_runtime(version="v0.9"):
+def make_runtime(version="1.0"):
     state = {"temperature": 50, "result": None}
     app = App(state, version=version)
 
@@ -142,7 +142,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_client_reports_do_not_mask_handler_failures(self):
         async def scenario(failure):
-            app = App({})
+            app = App({}, version="1.0")
             calls = []
 
             @app.action("fail", schema=schema.literal(None))
@@ -201,17 +201,17 @@ class RuntimeTests(unittest.TestCase):
         messages = asyncio.run(runtime.update(lambda current: current.update(value=0)))
         expected = [
             {
-                "version": "v0.9",
+                "version": "1.0",
                 "updateComponents": {
                     "surfaceId": "main",
                     "components": [
                         {
-                            "id": "action:set",
+                            "id": "x616374696f6e3a736574",
                             "component": "Button",
                             "action": {
                                 "event": {"name": "set", "context": {"input": 0}}
                             },
-                            "child": "action:set:label",
+                            "child": "x616374696f6e3a7365743a6c6162656c",
                         }
                     ],
                 },
@@ -291,7 +291,7 @@ class RuntimeTests(unittest.TestCase):
             asyncio.run(runtime.update(lambda current: current.update(revision=1))),
             [
                 {
-                    "version": "v0.9",
+                    "version": "1.0",
                     "updateDataModel": {
                         "surfaceId": "main",
                         "path": "/$local/form",

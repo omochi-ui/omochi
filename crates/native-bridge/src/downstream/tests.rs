@@ -110,7 +110,7 @@ mod wire_tests {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             let (client, server, peer, mut updates, mut acks) = cancellation_fixture().await;
             let store = Arc::new(CallbackStore::new());
-            write_frame(&mut updates, &json!({"kind":"message","message":{"version":"v0.9","createSurface":{"surfaceId":"node~counter/main"}},"lease":"lease-1","sequence":"1"})).await.unwrap();
+            write_frame(&mut updates, &json!({"kind":"message","message":{"version":"1.0","createSurface":{"catalogId":"test","surfaceId":"node~counter/main"}},"lease":"lease-1","sequence":"1"})).await.unwrap();
             client.execute(Command::Next { ack: None }, store.clone(), CancellationToken::new()).await.unwrap();
             let lease = client.lease_token("lease-1").await.unwrap();
             for mime in ["audio/wav","video/webm","text/plain"] {
@@ -351,12 +351,12 @@ mod wire_tests {
             for (sequence, message, lease) in [
                 (
                     "1",
-                    json!({"version":"v0.9","createSurface":{"surfaceId":"node~counter/main"}}),
+                    json!({"version":"1.0","createSurface":{"catalogId":"test","surfaceId":"node~counter/main"}}),
                     json!("lease-1"),
                 ),
                 (
                     "2",
-                    json!({"version":"v0.9","deleteSurface":{"surfaceId":"node~counter/main"}}),
+                    json!({"version":"1.0","deleteSurface":{"surfaceId":"node~counter/main"}}),
                     Value::Null,
                 ),
             ] {

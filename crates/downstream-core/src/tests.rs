@@ -68,7 +68,7 @@ fn readonly_permissions_and_snapshot_completion_are_explicit() {
 fn create(sequence: &str, lease: &str) -> RenderFrame {
     RenderFrame::Message {
         sequence: sequence.into(),
-        message: json!({"version":"v0.9","createSurface":{"surfaceId":"node~app/main"}}),
+        message: json!({"version":"1.0","createSurface":{"catalogId":"test","surfaceId":"node~app/main"}}),
         lease: Some(lease.into()),
     }
 }
@@ -111,7 +111,7 @@ fn recreation_replacement_deletion_and_close_invalidate_leases() {
     assert!(s.accept(&create("2", "one")).is_err());
     let update = |sequence: &str, lease: &str| RenderFrame::Message {
         sequence: sequence.into(),
-        message: json!({"version":"v0.9","updateComponents":{"surfaceId":"node~app/main","components":[]}}),
+        message: json!({"version":"1.0","updateComponents":{"surfaceId":"node~app/main","components":[{"id":"root","component":"Text","text":"hello"}]}}),
         lease: Some(lease.into()),
     };
     assert!(
@@ -134,7 +134,7 @@ fn recreation_replacement_deletion_and_close_invalidate_leases() {
     assert!(s.authorize(&image("two")).is_ok());
     let deletion = RenderFrame::Message {
         sequence: "4".into(),
-        message: json!({"version":"v0.9","deleteSurface":{"surfaceId":"node~app/main"}}),
+        message: json!({"version":"1.0","deleteSurface":{"surfaceId":"node~app/main"}}),
         lease: None,
     };
     assert_eq!(s.accept(&deletion).unwrap().invalidated_leases, ["two"]);
@@ -158,7 +158,7 @@ fn rejected_frame_does_not_replace_valid_lease_or_consume_sequence() {
         })
         .is_ok()
     );
-    s.accept(&RenderFrame::Message { sequence: "2".into(), message: json!({"version":"v0.9","updateComponents":{"surfaceId":"node~app/main","components":[]}}), lease: Some("new".into()) }).unwrap();
+    s.accept(&RenderFrame::Message { sequence: "2".into(), message: json!({"version":"1.0","updateComponents":{"surfaceId":"node~app/main","components":[{"id":"root","component":"Text","text":"hello"}]}}), lease: Some("new".into()) }).unwrap();
 }
 #[test]
 fn typed_contracts_preserve_wire_names_and_reject_unknown_operations() {

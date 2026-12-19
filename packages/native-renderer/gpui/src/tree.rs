@@ -66,7 +66,7 @@ fn render_node(
                 div()
                     .text_size(px(size))
                     .when(bold, |d| d.font_weight(FontWeight::BOLD))
-                    .child(super::text::formatted(string(p, "text")))
+                    .child(super::text::formatted(p))
                     .into_any_element()
             }
             "Row" | "Column" | "List" => {
@@ -99,7 +99,7 @@ fn render_node(
                         layout.max_h(relative(1.)).overflow_y_scroll()
                     };
                 }
-                for child in &n.children {
+                for (index, child) in n.children.iter().enumerate() {
                     let mut slot = div().flex().flex_col().min_w_0().min_h_0();
                     if n.kind == "List" {
                         slot = slot.flex_shrink_0();
@@ -109,6 +109,9 @@ fn render_node(
                         slot.style().flex_grow = Some(weight as f32);
                     } else if string(p, "justify") == "stretch" {
                         slot = slot.flex_1();
+                    }
+                    if let Some(marker) = n.list_marker(index) {
+                        slot = slot.flex_row().gap_2().child(marker);
                     }
                     layout = layout.child(slot.child(render_node(child, s, color, w, cx)));
                 }

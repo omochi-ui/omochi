@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-Android / iOS / macOS / Windows / Linux の Flutter アプリ。アプリ内の共通 Rust Hub から iroh で Gateway に接続し、GenUI で A2UI v0.9 の画面を表示・操作します。
+Android / iOS / macOS / Windows / Linux の Flutter アプリ。アプリ内の共通 Rust Hub から iroh で Gateway に接続し、a2ui_flutter で A2UI 1.0 の画面を表示・操作します。
 
 アプリの表示言語はシステムの優先言語に合わせて日本語・英語から選び、未対応の言語は英語で表示します。起動中の言語変更にも追従します。Gateway のアプリが送るコンテンツやステータス文字列は、そのまま表示します。
 
@@ -84,7 +84,7 @@ Apps からサービスの Surface を選んで操作できます。Connections 
 ## 責任と保存
 
 - Rust Hub が identity・enrollment・認可・失効・再接続・購読と Surface 世代・画像取得方針を管理します。Dart に第二の Hub はありません。
-- Flutter は OS の保存、ライフサイクル、GenUI、入力互換処理、画像デコードを担当します。C ABI は `../../crates/native-bridge/include/omochi_hub.h` が正本です。
+- Flutter は OS の保存、ライフサイクル、a2ui_flutter、入力互換処理、画像デコードを担当します。C ABI は `../../crates/native-bridge/include/omochi_hub.h` が正本です。
 - `omochi.mobile.v1.identity` を Android の保護ストレージ／iOS Keychain に保存します。保存文書の破損・読み取り失敗で鍵を再生成しません。
 - 保存失敗や結果不明を登録成功として扱いません。忘却は端末側の登録削除です。Gateway 側からの失効はその Gateway の `trust forget` で行います。
 - 中断時に通信・購読を停止し、復帰時は新しい snapshot と操作口を取得します。送達結果不明の action は再送しません。

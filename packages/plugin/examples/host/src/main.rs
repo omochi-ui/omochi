@@ -148,7 +148,7 @@ mod tests {
         let (writer, plugin_input) = duplex(1024);
         let connection = Connection::attach(reader, writer, || {});
         let actions: Vec<_> = (0..64)
-            .map(|i| serde_json::json!({"version": "v0.9", "action": {"name": "run", "context": {"i": i}}}))
+            .map(|i| serde_json::json!({"version": "1.0", "action": {"name": "run", "context": {"i": i}}}))
             .collect();
         let mut pending = VecDeque::from(actions.clone());
         flush_actions(&connection, &mut pending).unwrap();

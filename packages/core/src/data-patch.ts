@@ -30,7 +30,7 @@ export function planDataPatch(
   path: string,
   present: boolean,
   value?: unknown,
-  modern = false,
+  modern = true,
 ): DataPatchPlan {
   const parts = dataPath(
     modern ? path.replace(/\/+/g, '/').replace(/\/$/, '') : path,

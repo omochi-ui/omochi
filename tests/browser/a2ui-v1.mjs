@@ -44,19 +44,19 @@ const server = Bun.serve({
       socket = ws;
       for (const item of [
         {
-          version: 'v0.9',
+          version: '1.0',
           createSurface: {
-            surfaceId: 'legacy',
+            surfaceId: 'sibling',
             catalogId:
-              'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+              'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
           },
         },
         {
-          version: 'v0.9',
+          version: '1.0',
           updateComponents: {
-            surfaceId: 'legacy',
+            surfaceId: 'sibling',
             components: [
-              { component: 'Text', id: 'root', text: 'Legacy surface' },
+              { component: 'Text', id: 'root', text: 'Sibling surface' },
             ],
           },
         },
@@ -89,7 +89,7 @@ try {
     );
   }
   await waitFor(
-    `document.querySelector('h2[aria-live="polite"]')?.textContent==='Temperature' && document.body.innerText.includes('Legacy surface') && !!document.querySelector('input[type=range]')`,
+    `document.querySelector('h2[aria-live="polite"]')?.textContent==='Temperature' && document.body.innerText.includes('Sibling surface') && !!document.querySelector('input[type=range]')`,
   );
   await tab.evaluate(`(()=>{
     const slider=document.querySelector('input[type=range]');
@@ -186,12 +186,49 @@ try {
     });
     await waitFor(check);
   }
+  await tab.command('Emulation.setDeviceMetricsOverride', {
+    width: 360,
+    height: 640,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  const row = (children) => ({
+    component: 'Row',
+    id: 'root',
+    children,
+    '@accessibility': { label: 'Readings' },
+  });
+  const readings = (components) =>
+    send({
+      version: '1.0',
+      updateComponents: { surfaceId: 'sibling', components },
+    });
+  readings([
+    row(['star', 'tea', 'water', 'star']),
+    { component: 'Text', id: 'star', text: '★' },
+    { component: 'Text', id: 'tea', text: 'Tea 75 °C', weight: 1 },
+    { component: 'Text', id: 'water', text: 'Water 20 °C', weight: 1 },
+  ]);
+  const group = `document.querySelector('[role="group"][aria-label="Readings"]')`;
+  await waitFor(group + '?.textContent === "★Tea 75 °CWater 20 °C★"');
+  const widths = await tab.evaluate(
+    `Array.from(${group}.querySelectorAll("span"), c => c.getBoundingClientRect().width)`,
+  );
+  assert.equal(widths.length, 4);
+  assert.ok(widths[1] > 0 && Math.abs(widths[1] - widths[2]) < 1);
+  if (process.env.OMOCHI_NARROW_SCREENSHOT)
+    await writeFile(
+      process.env.OMOCHI_NARROW_SCREENSHOT,
+      Buffer.from((await tab.command('Page.captureScreenshot')).data, 'base64'),
+    );
+  readings([row(['star', 'water'])]);
+  await waitFor(group + '?.textContent === "★Water 20 °C"');
   assert.equal(
     sent.some((m) => m.error),
     false,
   );
   console.log(
-    'Chromium rendered both catalogs, sent a 1.0 action and restored inline templates.',
+    'Chromium rendered two 1.0 surfaces, sent a 1.0 action and restored inline templates.',
   );
 } finally {
   await browser?.close();

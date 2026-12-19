@@ -1,5 +1,3 @@
-import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
-
 import { validMetadata } from './a2ui-snapshot.js';
 function timestamp(value: unknown): boolean {
   if (
@@ -23,9 +21,6 @@ export type ClientFrame =
 
 /**
  * Validates one inbound WebSocket or unix socket frame as an A2UI client message.
- * The parsed value is intentionally the raw `JSON.parse` result rather than the zod
- * output: `A2uiClientMessageSchema` strips `metadata`, which carries the client data
- * model that every backend needs.
  */
 export function parseClientFrame(
   data: { toString(): string },
@@ -36,15 +31,7 @@ export function parseClientFrame(
   try {
     const value: unknown = JSON.parse(data.toString());
     if (isV1Client(value)) return { ok: true, value };
-    const parsed = A2uiClientMessageSchema.safeParse(value);
-    if (!parsed.success || parsed.data.version !== 'v0.9') {
-      throw new Error(
-        parsed.success
-          ? `unsupported version: ${parsed.data.version}`
-          : 'expected an A2UI v0.9 client message',
-      );
-    }
-    return { ok: true, value };
+    throw new Error('expected an A2UI 1.0 client message');
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, code: 1007, reason: `invalid JSON: ${detail}` };

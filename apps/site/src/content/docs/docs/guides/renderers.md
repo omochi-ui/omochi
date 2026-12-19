@@ -44,7 +44,7 @@ renderer.apply(messages);
 
 ## ネイティブのウィンドウにパネルを埋め込む
 
-egui・GPUI・Qt Widgets・Dear ImGuiはA2UI v0.9.1 Basic Catalogを描画し、v0.9のメッセージも受け付けます。ウィンドウ、イベントループ、接続はホストが管理します。公開元ごとにパネルを1つ用意し、JSONの更新を順番に適用して、ActionをSurfaceの公開元へ返します。
+egui・GPUI・Qt Widgets・Dear ImGuiはA2UI 1.0 Basic Catalogを描画します。ウィンドウ、イベントループ、接続はホストが管理します。公開元ごとにパネルを1つ用意し、JSONの更新を順番に適用して、ActionをSurfaceの公開元へ返します。
 
 ビルドに必要なグラフィックス関連の依存関係を導入したLinux x86_64のデスクトップで、eguiのサンプルを試せます。Catalog全体のデモは `--example sdk` を `--example panel -- --catalog` に置き換えて起動します。
 

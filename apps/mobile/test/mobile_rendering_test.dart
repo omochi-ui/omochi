@@ -54,13 +54,13 @@ void main() {
       final scope = TestScope('missing:$kind');
       await openService(tester, hub, client, scope);
       final template = kind != 'direct';
-      final binding = {'path': template ? 'value' : '/value'};
+      final binding = {'@path': template ? 'value' : '/value'};
       final Object input = switch (kind) {
         'nested' => {
           'values': [binding],
         },
         'function' => {
-          'call': 'not',
+          '@call': 'not',
           'args': {'value': binding},
         },
         _ => binding,
@@ -77,7 +77,7 @@ void main() {
       );
       updateModel({});
       client.onMessage({
-        'version': 'v0.9',
+        'version': '1.0',
         'updateComponents': {
           'surfaceId': counterId,
           'components': [
@@ -147,7 +147,7 @@ void main() {
     await openService(tester, hub, client, scope);
     client.onMessage(dataMessage(counterId, {'enabled': false}));
     client.onMessage({
-      'version': 'v0.9',
+      'version': '1.0',
       'updateComponents': {
         'surfaceId': counterId,
         'components': [
@@ -158,14 +158,13 @@ void main() {
             context: {
               'input': {
                 'allowed': {
-                  'call': 'and',
+                  '@call': 'and',
                   'args': {
                     'values': [
-                      {'path': '/enabled'},
+                      {'@path': '/enabled'},
                       true,
                     ],
                   },
-                  'returnType': 'boolean',
                 },
               },
             },
@@ -201,7 +200,7 @@ void main() {
         value = [value];
       }
       client.onMessage({
-        'version': 'v0.9',
+        'version': '1.0',
         'updateComponents': {
           'surfaceId': counterId,
           'components': [
@@ -210,12 +209,12 @@ void main() {
               'label',
               'run',
               context: {
-                'input': {
-                  'call': failure == 'unsupported'
-                      ? 'unknownActionFunction'
-                      : 'not',
-                  'args': {'value': value},
-                },
+                'input': failure == 'depth'
+                    ? value
+                    : {
+                        '@call': 'unknownActionFunction',
+                        'args': {'value': true},
+                      },
               },
             ),
           ],
@@ -252,7 +251,7 @@ void main() {
         hasLength(1),
       );
       client.onMessage({
-        'version': 'v0.9',
+        'version': '1.0',
         'updateComponents': {
           'surfaceId': counterId,
           'components': [
@@ -262,7 +261,7 @@ void main() {
               'run',
               context: {
                 'input': {
-                  'call': 'not',
+                  '@call': 'not',
                   'args': {'value': false},
                 },
               },
@@ -319,7 +318,7 @@ void main() {
     final hub = session(client);
     await openService(tester, hub, client, TestScope('weighted:1'));
     client.onMessage({
-      'version': 'v0.9',
+      'version': '1.0',
       'updateComponents': {
         'surfaceId': counterId,
         'components': [
@@ -346,9 +345,9 @@ void main() {
 
   for (final description in <Object?>[
     'Literal description',
-    {'path': '/description'},
+    {'@path': '/description'},
     {
-      'call': 'formatString',
+      '@call': 'formatString',
       'args': {'value': r'Photo: ${/description}'},
     },
     null,
@@ -367,7 +366,7 @@ void main() {
         ..imageFuture = Future.value(bytes);
       client.show(scope);
       void update(String? variant) => client.onMessage({
-        'version': 'v0.9',
+        'version': '1.0',
         'updateComponents': {
           'surfaceId': counterId,
           'components': [
@@ -419,7 +418,7 @@ void main() {
           description is String && description.isNotEmpty
           ? description
           : description is Map
-          ? description.containsKey('call')
+          ? description.containsKey('@call')
                 ? 'Photo: $value'
                 : value
           : messages.appImage;

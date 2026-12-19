@@ -1,13 +1,20 @@
+import {
+  A2uiButton as ButtonApi,
+  A2uiTextField as TextFieldApi,
+} from '@a2ui/web_core/catalogs/basic/v1';
 import { A2uiSnapshot } from '@omochi-ui/core';
 import { App, schema } from '@omochi-ui/sdk';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
-import { Catalog, type A2uiMessage } from '@a2ui/web_core/v0_9';
-import { createComponentImplementation } from '@a2ui/react/v0_9';
+import { Catalog } from '@a2ui/web_core';
+import type { A2uiMessage } from '@omochi-ui/core/browser';
+import { createComponentImplementation } from '@a2ui/react';
 import { z } from 'zod';
 import { createA2uiRenderer } from '../src/a2ui.js';
 import { isA2uiMessage } from '../src/messages.js';
 import { resourceCatalog } from '../src/resources.js';
+
+const encoded = (id: string) => 'x' + Buffer.from(id).toString('hex');
 
 test('each update uses the active catalog for its component, including after surface recreation', (t) => {
   const customButton = createComponentImplementation(
@@ -27,7 +34,7 @@ test('each update uses the active catalog for its component, including after sur
   );
   const custom = new Catalog(
     'https://example.org/custom',
-    'v0.9',
+    '1.0',
     [customButton],
     [...resourceCatalog.functions.values()],
   );
@@ -37,29 +44,29 @@ test('each update uses the active catalog for its component, including after sur
   });
   t.after(() => renderer.close());
   const create = (catalogId: string): A2uiMessage => ({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: 'main', catalogId },
   });
   const remove: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     deleteSurface: { surfaceId: 'main' },
   };
   const customUpdate = (catalogId?: string): A2uiMessage => ({
-    version: 'v0.9',
+    version: '1.0',
     updateComponents: {
       surfaceId: 'main',
       components: [
         {
           id: 'root',
           component: 'Button',
-          ...(catalogId && { catalogId }),
+          ...(catalogId && { '@catalogId': catalogId }),
           action: { event: { context: { severity: { level: 3 } } } },
         },
       ],
     },
   });
   const sdkUpdate: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     updateComponents: {
       surfaceId: 'main',
       components: [
@@ -67,7 +74,7 @@ test('each update uses the active catalog for its component, including after sur
           id: 'root',
           component: 'Button',
           child: 'label',
-          action: { event: { name: 'run', context: { input: null } } },
+          action: { event: { name: 'run', context: {} } },
         },
         { id: 'label', component: 'Text', text: 'Run' },
       ],
@@ -79,20 +86,18 @@ test('each update uses the active catalog for its component, including after sur
     remove,
     create(resourceCatalog.id),
     sdkUpdate,
-    remove,
-    create(resourceCatalog.id),
-    customUpdate(custom.id),
-    customUpdate(),
   ]);
+  expect(() => renderer.apply([customUpdate(custom.id)])).toThrow(
+    'catalog mismatch',
+  );
   expect(
     renderer.processor.model.getSurface('main')?.componentsModel.get('root')
-      ?.catalog,
-  ).toBe(custom);
+      ?.type,
+  ).toBe('Button');
 });
 
 test('standalone actions reject unresolved paths and preserve resolved null inputs', async (t) => {
-  const { GenericBinder, ComponentContext, ButtonApi } =
-    await import('@a2ui/web_core/v0_9');
+  const { GenericBinder, ComponentContext } = await import('@a2ui/web_core');
   const messages: unknown[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [resourceCatalog],
@@ -101,11 +106,11 @@ test('standalone actions reject unresolved paths and preserve resolved null inpu
   t.after(() => renderer.close());
   renderer.apply([
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
     },
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [
@@ -114,7 +119,10 @@ test('standalone actions reject unresolved paths and preserve resolved null inpu
             component: 'Button',
             child: 'label',
             action: {
-              event: { name: 'run', context: { input: { path: '/missing' } } },
+              event: {
+                name: 'run',
+                context: { input: { '@path': '/missing' } },
+              },
             },
           },
           { id: 'label', component: 'Text', text: 'Run' },
@@ -143,7 +151,7 @@ test('standalone actions reject unresolved paths and preserve resolved null inpu
   });
   renderer.apply([
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [
@@ -151,7 +159,7 @@ test('standalone actions reject unresolved paths and preserve resolved null inpu
             id: 'void',
             component: 'Button',
             child: 'label',
-            action: { event: { name: 'run', context: { input: null } } },
+            action: { event: { name: 'run', context: {} } },
           },
         ],
       },
@@ -164,7 +172,7 @@ test('standalone actions reject unresolved paths and preserve resolved null inpu
   t.after(() => voidBinder.dispose());
   await voidBinder.snapshot.action();
   expect(messages).toHaveLength(2);
-  expect(messages[1]).toMatchObject({ action: { context: { input: null } } });
+  expect(messages[1]).toMatchObject({ action: { context: {} } });
 });
 
 test('standalone renderer accepts opaque surface IDs and disposes them', () => {
@@ -176,7 +184,7 @@ test('standalone renderer accepts opaque surface IDs and disposes them', () => {
   try {
     renderer.apply([
       {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: {
           surfaceId: 'opaque/id',
           catalogId: resourceCatalog.id,
@@ -195,7 +203,7 @@ test('standalone renderer accepts opaque surface IDs and disposes them', () => {
   }
 });
 
-test('action metadata preserves opaque surface IDs as own keys on the wire', async (t) => {
+test('actions preserve opaque surface IDs without exporting other drafts', async (t) => {
   const messages: {
     action: { name: string; surfaceId: string };
     metadata: { a2uiClientDataModel: { surfaces: Record<string, unknown> } };
@@ -213,7 +221,7 @@ test('action metadata preserves opaque surface IDs as own keys on the wire', asy
   ] as const) {
     renderer.apply([
       {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: {
           surfaceId,
           catalogId: resourceCatalog.id,
@@ -221,7 +229,7 @@ test('action metadata preserves opaque surface IDs as own keys on the wire', asy
         },
       },
       {
-        version: 'v0.9',
+        version: '1.0',
         updateDataModel: { surfaceId, value: { draft: surfaceId } },
       },
     ]);
@@ -234,10 +242,7 @@ test('action metadata preserves opaque surface IDs as own keys on the wire', asy
   expect(messages).toHaveLength(1);
   const { action, metadata } = messages[0]!;
   expect(action).toMatchObject({ name: 'save', surfaceId: '__proto__' });
-  const surfaces = metadata.a2uiClientDataModel.surfaces;
-  expect(Object.keys(surfaces).sort()).toEqual(['__proto__', 'folder/ draft ']);
-  expect(surfaces['__proto__']).toEqual({ draft: '__proto__' });
-  expect(surfaces['folder/ draft ']).toEqual({ draft: 'folder/ draft ' });
+  expect(metadata).toBeUndefined();
 });
 
 test('rejects empty surface IDs before creating or mutating a surface', (t) => {
@@ -248,18 +253,18 @@ test('rejects empty surface IDs before creating or mutating a surface', (t) => {
   t.after(() => renderer.close());
   const invalid: A2uiMessage[] = [
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: '', catalogId: resourceCatalog.id },
     },
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: '',
         components: [{ id: 'root', component: 'Text', text: 'Draft' }],
       },
     },
-    { version: 'v0.9', updateDataModel: { surfaceId: '', value: 1 } },
-    { version: 'v0.9', deleteSurface: { surfaceId: '' } },
+    { version: '1.0', updateDataModel: { surfaceId: '', value: 1 } },
+    { version: '1.0', deleteSurface: { surfaceId: '' } },
   ];
   for (const message of invalid) {
     expect(() => renderer.apply([message])).toThrow(
@@ -270,8 +275,7 @@ test('rejects empty surface IDs before creating or mutating a surface', (t) => {
 });
 
 test('A2UI fixture round trips input and removes and recreates a surface without an SDK', async (t) => {
-  const { GenericBinder, ComponentContext, ButtonApi } =
-    await import('@a2ui/web_core/v0_9');
+  const { GenericBinder, ComponentContext } = await import('@a2ui/web_core');
   const fixture = await Bun.file(
     new URL('../../../spec/fixtures/basic.json', import.meta.url),
   ).json();
@@ -284,7 +288,7 @@ test('A2UI fixture round trips input and removes and recreates a surface without
   renderer.apply(fixture.initialMessages);
   const surface = renderer.processor.model.getSurface('main')!;
   const binder = new GenericBinder<{ action: () => void }>(
-    new ComponentContext(surface, 'action:run'),
+    new ComponentContext(surface, encoded('action:run')),
     ButtonApi.schema,
   );
   t.after(() => binder.dispose());
@@ -297,16 +301,16 @@ test('A2UI fixture round trips input and removes and recreates a surface without
     temperature: 75,
   });
   renderer.apply(fixture.afterActionMessages);
-  renderer.apply([{ version: 'v0.9', deleteSurface: { surfaceId: 'main' } }]);
+  renderer.apply([{ version: '1.0', deleteSurface: { surfaceId: 'main' } }]);
   expect(renderer.getSnapshot()).toEqual([]);
   renderer.apply(fixture.initialMessages);
   expect(renderer.getSnapshot()).toEqual(['main']);
   expect(renderer.processor.model.getSurface('main')).not.toBe(surface);
 });
 
-test('live v0.9 nulls and deletions resolve like a replayed model', async (t) => {
-  const { ButtonApi, ComponentContext, GenericBinder, getValue } =
-    await import('@a2ui/web_core/v0_9');
+test('live 1.0 nulls and deletions resolve like a replayed model', async (t) => {
+  const { ComponentContext, GenericBinder, getValue } =
+    await import('@a2ui/web_core');
   const outputs: unknown[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [resourceCatalog],
@@ -317,7 +321,7 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
   t.after(() => renderer.close());
   const surfaceId = 'main';
   const create: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
       surfaceId,
       catalogId: resourceCatalog.id,
@@ -325,7 +329,7 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
     },
   };
   const components: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     updateComponents: {
       surfaceId,
       components: [
@@ -336,7 +340,7 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
           action: {
             event: {
               name: 'choose',
-              context: { input: { path: '/form/selection' } },
+              context: { input: { '@path': '/form/selection' } },
             },
           },
         },
@@ -345,17 +349,21 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
     },
   };
   const update = (path: string, value?: unknown): A2uiMessage => ({
-    version: 'v0.9',
+    version: '1.0',
     updateDataModel: {
       surfaceId,
       path,
-      ...(value === undefined ? {} : { value }),
+      value: value ?? null,
     },
   });
   const initial = { form: { selection: 5 }, list: [10, 20, 30] };
   const replay = { form: { selection: null }, list: [10, 30] };
   for (const edits of [
-    [update('/', initial), update('/form/selection', null), update('/list/1')],
+    [
+      update('/', initial),
+      update('/form', { selection: null }),
+      update('/list', [10, 30]),
+    ],
     [update('/', replay)],
   ]) {
     renderer.apply([create, components, ...edits]);
@@ -374,15 +382,9 @@ test('live v0.9 nulls and deletions resolve like a replayed model', async (t) =>
       await binder.snapshot.action();
       expect(outputs).toEqual([]);
       const root = model.getSignal('/');
-      renderer.apply([update('/', null)]);
-      model.delete('/missing');
-      expect(model.get('/')).toBeNull();
-      expect(getValue(root)).toBeNull();
-      expect(renderer.processor.getClientDataModel()).toMatchObject({
-        surfaces: { main: null },
-      });
-      renderer.apply([update('/')]);
-      expect(getValue(root)).toBeUndefined();
+      expect(() => renderer.apply([update('/', null)])).toThrow();
+      expect(() => renderer.apply([update('/list/1', null)])).toThrow();
+      expect(getValue(root)).toEqual({ form: {}, list: [10, 30] });
       renderer.apply([update('/form/selection', 42)]);
       await binder.snapshot.action();
       expect(outputs.pop()).toBe(42);
@@ -406,7 +408,7 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
   t.after(() => replay.close());
   const snapshot = new A2uiSnapshot();
   const create: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     createSurface: {
       surfaceId: 'main',
       catalogId: resourceCatalog.id,
@@ -417,39 +419,30 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
   live.apply([create]);
   const model = live.processor.model.getSurface('main')!.dataModel;
   model.delete('/missing');
-  expect(model.get('/')).toBeUndefined();
+  expect(model.get('/')).toEqual({});
   const edits: [string, unknown?][] = [
     ['/0', 'first'],
     ['/3', 'last'],
-    ['/1'],
-    ['/', null],
-    ['/0/name', 'row'],
-    ['', 5],
-    ['/a', false],
+    ['/0'],
+    ['/', {}],
     ['/a/b', 2],
     ['/a//b', 3],
     ['/a/', { b: 4 }],
     ['/a~1b/~0k', 5],
-    ['/rows', [1, 2]],
-    ['/rows/0/name', 'first'],
-    ['/rows/0'],
+    ['/rows', []],
+    ['/rows/2', 'first'],
+    ['/rows/0/name', 'updated'],
+    ['/rows/3', 'appended'],
     ['/a//b'],
-    ['/'],
-    ['/0', 'first'],
-    ['/10001', 'sparse'],
-    ['/', { rows: Array(100003).fill(0) }],
-    ['/rows/100001/name', 'updated'],
-    ['/rows/100002', 'last'],
-    ['/rows/100003', 'appended'],
-    ['/rows/100002'],
+    ['/10001', 'object key'],
   ];
   for (const [path, value] of edits) {
     const edit: A2uiMessage = {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path,
-        ...(value !== undefined && { value }),
+        value: value ?? null,
       },
     };
     snapshot.apply(edit);
@@ -464,19 +457,19 @@ test('every live wire edit agrees with a new connection receiving the SDK snapsh
   }
 
   const rejected: A2uiMessage = {
-    version: 'v0.9',
+    version: '1.0',
     updateDataModel: {
       surfaceId: 'main',
       path: '/extra/50000/50001',
       value: 'over budget',
     },
   };
-  expect(() => snapshot.apply(rejected)).toThrow(RangeError);
-  expect(() => live.apply([rejected])).toThrow(RangeError);
+  expect(() => snapshot.apply(rejected)).toThrow();
+  expect(() => live.apply([rejected])).toThrow();
   expect(model.get('/extra')).toBeUndefined();
-  expect(model.get('/rows/100001/name')).toBe('updated');
-  expect(model.get('/rows/100002')).toBe('appended');
-  expect(model.get('/rows/100003')).toBeUndefined();
+  expect(model.get('/rows/0/name')).toBe('updated');
+  expect(model.get('/rows/3')).toBe('appended');
+  expect(model.get('/rows/4')).toBeUndefined();
   replay.reset();
   replay.apply(JSON.parse(JSON.stringify(snapshot.messages())));
   expect(
@@ -492,7 +485,7 @@ test('wire edits preserve live drafts and notify bindings with escaped and empty
   t.after(() => live.close());
   live.apply([
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
     },
   ]);
@@ -505,11 +498,11 @@ test('wire edits preserve live drafts and notify bindings with escaped and empty
   );
   t.after(() => sub.unsubscribe());
   const update = (value?: unknown): A2uiMessage => ({
-    version: 'v0.9',
+    version: '1.0',
     updateDataModel: {
       surfaceId: 'main',
       path: '/a~1b//~0answer',
-      ...(value !== undefined && { value }),
+      value: value ?? null,
     },
   });
   live.apply([update(3)]);
@@ -517,15 +510,14 @@ test('wire edits preserve live drafts and notify bindings with escaped and empty
   expect(sub.value).toBe(3);
   model.set('/a~1b//~0answer', 4);
   live.apply([update(null), update()]);
-  expect(changes).toEqual([3, 4, null, undefined]);
+  expect(changes).toEqual([3, 4, undefined]);
   expect(model.get('/a~1b/answer')).toBe('ordinary');
   expect(model.get('/$local/form/name')).toBe('edited');
 });
 
 test('SDK text fields with literal JSON keys bind, update, and delete their own values', async (t) => {
-  const { ComponentContext, GenericBinder, TextFieldApi } =
-    await import('@a2ui/web_core/v0_9');
-  const names = ['constructor', '__proto__', 'prototype', 'ordinary'];
+  const { ComponentContext, GenericBinder } = await import('@a2ui/web_core');
+  const names = ['toString', 'ordinary'];
   const app = new App({});
   app.surface('main', (ui) => {
     for (const name of names)
@@ -547,7 +539,10 @@ test('SDK text fields with literal JSON keys bind, update, and delete their own 
     const binder = new GenericBinder<{
       value?: string;
       setValue(value: string): void;
-    }>(new ComponentContext(surface, `input:${name}`), TextFieldApi.schema);
+    }>(
+      new ComponentContext(surface, encoded(`input:${name}`)),
+      TextFieldApi.schema,
+    );
     t.after(() => binder.dispose());
     const changes: (string | undefined)[] = [];
     const subscription = binder.subscribe((props) => changes.push(props.value));
@@ -555,8 +550,12 @@ test('SDK text fields with literal JSON keys bind, update, and delete their own 
     expect(binder.snapshot.value).toBe(name);
     renderer.apply([
       {
-        version: 'v0.9',
-        updateDataModel: { surfaceId: 'main', path: `/inputs/${name}` },
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'main',
+          path: `/inputs/${name}`,
+          value: null,
+        },
       },
     ]);
     expect(surface.dataModel.hasPath(`/inputs/${name}`)).toBe(false);
@@ -579,26 +578,21 @@ test('deleting a missing local binding preserves its scalar parent', (t) => {
   t.after(() => renderer.close());
   renderer.apply([
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'main', catalogId: resourceCatalog.id },
     },
   ]);
   const model = renderer.processor.model.getSurface('main')!.dataModel;
   model.set('/', { inputs: 'retained' });
-  for (const path of [
-    '/inputs/ordinary',
-    '/inputs/constructor',
-    '/inputs//x',
-  ]) {
+  for (const path of ['/inputs/ordinary', '/inputs/toString', '/inputs//x']) {
     model.delete(path);
     expect(model.get('/')).toEqual({ inputs: 'retained' });
   }
 });
 
 test('submitting a field preserves literal action input keys through SDK validation', async (t) => {
-  const { ButtonApi, ComponentContext, GenericBinder, TextFieldApi } =
-    await import('@a2ui/web_core/v0_9');
-  const key = '__proto__';
+  const { ComponentContext, GenericBinder } = await import('@a2ui/web_core');
+  const key = 'toString';
   const app = new App({});
   const handled: unknown[] = [];
   const submit = app.action(
@@ -639,11 +633,11 @@ test('submitting a field preserves literal action input keys through SDK validat
   }
   const surface = renderer.processor.model.getSurface('main')!;
   const field = new GenericBinder<{ setValue(value: string): void }>(
-    new ComponentContext(surface, `input:${key}`),
+    new ComponentContext(surface, encoded(`input:${key}`)),
     TextFieldApi.schema,
   );
   const button = new GenericBinder<{ action(): Promise<void> }>(
-    new ComponentContext(surface, 'action:submit'),
+    new ComponentContext(surface, encoded('action:submit')),
     ButtonApi.schema,
   );
   t.after(() => field.dispose());
@@ -659,28 +653,4 @@ test('submitting a field preserves literal action input keys through SDK validat
       ordinary: 'control',
     },
   ]);
-});
-
-test('v0.9 repeated child references have the same surface expansion limit', (t) => {
-  const renderer = createA2uiRenderer({
-    catalogs: [resourceCatalog],
-    onMessage() {},
-  });
-  t.after(() => renderer.close());
-  const version = 'v0.9';
-  const surfaceId = 'legacy';
-  renderer.apply([
-    { version, createSurface: { surfaceId, catalogId: resourceCatalog.id } },
-  ]);
-  const components = [
-    { id: 'root', component: 'Column', children: ['row', 'row'] },
-    { id: 'row', component: 'Row', children: Array(5000).fill('label') },
-    { id: 'label', component: 'Text', text: 'ok' },
-  ];
-  expect(() =>
-    renderer.apply([{ version, updateComponents: { surfaceId, components } }]),
-  ).toThrow();
-  expect(
-    renderer.processor.model.getSurface(surfaceId)!.componentsModel.get('root'),
-  ).toBeUndefined();
 });

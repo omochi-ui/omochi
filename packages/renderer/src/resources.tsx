@@ -4,8 +4,6 @@ import type { ImagePolicy } from '@omochi-ui/core/browser';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
 import {
-  objectFromEntriesFunction,
-  legacyBooleans,
   modernBooleans,
   mergeObjectsFunction,
   nullInputFunction,
@@ -19,21 +17,12 @@ import {
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
-import { Catalog, type ComponentContext } from '@a2ui/web_core/v0_9';
-import type { WebComponentImplementation } from '@a2ui/web_core/v0_9/universal';
-import {
-  A2uiColumn,
-  A2uiRow,
-  A2uiText as TextApi,
-  A2uiImage as ImageApi,
-  A2uiVideo as VideoApi,
-  A2uiAudioPlayer as AudioPlayerApi,
-  basicCatalog,
-} from '@a2ui/web_core/v0_9/basic_catalog';
+import { Catalog, type ComponentContext } from '@a2ui/web_core';
+import type { WebComponentImplementation } from '@a2ui/web_core/universal';
 import {
   createComponentImplementation,
   type ReactCatalogComponent,
-} from '@a2ui/react/v0_9';
+} from '@a2ui/react';
 
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
@@ -65,33 +54,6 @@ function useResource(value: unknown) {
   const context = useContext(ResourceContext);
   return typeof value === 'string' && value ? context.resolve(value) : '';
 }
-const Text = createComponentImplementation(TextApi, ({ props, context }) => {
-  const { scopedImages, imageScope } = useContext(ResourceContext);
-  if (
-    !scopedImages ||
-    (props.variant &&
-      ['h1', 'h2', 'h3', 'h4', 'h5', 'caption'].includes(props.variant))
-  ) {
-    return <BasicView implementation={TextApi} context={context} />;
-  }
-  return (
-    <div
-      className={props.variant ?? 'body'}
-      style={{
-        minWidth: 0,
-        flexGrow: props.weight,
-        flexBasis: props.weight !== undefined ? 0 : undefined,
-      }}
-    >
-      <ScopedMarkdown
-        imageScope={imageScope}
-        text={
-          typeof props.text === 'string' ? props.text : String(props.text ?? '')
-        }
-      />
-    </div>
-  );
-});
 function imageStyle(props: {
   variant?: string;
   fit?: CSSProperties['objectFit'] | 'scaleDown';
@@ -128,47 +90,6 @@ function imageStyle(props: {
             : undefined,
   };
 }
-const Image = createComponentImplementation(ImageApi, ({ props, context }) => {
-  const src = useResource(props.url);
-  const images = useContext(ResourceContext);
-  const style = imageStyle(props);
-  if (images.scopedImages)
-    return (
-      <ScopedImage
-        scope={images.imageScope}
-        uri={props.url}
-        description={props.description ?? ''}
-        style={style}
-      />
-    );
-  if (src === props.url)
-    return <BasicView implementation={ImageApi} context={context} />;
-  return (
-    <img src={src || undefined} alt={props.description ?? ''} style={style} />
-  );
-});
-const Video = createComponentImplementation(VideoApi, ({ props, context }) => {
-  const src = useResource(props.url);
-  return src !== props.url ? (
-    <video src={src || undefined} controls style={{ maxWidth: '100%' }} />
-  ) : (
-    <BasicView implementation={VideoApi} context={context} />
-  );
-});
-const AudioPlayer = createComponentImplementation(
-  AudioPlayerApi,
-  ({ props, context }) => {
-    const src = useResource(props.url);
-    return src !== props.url ? (
-      <div>
-        <audio src={src || undefined} controls />
-        {props.description && <p>{props.description}</p>}
-      </div>
-    ) : (
-      <BasicView implementation={AudioPlayerApi} context={context} />
-    );
-  },
-);
 // The upstream layout elements access a disposed controller in updated().
 // Keep layout in React so a queued update after surface removal is harmless.
 function layoutStyle(
@@ -203,117 +124,6 @@ function layoutStyle(
     flexBasis: props.weight !== undefined ? 0 : undefined,
   };
 }
-const Column = createComponentImplementation(
-  A2uiColumn,
-  ({ props, buildChild }) => (
-    <div
-      role="group"
-      aria-label={props.accessibility?.label}
-      aria-description={props.accessibility?.description}
-      style={layoutStyle(props, 'column')}
-    >
-      {Array.isArray(props.children) &&
-        props.children.map((child) =>
-          typeof child === 'string'
-            ? buildChild(child)
-            : buildChild(child.id, child.basePath),
-        )}
-    </div>
-  ),
-);
-const Row = createComponentImplementation(A2uiRow, ({ props, buildChild }) => (
-  <div
-    role="group"
-    aria-label={props.accessibility?.label}
-    aria-description={props.accessibility?.description}
-    style={layoutStyle(props, 'row')}
-  >
-    {Array.isArray(props.children) &&
-      props.children.map((child) =>
-        typeof child === 'string'
-          ? buildChild(child)
-          : buildChild(child.id, child.basePath),
-      )}
-  </div>
-));
-const layoutReplacements = [
-  ['Column', Column],
-  ['Row', Row],
-] as const;
-const replacements = new Map([
-  ...layoutReplacements,
-  ['Text', Text],
-  ['Image', Image],
-  ['Video', Video],
-  ['AudioPlayer', AudioPlayer],
-]);
-const DirectText = createComponentImplementation(TextApi, ({ props }) => {
-  const { imageScope } = useContext(ResourceContext);
-  const tag =
-    props.variant && ['h1', 'h2', 'h3', 'h4', 'h5'].includes(props.variant)
-      ? props.variant
-      : 'div';
-  return createElement(
-    tag,
-    {
-      className: props.variant ?? 'body',
-      style: { minWidth: 0, flexGrow: props.weight },
-    },
-    <ScopedMarkdown
-      imageScope={imageScope}
-      text={
-        typeof props.text === 'string' ? props.text : String(props.text ?? '')
-      }
-    />,
-  );
-});
-const DirectImage = createComponentImplementation(ImageApi, ({ props }) => {
-  const { imageScope } = useContext(ResourceContext);
-  return (
-    <ScopedImage
-      scope={imageScope}
-      uri={props.url}
-      description={props.description ?? ''}
-      style={imageStyle(props)}
-    />
-  );
-});
-const DirectVideo = createComponentImplementation(VideoApi, () => (
-  <span role="status">Video unavailable</span>
-));
-const DirectAudio = createComponentImplementation(AudioPlayerApi, () => (
-  <span role="status">Audio unavailable</span>
-));
-const directReplacements = new Map([
-  ...layoutReplacements,
-  ['Text', DirectText],
-  ['Image', DirectImage],
-  ['Video', DirectVideo],
-  ['AudioPlayer', DirectAudio],
-]);
-
-export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
-  const selected = policy === 'url' ? replacements : directReplacements;
-  return new Catalog<ReactCatalogComponent>(
-    basicCatalog.id,
-    basicCatalog.protocolVersion,
-    [...basicCatalog.components].map(
-      ([name, component]) => selected.get(name) ?? component,
-    ),
-    [
-      ...[...basicCatalog.functions.values()].filter(
-        (fn) =>
-          !legacyBooleans.some((replacement) => replacement.name === fn.name),
-      ),
-      ...legacyBooleans,
-      mergeObjectsFunction,
-      nullInputFunction,
-      objectFromEntriesFunction,
-    ],
-    basicCatalog.themeSchema,
-  );
-}
-export const resourceCatalog = createResourceCatalog('url');
 
 // Web Core's length validator implements array semantics but its argument
 // schema only permits DynamicString, including after a binding resolves.
@@ -569,3 +379,7 @@ function accessible(value?: {
       typeof value?.hidden === 'boolean' ? value.hidden : undefined,
   };
 }
+
+export const createResourceCatalog = (policy: 'url' | 'scoped' = 'url') =>
+  createV1Catalog(policy === 'url' ? 'native' : 'hub');
+export const resourceCatalog = createResourceCatalog();

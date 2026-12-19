@@ -492,9 +492,7 @@ async fn serve_connection(
             if publication.snapshot.is_expired_client(&value) {
                 continue;
             }
-            if (value["version"] != "1.0" && !A2uiSnapshot::is_legacy_client_message(&value))
-                || publication.snapshot.check_client(&value, None).is_err()
-            {
+            if publication.snapshot.check_client(&value, None).is_err() {
                 break;
             }
             // Valid client error reports carry no action; keep the connection open.

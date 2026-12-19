@@ -29,7 +29,7 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         fixture = json.loads(
             (Path(__file__).parents[4] / "spec/fixtures/tabs.json").read_text()
         )
-        app = App({"title": "Second"})
+        app = App({"title": "Second"}, version="1.0")
 
         @app.surface("main")
         def view(ui, state):
@@ -51,7 +51,7 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
             messages,
             [
                 {
-                    "version": "v0.9",
+                    "version": "1.0",
                     "updateComponents": {
                         "surfaceId": "main",
                         "components": fixture["afterUpdateComponents"],
