@@ -175,7 +175,17 @@ fn client_frames_follow_the_surface_generation() {
     let action = &cases[0];
     let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"demo"}});
     s.apply(&create).unwrap();
+    assert!(s.check_client(action, None).is_err());
+    s.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":action["action"]["sourceComponentId"],"component":"Button"}]}})).unwrap();
     s.check_client(action, None).unwrap();
+    for test in invalid["timestamps"].as_array().unwrap() {
+        let mut frame = action.clone();
+        frame["action"]["timestamp"] = test["value"].clone();
+        assert_eq!(
+            s.check_client(&frame, None).is_ok(),
+            test["valid"].as_bool().unwrap()
+        );
+    }
     let before = s.client_generation(action).unwrap();
     for m in invalid["inbound"].as_array().unwrap() {
         assert!(s.check_client(m, None).is_err());
@@ -186,4 +196,5 @@ fn client_frames_follow_the_surface_generation() {
     assert!(!s.is_expired_client(&invalid["inbound"][0]));
     s.apply(&create).unwrap();
     assert_ne!(s.client_generation(action), Some(before));
+    assert!(s.check_client(action, None).is_err());
 }

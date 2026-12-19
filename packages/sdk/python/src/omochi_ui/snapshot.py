@@ -278,6 +278,9 @@ class A2uiSnapshot:
     def __init__(self) -> None:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
 
+    def has_component(self, surface_id: str, source: str) -> bool:
+        return source in self._surface(surface_id).components
+
     def catalog(self, surface_id: str) -> str:
         return self._surface(surface_id).create["createSurface"]["catalogId"]
 

@@ -341,6 +341,10 @@ class LocalServerTransport(Transport):
                         validate_client(
                             message, {surface_id}, self._snapshot.catalog(surface_id)
                         )
+                        if "action" in message and not self._snapshot.has_component(
+                            surface_id, payload["sourceComponentId"]
+                        ):
+                            break
                     except ProtocolError:
                         break
                 elif not _is_client_message(message):

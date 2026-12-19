@@ -158,7 +158,11 @@ export class WebSocketServerTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
-    if (!isResourceFrame(message)) this.snapshot.apply(message);
+    if (!isResourceFrame(message)) {
+      this.snapshot.apply(message);
+      if ('deleteSurface' in message)
+        this.received.retain((item) => this.snapshot.isCurrent(item));
+    }
     const encoded = JSON.stringify(message);
     for (const client of this.clients) {
       if (client.readyState === WebSocket.OPEN)
@@ -247,7 +251,7 @@ export class WebSocketServerTransport implements Transport {
             outbound.send(JSON.stringify(this.resources.respond(value)));
           return;
         }
-        this.snapshot.checkClient(value);
+        if (!this.snapshot.checkClient(value)) return;
         const message = value as JsonObject;
         if (message.version !== '1.0') {
           const parsed = A2uiClientMessageSchema.safeParse(value);

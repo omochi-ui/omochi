@@ -381,6 +381,42 @@ pub(crate) fn validate_message_surface_id(message: &Value) -> Result<()> {
     Ok(())
 }
 
+// Validate the wire grammar before jiff, which also accepts extensions such
+// as comma fractions and 24-hour offsets. Precision is not limited on wire.
+fn valid_timestamp(value: &str) -> bool {
+    let Some(main) = value.get(..19) else {
+        return false;
+    };
+    if !main.is_ascii()
+        || !main.as_bytes().iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => matches!(c, b't' | b'T'),
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+        || &main[17..] >= "60"
+        || main.parse::<jiff::civil::DateTime>().is_err()
+    {
+        return false;
+    }
+    let mut suffix = &value[19..];
+    if let Some(rest) = suffix.strip_prefix('.') {
+        suffix = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if suffix.len() == rest.len() {
+            return false;
+        }
+    }
+    match suffix.as_bytes() {
+        [b'Z' | b'z'] => true,
+        [b'+' | b'-', h1, h2, b':', m1, m2] => {
+            [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
+                && &suffix[1..3] < "24"
+                && &suffix[4..] < "60"
+        }
+        _ => false,
+    }
+}
+
 pub fn validate_client(
     message: &Map<String, Value>,
     owns: impl Fn(&str) -> bool,
@@ -436,13 +472,7 @@ pub fn validate_client(
         || !action
             .get("timestamp")
             .and_then(Value::as_str)
-            .is_some_and(|v| {
-                matches!(v.as_bytes().get(10), Some(b'T' | b't'))
-                    && v.as_bytes().get(16) == Some(&b':')
-                    && (v.ends_with(['Z', 'z'])
-                        || v.as_bytes().get(v.len().saturating_sub(3)) == Some(&b':'))
-                    && v.parse::<jiff::Timestamp>().is_ok()
-            })
+            .is_some_and(valid_timestamp)
         || action.get("userMessage").is_some_and(|v| !v.is_string())
         || action.get("catalogId").is_some_and(|v| v != catalog)
     {
@@ -515,7 +545,19 @@ impl A2uiSnapshot {
                 let catalog = surface.create["createSurface"]["catalogId"]
                     .as_str()
                     .ok_or_else(invalid)?;
-                validate_client(frame, |s| s == id, catalog)
+                validate_client(frame, |s| s == id, catalog)?;
+                if let Some(action) = frame.get("action") {
+                    let source = action["sourceComponentId"].as_str().ok_or_else(invalid)?;
+                    let (_, node) = surface
+                        .components
+                        .iter()
+                        .find(|(key, _)| key == source)
+                        .ok_or_else(invalid)?;
+                    if node.get("@catalogId").is_some_and(|id| id != catalog) {
+                        return Err(invalid());
+                    }
+                }
+                Ok(())
             }
             _ => Err(invalid()),
         }
