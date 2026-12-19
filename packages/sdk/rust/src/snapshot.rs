@@ -567,13 +567,24 @@ impl A2uiSnapshot {
         })
     }
 
+    /// Number of successful creates, including deleted surfaces. Subscribers
+    /// advance their delivery cursor once per ordered create after replay.
+    pub fn generation_watermark(&self) -> u64 {
+        self.next_generation
+    }
+
     /// Resolve a client frame against the active surface before dispatch.
-    /// Aggregators pass the namespace that was removed from the frame.
     pub fn client_generation(&self, message: &Value) -> Option<u64> {
         let id = message.get("action").or_else(|| message.get("error"))?["surfaceId"].as_str()?;
         Some(self.surfaces[self.index_of(id)?].1.generation)
     }
     pub fn is_expired_client(&self, message: &Value) -> bool {
+        self.is_expired_client_on(message, None)
+    }
+
+    /// Only ignore well-formed notifications or actions with no live owner.
+    /// A renderer may report an error before identifying a surface.
+    pub fn is_expired_client_on(&self, message: &Value, route: Option<&str>) -> bool {
         let Some(frame) = message.as_object() else {
             return false;
         };
@@ -584,7 +595,11 @@ impl A2uiSnapshot {
         else {
             return false;
         };
-        if id.is_empty() || self.version(id).is_some() {
+        let scoped = match route {
+            Some(route) => format!("{route}/{id}"),
+            None => id.to_owned(),
+        };
+        if (id.is_empty() && !frame.contains_key("error")) || self.version(&scoped).is_some() {
             return false;
         }
         let Some(body) = frame.get("action").or_else(|| frame.get("error")) else {

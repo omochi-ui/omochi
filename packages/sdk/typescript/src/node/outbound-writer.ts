@@ -13,7 +13,7 @@ export function* encodeReplay(
 
 /** One connection's writer. Publication never waits for a slow connection. */
 export class OutboundWriter {
-  private readonly pending: string[] = [];
+  private readonly pending: { text: string; delivered?: () => void }[] = [];
   private bytes = 0;
   private active = false;
   private stopped = false;
@@ -33,9 +33,9 @@ export class OutboundWriter {
     this.pump();
   }
 
-  send(text: string): void {
+  send(text: string, delivered?: () => void): void {
     if (this.stopped || !this.reserve(text)) return;
-    this.pending.push(text);
+    this.pending.push({ text, delivered });
     this.pump();
   }
 
@@ -72,7 +72,8 @@ export class OutboundWriter {
         if (!this.reserve(text)) return;
       }
     }
-    text ??= this.pending.shift();
+    const live = text === undefined ? this.pending.shift() : undefined;
+    text ??= live?.text;
     if (text === undefined) return;
     this.active = true;
     const bytes = Buffer.byteLength(text);
@@ -85,6 +86,7 @@ export class OutboundWriter {
       }
       this.bytes -= bytes;
       this.active = false;
+      live?.delivered?.();
       // Also support writers whose completion callback runs synchronously.
       queueMicrotask(() => this.pump());
     };
