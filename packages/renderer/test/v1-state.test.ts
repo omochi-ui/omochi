@@ -206,6 +206,16 @@ test('custom components stay in their surface catalog while declared data remain
     ),
     createComponentImplementation(
       {
+        name: 'InlineCommon',
+        schema: z.object({
+          id: z.string().optional(),
+          catalogId: z.string().optional(),
+        }),
+      },
+      () => null,
+    ),
+    createComponentImplementation(
+      {
         name: 'Display',
         schema: z.object({ catalogId: z.string(), meta: z.unknown() }),
       },
@@ -230,6 +240,7 @@ test('custom components stay in their surface catalog while declared data remain
   };
   const invalid = [
     { ...badge, catalogId: b.id },
+    { id: 'root', component: 'InlineCommon', catalogId: b.id },
     { ...badge, entries: [{ label: call }] },
     {
       ...badge,
