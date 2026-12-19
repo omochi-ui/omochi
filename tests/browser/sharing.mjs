@@ -427,7 +427,7 @@ try {
       await recipient.evaluate(
         'document.body.textContent.includes("App 0 count: 1")',
       ),
-    'shared action',
+    'shared action on the 1.0 panel',
   );
   await click(recipient, 'Edit dashboard');
   await recipient.evaluate(
@@ -553,6 +553,10 @@ try {
         'document.querySelectorAll("[data-surface]").length===0',
       ),
     'link revocation',
+  );
+  passed(
+    'revocation removes the 1.0 panel and its actions',
+    await recipient.evaluate(`!${button('Increment 0')}`),
   );
   passed('revoking one link stops every endpoint using it');
   const invalid = new URL(publicLink.url);
