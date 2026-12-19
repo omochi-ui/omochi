@@ -352,5 +352,45 @@
       "temperature": 75,
       "optional": "Added"
     }
+  },
+  {
+    "binding": "/rows/0/name",
+    "before": {
+      "rows": [
+        {
+          "name": "Initial"
+        }
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "name": "Initial",
+          "optional": null
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {
+          "name": "Initial"
+        }
+      ]
+    },
+    "messages": [],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "name": "Edited"
+      }
+    ]
   }
 ]

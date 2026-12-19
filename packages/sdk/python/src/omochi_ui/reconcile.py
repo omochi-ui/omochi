@@ -98,6 +98,14 @@ def _data_diff(
                     _data_diff(before[key], after[key], bindings, modern, child_path)
                 )
         return changes
+    if (
+        modern
+        and isinstance(before, list)
+        and isinstance(after, list)
+        and path not in bindings
+        and _protects_draft(before, after, path, bindings)
+    ):
+        raise DeclarationError("array replacement would reset an input")
     return [(path or "/", True, deepcopy(after))]
 
 
