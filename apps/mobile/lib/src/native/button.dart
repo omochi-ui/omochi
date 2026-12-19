@@ -1,69 +1,60 @@
-import 'package:genui/genui.dart';
+import 'package:a2ui_core/a2ui_core.dart' as core;
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/material.dart';
 
+import '../action_input.dart';
+import '../context_codec.dart';
 import '../messages.dart';
 
-/// Keep GenUI's styling and validation, but resolve event context at a boundary
-/// that reports failures before dispatching any action.
-final nativeButton = CatalogItem(
-  name: BasicCatalogItems.button.name,
-  dataSchema: BasicCatalogItems.button.dataSchema,
-  widgetBuilder: (item) {
-    final data = item.data as JsonMap;
-    final action = data['action'] as JsonMap;
-    final event = action['event'];
-    if (event is! JsonMap) return BasicCatalogItems.button.widgetBuilder(item);
+ComponentWidgetBuilder nativeButton(
+  CatalogImplementation catalog,
+) => (context, node, props, buildChild) {
+  final owner = node.context!;
+  final action = owner.componentModel.properties['action'] as Map?;
+  final event = action?['event'];
+  final child = props.child('child');
+  final label = child == null ? const SizedBox.shrink() : buildChild(child);
+  Future<void> submit() async {
+    if (node.disposed || owner.surface.isDisposed) return;
+    if (event is! Map) {
+      props.action('action')?.call();
+      return;
+    }
+    try {
+      final resolver = ActionInputFunction(
+        owner.dataContext.withUserActivation(),
+        catalog.invoke,
+        functions: catalog.functions.keys.toSet(),
+      );
+      final input = await resolver.resolve(
+        eventContext(event, legacy: !owner.dataContext.atLeastV10),
+      );
+      final summary = await resolver.resolve(event['userMessage']);
+      if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
+      await owner.surface.dispatchAction({
+        'event': {
+          ...event,
+          'context': input,
+          if (event.containsKey('userMessage')) 'userMessage': summary,
+        },
+      }, node.componentId);
+    } catch (error) {
+      if (!context.mounted || node.disposed || owner.surface.isDisposed) return;
+      await owner.surface.dispatchError(
+        core.A2uiRendererError(
+          code: 'INVALID_ACTION',
+          surfaceId: owner.surface.id,
+          message: messagesFor(context)
+              .errorActionFailed(describeFailure(error)),
+        ),
+      );
+    }
+  }
 
-    return BasicCatalogItems.button.widgetBuilder(
-      CatalogItemContext(
-        data: {
-          ...data,
-          'action': {
-            'event': {...event, 'context': <String, Object?>{}},
-          },
-        },
-        id: item.id,
-        type: item.type,
-        buildChild: item.buildChild,
-        dispatchEvent: (_) async {
-          if (!item.buildContext.mounted) return;
-          final JsonMap context;
-          try {
-            context = await resolveContext(
-              item.dataContext,
-              event['context'] as JsonMap?,
-            );
-          } catch (error, stack) {
-            if (item.buildContext.mounted) {
-              // GenUI preserves the Surface ID on validation errors only.
-              item.reportError(
-                A2uiValidationException(
-                  messagesFor(item.buildContext)
-                      .errorActionFailed(describeFailure(error)),
-                  surfaceId: item.surfaceId,
-                  path: '${item.id}/action/event/context',
-                  cause: error,
-                ),
-                stack,
-              );
-            }
-            return;
-          }
-          if (!item.buildContext.mounted) return;
-          item.dispatchEvent(
-            UserActionEvent(
-              name: event['name'] as String,
-              sourceComponentId: item.id,
-              context: context,
-            ),
-          );
-        },
-        buildContext: item.buildContext,
-        dataContext: item.dataContext,
-        getComponent: item.getComponent,
-        getCatalogItem: item.getCatalogItem,
-        surfaceId: item.surfaceId,
-        reportError: item.reportError,
-      ),
-    );
-  },
-);
+  final onPressed = props.isValid ? submit : null;
+  return switch (props.string('variant')) {
+    'primary' => FilledButton(onPressed: onPressed, child: label),
+    'borderless' => TextButton(onPressed: onPressed, child: label),
+    _ => OutlinedButton(onPressed: onPressed, child: label),
+  };
+};

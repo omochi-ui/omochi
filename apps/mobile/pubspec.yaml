@@ -1,5 +1,5 @@
 name: omochi_mobile
-description: "A built-in Omochi Hub with GenUI and direct iroh Gateway connections."
+description: "A built-in Omochi Hub with A2UI and direct iroh Gateway connections."
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -7,7 +7,7 @@ environment:
   sdk: ^3.13.7
 
 dependencies:
-  a2ui_core: ^0.1.1
+  a2ui_core: 0.11.0
   cupertino_icons: ^2.0.0
   flutter:
     sdk: flutter
@@ -18,10 +18,13 @@ dependencies:
   flutter_markdown_plus: ^1.0.12
   flutter_secure_storage: ^11.2.0
   sliver_dashboard: 2.11.0
-  genui: ^0.10.4
+  a2ui_flutter: 0.7.0
   intl: ^0.20.3
-  json_schema_builder: ^0.1.7
+  material_ui: 1.14.0
+  path_provider: ^2.1.6
   shared_preferences: ^2.5.6
+  url_launcher: ^6.3.3
+  video_player: ^2.14.1
 
 dev_dependencies:
   http: ^1.6.0

@@ -11,7 +11,7 @@ import 'boards_repository.dart';
 /// Polling belongs to the connection-facing controller, never the Widget tree.
 class BoardsController extends ChangeNotifier {
   BoardsController(this.repository);
-  final BoardsRepository repository;
+  final BoardStorage repository;
   List<RemoteBoard> boards = const [];
   Object? error;
   bool _disposed = false, _fetching = false;
@@ -51,10 +51,11 @@ class BoardsController extends ChangeNotifier {
     }
   }
 
-  Future<List<RemoteBoard>?> presets() => _inspect(repository.presets);
+  BoardsRepository get _remote => repository as BoardsRepository;
+  Future<List<RemoteBoard>?> presets() => _inspect(_remote.presets);
   Future<List<RemoteConnectionSummary>?> connections() =>
-      _inspect(repository.connections);
-  Future<SharingConfiguration?> sharing() => _inspect(repository.sharing);
+      _inspect(_remote.connections);
+  Future<SharingConfiguration?> sharing() => _inspect(_remote.sharing);
 
   @override
   void dispose() {
@@ -66,7 +67,7 @@ class BoardsController extends ChangeNotifier {
 
 class BoardViewController extends ChangeNotifier {
   BoardViewController(this.repository, this.board);
-  final BoardsRepository repository;
+  final BoardStorage repository;
   RemoteBoard board;
   Object? error;
   bool _disposed = false, _fetching = false;
@@ -155,7 +156,7 @@ class BoardEditorController extends ChangeNotifier {
   }) {
     _replace(board);
   }
-  final BoardsRepository repository;
+  final BoardStorage repository;
   final bool create;
   late RemoteBoard _base;
   late String name;

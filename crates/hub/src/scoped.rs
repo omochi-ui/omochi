@@ -79,7 +79,21 @@ impl SurfaceHandle {
         uri: &str,
         cancel: CancellationToken,
     ) -> Result<crate::images::ImageData, crate::images::ImageError> {
-        self.hub.images.fetch(self, uri, cancel).await
+        self.hub
+            .images
+            .fetch(self, uri, cancel, crate::images::validate_image)
+            .await
+    }
+    /// The desktop player can decode only bytes fetched through this lease.
+    pub async fn media(
+        &self,
+        uri: &str,
+        cancel: CancellationToken,
+    ) -> Result<crate::images::MediaData, crate::images::ImageError> {
+        self.hub
+            .images
+            .fetch(self, uri, cancel, crate::images::validate_media)
+            .await
     }
     pub fn surface_id(&self) -> &str {
         &self.scope.surface

@@ -276,6 +276,29 @@ impl Session {
         output.bytes -= reply.text.len();
         Some(reply.text)
     }
+    async fn resource_slot(
+        &self,
+        media: bool,
+        cancel: &CancellationToken,
+    ) -> Result<OwnedSemaphorePermit> {
+        use omochi_downstream_core::Fault;
+        if !media {
+            return self
+                .image_slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| Fault::CapacityExceeded.into());
+        }
+        // A user pressing play can race the cancellation of its poster. Bound
+        // the wait and let closing a Surface cancel it without starting a read.
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>bail!(Fault::Cancelled),
+            result=tokio::time::timeout(std::time::Duration::from_secs(2), self.image_slots.clone().acquire_owned())=>{
+                Ok(result.map_err(|_|Fault::CapacityExceeded)??)
+            }
+        }
+    }
     async fn execute(
         self: &Arc<Self>,
         command: Command,
@@ -284,24 +307,22 @@ impl Session {
         match command {
             Command::Remote { request } => {
                 use base64::Engine;
-                let image_lease = request.image_lease().map(str::to_owned);
-                let image = image_lease.is_some();
-                let permit = if image {
-                    Some(
-                        self.image_slots
-                            .clone()
-                            .try_acquire_owned()
-                            .map_err(|_| omochi_downstream_core::Fault::CapacityExceeded)?,
-                    )
-                } else {
-                    None
-                };
-                let token = if image {
-                    Some(
-                        self.downstream
-                            .lease_token(image_lease.as_deref().unwrap())
-                            .await?,
-                    )
+                let resource_lease = request.resource_lease().map(str::to_owned);
+                let resource = if let Some(lease) = resource_lease {
+                    use omochi_downstream_core::{Command as Downstream, Rpc};
+                    let media = matches!(
+                        request,
+                        Downstream::Rpc {
+                            value: Rpc::Media { .. }
+                        }
+                    );
+                    let token = self.downstream.lease_token(&lease).await?;
+                    let permit = self.resource_slot(media, &cancel).await?;
+                    anyhow::ensure!(
+                        !token.is_cancelled(),
+                        omochi_downstream_core::Fault::ScopeExpired
+                    );
+                    Some((permit, token))
                 } else {
                     None
                 };
@@ -309,9 +330,9 @@ impl Session {
                     .downstream
                     .execute(request, self.store.clone(), cancel)
                     .await?;
-                if let Some(permit) = permit {
+                if let Some((permit, token)) = resource {
                     anyhow::ensure!(
-                        !token.as_ref().unwrap().is_cancelled(),
+                        !token.is_cancelled(),
                         omochi_downstream_core::Fault::ScopeExpired
                     );
                     let bytes = base64::engine::general_purpose::STANDARD
@@ -330,7 +351,7 @@ impl Session {
                         Blob {
                             bytes,
                             handle: None,
-                            remote: token,
+                            remote: Some(token),
                             _permit: permit,
                         },
                     );
@@ -421,26 +442,36 @@ impl Session {
                 self.handle(handle)?.surface.action(message).await?;
                 Ok(Value::Null)
             }
-            Command::Image { handle, uri } => {
-                let permit = self
-                    .image_slots
-                    .clone()
-                    .try_acquire_owned()
-                    .context("image reader is busy; retry later")?;
+            request @ (Command::Image { .. } | Command::Media { .. }) => {
+                let (handle, uri, media) = match request {
+                    Command::Image { handle, uri } => (handle, uri, false),
+                    Command::Media { handle, uri } => (handle, uri, true),
+                    _ => unreachable!(),
+                };
+                let permit = self.resource_slot(media, &cancel).await?;
                 let handle = self.handle(handle)?;
-                let image = tokio::select! {
+                let (bytes, mut result) = tokio::select! {
                     _=handle.render.cancelled()=>bail!("Surface handle expired"),
-                    image=handle.surface.image(&uri,cancel)=>image?,
+                    result=async {
+                        if media {
+                            let clip=handle.surface.media(&uri,cancel).await?;
+                            Ok::<_, anyhow::Error>((clip.bytes, json!({"mime":clip.mime})))
+                        } else {
+                            let image=handle.surface.image(&uri,cancel).await?;
+                            Ok((image.bytes,json!({"mime":image.mime,"width":image.width,"height":image.height})))
+                        }
+                    } => result?,
                 };
                 if handle.expired() {
                     bail!("Surface handle expired")
                 }
                 let id = self.next_id();
-                let result = json!({"blob":id,"length":image.bytes.len(),"mime":image.mime,"width":image.width,"height":image.height});
+                result["blob"] = id.into();
+                result["length"] = bytes.len().into();
                 self.blobs.lock().unwrap().insert(
                     id,
                     Blob {
-                        bytes: image.bytes,
+                        bytes,
                         handle: Some(handle),
                         remote: None,
                         _permit: permit,
@@ -552,6 +583,10 @@ enum Command {
         message: Value,
     },
     Image {
+        handle: u64,
+        uri: String,
+    },
+    Media {
         handle: u64,
         uri: String,
     },
@@ -738,6 +773,28 @@ mod tests {
         .unwrap();
     }
 
+    #[tokio::test]
+    async fn media_waits_for_a_poster_slot_and_cancels_cleanly() {
+        let session = Session::new();
+        let cancel = CancellationToken::new();
+        let poster = session.resource_slot(false, &cancel).await.unwrap();
+        let _other = session.resource_slot(false, &cancel).await.unwrap();
+        assert!(session.resource_slot(false, &cancel).await.is_err());
+        let next = session.resource_slot(true, &cancel);
+        tokio::pin!(next);
+        assert!(matches!(
+            std::future::poll_fn(|cx| Poll::Ready(next.as_mut().poll(cx))).await,
+            Poll::Pending
+        ));
+        drop(poster);
+        let _playing = next.await.unwrap();
+        cancel.cancel();
+        let error = session.resource_slot(true, &cancel).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<omochi_downstream_core::Fault>(),
+            Some(&omochi_downstream_core::Fault::Cancelled)
+        );
+    }
     #[tokio::test]
     async fn remote_corrupt_profile_never_writes_or_starts_an_endpoint() {
         let session = Arc::new(Session::new());

@@ -85,6 +85,38 @@ impl Connection {
         Ok((reader, writer))
     }
 }
+
+// Only display names live here. Authorization and routing always use the
+// registered EndpointId, independently of anything reported in Hello.
+struct PeerName {
+    saved: String,
+    reported: Option<String>,
+}
+
+impl PeerName {
+    fn new(saved: &str) -> Self {
+        Self {
+            saved: saved.to_owned(),
+            reported: None,
+        }
+    }
+
+    fn display(&self) -> &str {
+        self.reported.as_deref().unwrap_or(&self.saved)
+    }
+
+    fn hello(&mut self, id: &str, advertised: &str) {
+        let name = advertised.trim();
+        self.reported = (self.saved == native::default_gateway_name(id)
+            && !name.is_empty()
+            && name.len() <= 256
+            && !name.chars().any(|c| {
+                c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            }))
+        .then(|| name.to_owned());
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GatewaySession<'a> {
     connection: &'a Connection,
@@ -137,8 +169,10 @@ pub struct Hub {
     #[cfg(all(feature = "desktop", feature = "browser"))]
     pairing: Arc<std::sync::RwLock<Option<gateway_pairing::Service>>>,
     diagnostics: remote::Diagnostics,
-    peer_names: Arc<Mutex<BTreeMap<String, String>>>,
+    peer_names: Arc<Mutex<BTreeMap<String, PeerName>>>,
     images: images::ImageResolver,
+    #[cfg(feature = "browser")]
+    downstream_transfers: Arc<tokio::sync::Semaphore>,
     capacity: Option<Arc<capacity::Capacity>>,
 }
 pub struct Subscription {
@@ -181,6 +215,8 @@ impl Hub {
             diagnostics: Arc::default(),
             peer_names: Arc::default(),
             images: images::ImageResolver::default(),
+            #[cfg(feature = "browser")]
+            downstream_transfers: Arc::new(tokio::sync::Semaphore::new(2)),
             capacity: None,
         }
     }
@@ -230,7 +266,7 @@ impl Hub {
         let names = self.peer_names.lock().await;
         statuses
             .iter()
-            .map(|(id, status)| json!({"nodeId":id,"name":names.get(id),"status":status}))
+            .map(|(id, status)| json!({"nodeId":id,"name":names.get(id).map(PeerName::display),"status":status}))
             .collect()
     }
     pub async fn services(&self) -> Vec<Value> {
@@ -451,8 +487,13 @@ impl Hub {
             .peer_names
             .lock()
             .await
-            .get(&node_id)
-            .cloned()
+            .get_mut(&node_id)
+            .map(|peer| {
+                if matches!(connection, Connection::Iroh(_)) {
+                    peer.hello(&node_id, &name);
+                }
+                peer.display().to_owned()
+            })
             .unwrap_or(name);
         let session_stop = stop.child_token();
         let session = GatewaySession {
@@ -817,6 +858,25 @@ fn apply_snapshot(snapshot: &mut A2uiSnapshot, message: &Value) -> Result<()> {
     snapshot.apply(message)?;
     capacity::snapshot_bytes(snapshot, false)?;
     Ok(())
+}
+
+#[test]
+fn hello_only_replaces_the_generated_display_name() {
+    let id = "ab".repeat(32);
+    let saved = native::default_gateway_name(&id);
+    let mut label = PeerName::new(&saved);
+    label.hello(&id, "検証用 PC");
+    assert_eq!(label.display(), "検証用 PC");
+    assert_eq!(label.saved, saved);
+    label.hello(&id, "Another PC");
+    assert_eq!(label.display(), "Another PC");
+    for invalid in ["", "Gateway\nconnected", "PC\u{202e}123", &"x".repeat(257)] {
+        label.hello(&id, invalid);
+        assert_eq!(label.display(), saved);
+    }
+    let mut local = PeerName::new("My PC");
+    local.hello(&id, "remote alias");
+    assert_eq!(local.display(), "My PC");
 }
 
 #[cfg(all(test, feature = "browser"))]

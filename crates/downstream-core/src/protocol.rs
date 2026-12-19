@@ -149,11 +149,12 @@ pub enum Rpc {
     Action { lease: String, message: Value },
     Layout { value: Value },
     Image { lease: String, uri: String },
+    Media { lease: String, uri: String },
 }
 impl Rpc {
-    pub fn image_lease(&self) -> Option<&str> {
+    pub fn resource_lease(&self) -> Option<&str> {
         match self {
-            Self::Image { lease, .. } => Some(lease),
+            Self::Image { lease, .. } | Self::Media { lease, .. } => Some(lease),
             _ => None,
         }
     }
@@ -187,9 +188,9 @@ pub enum Command {
     },
 }
 impl Command {
-    pub fn image_lease(&self) -> Option<&str> {
+    pub fn resource_lease(&self) -> Option<&str> {
         match self {
-            Self::Rpc { value } => value.image_lease(),
+            Self::Rpc { value } => value.resource_lease(),
             _ => None,
         }
     }

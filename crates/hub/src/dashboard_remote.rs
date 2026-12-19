@@ -43,6 +43,7 @@ enum Request {
     Action { lease: String, message: Value },
     Layout { value: Value },
     Image { lease: String, uri: String },
+    Media { lease: String, uri: String },
 }
 struct View {
     handle: SurfaceHandle,
@@ -459,6 +460,75 @@ async fn published(hub: &Hub, handle: &SurfaceHandle, uri: &str) -> Result<bool>
             && contains_uri(message, uri)
     }))
 }
+async fn stream_resource(
+    session: &Session,
+    tx: &mut omochi_transport::SendStream,
+    lease: &str,
+    uri: &str,
+    media: bool,
+    stop: CancellationToken,
+) -> Result<Value> {
+    // Keep the response bytes charged after the resolver releases its fetch
+    // slot. A slow reader cannot retain one complete file per open stream.
+    // A cancelled poster may still hold a slot when its replacement clip
+    // reaches the Hub. Wait briefly, within the existing RPC concurrency cap.
+    let slots = &session.hub.downstream_transfers;
+    let _permit = if media {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => bail!("Session closed"),
+            _ = tx.stopped() => bail!("Reader cancelled"),
+            result = tokio::time::timeout(Duration::from_secs(2), slots.acquire()) => result??,
+        }
+    } else {
+        slots.try_acquire()?
+    };
+    let handle = session.view(lease, false).await?;
+    if !published(&session.hub, &handle, uri).await? {
+        bail!("Unpublished resource");
+    }
+    let cancel = stop.child_token();
+    let fetch = async {
+        if media {
+            let clip = handle.media(uri, cancel.clone()).await?;
+            Ok::<_, crate::images::ImageError>((
+                clip.bytes,
+                json!({"kind":"mediaChunk","mime":clip.mime}),
+            ))
+        } else {
+            let image = handle.image(uri, cancel.clone()).await?;
+            Ok((
+                image.bytes,
+                json!({"kind":"imageChunk","mime":image.mime,"width":image.width,"height":image.height}),
+            ))
+        }
+    };
+    tokio::pin!(fetch);
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let (bytes, mut frame) = loop {
+        tokio::select! {
+            result=&mut fetch=>break result?,
+            _=tx.stopped()=> {
+                cancel.cancel(); let _=fetch.await; bail!("Reader cancelled");
+            },
+            _=tick.tick()=> {
+                if session.view(lease,false).await.is_err() || !published(&session.hub,&handle,uri).await.unwrap_or(false) {
+                    cancel.cancel();let _=fetch.await;bail!("Resource withdrawn");
+                }
+            }
+        }
+    };
+    for chunk in bytes.chunks(24576) {
+        session.view(lease, false).await?;
+        if !published(&session.hub, &handle, uri).await? {
+            bail!("Resource withdrawn");
+        }
+        frame["data"] = STANDARD.encode(chunk).into();
+        tokio::time::timeout(IO_TIMEOUT, write_frame(tx, &frame)).await??;
+    }
+    Ok(json!({"kind":if media {"mediaEnd"} else {"imageEnd"}}))
+}
+
 async fn request(
     session: Arc<Session>,
     mut tx: omochi_transport::SendStream,
@@ -470,8 +540,9 @@ async fn request(
         .context("Missing request")?;
     let result=async {
         session.authorize().await?;*session.alive.lock().await=Instant::now();
+        let media = matches!(req, Request::Media{..});
         match req {
-            Request::Ping=>Ok(json!({"kind":"ok","services":if session.owner {session.hub.services().await}else{vec![]}})),
+            Request::Ping=>Ok(json!({"kind":"ok","media":true,"services":if session.owner {session.hub.services().await}else{vec![]}})),
             Request::Control{command}=>{
                 if !session.owner {bail!("Not authorized");}
                 let control=crate::control::HubControl{hub:session.hub.clone(),boards:session.boards.clone()};
@@ -484,26 +555,8 @@ async fn request(
                 let result=control.shared_layout(session.hello.grant_id.clone(),session.hello.secret.clone().context("Missing share credential")?,value).await;
                 match result {Ok(board)=>Ok(json!({"kind":"board","board":board})),Err(e)=>Ok(error(match e.0 {409=>"Conflict",403=>"NotAuthorized",400|413=>"InvalidBoard",404=>"NotFound",_=>"StorageUnavailable"}))}
             },
-            Request::Image {lease,uri}=> {
-                let handle=session.view(&lease,false).await?;
-                if !published(&session.hub,&handle,&uri).await? {bail!("Unpublished resource");}
-                let cancel=stop.child_token();
-                let fetch=handle.image(&uri,cancel.clone()); tokio::pin!(fetch);
-                let mut tick=tokio::time::interval(Duration::from_millis(100));
-                let image=loop {tokio::select! {
-                    result=&mut fetch=>break result?,
-                    _=tick.tick()=> {
-                        if session.view(&lease,false).await.is_err() || !published(&session.hub,&handle,&uri).await.unwrap_or(false) {
-                            cancel.cancel();let _=fetch.await;bail!("Resource withdrawn");
-                        }
-                    }
-                }};
-                for chunk in image.bytes.chunks(24576) {
-                    session.view(&lease,false).await?;
-                    if !published(&session.hub,&handle,&uri).await? {bail!("Resource withdrawn");}
-                    tokio::time::timeout(IO_TIMEOUT,write_frame(&mut tx,&json!({"kind":"imageChunk","mime":image.mime,"width":image.width,"height":image.height,"data":STANDARD.encode(chunk)}))).await??;
-                }
-                Ok(json!({"kind":"imageEnd"}))
+            Request::Image {lease,uri} | Request::Media {lease,uri}=> {
+                tokio::time::timeout(Duration::from_secs(25),stream_resource(&session,&mut tx,&lease,&uri,media,stop)).await?
             }
         }
     }.await;
@@ -572,7 +625,16 @@ mod tests {
     #[tokio::test]
     async fn real_iroh_sharing_filters_actions_layout_and_live_revocation() {
         tokio::time::timeout(Duration::from_secs(20),async {
-            let hub=Hub::new();let (surface,mut actions)=crate::scoped::tests::install(&hub,Default::default()).await;
+            let mut hub=Hub::new();
+            hub.images=crate::images::tests::media_resolver();
+            let (surface,mut actions)=crate::scoped::tests::install(&hub,Default::default()).await;
+            let uri="https://example.com/clip.wav";
+            {
+                let mut state=hub.state.lock().await;
+                let channel=state.channels.values_mut().next().unwrap();
+                let version=channel.snapshot.messages()[0]["version"].clone();
+                Arc::make_mut(&mut channel.snapshot).apply(&json!({"version":version,"updateDataModel":{"surfaceId":surface,"path":"/","value":{"clip":uri}}})).unwrap();
+            }
             let dir=tempfile::tempdir().unwrap();let boards=DashboardStore::open(dir.path().join("state")).unwrap();
             let board=boards.mutate(None,json!({"name":"Shared","panels":[{"id":"p","title":"Panel","reference":{"nodeId":"a".repeat(64),"serviceId":"app","surfaceId":"main"},"x":0,"y":0,"w":4,"h":4}]}),false).unwrap().unwrap();
             let shares=boards.shares();let (public,secret)=shares.create(&boards,&board.id,Permissions::default()).unwrap();
@@ -587,6 +649,19 @@ mod tests {
             assert!(actions.try_recv().is_err());
             assert_eq!(req(&connection,json!({"op":"layout","value":{"revision":1,"name":"Injected","panels":[]}})).await["code"],"NotAuthorized");
             assert_eq!(req(&connection,json!({"op":"image","lease":lease,"uri":"omochi://resources/00000000000000000000000000000000"})).await["code"],"NotAuthorized");
+            assert_eq!(req(&connection,json!({"op":"ping"})).await["media"],true);
+            for id in [lease,"unknown"] {
+                assert_eq!(req(&connection,json!({"op":"media","lease":id,"uri":"https://example.com/not-published.mp4"})).await["code"],"NotAuthorized");
+            }
+            let posters=hub.downstream_transfers.acquire_many(2).await.unwrap();
+            let (mut out,mut incoming)=connection.open_bi().await.unwrap();
+            write_frame(&mut out,&json!({"op":"media","lease":lease,"uri":uri})).await.unwrap();
+            out.finish().unwrap();
+            let mut first=Box::pin(read_frame::<_,Value>(&mut incoming));
+            assert!(tokio::time::timeout(Duration::from_millis(100),&mut first).await.is_err());
+            drop(posters);
+            assert_eq!(first.await.unwrap().unwrap(),json!({"kind":"mediaChunk","mime":"audio/wav","data":"AQID"}));
+            assert_eq!(read_frame::<_,Value>(&mut incoming).await.unwrap().unwrap(),json!({"kind":"mediaEnd"}));
             // Invitations cannot be sent to the ordinary listener as authority.
             let rejected=client.connect(address.clone(),ALPN).await.unwrap();let (mut t,mut r)=rejected.open_bi().await.unwrap();write_frame(&mut t,&json!({"version":1,"grantId":private.id,"secret":invite})).await.unwrap();assert!(read_frame::<_,Value>(&mut r).await.is_err());
             // Adding another identity grant must not interrupt existing public viewers.

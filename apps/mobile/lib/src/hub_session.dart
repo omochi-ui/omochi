@@ -5,11 +5,14 @@ import 'dart:convert';
 
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:flutter/foundation.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import 'context_codec.dart';
 import 'models.dart';
+import 'form_drafts.dart';
+import 'surface_update.dart';
 import 'log_redaction.dart';
+import 'native/catalog_actions.dart';
 import 'native/client.dart';
 import 'native/client_remote.dart';
 import 'native/modal.dart';
@@ -24,22 +27,26 @@ class WireEntry {
   final DateTime time;
 }
 
-/// GenUI rendering and OS integration for the shared Rust Hub.
+/// A2UI rendering and OS integration for the shared Rust Hub.
 /// A connection epoch owns all async work.
 /// No actions are buffered or replayed after a disconnect.
 class HubSession extends ChangeNotifier {
   HubSession({
     NativeHubStore? nativeStore,
+    this.launchLink = launchExternalLink,
     this.gatewayClientFactory = createSharedGatewayClient,
   }) : nativeStore = nativeStore ?? NativeHubStore() {
     _newRenderer();
   }
-  late SurfaceController renderer;
+  late core.MessageProcessor<ComponentImplementation> renderer;
   late NativeModalRegistry _modals;
-  StreamSubscription<ChatMessage>? _submits;
+
   int _epoch = 0;
   bool _disposed = false;
   final NativeHubStore nativeStore;
+  final LinkLauncher launchLink;
+  final _language = core.signal(messages.localeName);
+  void setLanguage(String language) => _language.value = language;
   final GatewayClientFactory gatewayClientFactory;
   RemoteClient? get remoteClient =>
       _native is RemoteClient ? _native as RemoteClient : null;
@@ -61,18 +68,50 @@ class HubSession extends ChangeNotifier {
   List<HubService> services = [];
   List<dynamic> connections = [];
   final List<WireEntry> log = [];
-  final Set<String> _sendData = {};
+
   final Set<String> _unscopedErrors = {};
-  final ContextCodec _contexts = ContextCodec();
+
   final Map<String, String> surfaceErrors = {};
+  final _drafts = FormDrafts();
+  bool needsReview(String id) => _drafts.pending(id);
+  bool canRestore(String id) => _drafts.canRestore(id, contextForSurface(id));
+
+  List<String> skippedDrafts(String id) =>
+      _drafts.skipped(id, contextForSurface(id));
+
+  void reviewInput(String id, {required bool restore}) {
+    if (!needsReview(id) || !surfaceIds.contains(id)) return;
+    try {
+      _drafts.decide(id, contextForSurface(id), restore: restore);
+    } catch (e) {
+      error = messages.errorRenderingFailed(describeFailure(e));
+    }
+    _emit();
+  }
+
+  // These models stay current (including ACKed patches) but never mount
+  // a resolver while their instance count is over the per-surface limit.
+  final _overLimit = <String>{};
+  bool overLimit(String id) => _overLimit.contains(id);
   int rendererVersion = 0;
   int get epoch => _epoch;
-  List<String> get surfaceIds => renderer.activeSurfaceIds
+  List<String> get surfaceIds => renderer.model.allSurfaces
+      .map((s) => s.id)
       .map((id) => _renderScopes[id]?.surfaceId ?? id)
       .toList();
-  SurfaceContext contextForSurface(String id) =>
-      renderer.contextFor(_surfaceRenderIds[id] ?? id);
+  core.SurfaceModel<ComponentImplementation> contextForSurface(String id) =>
+      renderer.model.getSurface(_surfaceRenderIds[id] ?? id)!;
   bool get connected => status == 'Connected';
+
+  bool peerUnavailable(String id) {
+    if (remoteClient != null) return !connected;
+    final gateway = id.split('~').first;
+    return connections.any(
+      (c) =>
+          c['id'] == gateway &&
+          c['status'].toString().toLowerCase() != 'connected',
+    );
+  }
 
   void _emit() {
     if (!_disposed) notifyListeners();
@@ -92,43 +131,100 @@ class HubSession extends ChangeNotifier {
 
   void _newRenderer() {
     _modals = NativeModalRegistry();
-    renderer = SurfaceController(
+    late final core.MessageProcessor<ComponentImplementation> processor;
+    renderer = processor = core.MessageProcessor<ComponentImplementation>(
+      onAction: (a) {
+        if (_disposed || !identical(renderer, processor)) return;
+        try {
+          _submit({'action': a.toJson()});
+        } catch (e) {
+          error = messages.errorActionFailed(describeFailure(e));
+          _emit();
+        }
+      },
+      onError: (e) {
+        if (!_disposed &&
+            identical(renderer, processor) &&
+            (e.surfaceId == null ||
+                renderer.model.getSurface(e.surfaceId!) != null)) {
+          _submit({'error': e.toJson()});
+        }
+      },
       catalogs: [
-        nativeCatalog(
+        ...nativeCatalogs(
           (surfaceId, uri) {
             final scope = _renderScopes[surfaceId];
             if (scope != null) return scope.image(uri);
             throw StateError(messages.errorImageNeedsNativeHub);
           },
+          canPlay: (surfaceId) =>
+              _renderScopes[surfaceId] is GatewayMediaSurface,
+          media: (surfaceId, uri) {
+            final scope = _renderScopes[surfaceId];
+            if (scope is! GatewayMediaSurface) {
+              throw UnsupportedError('This connection does not support media');
+            }
+            return scope.media(uri);
+          },
+          language: _language,
+          launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
+          onEdit: (node, path, before, after) {
+            final owner = node.context!;
+            final scope = _renderScopes[owner.surface.id];
+            if (scope == null || owner.surface.isDisposed) return;
+            _drafts.edit(
+              scope.surfaceId,
+              owner.surface,
+              owner.componentModel,
+              path,
+              before,
+              after,
+            );
+          },
         ),
       ],
     );
-    _sendData.clear();
+
     _unscopedErrors.clear();
-    _contexts.clear();
+
     _renderScopes.clear();
     _surfaceRenderIds.clear();
     surfaceErrors.clear();
+    _overLimit.clear();
+    _drafts.clear();
     rendererVersion++;
-    _submits = renderer.onSubmit.listen((message) {
-      for (final part in message.parts.uiInteractionParts) {
-        try {
-          _submit(jsonDecode(part.interaction) as Json);
-        } catch (e) {
-          error = messages.errorActionFailed(describeFailure(e));
-          _emit();
-        }
-      }
-    });
   }
 
   void _clearRenderer() {
     _modals.clear();
-    _submits?.cancel();
+
     renderer.dispose();
     _newRenderer();
+  }
+
+  // Detach this model from mounted resolvers before applying a batch that
+  // would instantiate too many nodes, even transiently. A new, unmounted
+  // model can consume all updates synchronously before the transport ACK.
+  void _detach(core.SurfaceModel surface) {
+    final id = surface.id;
+    final data = surface.dataModel.get('/');
+    final create = {
+      'surfaceId': id,
+      'catalogId': surface.defaultCatalog!.id,
+      'sendDataModel': surface.sendDataModel,
+      if (surface.metadata != null) 'metadata': surface.metadata,
+      if (surface.componentsModel.all.isNotEmpty)
+        'components': [for (final c in surface.componentsModel.all) c.toJson()],
+    };
+    _modals.create(id);
+    renderer.processMessages({
+      'version': '1.0',
+      'deleteSurface': {'surfaceId': id},
+    });
+    renderer.processMessages({'version': '1.0', 'createSurface': create});
+    renderer.model.getSurface(id)!.dataModel.set('/', data);
   }
 
   void receive(Object value) {
@@ -146,28 +242,34 @@ class HubSession extends ChangeNotifier {
         'updateDataModel',
         'deleteSurface',
       ];
-      if (j['version'] != 'v0.9' || keys.where(j.containsKey).length != 1) {
+      if (!const {'v0.9', '1.0'}.contains(j['version']) ||
+          keys.where(j.containsKey).length != 1) {
         throw FormatException(messages.errorInvalidServerMessage);
       }
       record('IN', j);
-      if (j['createSurface'] case final Map create) {
-        final id = create['surfaceId'] as String;
-        if (create['sendDataModel'] == true) {
-          _sendData.add(id);
-        } else {
-          _sendData.remove(id);
-        }
+      final key = keys.firstWhere(j.containsKey);
+      final body = Map<String, dynamic>.from(j[key] as Map);
+      final id = body['surfaceId'] as String;
+      final previousId = _native?.usesScopedSurfaces == true
+          ? _surfaceRenderIds[id]
+          : id;
+      final existing = previousId == null
+          ? null
+          : renderer.model.getSurface(previousId);
+      if (key != 'createSurface' &&
+          existing != null &&
+          existing.protocolVersion != j['version']) {
+        throw FormatException(messages.errorInvalidServerMessage);
       }
-      if (j['deleteSurface'] case final Map deleted) {
-        _sendData.remove(deleted['surfaceId']);
-        surfaceErrors.remove(deleted['surfaceId']);
+      if (j['version'] == '1.0' &&
+          key == 'updateDataModel' &&
+          !body.containsKey('value')) {
+        throw FormatException(messages.errorInvalidServerMessage);
       }
       var renderMessage = j;
+      GatewaySurface? scope;
       if (_native?.usesScopedSurfaces == true) {
-        final key = keys.firstWhere(j.containsKey);
-        final body = Map<String, dynamic>.from(j[key] as Map);
-        final id = body['surfaceId'] as String;
-        final scope = _native!.surfaceFor(id);
+        scope = _native!.surfaceFor(id);
         final renderId = key == 'deleteSurface'
             ? _surfaceRenderIds[id]
             : scope?.renderId;
@@ -176,39 +278,126 @@ class HubSession extends ChangeNotifier {
           throw StateError('Render batch has no Surface handle');
         }
         final old = _surfaceRenderIds[id];
-        if (old != null && old != renderId) {
-          _modals.remove(old);
-          renderer.handleMessage(
-            core.A2uiMessage.fromJson(
-              _contexts.incoming({
-                'version': 'v0.9',
-                'deleteSurface': {'surfaceId': old},
-              }),
-            ),
-          );
-          _renderScopes.remove(old);
-        }
-        if (key == 'deleteSurface') {
-          _renderScopes.remove(renderId);
-          _surfaceRenderIds.remove(id);
-        } else {
-          _renderScopes[renderId] = scope!;
-          _surfaceRenderIds[id] = renderId;
+        if (old != renderId && key != 'createSurface') {
+          throw StateError('Surface handle expired');
         }
         renderMessage = {
           ...j,
           key: {...body, 'surfaceId': renderId},
         };
       }
-      if (renderMessage['createSurface'] case final Map created) {
-        _modals.create(created['surfaceId'] as String);
+      final renderId = renderMessage[key]['surfaceId'] as String;
+      if (j['version'] == '1.0') {
+        if (key == 'createSurface' && existing?.id == renderId) {
+          throw FormatException(messages.errorInvalidServerMessage);
+        }
+        if (key == 'updateComponents' ||
+            key == 'createSurface' && body.containsKey('components')) {
+          validateComponents(
+            body['components'],
+            key == 'createSurface'
+                ? body['catalogId'] as String
+                : existing!.defaultCatalog!.id,
+          );
+        }
+        if (key == 'createSurface' && body.containsKey('dataModel')) {
+          patchedModel(null, {'value': body['dataModel']});
+          // Core would first apply each entry as a path, losing nulls
+          // and rejecting literal 'constructor' keys. Install the root once.
+          renderMessage = {
+            ...renderMessage,
+            key: Map<String, dynamic>.from(renderMessage[key])
+              ..remove('dataModel'),
+          };
+        }
+        final create = key == 'createSurface';
+        final root = key == 'updateDataModel'
+            ? patchedModel(existing!.dataModel.get('/'), body)
+            : create
+            ? body['dataModel']
+            : null;
+        if (key == 'updateDataModel') {
+          renderMessage = {
+            ...j,
+            key: {...body, 'surfaceId': renderId, 'path': '/', 'value': root},
+          };
+        }
+        if (key != 'deleteSurface' && (create || !overLimit(id))) {
+          try {
+            validateExpansion(
+              create ? null : existing,
+              components: body['components'],
+              data: root,
+            );
+          } on ExpansionExceeded {
+            if (scope == null) rethrow;
+            if (!create) _detach(existing!);
+            _overLimit.add(id);
+          }
+        }
+      } else if (key == 'updateDataModel' &&
+          body.containsKey('value') &&
+          body['value'] == null &&
+          body['path'] != null &&
+          body['path'] != '/' &&
+          body['path'] != '') {
+        // The legacy adapter loses the distinction between omitted and
+        // explicit null. A complete root preserves the latter.
+        final root = patchedModel(
+          existing!.dataModel.get('/'),
+          body,
+          legacyNull: true,
+        );
+        renderMessage = {
+          ...j,
+          key: {'surfaceId': renderId, 'path': '/', 'value': root},
+        };
       }
-      if (renderMessage['deleteSurface'] case final Map deleted) {
-        _modals.remove(deleted['surfaceId'] as String);
+      if (existing != null &&
+          (key == 'deleteSurface' || key == 'createSurface')) {
+        _drafts.retract(id, existing);
       }
-      renderer.handleMessage(
-        core.A2uiMessage.fromJson(_contexts.incoming(renderMessage)),
-      );
+      renderer.processMessages(prepareMessage(renderMessage));
+      if (key == 'updateComponents') {
+        _drafts.checkForm(id, renderer.model.getSurface(renderId)!);
+      }
+      if (key == 'updateDataModel') {
+        _drafts.reset(id, body['path'] as String? ?? '/');
+      }
+      if (key == 'createSurface') {
+        // Install the complete validated root before mounting any widgets.
+        if (body['dataModel'] case final Map initial) {
+          renderer.model.getSurface(renderId)!.dataModel.set('/', initial);
+        }
+        if (existing != null && existing.id != renderId) {
+          _modals.remove(existing.id);
+          renderer.processMessages({
+            'version': existing.protocolVersion,
+            'deleteSurface': {'surfaceId': existing.id},
+          });
+          _renderScopes.remove(existing.id);
+        }
+        _modals.create(renderId);
+        surfaceErrors.remove(id);
+      } else if (key == 'deleteSurface') {
+        _modals.remove(renderId);
+        _renderScopes.remove(renderId);
+        _surfaceRenderIds.remove(id);
+        _overLimit.remove(id);
+        surfaceErrors.remove(id);
+      }
+      if (scope != null && key != 'deleteSurface') {
+        if (overLimit(id)) {
+          try {
+            validateExpansion(renderer.model.getSurface(renderId)!);
+            _overLimit.remove(id);
+          } on ExpansionExceeded {
+            // Keep applying updates to the detached model until it fits.
+          }
+        }
+        _renderScopes[renderId] = scope;
+        _surfaceRenderIds[id] = renderId;
+      }
     } catch (e) {
       error = messages.errorRenderingFailed(describeFailure(e));
       record('ERROR', error!);
@@ -219,13 +408,17 @@ class HubSession extends ChangeNotifier {
 
   /// Scope model metadata to the target service, like the native Hub boundary.
   Json actionEnvelope(Json action) {
-    action = _contexts.outgoing(action);
     if (_native?.usesScopedSurfaces == true) {
       final scope = _renderScopes[action['surfaceId']];
-      if (scope == null) throw StateError('Surface handle expired');
+      if (scope == null ||
+          peerUnavailable(scope.surfaceId) ||
+          overLimit(scope.surfaceId) ||
+          needsReview(scope.surfaceId)) {
+        throw StateError('Surface handle expired');
+      }
       action = {...action, 'surfaceId': scope.surfaceId};
     }
-    // GenUI emits local ISO timestamps without an offset; the SDK requires RFC3339.
+    // A2UI emits local ISO timestamps without an offset; the SDK requires RFC3339.
     action = {
       ...action,
       'timestamp':
@@ -235,11 +428,15 @@ class HubSession extends ChangeNotifier {
               .toIso8601String(),
     };
     final target = action['surfaceId'] as String;
+    if (contextForSurface(target).protocolVersion == '1.0') {
+      return {'version': '1.0', 'action': action};
+    }
     final models = <String, dynamic>{};
     for (final id in surfaceIds) {
-      if (_sendData.contains(id) && channelOf(id) == channelOf(target)) {
-        models[id] = contextForSurface(id).dataModel
-            .getValue<Object?>(DataPath.root);
+      if (contextForSurface(id).protocolVersion == 'v0.9' &&
+          contextForSurface(id).sendDataModel &&
+          channelOf(id) == channelOf(target)) {
+        models[id] = contextForSurface(id).dataModel.get('/');
       }
     }
     return {
@@ -341,7 +538,7 @@ class HubSession extends ChangeNotifier {
           for (final id
               in surfaceIds.where((id) => channelOf(id) == route).toList()) {
             receive({
-              'version': 'v0.9',
+              'version': contextForSurface(id).protocolVersion,
               'deleteSurface': {'surfaceId': id},
             });
           }
@@ -407,6 +604,7 @@ class HubSession extends ChangeNotifier {
     for (final surface in surfaceIds.where((s) => s.startsWith('$id~'))) {
       _modals.remove(_surfaceRenderIds[surface] ?? surface);
     }
+    _drafts.forget(id);
     await _gateway.forget(id);
   }
 
@@ -449,7 +647,7 @@ class HubSession extends ChangeNotifier {
         record('ERROR', error!);
       }),
     );
-    _submits?.cancel();
+
     renderer.dispose();
     super.dispose();
   }

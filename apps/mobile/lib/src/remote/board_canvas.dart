@@ -2,10 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:sliver_dashboard/sliver_dashboard.dart' as grid;
 
 import '../hub_session.dart';
+import '../input_review.dart';
 import '../messages.dart';
 import 'board_models.dart';
 import 'board_layout.dart';
@@ -544,11 +545,27 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                         child: ListenableBuilder(
                           listenable: widget.session,
                           builder: (context, _) {
-                            if (!widget.session.surfaceIds.contains(
-                              p.reference.id,
-                            )) {
+                            if (widget.session.peerUnavailable(
+                                  p.reference.id,
+                                ) ||
+                                !widget.session.surfaceIds.contains(
+                                  p.reference.id,
+                                )) {
                               return const Center(
                                 child: Icon(Icons.cloud_off_outlined),
+                              );
+                            }
+                            if (widget.session.overLimit(p.reference.id)) {
+                              return Center(
+                                child: Text(
+                                  messagesFor(context).expansionExceeded,
+                                ),
+                              );
+                            }
+                            if (widget.session.needsReview(p.reference.id)) {
+                              return InputReview(
+                                widget.session,
+                                p.reference.id,
                               );
                             }
                             final surface = widget.session.contextForSurface(
@@ -558,9 +575,9 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                               excluding: !widget.interact,
                               child: IgnorePointer(
                                 ignoring: !widget.interact,
-                                child: Surface(
-                                  key: ValueKey(surface.surfaceId),
-                                  surfaceContext: surface,
+                                child: A2uiSurface(
+                                  key: ValueKey(surface.id),
+                                  surface: surface,
                                 ),
                               ),
                             );

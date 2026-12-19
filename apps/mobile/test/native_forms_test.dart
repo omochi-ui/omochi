@@ -1,0 +1,638 @@
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' as modern;
+import 'package:omochi_mobile/src/app.dart';
+import 'package:omochi_mobile/src/hub_session.dart';
+import 'package:omochi_mobile/src/models.dart';
+
+import 'mobile_rendering_test.dart' show session;
+import 'scoped_renderer_test.dart' show TestClient, TestScope;
+import 'support/renderer_fixture.dart';
+
+Json _create(List<Json> components, {Json data = const {}}) => {
+  'version': '1.0',
+  'createSurface': {
+    'surfaceId': counterId,
+    'catalogId':
+        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+    'components': components,
+    'dataModel': data,
+  },
+};
+
+Future<void> _mount(WidgetTester tester, HubSession hub) async {
+  expect(hub.error, isNull);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: A2uiSurface(surface: hub.contextForSurface(counterId)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('client edits cannot over-expand an object template', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    hub.receive(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': {'componentId': 'row', 'path': '/items'},
+          },
+          {'id': 'row', 'component': 'Text', 'text': 'one'},
+        ],
+        data: {
+          'items': {'a': true},
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    expect(find.text('one'), findsOneWidget);
+    final data = hub.contextForSurface(counterId).dataModel;
+    data.set('/items', {for (var i = 0; i < 10000; i++) 'row$i': true});
+    await tester.pumpAndSettle();
+    expect(find.text('one'), findsNothing);
+    data.set('/items', {'b': true});
+    await tester.pumpAndSettle();
+    expect(find.text('one'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+  testWidgets('a picker cannot over-expand nested array templates', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    hub.receive(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['picker', 'level0'],
+          },
+          {
+            'id': 'picker',
+            'component': 'ChoicePicker',
+            'variant': 'multipleSelection',
+            'options': [
+              {'label': 'First', 'value': 'a'},
+              {'label': 'Second', 'value': 'b'},
+            ],
+            'value': {'@path': '/picks'},
+          },
+          // One selection renders a short chain. Two would exceed 10,000.
+          for (var i = 0; i < 13; i++)
+            {
+              'id': 'level$i',
+              'component': 'Column',
+              'children': {'componentId': 'level${i + 1}', 'path': '/picks'},
+            },
+          {'id': 'level13', 'component': 'Text', 'text': 'Selected'},
+        ],
+        data: {
+          'picks': ['a'],
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    expect(find.text('Selected'), findsOneWidget);
+    final data = hub.contextForSurface(counterId).dataModel;
+    await tester.tap(find.text('Second'));
+    await tester.pumpAndSettle();
+    expect(hub.surfaceErrors[counterId], contains('expansion limit'));
+    expect(data.get('/picks'), ['a']);
+    expect(find.text('Selected'), findsOneWidget);
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(data.get('/picks'), isEmpty);
+    expect(find.text('Selected'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+
+  for (final language in ['ja', 'en']) {
+    testWidgets(
+      '$language form can edit bound values and confirm a date in a modal',
+      (tester) async {
+        final platform = tester.binding.platformDispatcher;
+        platform.localesTestValue = [Locale(language)];
+        addTearDown(platform.clearLocalesTestValue);
+        final client = TestClient();
+        final hub = session(client);
+        await tester.pumpWidget(
+          MobileApp(links: const Stream.empty(), session: hub),
+        );
+        await tester.pumpAndSettle();
+        client.scope = TestScope('modal');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Modal',
+                'trigger': 'open',
+                'content': 'form',
+              },
+              {'id': 'open', 'component': 'Text', 'text': 'Open form'},
+              {
+                'id': 'form',
+                'component': 'Column',
+                'children': ['name', 'active', 'date'],
+              },
+              {
+                'id': 'name',
+                'component': 'TextField',
+                'label': 'Name',
+                'value': {'@path': '/name'},
+              },
+              {
+                'id': 'active',
+                'component': 'CheckBox',
+                'label': 'Active',
+                'value': {'@path': '/active'},
+              },
+              {
+                'id': 'date',
+                'component': 'DateTimeInput',
+                'label': 'Date',
+                'value': {'@path': '/date'},
+              },
+            ],
+            data: {'name': 'Original', 'active': false, 'date': '2026-10-20'},
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('counter'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open form'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(modern.TextField), 'Edited');
+        await tester.tap(find.text('Active'));
+        await tester.pumpAndSettle();
+        final data = hub.contextForSurface(counterId).dataModel;
+        expect(data.get('/name'), 'Edited');
+        expect(data.get('/active'), true);
+        await tester.tap(find.byIcon(modern.Icons.calendar_today));
+        await tester.pumpAndSettle();
+        final picker = tester.element(find.byType(modern.DatePickerDialog));
+        expect(Localizations.localeOf(picker).languageCode, language);
+        final localizations = modern.MaterialLocalizations.of(picker);
+        expect(
+          localizations.cancelButtonLabel,
+          language == 'ja' ? 'キャンセル' : 'Cancel',
+        );
+        await tester.tap(find.text('21'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(localizations.okButtonLabel));
+        await tester.pumpAndSettle();
+        expect(data.get('/date'), '2026-10-21');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
+  testWidgets('index outside a template never dispatches an action', (
+    tester,
+  ) async {
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    client.scope = TestScope('index');
+    client.onMessage(
+      _create([
+        buttonComponent(
+          'root',
+          'label',
+          'send',
+          context: {
+            'input': {'@call': '@index', 'args': <String, dynamic>{}},
+          },
+        ),
+        {'id': 'label', 'component': 'Text', 'text': 'Send'},
+      ]),
+    );
+    await _mount(tester, hub);
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions, isEmpty);
+    expect(hub.surfaceErrors[counterId], contains('@index'));
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
+
+  testWidgets('map rows keep focus and use the new position after removal', (
+    tester,
+  ) async {
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    client.scope = TestScope('rows');
+    client.onMessage(
+      _create(
+        [
+          {
+            'id': 'root',
+            'component': 'List',
+            'children': {'componentId': 'row', 'path': '/items'},
+          },
+          {
+            'id': 'row',
+            'component': 'Row',
+            'children': ['name', 'pick'],
+          },
+          {
+            'id': 'name',
+            'component': 'TextField',
+            'label': 'Name',
+            'value': {'@path': 'name'},
+          },
+          buttonComponent(
+            'pick',
+            'label',
+            'pick',
+            context: {
+              'input': {'@call': '@index', 'args': <String, dynamic>{}},
+            },
+          ),
+          {'id': 'label', 'component': 'Text', 'text': 'Pick'},
+        ],
+        data: {
+          'items': {
+            'a': {'name': 'Tea'},
+            'b': {'name': 'Water'},
+          },
+        },
+      ),
+    );
+    await _mount(tester, hub);
+    await tester.tap(find.text('Pick').last);
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions.single['action']['context']['input'], 1);
+    await tester.tap(find.text('Water'));
+    await tester.pumpAndSettle();
+    final focus = FocusManager.instance.primaryFocus;
+    expect(tester.testTextInput.isVisible, isTrue);
+    client.onMessage({
+      'version': '1.0',
+      'updateDataModel': {
+        'surfaceId': counterId,
+        'path': '/items/a',
+        'value': null,
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Tea'), findsNothing);
+    expect(find.text('Water'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(focus));
+    await tester.tap(find.text('Pick'));
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions.last['action']['context']['input'], 0);
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
+
+  for (final change in [
+    'none',
+    'options',
+    'original',
+    'overflow',
+    'patch',
+    'dynamic',
+  ]) {
+    testWidgets('restore memo independently of picker change=$change', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      void show(bool fresh) {
+        client.scope = TestScope(fresh ? 'new' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': [
+                  'memo',
+                  'picker',
+                  if (change == 'overflow') 'group',
+                ],
+              },
+              if (change == 'overflow') ...[
+                {
+                  'id': 'group',
+                  'component': 'Column',
+                  'children': {'componentId': 'layer0', 'path': '/groups'},
+                },
+                for (var i = 0; i < 13; i++)
+                  {
+                    'id': 'layer$i',
+                    'component': 'Column',
+                    'children': {
+                      'componentId': 'layer${i + 1}',
+                      'path': '/picks',
+                    },
+                  },
+                {'id': 'layer13', 'component': 'Text', 'text': 'Selected'},
+              ],
+
+              {
+                'id': 'memo',
+                'component': 'TextField',
+                'label': 'Memo',
+                'value': {'@path': '/memo'},
+              },
+              {
+                'id': 'picker',
+                'component': 'ChoicePicker',
+                'variant': 'multipleSelection',
+                'options': [
+                  {'label': 'First', 'value': 'a'},
+                  {
+                    'label': change == 'dynamic'
+                        ? {'@path': '/choiceName'}
+                        : fresh && change == 'options'
+                        ? 'Different'
+                        : 'Second',
+                    'value': 'b',
+                  },
+                ],
+                'value': {'@path': '/picks'},
+              },
+            ],
+            data: {
+              'memo': 'original',
+              'groups': [if (fresh) {}],
+              'choiceName': fresh ? 'Different' : 'Second',
+              'picks': [if (!(fresh && change == 'original')) 'a'],
+            },
+          ),
+        );
+      }
+
+      show(false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(modern.TextField), 'unsaved');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Second'));
+      await tester.pumpAndSettle();
+      expect(hub.contextForSurface(counterId).dataModel.get('/picks'), [
+        'a',
+        'b',
+      ]);
+      if (change == 'patch') {
+        client.onMessage({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/picks/0',
+            'value': 'c',
+          },
+        });
+      }
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      show(true);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('/picks'),
+        change == 'none' || change == 'patch' ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text('Restore edits'));
+      await tester.pumpAndSettle();
+      final data = hub.contextForSurface(counterId).dataModel;
+      expect(data.get('/memo'), 'unsaved');
+      expect(data.get('/picks'), [
+        if (change != 'original') 'a',
+        if (change == 'none') 'b',
+      ]);
+      expect(client.scope!.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final change in ['none', 'default', 'parent', 'before retract']) {
+    testWidgets('review unsent edits after reconnect with change=$change', (
+      tester,
+    ) async {
+      final changed = change != 'none';
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      void show(TestScope scope, String initial) {
+        client.scope = scope;
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children':
+                    scope.renderId == 'new' &&
+                        (change == 'parent' || change == 'before retract')
+                    ? ['go']
+                    : ['entry', 'go'],
+              },
+              {
+                'id': 'entry',
+                'component': 'TextField',
+                'label': 'Note',
+                'value': {'@path': '/note'},
+              },
+              {
+                'id': 'go',
+                'component': 'Button',
+                'child': 'label',
+                'action': {
+                  'event': {
+                    'name': 'run',
+                    'userMessage': {
+                      '@call': 'formatString',
+                      'args': {'value': r'Selected ${/note}'},
+                    },
+                  },
+                },
+              },
+              {'id': 'label', 'component': 'Text', 'text': 'Run'},
+            ],
+            data: {'note': initial},
+          ),
+        );
+      }
+
+      show(TestScope('old'), 'Original');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(modern.TextField), '編集');
+      await tester.pumpAndSettle();
+      expect(hub.contextForSurface(counterId).dataModel.get('/note'), '編集');
+      if (change == 'before retract') {
+        client.onMessage({
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': counterId,
+            'components': [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['go'],
+              },
+            ],
+          },
+        });
+      }
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Reconnecting'), findsOneWidget);
+      final fresh = TestScope('new');
+      final initial = change == 'default' ? 'Changed' : 'Original';
+      show(fresh, initial);
+      await tester.pumpAndSettle();
+      expect(find.text('Run'), findsNothing);
+      expect(
+        find.text('Restore edits'),
+        changed ? findsNothing : findsOneWidget,
+      );
+      expect(fresh.actions, isEmpty);
+      await tester.tap(
+        find.text(changed ? 'Use current values' : 'Restore edits'),
+      );
+      await tester.pumpAndSettle();
+      expect(fresh.actions, isEmpty);
+      await tester.tap(find.text('Run'));
+      await tester.pumpAndSettle();
+      expect(
+        fresh.actions.single['action']['userMessage'],
+        changed ? 'Selected $initial' : 'Selected 編集',
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets(
+    'another connected peer does not mask the selected app disconnect',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      client.show(TestScope('old'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      expect(find.text('Run'), findsOneWidget);
+      hub.connections = [
+        {'id': demoNode, 'status': 'Reconnecting'},
+        {'id': 'other', 'status': 'Connected'},
+      ];
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      expect(hub.connected, isTrue);
+      expect(find.textContaining('Reconnecting'), findsOneWidget);
+      client.show(TestScope('new'));
+      await tester.pumpAndSettle();
+      expect(find.text('Run'), findsNothing);
+      await client.start();
+      await tester.pumpAndSettle();
+      expect(find.text('Connected'), findsOneWidget);
+      expect(find.text('Run'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Hub video never loads its network poster', (tester) async {
+    final hub = HubSession();
+    hub.receive(
+      _create([
+        {
+          'id': 'root',
+          'component': 'Video',
+          'url': '',
+          'posterUrl': 'https://example.org/poster.png',
+        },
+      ]),
+    );
+    await _mount(tester, hub);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byTooltip('Play'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+
+  testWidgets(
+    'desktop media waits for a user gesture and does not bypass the Hub',
+    (tester) async {
+      final hub = HubSession();
+      hub.receive(
+        _create([
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['audio', 'video', 'second'],
+          },
+          {
+            'id': 'video',
+            'component': 'Video',
+            'url': 'https://example.org/video.mp4',
+          },
+          {
+            'id': 'second',
+            'component': 'Video',
+            'url': 'https://example.org/second.mp4?token=private',
+          },
+          {
+            'id': 'audio',
+            'component': 'AudioPlayer',
+            'url': 'https://example.org/clip.mp3',
+            'description': 'Clip',
+          },
+        ]),
+      );
+      await _mount(tester, hub);
+      expect(find.text('Clip'), findsOneWidget);
+      expect(find.text('Audio'), findsOneWidget);
+      expect(find.text('Video'), findsNWidgets(2));
+      expect(find.text('#1'), findsOneWidget);
+      expect(find.text('#2'), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      expect(find.byTooltip('Play'), findsNWidgets(3));
+      expect(
+        tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+        isNull,
+      );
+      expect(
+        find.textContaining('Media playback is unavailable on this connection'),
+        findsNWidgets(3),
+      );
+      await tester.pumpWidget(const SizedBox());
+      hub.dispose();
+    },
+    variant: TargetPlatformVariant(const {
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+}

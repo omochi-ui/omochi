@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+// a2ui_flutter 0.7 exposes the lookup but not the scope needed by a new route.
+// ignore: implementation_imports
+import 'package:a2ui_flutter/src/surface_scope.dart';
 
 /// One registry per renderer; each token belongs to one Surface generation.
 class NativeModalRegistry {
@@ -21,15 +24,15 @@ class NativeModalRegistry {
     }
   }
 
-  CatalogItem get catalogItem => CatalogItem(
-    name: BasicCatalogItems.modal.name,
-    dataSchema: BasicCatalogItems.modal.dataSchema,
-    widgetBuilder: (item) => _NativeModal(
-      key: ObjectKey(_surfaces[item.surfaceId]),
-      owner: _surfaces[item.surfaceId],
-      item: item,
-    ),
-  );
+  ComponentWidgetBuilder get builder => (context, node, props, buildChild) {
+    final owner = _surfaces[node.context!.surface.id];
+    Widget child(String name) {
+      final target = props.child(name);
+      return target == null ? const SizedBox.shrink() : buildChild(target);
+    }
+
+    return _NativeModal(key: ObjectKey(owner), owner: owner, item: child);
+  };
 }
 
 class _SurfaceModals {
@@ -61,7 +64,7 @@ void _removeRoute(ModalBottomSheetRoute<void> route) {
 class _NativeModal extends StatefulWidget {
   const _NativeModal({super.key, required this.owner, required this.item});
   final _SurfaceModals? owner;
-  final CatalogItemContext item;
+  final Widget Function(String) item;
 
   @override
   State<_NativeModal> createState() => _NativeModalState();
@@ -97,7 +100,8 @@ class _NativeModalState extends State<_NativeModal> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final data = item.data as Map;
+    final surface = A2uiSurface.of(context);
+
     final owner = widget.owner;
     return ElevatedButton(
       onPressed: () {
@@ -130,13 +134,14 @@ class _NativeModalState extends State<_NativeModal> {
                 // Surface definition, including its buildChild closure.
                 if (!mounted || !owner.valid) return const SizedBox.shrink();
                 final current = widget.item;
-                final currentData = current.data as Map;
+
                 return Padding(
                   padding: EdgeInsets.only(
                     bottom: MediaQuery.viewInsetsOf(context).bottom,
                   ),
-                  child: SafeArea(
-                    child: current.buildChild(currentData['content'] as String),
+                  child: SurfaceScope(
+                    surface: surface,
+                    child: SafeArea(child: current('content')),
                   ),
                 );
               },
@@ -150,7 +155,7 @@ class _NativeModalState extends State<_NativeModal> {
           if (identical(_route, route)) _route = null;
         });
       },
-      child: item.buildChild(data['trigger'] as String),
+      child: item('trigger'),
     );
   }
 }

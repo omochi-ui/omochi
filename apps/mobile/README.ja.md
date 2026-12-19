@@ -58,7 +58,9 @@ CMake が `tool/build_desktop_hub.dart` を実行し、同じ Rust Hub をビル
 
 Windows の開発には Flutter が対応する Visual Studio の Desktop development with C++、Windows SDK、MSVC の ATL（`Microsoft.VisualStudio.Component.VC.ATL`）、Rust MSVC target が必要です。プラグインの symlink 作成には Windows の Developer Mode を有効にします。配布は `build/windows/x64/runner/Release` 全体を使用します。Hub DLL と再配布可能な release C runtime を同梱し、アプリは exe と同じディレクトリーの Hub DLL をロードします。identity は `flutter_secure_storage` のユーザー単位の DPAPI 保護ストレージへ保存します。二重起動は同じ identity を別 Hub で開かず、招待 URL を起動済みの同じ exe へ転送します。
 
-Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。GenUI が依存する動画プラグインには Linux 実装がなく、Linux の Video 再生は未対応です。
+Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。
+
+デスクトップ版では、Linux に libmpv 2（`libmpv.so.2`）をインストールするか、Windows の実行ファイルの隣に対応する `libmpv-2.dll` を配置してください。同梱のレンダラー FFI で AudioPlayer と Video の再生・一時停止・再開ができます。再生ボタンを押すと、接続中の Hub が音声・動画の MIME 型を持つ最大 8 MiB のデータを取得します。取得対象は権限のある Omochi リソースと公開 HTTPS（443 番ポート）です。外部 Hub では認証後の ping でメディア対応を確認し、対象の画面で公開中の URI だけを取得します。未対応の接続では再生ボタンを無効にし、理由を表示します。Android・iOS・macOS は端末のコーデックが対応する WAV・MP3・AAC・MP4/M4A・WebM・Ogg・FLAC の一時ファイルをアプリのキャッシュに作成して端末のプレーヤーに渡し、画面を閉じたときや休止時に削除します。Video のポスターは同じ画面の画像として取得し、失敗しても再生できます。アニメーション画像は表示中に順次デコードし、次のフレーム用の容量が足りないときは先頭フレームを表示します。
 
 bundle を永続的な場所に展開した後、ブラウザーからの `omochi://` 起動を使う場合だけ、同梱の登録スクリプトを実行します。既存の `omochi://` ハンドラーを、このユーザーの Omochi アプリに変更します。
 
@@ -86,10 +88,11 @@ Apps からサービスの Surface を選んで操作できます。Connections 
 - `omochi.mobile.v1.identity` を Android の保護ストレージ／iOS Keychain に保存します。保存文書の破損・読み取り失敗で鍵を再生成しません。
 - 保存失敗や結果不明を登録成功として扱いません。忘却は端末側の登録削除です。Gateway 側からの失効はその Gateway の `trust forget` で行います。
 - 中断時に通信・購読を停止し、復帰時は新しい snapshot と操作口を取得します。送達結果不明の action は再送しません。
+- 1.0 の Text は Markdown 画像記法を含む場合と `@metadata.extensions.omochiMarkdown` が true の場合に Markdown として表示します。その他はプレーンテキストです。
 - 標準 Image / Markdown のラスター画像は共通 resolver を通ります。公開 HTTPS:443 と認可された Omochi resource を扱い、直接ネットワーク取得へフォールバックしません。
 - 上限は2 Gateway / 8サービス、画像4 M画素、保持画素32 MiB、読み込み同時2件。これは総 RSS の上限ではありません。
 
-端末内Hubのダッシュボード編集には対応しません。Web の雛形は対応対象ではありません。
+内蔵 Hub ではツールバーのボード画面から、ボードの作成、接続中の画面の追加、並べ替え、削除、保存ができます。パネルのタイトルと配置・参照先を端末内の Hub ID ごとに保存します。入力値や認証情報はボードに保存しません。共有は外部 Hub のみ対応します。Web の雛形は対応対象ではありません。
 
 native catalog の Column は表示領域を超える内容を縦にスクロールし、weight を持つ子と暗黙の flex には有限の高さを配分します。ネストと Modal 内も同じ実装です。Modal の bottom sheet は Surface のレンダラー世代が所有し、削除・置換・切断・forget・休止・画面離脱で、その Surface の route だけを閉じます。
 
