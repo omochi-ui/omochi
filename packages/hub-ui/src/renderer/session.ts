@@ -1,5 +1,5 @@
 import { assertResolvedInput } from '@omochi-ui/renderer';
-import { type A2uiMessage } from '@a2ui/web_core/v0_9';
+import { type ServerMessage, createV1Catalog } from '@omochi-ui/renderer';
 import { createA2uiRenderer, type Processor } from '@omochi-ui/renderer';
 import {
   SessionFault,
@@ -55,8 +55,9 @@ export function createA2uiSession(source: LiveSession): RendererSession {
   const catalog = createResourceCatalog(
     source.imagePolicy === 'native' ? 'url' : 'scoped',
   );
+  const modern = createV1Catalog(source.imagePolicy);
   const renderer = createA2uiRenderer({
-    catalogs: [catalog],
+    catalogs: [catalog, modern],
     dataModelUpdates: 'processor',
     onMessage: (message) => {
       if (!('action' in message)) return;
@@ -130,13 +131,27 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     leases.set(lease.surfaceId, lease);
     images?.update(lease.surfaceId, lease.id);
   }
-  function checkCatalog(message: A2uiMessage): void {
-    if (source.imagePolicy !== 'sdk-png' || !('updateComponents' in message))
-      return;
-    for (const component of message.updateComponents.components) {
-      if (!catalog.components.has(component.component))
+  function checkCatalog(message: ServerMessage): void {
+    const selected = message.version === '1.0' ? modern : catalog;
+    if (
+      'createSurface' in message &&
+      message.version === '1.0' &&
+      message.createSurface.catalogId !== selected.id
+    )
+      throw new SessionFault('RenderError');
+    if (source.imagePolicy !== 'sdk-png') return;
+    const nodes =
+      'updateComponents' in message
+        ? message.updateComponents.components
+        : message.version === '1.0' && 'createSurface' in message
+          ? message.createSurface.components
+          : undefined;
+    for (const node of nodes ?? [])
+      if (
+        typeof node.component !== 'string' ||
+        !selected.components.has(node.component)
+      )
         throw new SessionFault('RenderError');
-    }
   }
   function apply(event: RenderEvent): ApplyResult {
     if (closed) return { ok: false, code: 'RenderError' };
@@ -145,18 +160,9 @@ export function createA2uiSession(source: LiveSession): RendererSession {
       if (event.kind === 'remove') retract(event.service);
       else if (event.kind === 'commit') {
         const previous = services.get(event.service) ?? new Set<string>();
-        const messages = event.messages.map((message) => {
-          if (message.version === '1.0') throw new SessionFault('RenderError');
-          return message;
-        });
+        const messages = event.messages;
         const attempted = messages
-          .filter(
-            (
-              message,
-            ): message is A2uiMessage & {
-              createSurface: { surfaceId: string };
-            } => 'createSurface' in message,
-          )
+          .filter((m) => 'createSurface' in m)
           .map(messageSurfaceId);
         // Keep the union before applying: a later remove can clean a partial commit.
         services.set(event.service, new Set([...previous, ...attempted]));
@@ -167,11 +173,27 @@ export function createA2uiSession(source: LiveSession): RendererSession {
         services.set(event.service, new Set(attempted));
       } else {
         const message = event.message;
-        if (message.version === '1.0') throw new SessionFault('RenderError');
+
         if (source.imagePolicy === 'sdk-png' && !event.budget)
           throw new SessionFault('RenderError');
         checkCatalog(message);
         const id = messageSurfaceId(message);
+        const existing = processor.model.getSurface(id);
+        if (
+          existing &&
+          ('createSurface' in message ||
+            existing.protocolVersion !== message.version)
+        )
+          return { ok: false, code: 'ProtocolError' };
+        if (message.version === '1.0') {
+          try {
+            renderer.apply([message], event.budget);
+          } catch (e) {
+            if (e instanceof SessionFault && e.code === 'CapacityExceeded')
+              throw e;
+            return { ok: false, code: 'ProtocolError' };
+          }
+        }
         let ids = services.get(event.service);
         if (!ids) services.set(event.service, (ids = new Set()));
         if ('createSurface' in message) ids.add(id);
@@ -179,22 +201,30 @@ export function createA2uiSession(source: LiveSession): RendererSession {
           images?.update(id, null);
           leases.delete(id);
         } else if (event.lease) bind(event.lease);
-        if (
-          source.imagePolicy === 'sdk-png' &&
-          event.budget &&
-          'updateDataModel' in message
-        )
-          applyDirectDataPatch(processor, message, event.budget);
-        else if (
-          source.imagePolicy === 'sdk-png' &&
-          event.budget &&
-          'createSurface' in message
-        )
-          applyDirectCreate(processor, message, event.budget);
-        else renderer.apply([message]);
+        if (message.version !== '1.0') {
+          if (
+            source.imagePolicy === 'sdk-png' &&
+            event.budget &&
+            'updateDataModel' in message
+          )
+            applyDirectDataPatch(processor, message, event.budget);
+          else if (
+            source.imagePolicy === 'sdk-png' &&
+            event.budget &&
+            'createSurface' in message
+          )
+            applyDirectCreate(processor, message, event.budget);
+          else renderer.apply([message]);
+        }
         if ('deleteSurface' in message) ids.delete(id);
       }
     } catch (failure) {
+      if (
+        event.kind === 'update' &&
+        failure instanceof SessionFault &&
+        failure.code === 'ProtocolError'
+      )
+        return { ok: false, code: 'ProtocolError' };
       return {
         ok: false,
         code:
@@ -211,7 +241,8 @@ export function createA2uiSession(source: LiveSession): RendererSession {
   const created = processor.onSurfaceCreated((surface) => {
     // Commit replay already reserves its root initialization; preserve it before
     // the processor applies those messages without adding incremental scratch.
-    if (source.imagePolicy === 'sdk-png') preserveDataRoot(surface.dataModel);
+    if (source.imagePolicy === 'sdk-png' && surface.protocolVersion !== '1.0')
+      preserveDataRoot(surface.dataModel);
     surface.onError.subscribe((failure) => {
       error = String(failure.message);
       publish();

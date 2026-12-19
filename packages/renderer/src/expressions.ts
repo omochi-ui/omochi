@@ -124,3 +124,37 @@ export const nullInputFunction = createFunctionImplementation(
   },
   () => null,
 );
+
+// Web Core 0.18 coerces missing bindings to false in its boolean operators.
+// Keep the v0.9 validation boundary and data truthiness for existing forms.
+const operand = z.unknown().refine((value) => value !== undefined);
+const booleanList = z.object({ values: z.array(operand).min(2) }).strict();
+function booleanOperators(truth: (value: unknown) => boolean) {
+  return [
+    createFunctionImplementation(
+      { name: 'and', returnType: 'boolean', schema: booleanList },
+      ({ values }) => values.every(truth),
+    ),
+    createFunctionImplementation(
+      { name: 'or', returnType: 'boolean', schema: booleanList },
+      ({ values }) => values.some(truth),
+    ),
+    createFunctionImplementation(
+      {
+        name: 'not',
+        returnType: 'boolean',
+        schema: z.object({ value: operand }).strict(),
+      },
+      ({ value }) => !truth(value),
+    ),
+  ];
+}
+export const legacyBooleans = booleanOperators(Boolean);
+export const modernBooleans = booleanOperators((value) => {
+  if (typeof value === 'string') return value.toLowerCase() === 'true';
+  if (value && typeof value === 'object' && 'valid' in value)
+    return value.valid === true;
+  return typeof value === 'number' || typeof value === 'boolean'
+    ? Boolean(value)
+    : false;
+});

@@ -1,7 +1,14 @@
+import { Fragment, type ReactNode } from 'react';
+import { z } from 'zod';
+import type { ImagePolicy } from '@omochi-ui/core/browser';
+import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
+import { useSignalValue } from '@a2ui/react';
 import {
+  objectFromEntriesFunction,
+  legacyBooleans,
+  modernBooleans,
   mergeObjectsFunction,
   nullInputFunction,
-  objectFromEntriesFunction,
 } from './expressions.js';
 import {
   createContext,
@@ -54,9 +61,9 @@ export const ResourceContext = createContext({
   scopedImages: false,
   imageScope: undefined as BrowserImageScope | undefined,
 });
-function useResource(value: string) {
+function useResource(value: unknown) {
   const context = useContext(ResourceContext);
-  return context.resolve(value);
+  return typeof value === 'string' && value ? context.resolve(value) : '';
 }
 const Text = createComponentImplementation(TextApi, ({ props, context }) => {
   const { scopedImages, imageScope } = useContext(ResourceContext);
@@ -294,7 +301,11 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
       ([name, component]) => selected.get(name) ?? component,
     ),
     [
-      ...basicCatalog.functions.values(),
+      ...[...basicCatalog.functions.values()].filter(
+        (fn) =>
+          !legacyBooleans.some((replacement) => replacement.name === fn.name),
+      ),
+      ...legacyBooleans,
       mergeObjectsFunction,
       nullInputFunction,
       objectFromEntriesFunction,
@@ -303,3 +314,258 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
   );
 }
 export const resourceCatalog = createResourceCatalog('url');
+
+// Web Core's length validator implements array semantics but its argument
+// schema only permits DynamicString, including after a binding resolves.
+const lengthArguments = z.union([
+  v1.LengthApi.schema,
+  z
+    .object({
+      value: z.array(z.unknown()),
+      min: z.number().int().nonnegative().optional(),
+      max: z.number().int().nonnegative().optional(),
+    })
+    .strict()
+    .refine(({ min, max }) => min !== undefined || max !== undefined),
+]);
+
+function NativeResource({
+  uri,
+  children,
+}: {
+  uri: string;
+  children: (src: string) => ReactNode;
+}) {
+  const src = useResource(uri);
+  return children(src);
+}
+
+function displayText(value: unknown): string {
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+    ? String(value)
+    : '';
+}
+
+export function createV1Catalog(policy: ImagePolicy) {
+  const catalog = v1.basicCatalog;
+  const views = new Map<string, ReactCatalogComponent>();
+  views.set(
+    'Text',
+    createComponentImplementation(v1.A2uiText, ({ props, context }) => {
+      const extensions = useSignalValue(
+        context.componentModel.metadataSignal,
+      )?.extensions;
+      const images = useContext(ResourceContext);
+      const text = displayText(props.text);
+      const heading = extensions?.omochiHeading;
+      const tag =
+        typeof heading === 'string' && /^h[1-5]$/.test(heading)
+          ? heading
+          : 'span';
+      return createElement(
+        tag,
+        {
+          style: {
+            minWidth: 0,
+            whiteSpace: 'pre-wrap',
+            flexGrow: props.weight,
+            flexBasis: props.weight !== undefined ? 0 : undefined,
+          },
+          className: props.variant ?? 'body',
+          ...accessible(props.accessibility),
+        },
+        extensions?.omochiMarkdown === true ||
+          (extensions?.omochiMarkdown !== false &&
+            /!\[[^\]]*\]\([^)]+\)/.test(text)) ? (
+          <ScopedMarkdown
+            imageScope={images.imageScope}
+            text={text}
+            resolveImage={
+              policy === 'native' && !images.scopedImages && !images.imageScope
+                ? images.resolve
+                : undefined
+            }
+          />
+        ) : (
+          text
+        ),
+      );
+    }),
+  );
+  views.set(
+    'Image',
+    createComponentImplementation(v1.A2uiImage, ({ props, context }) => {
+      const images = useContext(ResourceContext);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native' || images.scopedImages || images.imageScope)
+        return (
+          <ScopedImage
+            scope={images.imageScope}
+            uri={props.url}
+            description={
+              displayText(props.accessibility?.label) ||
+              displayText(props.description)
+            }
+            style={imageStyle(props)}
+          />
+        );
+      return (
+        <NativeResource uri={props.url}>
+          {(src) =>
+            src !== props.url ||
+            props.url.startsWith('omochi:') ||
+            props.accessibility?.label ? (
+              <img
+                alt={
+                  displayText(props.accessibility?.label) ||
+                  displayText(props.description)
+                }
+                src={src || undefined}
+                style={imageStyle(props)}
+              />
+            ) : (
+              <BasicView implementation={v1.A2uiImage} context={context} />
+            )
+          }
+        </NativeResource>
+      );
+    }),
+  );
+  for (const api of [v1.A2uiRow, v1.A2uiColumn, v1.A2uiList] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(api, ({ props, context, buildChild }) => {
+        const extensions = useSignalValue(
+          context.componentModel.metadataSignal,
+        )?.extensions;
+        const list =
+          api.name === 'List' ? extensions?.omochiListStyle : undefined;
+        const tag =
+          list === 'ordered' ? 'ol' : list === 'unordered' ? 'ul' : 'div';
+        const direction =
+          api.name === 'Row' ||
+          ('direction' in props && props.direction === 'horizontal')
+            ? 'row'
+            : 'column';
+        const occurrences = new Map<string, number>();
+        return createElement(
+          tag,
+          {
+            role:
+              tag === 'div' && props.accessibility?.label ? 'group' : undefined,
+            ...accessible(props.accessibility),
+            style: layoutStyle(props, direction),
+          },
+          Array.isArray(props.children) &&
+            props.children.map((child) => {
+              const content =
+                typeof child === 'string'
+                  ? buildChild(child)
+                  : buildChild(child.id, child.basePath);
+              const identity =
+                typeof child === 'string'
+                  ? child
+                  : JSON.stringify([child.id, child.basePath]);
+              const occurrence = occurrences.get(identity) ?? 0;
+              occurrences.set(identity, occurrence + 1);
+              const key = JSON.stringify([identity, occurrence]);
+              return tag === 'div' ? (
+                <Fragment key={key}>{content}</Fragment>
+              ) : (
+                <li key={key}>{content}</li>
+              );
+            }),
+        );
+      }),
+    );
+  }
+  views.set(
+    'Video',
+    createComponentImplementation(v1.A2uiVideo, ({ props }) => {
+      const images = useContext(ResourceContext);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return <span role="status">Video unavailable</span>;
+      // A poster is an image. Never load it outside a scoped image resolver.
+      const poster =
+        !images.scopedImages &&
+        !images.imageScope &&
+        typeof props.posterUrl === 'string' &&
+        props.posterUrl
+          ? images.resolve(props.posterUrl)
+          : undefined;
+      return (
+        <video
+          {...accessible(props.accessibility)}
+          style={{ maxWidth: '100%' }}
+          controls
+          src={images.resolve(props.url) || undefined}
+          poster={poster || undefined}
+        />
+      );
+    }),
+  );
+  views.set(
+    'AudioPlayer',
+    createComponentImplementation(v1.A2uiAudioPlayer, ({ props }) => {
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return <span role="status">Audio unavailable</span>;
+      const description = displayText(props.description);
+      return (
+        <NativeResource uri={props.url}>
+          {(src) => (
+            <div>
+              <audio
+                controls
+                {...accessible(props.accessibility)}
+                aria-label={
+                  displayText(props.accessibility?.label) ||
+                  description ||
+                  undefined
+                }
+                src={src || undefined}
+              />
+              {description && <p>{description}</p>}
+            </div>
+          )}
+        </NativeResource>
+      );
+    }),
+  );
+  return new Catalog<ReactCatalogComponent>(
+    catalog.id,
+    catalog.protocolVersion,
+    [...catalog.components].map(
+      ([name, component]) => views.get(name) ?? component,
+    ),
+    [
+      ...[...catalog.functions.values()]
+        .filter((fn) => !modernBooleans.some((b) => b.name === fn.name))
+        .map((fn) =>
+          fn.name === 'length' ? { ...fn, schema: lengthArguments } : fn,
+        ),
+      ...modernBooleans,
+      mergeObjectsFunction,
+      nullInputFunction,
+    ],
+    catalog.themeSchema,
+  );
+}
+
+function accessible(value?: {
+  label?: string;
+  description?: string;
+  live?: 'assertive' | 'off' | 'polite';
+  hidden?: boolean;
+}) {
+  return {
+    'aria-label': displayText(value?.label) || undefined,
+    'aria-description': displayText(value?.description) || undefined,
+    'aria-live': value?.live,
+    'aria-hidden':
+      typeof value?.hidden === 'boolean' ? value.hidden : undefined,
+  };
+}

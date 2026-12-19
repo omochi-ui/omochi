@@ -131,6 +131,29 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       },
     }),
   );
+  expect(socket.sent.some((message) => message.kind === 'release')).toBe(false);
+  await act(async () => {
+    socket.push({
+      omochi: 'images/1',
+      kind: 'update',
+      sequence: 4,
+      handle: 'first',
+      message: {
+        version: 'v0.9',
+        deleteSurface: { surfaceId: 'main' },
+      },
+    });
+    socket.push({
+      omochi: 'images/1',
+      kind: 'update',
+      sequence: 5,
+      handle: 'replacement',
+      message: {
+        version: 'v0.9',
+        createSurface: { surfaceId: 'main', catalogId },
+      },
+    });
+  });
   expect(socket.sent).toContainEqual({
     omochi: 'images/1',
     kind: 'release',
