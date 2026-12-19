@@ -30,7 +30,8 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function validateReplayDepth(value: unknown, depth = 2): void {
+// Include the service frame and the two update envelope levels.
+export function validateReplayDepth(value: unknown, depth = 3): void {
   if (value && typeof value === 'object') {
     if (depth >= 127) throw new Error('replay depth exceeded');
     for (const child of Object.values(value))
@@ -47,6 +48,51 @@ export function validMetadata(value: unknown) {
         Object.keys(value.extensions).every((k) => identifier.test(k))))
   );
 }
+function expression(value: unknown): boolean {
+  if (!record(value)) return false;
+  if ('@path' in value)
+    return (
+      typeof value['@path'] === 'string' && Object.keys(value).length === 1
+    );
+  const name = value['@call'];
+  return (
+    typeof name === 'string' &&
+    !!name &&
+    (!name.startsWith('@') || (name === '@index' && !('catalogId' in value))) &&
+    (!('args' in value) || record(value.args)) &&
+    (!('catalogId' in value) || typeof value.catalogId === 'string') &&
+    Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
+  );
+}
+function validCommon(node: Record<string, unknown>) {
+  const access = node['@accessibility'];
+  const checks = node['@checks'];
+  return (
+    (!('@metadata' in node) || validMetadata(node['@metadata'])) &&
+    (!('@accessibility' in node) ||
+      (record(access) &&
+        Object.entries(access).every(([k, v]) => {
+          if (k === 'live')
+            return v === 'off' || v === 'polite' || v === 'assertive';
+          if (k === 'hidden') return typeof v === 'boolean' || expression(v);
+          return (
+            (k === 'label' || k === 'description') &&
+            (typeof v === 'string' || expression(v))
+          );
+        }))) &&
+    (!('@checks' in node) ||
+      (Array.isArray(checks) &&
+        checks.every(
+          (check) =>
+            record(check) &&
+            expression(check.condition) &&
+            (!('message' in check) || typeof check.message === 'string') &&
+            Object.keys(check).every(
+              (k) => k === 'condition' || k === 'message',
+            ),
+        )))
+  );
+}
 export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
@@ -61,7 +107,31 @@ export function validateCatalog(
       Object.values(v).forEach(calls);
     }
   }
-  for (const [k, v] of Object.entries(node)) if (k !== '@metadata') calls(v);
+  calls(node['@accessibility']);
+  calls(node['@checks']);
+  // Custom catalog payloads are opaque here. Their producer validates typed sites.
+  if (
+    catalog !==
+    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
+  )
+    return;
+  if ('catalogId' in node) throw new Error('legacy component catalog');
+  for (const k of [
+    'text',
+    'url',
+    'description',
+    'name',
+    'posterUrl',
+    'tabs',
+    'action',
+    'label',
+    'value',
+    'placeholder',
+    'options',
+    'min',
+    'max',
+  ])
+    calls(node[k]);
 }
 const fields = new Map([
   [
@@ -125,12 +195,7 @@ export function parseSurfaceMessage(value: unknown): Message {
         typeof node.component !== 'string' ||
         !identifier.test(node.component) ||
         node.component === 'Surface' ||
-        ('@accessibility' in node &&
-          (!record(node['@accessibility']) ||
-            ('live' in node['@accessibility'] &&
-              !['assertive', 'polite', 'off'].includes(
-                node['@accessibility'].live as string,
-              ))))
+        !validCommon(node)
       )
         throw new Error('invalid component');
       ids.add(node.id);
@@ -153,6 +218,16 @@ interface SurfaceSnapshot {
   components: Map<string, Record<string, unknown>>;
   data: unknown;
   hasData: boolean;
+}
+
+// Duplicate shared references just as encoding and decoding the wire JSON does.
+function modelCopy(value: unknown, depth = 3): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (depth >= 127) throw new Error('replay depth exceeded');
+  if (Array.isArray(value)) return value.map((v) => modelCopy(v, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, modelCopy(v, depth + 1)]),
+  );
 }
 
 function clone<T>(value: T): T {
@@ -196,8 +271,7 @@ export class A2uiSnapshot {
       const components = new Map(
         initial?.components?.map((node) => [node.id, node]),
       );
-      const data = initial?.dataModel;
-      if (initial) validateReplayDepth(data);
+      const data = modelCopy(initial?.dataModel);
       if (initial) {
         delete initial.components;
         delete initial.dataModel;
@@ -231,7 +305,7 @@ export class A2uiSnapshot {
         surface.data,
         update.path ?? '/',
         modern ? update.value !== null : 'value' in update,
-        update.value,
+        modern ? modelCopy(update.value) : update.value,
         modern,
       );
       if (modern) validateReplayDepth(candidate);

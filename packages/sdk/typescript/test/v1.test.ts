@@ -157,3 +157,63 @@ test('1.0 retries sibling changes after an invalid reset', () => {
     },
   ]);
 });
+
+test('snapshot retains only current surface and component metadata', () => {
+  const { messages, replay } = fixture('snapshot').generations;
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages(), replay);
+});
+
+test('model rows are independent JSON values even for shared inputs', () => {
+  for (const inline of [true, false]) {
+    const row = { n: 1 };
+    const dataModel = { rows: [row, row] };
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's',
+        catalogId: 'test',
+        ...(inline ? { dataModel } : {}),
+      },
+    });
+    if (!inline)
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path: '/', value: dataModel },
+      });
+    snapshot.apply({
+      version: '1.0',
+      updateDataModel: { surfaceId: 's', path: '/rows/0/n', value: 2 },
+    });
+    assert.deepEqual(snapshot.messages().at(-1), {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's',
+        path: '/',
+        value: { rows: [{ n: 2 }, { n: 1 }] },
+      },
+    });
+  }
+});
+
+test('custom catalog static fields survive replay verbatim', () => {
+  const snapshot = new A2uiSnapshot();
+  const components = [
+    {
+      component: 'Inspector',
+      id: 'root',
+      catalogId: 'other',
+      payload: { '@call': 'marker', catalogId: 'other' },
+    },
+  ];
+  snapshot.apply({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: 'custom', components },
+  });
+  assert.deepEqual(snapshot.messages()[1], {
+    version: '1.0',
+    updateComponents: { surfaceId: 's', components },
+  });
+});
