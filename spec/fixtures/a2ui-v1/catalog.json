@@ -103,7 +103,9 @@
       "key": "root",
       "component": "TextField",
       "props": {
-        "value": "",
+        "value": {
+          "path": "/input"
+        },
         "validationRegexp": "(a+){0,1}",
         "label": "Optional"
       }
@@ -112,14 +114,18 @@
       {
         "component": "TextField",
         "id": "root",
-        "value": "",
+        "value": {
+          "@path": "/input"
+        },
         "@checks": [
           {
             "condition": {
               "@call": "regex",
               "args": {
                 "pattern": "(a+){0,1}",
-                "value": ""
+                "value": {
+                  "@path": "/input"
+                }
               }
             }
           }
@@ -133,7 +139,9 @@
       "key": "root",
       "component": "TextField",
       "props": {
-        "value": "",
+        "value": {
+          "path": "/input"
+        },
         "validationRegexp": "^(\\+1 ){0,1}[0-9]{10}$",
         "label": "Phone"
       }
@@ -142,14 +150,18 @@
       {
         "component": "TextField",
         "id": "root",
-        "value": "",
+        "value": {
+          "@path": "/input"
+        },
         "@checks": [
           {
             "condition": {
               "@call": "regex",
               "args": {
                 "pattern": "^(\\+1 ){0,1}[0-9]{10}$",
-                "value": ""
+                "value": {
+                  "@path": "/input"
+                }
               }
             }
           }
@@ -163,7 +175,9 @@
       "key": "root",
       "component": "TextField",
       "props": {
-        "value": "",
+        "value": {
+          "path": "/input"
+        },
         "validationRegexp": "^\\\\A[^0-9]+$",
         "label": "Literal backslash"
       }
@@ -172,14 +186,162 @@
       {
         "component": "TextField",
         "id": "root",
-        "value": "",
+        "value": {
+          "@path": "/input"
+        },
         "@checks": [
           {
             "condition": {
               "@call": "regex",
               "args": {
                 "pattern": "^\\\\A[^0-9]+$",
-                "value": ""
+                "value": {
+                  "@path": "/input"
+                }
+              }
+            }
+          }
+        ],
+        "label": "Literal backslash"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[ぁ-ん]+$",
+        "label": "Literal backslash"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/input"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[ぁ-ん]+$",
+                "value": {
+                  "@path": "/input"
+                }
+              }
+            }
+          }
+        ],
+        "label": "Literal backslash"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[ァ-ヶー]+$",
+        "label": "Literal backslash"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/input"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[ァ-ヶー]+$",
+                "value": {
+                  "@path": "/input"
+                }
+              }
+            }
+          }
+        ],
+        "label": "Literal backslash"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^\\d+[a-z]+$",
+        "label": "Literal backslash"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/input"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^\\d+[a-z]+$",
+                "value": {
+                  "@path": "/input"
+                }
+              }
+            }
+          }
+        ],
+        "label": "Literal backslash"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "(cat|dog)+",
+        "label": "Literal backslash"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/input"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "(cat|dog)+",
+                "value": {
+                  "@path": "/input"
+                }
               }
             }
           }

@@ -149,7 +149,80 @@ def _valid_pattern(pattern: Any) -> bool:
         if token != ")":
             closed = False
         quantified = repeat
-    return len(groups) == 1
+    return len(groups) == 1 and _safe_repeats(pattern)
+
+
+def _safe_repeats(pattern: str) -> bool:
+    # Same bounded interval samples and group summaries as the other SDKs.
+    points = set(range(129))
+    for ch in re.sub(
+        r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
+        lambda m: chr(int(m[1] or m[2], 16)),
+        pattern,
+        flags=re.I,
+    ):
+        points.update((ord(ch), min(0x10FFFF, ord(ch) + 1)))
+    tokens = re.findall(
+        r"\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|.",
+        pattern,
+        re.S,
+    )
+    i = 0
+    safe = True
+
+    def group() -> tuple[set[int], set[int], bool, bool]:
+        nonlocal i, safe
+        first: set[int] = set()
+        chars: set[int] = set()
+        empty = ambiguous = False
+        while True:
+            nullable = True
+            branch: set[int] = set()
+            previous: set[int] = set()
+            while i < len(tokens) and tokens[i] not in (")", "|"):
+                token = tokens[i]
+                i += 1
+                if token.startswith("("):
+                    starts, consumed, blank, alternatives = group()
+                    i += 1
+                    if token in ("(?=", "(?!"):
+                        continue
+                else:
+                    if token in ("^", "$", r"\b", r"\B"):
+                        continue
+                    atom = re.compile(token, re.ASCII)
+                    starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
+                    blank = alternatives = False
+                q = ""
+                if i < len(tokens) and tokens[i][0] in "+*?{":
+                    q = tokens[i]
+                    i += 1
+                unbounded = q.startswith(("+", "*")) or ",}" in q
+                if unbounded and (alternatives or previous & consumed):
+                    safe = False
+                optional = blank or q.startswith(("*", "?", "{0,", "{0}"))
+                if not optional:
+                    previous.clear()
+                if unbounded:
+                    previous.update(consumed)
+                if not q.startswith(("{0}", "{0,0}")):
+                    if nullable:
+                        branch.update(starts)
+                    chars.update(consumed)
+                nullable = nullable and optional
+            ambiguous |= bool(first & branch)
+            first.update(branch)
+            empty |= nullable
+            if i >= len(tokens) or tokens[i] != "|":
+                break
+            i += 1
+        return first, chars, empty, ambiguous
+
+    try:
+        group()
+    except re.error:
+        return False
+    return safe
 
 
 @dataclass
@@ -162,10 +235,15 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     # An ordinary child ID can alias a template node. Follow all paths
     # from root that never cross a template edge, visiting each ID once.
     pending = ["root"]
+    visited: set[str] = set()
     while pending:
-        scope = scopes.pop(pending.pop(), None)
-        if scope is None:
+        key = pending.pop()
+        if key in visited:
             continue
+        visited.add(key)
+        if key not in scopes:
+            raise DeclarationError("undefined child reference " + key)
+        scope = scopes[key]
         if scope.uses_index:
             raise DeclarationError("@index outside a template")
         pending.extend(scope.children)
@@ -208,7 +286,15 @@ def properties(
         scope.children.append(key)
         return key
 
-    def encode(path: str, value: Any, kind: str | None = None) -> Any:
+    def segment(key: str) -> str:
+        return key.replace("~", "~0").replace(".", "~1").replace("*", "~2")
+
+    def encode(path: str, value: Any) -> Any:
+        kind = custom.get(path)
+        if kind == "fields" and isinstance(value, dict):
+            result = {k: expression(v) for k, v in value.items()}
+            _validate_calls(result, catalog, scope)
+            return result
         site = component + "." + path
         if (
             kind == "expression"
@@ -234,7 +320,14 @@ def properties(
         if isinstance(value, dict):
             return {
                 k: encode(
-                    path + "." + ("*" if path == "action.event.context" else k), v
+                    path
+                    + "."
+                    + (
+                        "*"
+                        if catalog == BASIC_V1 and path == "action.event.context"
+                        else segment(k)
+                    ),
+                    v,
                 )
                 for k, v in value.items()
             }
@@ -246,8 +339,8 @@ def properties(
             name = "checks"
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
-        if name == "catalogId" and name in custom:
-            result[name] = encode(name, value, custom[name])
+        if name in custom:
+            result[name] = encode(segment(name), value)
             continue
         if name == "catalogId" and value != catalog:
             raise DeclarationError("component catalog mismatch")
@@ -257,7 +350,7 @@ def properties(
                 if name in {"metadata", "accessibility", "checks", "catalogId"}
                 else name
             )
-        ] = encode(name, value, custom.get(name))
+        ] = encode(segment(name), value)
     return result
 
 
@@ -356,8 +449,11 @@ def basic(component: str, props: dict[str, Any]) -> None:
             raise DeclarationError("TextField requires value")
         if "validationRegexp" in props:
             checks = props.setdefault("@checks", [])
-            if not isinstance(checks, list) or not _valid_pattern(
-                props["validationRegexp"]
+            if (
+                not isinstance(props["value"], dict)
+                or not isinstance(props["value"].get("@path"), str)
+                or not isinstance(checks, list)
+                or not _valid_pattern(props["validationRegexp"])
             ):
                 raise DeclarationError("invalid TextField check")
             checks.append(
@@ -385,7 +481,8 @@ def basic(component: str, props: dict[str, Any]) -> None:
         raise DeclarationError("component does not support checks")
     access = props.get("@accessibility", {})
     if not isinstance(access, dict) or any(
-        (
+        k not in ("label", "description", "hidden", "live")
+        or (
             v not in ("off", "polite", "assertive")
             if k == "live"
             else not dynamic(v) and not isinstance(v, bool if k == "hidden" else str)

@@ -6,8 +6,8 @@ import {
 } from '@omochi-ui/core/browser';
 import type { ServerMessage } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
-import { validateComponentCatalog } from './catalog.js';
-import { validateExpansion } from './expansion.js';
+import { installCatalogValidation } from './catalog.js';
+import { guardTemplateData, validateExpansion } from './expansion.js';
 import {
   createActionMessage,
   messageSurfaceId,
@@ -35,6 +35,11 @@ import {
 // Web Core 0.18 only routes inherited catalogs on v0.9. Seed explicitly
 // named catalogs for validation and restore the prior models on rejection.
 function applyLegacy(processor: Processor, message: A2uiMessage) {
+  if ('updateComponents' in message) {
+    const { surfaceId, components } = message.updateComponents;
+    const surface = processor.model.getSurface(surfaceId);
+    if (surface) validateExpansion(surface, components);
+  }
   if (
     !('updateComponents' in message) ||
     !message.updateComponents.components.some(
@@ -134,6 +139,9 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
                 sourceComponentId: action.sourceComponentId,
                 timestamp: action.timestamp,
                 context: action.context,
+                ...(action.metadata === undefined
+                  ? {}
+                  : { metadata: action.metadata }),
                 ...(action.userMessage === undefined
                   ? {}
                   : { userMessage: action.userMessage }),
@@ -146,12 +154,14 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       );
     },
   );
-  if (options.dataModelUpdates !== 'processor')
-    processor.onSurfaceCreated(
-      (surface) =>
-        surface.protocolVersion !== '1.0' &&
-        initializeWireModel(surface.dataModel),
-    );
+  installCatalogValidation(processor);
+  processor.onSurfaceCreated((surface) => {
+    if (surface.protocolVersion === 'v0.9') {
+      if (options.dataModelUpdates !== 'processor')
+        initializeWireModel(surface.dataModel);
+      guardTemplateData(surface);
+    }
+  });
   let snapshot: readonly string[] = [];
   const publish = () => {
     snapshot = [...processor.model.surfacesMap.keys()];
@@ -200,8 +210,6 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               applyDirectDataPatch(processor, message, budget);
             } else {
               if ('updateComponents' in message) {
-                for (const node of message.updateComponents.components)
-                  validateComponentCatalog(node, surface.defaultCatalog);
                 validateExpansion(surface, message.updateComponents.components);
               }
               processor.processMessages([message]);

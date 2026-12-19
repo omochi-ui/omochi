@@ -10,7 +10,14 @@ use omochi_protocol::{
 use serde::Serialize;
 use serde_json::Value;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
@@ -156,17 +163,28 @@ impl Gateway {
                 service,
                 generation,
             } => {
-                let subscription = self.subscribe(&service, generation).await?;
+                let (subscription, watermark) =
+                    self.subscribe_with_generation(&service, generation).await?;
                 send(&mut writer, &ServiceFrame::SnapshotStart).await?;
                 for message in subscription.snapshot {
                     send(&mut writer, &ServiceFrame::Message { message }).await?;
                 }
                 send(&mut writer, &ServiceFrame::SnapshotEnd).await?;
+                // The snapshot cursor and fanout receiver are captured under
+                // the same lock. Lag closes this stream, so each successful
+                // create write advances the delivered generation exactly once.
+                let delivered = AtomicU64::new(watermark);
                 let mut events = subscription.events;
                 let read = async {
                     while let Some(action) = read_frame::<_, Value>(&mut reader).await? {
-                        self.action_from(&service, generation, action, origin.clone())
-                            .await?;
+                        self.action_from(
+                            &service,
+                            generation,
+                            action,
+                            origin.clone(),
+                            delivered.load(Ordering::Relaxed),
+                        )
+                        .await?;
                     }
                     Ok::<_, anyhow::Error>(())
                 };
@@ -182,6 +200,9 @@ impl Gateway {
                             },
                         )
                         .await?;
+                        if message.get("createSurface").is_some() {
+                            delivered.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     #[allow(unreachable_code)]
                     Ok::<_, anyhow::Error>(())
