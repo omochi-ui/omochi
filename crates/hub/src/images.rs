@@ -674,6 +674,10 @@ pub(crate) mod tests {
         )
     }
 
+    #[cfg(feature = "browser")]
+    pub(crate) fn media_resolver() -> ImageResolver {
+        scripted(vec![response(vec![1, 2, 3], "audio/wav", "")], vec![]).0
+    }
     #[tokio::test]
     async fn desktop_media_uses_scoped_limits_and_requires_declared_media() {
         let (resolver, network) = scripted(
