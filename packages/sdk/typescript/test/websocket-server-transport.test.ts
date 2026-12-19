@@ -411,7 +411,11 @@ test('queued actions expire at surface recreation', async (t) => {
   const send = (name: string) => socket.send(JSON.stringify(action(name)));
   const create = {
     version: '1.0' as const,
-    createSurface: { surfaceId: 'main', catalogId: 'test' },
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'go', component: 'Button' }],
+    },
   };
   const action = (name: string) => ({
     version: '1.0',

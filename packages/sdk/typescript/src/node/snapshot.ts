@@ -1,5 +1,6 @@
 import { A2uiSnapshot as SharedSnapshot, isV1Client } from '@omochi-ui/core';
-import type { A2UIMessage } from '../types.js';
+import type { ReceiveQueue } from '../receive-queue.js';
+import type { A2UIMessage, JsonObject } from '../types.js';
 
 export class A2uiSnapshot {
   private readonly snapshot = new SharedSnapshot();
@@ -14,12 +15,14 @@ export class A2uiSnapshot {
       this.pending.get(message) === this.generations.get(id)
     );
   }
-  apply(message: A2UIMessage): void {
+  apply(message: A2UIMessage, received?: ReceiveQueue<JsonObject>): void {
     const applied = this.snapshot.apply(message);
     if ('createSurface' in applied)
       this.generations.set(applied.createSurface.surfaceId, Symbol());
-    if ('deleteSurface' in applied)
+    if ('deleteSurface' in applied) {
       this.generations.delete(applied.deleteSurface.surfaceId);
+      received?.retain((item) => this.isCurrent(item));
+    }
   }
   messages(): A2UIMessage[] {
     return this.snapshot.messages() as A2UIMessage[];
