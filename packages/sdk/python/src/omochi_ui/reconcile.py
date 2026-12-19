@@ -50,6 +50,15 @@ def _data_diff(
         if (
             modern
             and path
+            # Replacing unchanged inputs would overwrite client-side edits.
+            # Fall through to leaf patches and reject unrepresentable values.
+            and (
+                path != "/inputs"
+                or not any(
+                    _json_equal(before[key], after[key])
+                    for key in before.keys() & after.keys()
+                )
+            )
             and (
                 not _json_equal(before.get("", ...), after.get("", ...))
                 or any(

@@ -183,9 +183,27 @@ class WireTests(unittest.TestCase):
                 "main", ir["catalogId"], node(ir["root"]), case["before"]
             )
             reconciler = Reconciler(version="1.0")
-            reconciler.render(declaration)
+            initial = reconciler.render(declaration)
+            client = A2uiSnapshot()
+            if "edit" in case:
+                for message in initial:
+                    client.apply(message)
+                client.apply(case["edit"])
+                declaration.data = case["rejected"]
+                with self.assertRaises(DeclarationError):
+                    reconciler.render(declaration)
+                declaration.data = case["before"]
+                self.assertEqual(reconciler.render(declaration), [])
             declaration.data = case["after"]
-            self.assertEqual(reconciler.render(declaration), case["messages"])
+            changes = reconciler.render(declaration)
+            self.assertEqual(changes, case["messages"])
+            if "edit" in case:
+                for message in changes:
+                    client.apply(message)
+                self.assertEqual(
+                    client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                    case["expectedInputs"],
+                )
 
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}

@@ -72,6 +72,12 @@ function dataDiff(
     if (
       modern &&
       path &&
+      // Unchanged input declarations can have different live values. Keep
+      // leaf patches here so the wire codec rejects unrepresentable edits.
+      (path !== '/inputs' ||
+        !Object.keys(left).some(
+          (key) => Object.hasOwn(right, key) && equal(left[key], right[key]),
+        )) &&
       (!equal(left[''], right['']) ||
         Object.keys(right).some(
           (key) => right[key] === null && left[key] !== null,

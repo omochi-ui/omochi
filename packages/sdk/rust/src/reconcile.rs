@@ -181,6 +181,9 @@ fn data_diff(before: &Value, after: &Value, path: &str, modern: bool) -> Vec<Cha
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
         if modern
             && !path.is_empty()
+            // Preserve client edits on unchanged inputs. The wire codec
+            // rejects null writes and empty keys on individual fields.
+            && (path != "/inputs" || !left.iter().any(|(key, value)| right.get(key) == Some(value)))
             && (left.get("") != right.get("")
                 || right
                     .iter()

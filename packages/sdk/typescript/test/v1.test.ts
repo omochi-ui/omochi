@@ -120,11 +120,33 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
 });
 
 test('1.0 data updates include explicit deletion and replace arrays', () => {
-  for (const { before, after, messages } of fixture('data-model')) {
+  for (const {
+    before,
+    edit,
+    rejected,
+    after,
+    messages,
+    expectedInputs,
+  } of fixture('data-model')) {
     const { declaration } = fixture('basic');
     const r = new Reconciler([], '1.0');
-    r.render({ ...declaration, data: before });
-    assert.deepEqual(r.render({ ...declaration, data: after }), messages);
+    const initial = r.render({ ...declaration, data: before });
+    const client = new A2uiSnapshot();
+    if (edit) {
+      for (const message of initial) client.apply(message);
+      client.apply(edit);
+      assert.throws(() => r.render({ ...declaration, data: rejected }));
+      assert.deepEqual(r.render({ ...declaration, data: before }), []);
+    }
+    const changes = r.render({ ...declaration, data: after });
+    assert.deepEqual(changes, messages);
+    if (edit) {
+      for (const message of changes) client.apply(message);
+      const update = client.messages()[2]!.updateDataModel as {
+        value: { inputs: JsonValue };
+      };
+      assert.deepEqual(update.value.inputs, expectedInputs);
+    }
   }
 });
 
