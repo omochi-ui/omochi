@@ -13,10 +13,12 @@ class DesktopMedia extends StatefulWidget {
   const DesktopMedia({
     required super.key,
     required this.video,
+    this.poster,
     required this.description,
     required this.load,
   });
   final bool video;
+  final Widget? poster;
   final String? description;
   final GatewayImageRequest Function()? load;
 
@@ -147,6 +149,7 @@ class _DesktopMediaState extends State<DesktopMedia>
       children: [
         Text(widget.video ? l.mediaVideo : l.mediaAudio),
         if (widget.description case final String label) Text(label),
+        if (_image == null && widget.poster != null) widget.poster!,
         if (_image case final ui.Image image)
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 360, maxWidth: 640),

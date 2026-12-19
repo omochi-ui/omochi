@@ -60,7 +60,7 @@ Windows の開発には Flutter が対応する Visual Studio の Desktop develo
 
 Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。
 
-デスクトップ版では、Linux に libmpv 2（`libmpv.so.2`）をインストールするか、Windows の実行ファイルの隣に対応する `libmpv-2.dll` を配置してください。同梱のレンダラー FFI で AudioPlayer と Video の再生・一時停止・再開ができます。再生ボタンを押すと、接続中の Hub が音声・動画の MIME 型を持つ最大 8 MiB のデータを取得します。取得対象は権限のある Omochi リソースと公開 HTTPS（443 番ポート）です。外部 Hub では認証後の ping でメディア対応を確認し、対象の画面で公開中の URI だけを取得します。未対応の接続では再生ボタンを無効にし、理由を表示します。Hub 経由の画面では、画像の取得方針を守るため Video のポスターを表示しません。
+デスクトップ版では、Linux に libmpv 2（`libmpv.so.2`）をインストールするか、Windows の実行ファイルの隣に対応する `libmpv-2.dll` を配置してください。同梱のレンダラー FFI で AudioPlayer と Video の再生・一時停止・再開ができます。再生ボタンを押すと、接続中の Hub が音声・動画の MIME 型を持つ最大 8 MiB のデータを取得します。取得対象は権限のある Omochi リソースと公開 HTTPS（443 番ポート）です。外部 Hub では認証後の ping でメディア対応を確認し、対象の画面で公開中の URI だけを取得します。未対応の接続では再生ボタンを無効にし、理由を表示します。Video のポスターは同じ画面の画像として取得し、失敗しても再生できます。アニメーション画像は表示中に順次デコードし、次のフレーム用の容量が足りないときは先頭フレームを表示します。
 
 bundle を永続的な場所に展開した後、ブラウザーからの `omochi://` 起動を使う場合だけ、同梱の登録スクリプトを実行します。既存の `omochi://` ハンドラーを、このユーザーの Omochi アプリに変更します。
 

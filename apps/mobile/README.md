@@ -124,7 +124,9 @@ resources and public HTTPS on port 443, with an audio or video MIME type
 and an 8 MiB limit. A remote Hub must advertise media on the authenticated
 ping and publish the URI on the current Surface. Otherwise the connection
 cannot play the clip. No media URL is handed to the decoder.
-Hub surfaces omit Video posters to keep image requests within the Hub policy.
+Posters load as scoped images and never block playback. Animated images
+decode one frame at a time while visible. Under memory pressure, the first
+frame remains available even when there is no space for a second frame.
 
 To check the native player, set `OMOCHI_RENDERER_LIBRARY` to the absolute path
 of the bundled `libomochi_renderer_ffi.so` or `omochi_renderer_ffi.dll`,
