@@ -297,6 +297,30 @@ async fn v1_actions() {
         "../../../../spec/fixtures/a2ui-v1/actions.json"
     ))
     .unwrap();
+    let mut invalid = actions[0].clone();
+    invalid["action"]["sourceComponentId"] = json!("missing");
+    let mut direct = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.read(|s| s.temperature).await, 50.0);
+    let first = direct.handle(actions[0].clone()).await.unwrap();
+    assert!(first[0].get("createSurface").is_some());
+    assert_eq!(direct.read(|s| s.temperature).await, 75.0);
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.app_revision(), 1);
+    let mut receiving = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        receiving
+            .start_with(messages_transport(vec![invalid], Arc::default()))
+            .await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(receiving.read(|s| s.temperature).await, 50.0);
     let mut runtime = runtime_for(omochi_ui::WireVersion::V1).unwrap();
     assert_eq!(
         Value::Array(runtime.surface("main").await.unwrap()),
