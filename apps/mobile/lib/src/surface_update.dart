@@ -157,22 +157,30 @@ void validateExpansion(
   }
 
   try {
-    // Component replacement notifies mounted resolvers synchronously, before
-    // later entries can shrink a temporarily oversized graph. Leaf updates
-    // cannot increase the number of instances (placeholders already count).
+    // Only replacing an existing branch can shrink a graph: placeholders
+    // already count as leaf instances. Check a growing prefix before it can
+    // shrink, and once at the end, avoiding a walk per new definition.
+    bool branch(Map? props) =>
+        props != null &&
+        const [
+          'child',
+          'children',
+          'trigger',
+          'content',
+          'tabs',
+        ].any(props.containsKey);
+    var grew = false;
     for (final item in components ?? const []) {
-      changes[item['id'] as String] = item as Map;
-      if (surface != null &&
-          const [
-            'child',
-            'children',
-            'trigger',
-            'content',
-            'tabs',
-          ].any(item.containsKey)) {
+      final id = item['id'] as String;
+      if (grew &&
+          surface != null &&
+          branch(surface.componentsModel.get(id)?.properties)) {
         remaining = maxNodes;
         visit(surface.rootId, '/');
+        grew = false;
       }
+      changes[id] = item as Map;
+      grew |= branch(item);
     }
     remaining = maxNodes;
     visit(surface?.rootId ?? 'root', '/');

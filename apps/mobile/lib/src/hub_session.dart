@@ -95,6 +95,16 @@ class HubSession extends ChangeNotifier {
       renderer.model.getSurface(_surfaceRenderIds[id] ?? id)!;
   bool get connected => status == 'Connected';
 
+  bool peerUnavailable(String id) {
+    if (remoteClient != null) return !connected;
+    final gateway = id.split('~').first;
+    return connections.any(
+      (c) =>
+          c['id'] == gateway &&
+          c['status'].toString().toLowerCase() != 'connected',
+    );
+  }
+
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -154,6 +164,7 @@ class HubSession extends ChangeNotifier {
             if (scope == null || owner.surface.isDisposed) return;
             _drafts.edit(
               scope.surfaceId,
+              owner.surface,
               owner.componentModel,
               path,
               before,
@@ -335,6 +346,9 @@ class HubSession extends ChangeNotifier {
         _drafts.retract(id, existing);
       }
       renderer.processMessages(prepareMessage(renderMessage));
+      if (key == 'updateComponents') {
+        _drafts.checkForm(id, renderer.model.getSurface(renderId)!);
+      }
       if (key == 'updateDataModel') {
         _drafts.reset(id, body['path'] as String? ?? '/');
       }
@@ -385,6 +399,7 @@ class HubSession extends ChangeNotifier {
     if (_native?.usesScopedSurfaces == true) {
       final scope = _renderScopes[action['surfaceId']];
       if (scope == null ||
+          peerUnavailable(scope.surfaceId) ||
           overLimit(scope.surfaceId) ||
           needsReview(scope.surfaceId)) {
         throw StateError('Surface handle expired');

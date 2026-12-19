@@ -70,6 +70,7 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
   StreamSubscription<Uri>? subscription;
   String? pending;
   String? selected;
+  String? reconnectingSurface;
   int tab = 0;
   bool busy = false;
   @override
@@ -111,7 +112,24 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
   }
 
   void changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final id = selected;
+    if (id == null) {
+      reconnectingSurface = null;
+    } else if (!hub.surfaceIds.contains(id) || hub.peerUnavailable(id)) {
+      reconnectingSurface = id;
+    } else if (reconnectingSurface == id) {
+      reconnectingSurface = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            selected == id &&
+            !hub.peerUnavailable(id) &&
+            hub.surfaceIds.contains(id)) {
+          notice(messagesFor(context).hubConnected);
+        }
+      });
+    }
+    setState(() {});
   }
 
   void notice(String text) {
@@ -328,7 +346,9 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
   }
 
   Widget _service(HubService service, List<String> ids) {
-    final choices = ids.where((id) => channelOf(id) == service.id).toList();
+    final choices = ids
+        .where((id) => channelOf(id) == service.id && !hub.peerUnavailable(id))
+        .toList();
     void open(String id) => setState(() => selected = id);
     final detail = service.detail ?? _status(service.status);
     if (choices.length == 1) {
@@ -393,14 +413,14 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
     final storageError =
         hub.status == 'Unavailable' &&
         hub.error?.contains('secure identity storage is unavailable') == true;
-    final reconnecting =
-        hub.status == 'Reconnecting' ||
-        (selected != null &&
-            !ids.contains(selected) &&
-            hub.needsReview(selected!));
-    final surface = selected != null && ids.contains(selected)
+    final surface =
+        selected != null &&
+            ids.contains(selected) &&
+            !hub.peerUnavailable(selected!)
         ? selected
         : null;
+    final reconnecting =
+        hub.status == 'Reconnecting' || selected != null && surface == null;
     final surfaceContext = surface == null
         ? null
         : hub.contextForSurface(surface);
@@ -517,9 +537,16 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
                                   onPressed: busy ? null : _retry,
                                   child: Text(messagesFor(context).retry),
                                 ),
-                              ] else if (reconnecting)
-                                Text(messagesFor(context).reconnectingApps)
-                              else if (hub.services.isEmpty) ...[
+                              ] else if (reconnecting) ...[
+                                Text(messagesFor(context).reconnectingApps),
+                                if (selected != null)
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        setState(() => selected = null),
+                                    icon: const Icon(Icons.arrow_back),
+                                    label: Text(messagesFor(context).apps),
+                                  ),
+                              ] else if (hub.services.isEmpty) ...[
                                 Padding(
                                   padding: const EdgeInsets.all(24),
                                   child: Text(
