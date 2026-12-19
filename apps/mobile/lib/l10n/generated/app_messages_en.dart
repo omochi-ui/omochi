@@ -12,6 +12,77 @@ class AppMessagesEn extends AppMessages {
   AppMessagesEn([String locale = 'en']) : super(locale);
 
   @override
+  String get expansionExceeded =>
+      'This screen has too many items to display. It will reopen when the number of items decreases.';
+
+  @override
+  String get reviewDraft =>
+      'Reconnected. Input values were reset. Review before sending.';
+
+  @override
+  String get restoreDraft => 'Restore edits';
+
+  @override
+  String get useNewValues => 'Use current values';
+
+  @override
+  String get reconnectingApps => 'Connection lost. Reconnecting…';
+
+  @override
+  String get pasteInvitation => 'Paste invitation';
+
+  @override
+  String get keyringUnavailable =>
+      'Unlock the system keyring and retry. On Linux, start and unlock GNOME Keyring or another Secret Service provider.';
+
+  @override
+  String get hubReady => 'Ready';
+
+  @override
+  String get hubConnected => 'Connected';
+
+  @override
+  String get hubStarting => 'Connecting';
+
+  @override
+  String get hubUnavailable => 'Unavailable';
+
+  @override
+  String get hubSuspended => 'Suspended';
+
+  @override
+  String get hubStopped => 'Stopped';
+
+  @override
+  String get hubReconnecting => 'Reconnecting';
+
+  @override
+  String openApp(Object app) {
+    return 'Open $app';
+  }
+
+  @override
+  String get mediaAudio => 'Audio';
+
+  @override
+  String get mediaVideo => 'Video';
+
+  @override
+  String get mediaFailed => 'Media could not be loaded.';
+
+  @override
+  String get mediaUnsupported => 'This media format is not supported.';
+
+  @override
+  String get mediaPlay => 'Play';
+
+  @override
+  String get mediaPause => 'Pause';
+
+  @override
+  String get mediaResume => 'Resume';
+
+  @override
   String get apps => 'Apps';
 
   @override
@@ -27,7 +98,7 @@ class AppMessagesEn extends AppMessages {
   String get gatewayInvitation => 'Gateway invitation';
 
   @override
-  String get invitationExample => 'omochi://invite/…';
+  String get invitationExample => 'omochi://invite/…  /  https://…/#g:…';
 
   @override
   String get forget => 'Forget';
@@ -143,7 +214,7 @@ class AppMessagesEn extends AppMessages {
 
   @override
   String get startWithInvitation =>
-      'Open a gateway invitation or add one in Connections.';
+      'On the host, run omochi-ui gateway --remote --pair, then paste the invitation link here.';
 
   @override
   String get waitingForApps => 'Waiting for gateway apps…';
