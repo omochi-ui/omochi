@@ -183,7 +183,10 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'x696e6372656d656e74',
+        sourceComponentId: (
+          (firstInitial[1]!.updateComponents as JsonObject)
+            .components as JsonObject[]
+        ).find((node) => node.component === 'Button')!.id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },

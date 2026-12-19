@@ -335,8 +335,7 @@ mod tests {
         let options = LocalServerOptions::new("test").with_runtime_dir(root.path());
         let (publisher, task) = Publisher::open(options.clone()).await.unwrap();
         assert!(Publisher::open(options).await.is_err());
-        let create =
-            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}});
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}});
         let missing = json!({"version":"1.0","updateDataModel":{"surfaceId":"missing","value":{}}});
         assert!(
             publisher

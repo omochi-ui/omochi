@@ -62,15 +62,11 @@ test(
           action: {
             name: 'increment',
             surfaceId: 'main',
-            sourceComponentId: 'x696e6372656d656e74',
+            sourceComponentId: snapshot[1].updateComponents.components.find(
+              (node) => node.component === 'Button',
+            ).id,
             timestamp: '2026-08-12T00:00:00.000Z',
             context: {},
-          },
-          metadata: {
-            a2uiClientDataModel: {
-              version: '1.0',
-              surfaces: { main: { inputs: {} } },
-            },
           },
         }),
       );

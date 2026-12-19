@@ -43,7 +43,7 @@ try {
       ? Promise.resolve(pending.shift())
       : new Promise((resolve) => waiters.push(resolve));
   await once(healthy, 'open');
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
 
   // A raw peer works in Node and Bun and deliberately never answers a close frame.
   const address = new URL(transport.url);
@@ -85,7 +85,9 @@ try {
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'x696e6372656d656e74',
+        sourceComponentId: definitions.updateComponents.components.find(
+          (node) => node.component === 'Button',
+        ).id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },

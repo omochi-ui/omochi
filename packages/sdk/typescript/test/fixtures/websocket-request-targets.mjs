@@ -82,7 +82,7 @@ try {
       : new Promise((resolve) => waiters.push(resolve));
   await once(healthy, 'open');
   assert.deepEqual(await next(), { omochi: 'resources/1', kind: 'hello' });
-  await Promise.all([next(), next(), next()]);
+  const [, definitions] = await Promise.all([next(), next(), next()]);
 
   for (const target of ['//[', 'http://[', '//localhost:65536', '//%zz']) {
     for (const upgrade of [false, true]) {
@@ -108,7 +108,9 @@ try {
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'x696e6372656d656e74',
+        sourceComponentId: definitions.updateComponents.components.find(
+          (node) => node.component === 'Button',
+        ).id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },

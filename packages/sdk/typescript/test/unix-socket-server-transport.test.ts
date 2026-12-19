@@ -179,7 +179,7 @@ test('fans one application out to every client and snapshots for late joiners', 
   const first = connectClient(socketPath(transport));
   t.after(() => first.socket.destroy());
   await first.next();
-  await first.next();
+  const definitions = await first.next();
   await first.next();
 
   first.socket.write(
@@ -188,7 +188,10 @@ test('fans one application out to every client and snapshots for late joiners', 
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'x696e6372656d656e74',
+        sourceComponentId: (
+          (definitions.updateComponents as JsonObject)
+            .components as JsonObject[]
+        ).find((node) => node.component === 'Button')!.id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
       },

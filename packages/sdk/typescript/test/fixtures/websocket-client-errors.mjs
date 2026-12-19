@@ -99,7 +99,11 @@ try {
     clients.push(invalid);
     await once(invalid, 'open');
     const closed = once(invalid, 'close');
-    invalid.send(JSON.stringify(message));
+    const frame =
+      message?.action?.sourceComponentId === 'increment'
+        ? { ...message, action: { ...message.action, sourceComponentId } }
+        : message;
+    invalid.send(JSON.stringify(frame));
     assert.equal((await closed)[0], 1007, JSON.stringify(message));
   }
   await invoke(fixture.reports.length + actions.actions.length + 1);
