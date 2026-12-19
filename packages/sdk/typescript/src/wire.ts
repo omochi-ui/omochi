@@ -1,0 +1,110 @@
+import { setOwn } from './json.js';
+import type { A2UIMessage, JsonObject, JsonValue, NodeIR } from './types.js';
+
+export class SurfaceWire {
+  constructor(readonly surfaceId: string) {}
+
+  create(catalogId: string): A2UIMessage {
+    return {
+      version: 'v0.9',
+      createSurface: {
+        surfaceId: this.surfaceId,
+        catalogId,
+        sendDataModel: true,
+      },
+    };
+  }
+
+  components(components: JsonObject[]): A2UIMessage {
+    return {
+      version: 'v0.9',
+      updateComponents: { surfaceId: this.surfaceId, components },
+    };
+  }
+
+  data(path: string, value?: JsonValue): A2UIMessage {
+    const update: JsonObject = { surfaceId: this.surfaceId, path };
+    if (value !== undefined) update.value = value;
+    return { version: 'v0.9', updateDataModel: update };
+  }
+
+  delete(): A2UIMessage {
+    return { version: 'v0.9', deleteSurface: { surfaceId: this.surfaceId } };
+  }
+}
+
+// Component ids are surface-scoped and A2UI requires the root id to be "root".
+const componentId = (_surfaceId: string, key: string): string => key;
+
+export function flatten(
+  surfaceId: string,
+  root: NodeIR,
+): Map<string, JsonObject> {
+  const result = new Map<string, JsonObject>();
+  const setPointer = (
+    object: JsonObject,
+    pointer: string,
+    value: JsonValue,
+  ): void => {
+    const parts = pointer
+      .split('/')
+      .slice(1)
+      .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+    if (!parts.length)
+      throw new Error('slot path must be a non-root JSON Pointer');
+    let target: JsonObject | JsonValue[] = object;
+    for (const [index, part] of parts.slice(0, -1).entries()) {
+      const nextPart = parts[index + 1]!;
+      const existing: JsonValue | undefined = Object.hasOwn(target, part)
+        ? Array.isArray(target)
+          ? target[Number(part)]
+          : target[part]
+        : undefined;
+      const next: JsonObject | JsonValue[] =
+        existing !== null && typeof existing === 'object'
+          ? existing
+          : /^\d+$/.test(nextPart)
+            ? []
+            : {};
+      if (Array.isArray(target)) target[Number(part)] = next;
+      else setOwn(target, part, next);
+      target = next;
+    }
+    const last = parts.at(-1)!;
+    if (Array.isArray(target)) target[Number(last)] = value;
+    else setOwn(target, last, value);
+  };
+  const visit = (node: NodeIR): string => {
+    const id = componentId(surfaceId, node.key);
+    const value: JsonObject = {
+      id,
+      component: node.component,
+      ...structuredClone(node.props),
+    };
+    for (const slot of node.slots ?? []) {
+      const ids = slot.nodes.map(visit);
+      if (slot.kind === 'single') {
+        if (ids.length !== 1)
+          throw new Error(
+            `single slot ${slot.path} must contain exactly one node`,
+          );
+        setPointer(value, slot.path, ids[0]!);
+      } else if (slot.kind === 'template') {
+        if (ids.length !== 1 || !slot.dataPath)
+          throw new Error(
+            `template slot ${slot.path} requires one node and dataPath`,
+          );
+        setPointer(value, slot.path, {
+          componentId: ids[0]!,
+          path: slot.dataPath,
+        });
+      } else {
+        setPointer(value, slot.path, ids);
+      }
+    }
+    result.set(id, value);
+    return id;
+  };
+  visit(root);
+  return result;
+}
