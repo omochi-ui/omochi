@@ -15,6 +15,7 @@ pub struct DirectProps {
 }
 impl ComponentProps for DirectProps {
     const NAME: &'static str = "Direct";
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("metadata", "literal")];
     fn into_props(self) -> JsonObject { serde_json::to_value(self).unwrap().as_object().unwrap().clone() }
 }
 
