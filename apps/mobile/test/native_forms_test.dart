@@ -404,7 +404,7 @@ void main() {
   });
 
   testWidgets(
-    'desktop without media backends omits playback controls',
+    'desktop media waits for a user gesture and does not bypass the Hub',
     (tester) async {
       final hub = HubSession();
       hub.receive(
@@ -429,11 +429,15 @@ void main() {
       );
       await _mount(tester, hub);
       expect(find.text('Clip'), findsOneWidget);
+      expect(find.text('Audio'), findsOneWidget);
+      expect(find.text('Video'), findsOneWidget);
+      expect(find.byTooltip('Play'), findsNWidgets(2));
+      await tester.tap(find.byTooltip('Play').first);
+      await tester.pumpAndSettle();
       expect(
         find.textContaining('Media playback is unavailable'),
-        findsNWidgets(2),
+        findsOneWidget,
       );
-      expect(find.byTooltip('Play'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       hub.dispose();
     },

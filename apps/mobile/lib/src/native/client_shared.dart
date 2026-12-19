@@ -358,7 +358,7 @@ class _SharedClient extends GatewayClient {
   }
 }
 
-class _Surface implements GatewaySurface {
+class _Surface implements GatewayMediaSurface {
   _Surface(this.owner, this.surfaceId, this.handle, this.epoch);
   final _SharedClient owner;
   @override
@@ -384,14 +384,15 @@ class _Surface implements GatewaySurface {
   }
 
   @override
-  GatewayImageRequest image(String uri) {
+  GatewayImageRequest image(String uri) => _load('image', uri);
+
+  @override
+  GatewayImageRequest media(String uri) => _load('media', uri);
+
+  GatewayImageRequest _load(String op, String uri) {
     check();
     var cancelled = false;
-    final request = owner.bridge.call({
-      'op': 'image',
-      'handle': handle,
-      'uri': uri,
-    });
+    final request = owner.bridge.call({'op': op, 'handle': handle, 'uri': uri});
     final result = request.result.then(
       (value) => owner.bridge.imageBytes(
         value as Json,
