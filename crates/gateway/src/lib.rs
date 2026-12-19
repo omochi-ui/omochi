@@ -824,8 +824,9 @@ mod tests {
             .insert("app".into(), running.clone());
         let (stream, mut hub) = tokio::io::duplex(512);
         let (read, write) = tokio::io::split(stream);
+        let first = gateway.clone();
         let task =
-            tokio::spawn(async move { gateway.serve_stream(read, write, "node", "hub").await });
+            tokio::spawn(async move { first.serve_stream(read, write, "node", "hub").await });
         write_frame(
             &mut hub,
             &OpenStream::Service {
@@ -875,12 +876,41 @@ mod tests {
             ),
             "alive"
         );
-        for _ in 0..3 {
+        for _ in 0..2 {
             read_frame::<_, ServiceFrame>(&mut hub)
                 .await
                 .unwrap()
                 .unwrap();
         }
+        // A buffered write is not an acknowledgement. Reuse requires a
+        // different subscription, so an old click cannot race the new view.
+        assert!(
+            read_frame::<_, ServiceFrame>(&mut hub)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        task.await.unwrap().unwrap();
+        let (stream, mut hub) = tokio::io::duplex(512);
+        let (read, write) = tokio::io::split(stream);
+        let task =
+            tokio::spawn(async move { gateway.serve_stream(read, write, "node", "hub").await });
+        write_frame(
+            &mut hub,
+            &OpenStream::Service {
+                service: "app".into(),
+                generation: 1,
+            },
+        )
+        .await
+        .unwrap();
+        while !matches!(
+            read_frame::<_, ServiceFrame>(&mut hub)
+                .await
+                .unwrap()
+                .unwrap(),
+            ServiceFrame::SnapshotEnd
+        ) {}
         write_frame(&mut hub, &click("main", "new")).await.unwrap();
         assert_eq!(
             next_name(

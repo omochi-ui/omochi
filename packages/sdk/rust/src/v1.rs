@@ -394,12 +394,15 @@ fn safe_repeats(pattern: &str) -> bool {
         chars: BTreeSet<char>,
         empty: bool,
         ambiguous: bool,
+        repeated: bool,
     }
     fn group(
         tokens: &mut std::iter::Peekable<impl Iterator<Item = impl AsRef<str>>>,
         points: &BTreeSet<char>,
     ) -> Option<Summary> {
         let mut result = Summary::default();
+        let mut terms = 0;
+        let mut nested_alternatives = false;
         loop {
             let mut nullable = true;
             let mut branch = BTreeSet::new();
@@ -408,6 +411,7 @@ fn safe_repeats(pattern: &str) -> bool {
                 .peek()
                 .is_some_and(|t| !matches!(t.as_ref(), ")" | "|"))
             {
+                terms += 1;
                 let item = tokens.next()?;
                 let t = item.as_ref();
                 let atom = if t.starts_with('(') {
@@ -435,7 +439,11 @@ fn safe_repeats(pattern: &str) -> bool {
                 };
                 let quantifier = tokens.next_if(|q| q.as_ref().starts_with(['+', '*', '?', '{']));
                 let q = quantifier.as_ref().map(AsRef::as_ref).unwrap_or("");
-                let unbounded = q.starts_with(['+', '*']) || q.contains(",}");
+                nested_alternatives = q.is_empty() && atom.ambiguous;
+                let unbounded = (q.is_empty() && atom.repeated)
+                    || q.starts_with(['+', '*'])
+                    || q.contains(",}");
+                result.repeated = unbounded;
                 if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
                     return None;
                 }
@@ -463,7 +471,10 @@ fn safe_repeats(pattern: &str) -> bool {
             if tokens.next_if(|t| t.as_ref() == "|").is_none() {
                 break;
             }
+            terms += 2;
         }
+        result.repeated &= terms == 1;
+        result.ambiguous |= terms == 1 && nested_alternatives;
         Some(result)
     }
     group(

@@ -170,20 +170,23 @@ def _safe_repeats(pattern: str) -> bool:
     i = 0
     safe = True
 
-    def group() -> tuple[set[int], set[int], bool, bool]:
+    def group() -> tuple[set[int], set[int], bool, bool, bool]:
         nonlocal i, safe
         first: set[int] = set()
         chars: set[int] = set()
+        terms = 0
+        nested_alternatives = unbounded = False
         empty = ambiguous = False
         while True:
             nullable = True
             branch: set[int] = set()
             previous: set[int] = set()
             while i < len(tokens) and tokens[i] not in (")", "|"):
+                terms += 1
                 token = tokens[i]
                 i += 1
                 if token.startswith("("):
-                    starts, consumed, blank, alternatives = group()
+                    starts, consumed, blank, alternatives, repeated = group()
                     i += 1
                     if token in ("(?=", "(?!"):
                         continue
@@ -192,12 +195,15 @@ def _safe_repeats(pattern: str) -> bool:
                         continue
                     atom = re.compile(token, re.ASCII)
                     starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
-                    blank = alternatives = False
+                    repeated = blank = alternatives = False
                 q = ""
                 if i < len(tokens) and tokens[i][0] in "+*?{":
                     q = tokens[i]
                     i += 1
-                unbounded = q.startswith(("+", "*")) or ",}" in q
+                nested_alternatives = not q and alternatives
+                unbounded = (
+                    (not q and repeated) or q.startswith(("+", "*")) or ",}" in q
+                )
                 if unbounded and (alternatives or previous & consumed):
                     safe = False
                 optional = blank or q.startswith(("*", "?", "{0,", "{0}"))
@@ -215,8 +221,15 @@ def _safe_repeats(pattern: str) -> bool:
             empty |= nullable
             if i >= len(tokens) or tokens[i] != "|":
                 break
+            terms += 2
             i += 1
-        return first, chars, empty, ambiguous
+        return (
+            first,
+            chars,
+            empty,
+            ambiguous or (terms == 1 and nested_alternatives),
+            terms == 1 and unbounded,
+        )
 
     try:
         group()
