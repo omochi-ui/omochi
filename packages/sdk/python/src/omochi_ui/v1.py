@@ -102,9 +102,13 @@ def _valid_pattern(pattern: Any) -> bool:
     except (re.error, OverflowError):
         return False
     # Ignore escaped literals and character classes when checking quantifiers.
-    if re.search(r"\\[1-9kpP]", pattern.replace("\\\\", "")):
+    for escape in re.findall(r"\\([a-zA-Z0-9])|\\\\", pattern):
+        if escape and escape not in "bBdDfnrsStuvwWx":
+            return False
+    atoms = r"\\.|\[(?:\\.|[^\]\\])*\]"
+    if any(atom in ("[]", "[^]") for atom in re.findall(atoms, pattern)):
         return False
-    syntax = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "x", pattern)
+    syntax = re.sub(atoms, "x", pattern)
     # Propagate unbounded repeats through every enclosing group.
     groups = [False]
     closed = quantified = False
