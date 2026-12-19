@@ -1,0 +1,96 @@
+{
+  "schema": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/missing"
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "main",
+        "dataModel": []
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": []
+      }
+    },
+    {
+      "version": "1.0",
+      "deleteSurface": {
+        "surfaceId": "main",
+        "unknown": true
+      }
+    }
+  ],
+  "state": [
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/1\n",
+        "value": 2
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/99999999999999999999999999",
+        "value": 0
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/01",
+        "value": 2
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/0",
+        "value": null
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/",
+        "value": 3
+      }
+    },
+    {
+      "version": "v0.9",
+      "deleteSurface": {
+        "surfaceId": "main"
+      }
+    }
+  ],
+  "inbound": [
+    {
+      "version": "1.0",
+      "action": {
+        "surfaceId": "main",
+        "name": "run",
+        "sourceComponentId": "x616374696f6e3a72756e",
+        "timestamp": "yesterday",
+        "context": {
+          "input": {
+            "temperature": 75
+          }
+        }
+      }
+    }
+  ]
+}

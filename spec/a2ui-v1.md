@@ -33,3 +33,49 @@ Core and Flutter APIs. Include integration tests and custom widgets in the port.
 
 Keep v0.9 as the default until both renderers, the three SDKs and native
 transport pass mixed-version, replay and authorization tests.
+
+## Supported profile
+
+A service selects one explicit wire version. Each active surface keeps the
+version of its create message. A new generation may reuse a deleted ID.
+Reject an active duplicate, a mismatched update or action, and unknown
+versions. A 1.0 delete for an absent surface has no effect. Do not translate
+between versions in Gateway v4 or change resources/1. Route client events
+only to the owning service and generation under its existing lease.
+
+Use one default catalog per surface. Translate the standard v0.9 catalog ID
+to the pinned Basic Catalog for 1.0. Keep custom catalog IDs distinct.
+Use the existing child ID, child list, template and event structures.
+Do not accept reverse RPC, partial messages or cross-catalog dispatch as
+part of this profile.
+
+### Declarations
+
+Keep IR v2 keys. The wire ID for root is `root`. For every other key use
+`x` followed by lowercase hex of the UTF-8 bytes without normalization.
+Encode references through the same mapping. This is injective even if a
+key resembles an encoded ID. Keep sourceComponentId in wire space.
+
+Convert bindings and calls only at expression sites. Escape literal keys
+beginning with @ by adding one @. Do not rewrite template paths, model
+paths or arbitrary model values. Strip returnType only from calls.
+Use the common @accessibility, @metadata and @checks properties.
+
+### State
+
+Require value on 1.0 updates. Preserve inline null fields and interpret a
+non-root null patch as deletion. Use object roots and replace arrays as a
+unit for deletions. Reject invalid indices before allocation. Validate a
+candidate before publishing or notifying. Reset only the changed local
+key and preserve drafts on other keys. Keep the v0.9 distinction between
+an absent value and an explicit null.
+
+## Conformance
+
+Run `bun scripts/check-a2ui-v1.mjs /path/to/a2ui` from this repository.
+It verifies digests, message envelopes, Basic component schemas and the
+fixture inventory. The upstream schema alone does not enforce identifier
+syntax, current surface ownership or state-dependent path validity.
+The SDKs and renderers must also consume the cases under
+[fixtures/a2ui-v1](fixtures/a2ui-v1). Apply invalid state cases independently
+after the snapshot sequence. Each must leave the snapshot unchanged.
