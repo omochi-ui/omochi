@@ -409,33 +409,6 @@ struct ServiceConnection {
     _publication: Arc<ServicePublication>,
 }
 
-/// Validate the v0.9 envelope before it can reach the shared Runtime.
-fn is_client_message(value: &Value) -> bool {
-    let Some(message) = value.as_object() else {
-        return false;
-    };
-    if message.get("version").and_then(Value::as_str) != Some("v0.9")
-        || message.contains_key("action") == message.contains_key("error")
-    {
-        return false;
-    }
-    if let Some(action) = message.get("action") {
-        return action.as_object().is_some_and(|action| {
-            ["name", "surfaceId", "sourceComponentId", "timestamp"]
-                .iter()
-                .all(|key| action.get(*key).is_some_and(Value::is_string))
-                && action.get("context").is_some_and(Value::is_object)
-        });
-    }
-    message["error"].as_object().is_some_and(|error| {
-        error.contains_key("code")
-            && error.get("surfaceId").is_some_and(Value::is_string)
-            && error.get("message").is_some_and(Value::is_string)
-            && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
-                || (error.len() == 4 && error.get("path").is_some_and(Value::is_string)))
-    })
-}
-
 async fn serve_connection(
     connection: ServiceConnection,
     shared: Arc<Shared>,
@@ -519,7 +492,7 @@ async fn serve_connection(
             if publication.snapshot.is_expired_client(&value) {
                 continue;
             }
-            if (value["version"] != "1.0" && !is_client_message(&value))
+            if (value["version"] != "1.0" && !A2uiSnapshot::is_legacy_client_message(&value))
                 || publication.snapshot.check_client(&value, None).is_err()
             {
                 break;
