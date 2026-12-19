@@ -302,7 +302,14 @@ void main() {
     hub.dispose();
   });
 
-  for (final change in ['none', 'options', 'original']) {
+  for (final change in [
+    'none',
+    'options',
+    'original',
+    'overflow',
+    'patch',
+    'dynamic',
+  ]) {
     testWidgets('restore memo independently of picker change=$change', (
       tester,
     ) async {
@@ -320,8 +327,30 @@ void main() {
               {
                 'id': 'root',
                 'component': 'Column',
-                'children': ['memo', 'picker'],
+                'children': [
+                  'memo',
+                  'picker',
+                  if (change == 'overflow') 'group',
+                ],
               },
+              if (change == 'overflow') ...[
+                {
+                  'id': 'group',
+                  'component': 'Column',
+                  'children': {'componentId': 'layer0', 'path': '/groups'},
+                },
+                for (var i = 0; i < 13; i++)
+                  {
+                    'id': 'layer$i',
+                    'component': 'Column',
+                    'children': {
+                      'componentId': 'layer${i + 1}',
+                      'path': '/picks',
+                    },
+                  },
+                {'id': 'layer13', 'component': 'Text', 'text': 'Selected'},
+              ],
+
               {
                 'id': 'memo',
                 'component': 'TextField',
@@ -335,7 +364,9 @@ void main() {
                 'options': [
                   {'label': 'First', 'value': 'a'},
                   {
-                    'label': fresh && change == 'options'
+                    'label': change == 'dynamic'
+                        ? {'@path': '/choiceName'}
+                        : fresh && change == 'options'
                         ? 'Different'
                         : 'Second',
                     'value': 'b',
@@ -346,6 +377,8 @@ void main() {
             ],
             data: {
               'memo': 'original',
+              'groups': [if (fresh) {}],
+              'choiceName': fresh ? 'Different' : 'Second',
               'picks': [if (!(fresh && change == 'original')) 'a'],
             },
           ),
@@ -364,13 +397,23 @@ void main() {
         'a',
         'b',
       ]);
+      if (change == 'patch') {
+        client.onMessage({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/picks/0',
+            'value': 'c',
+          },
+        });
+      }
       client.onRetract(channelOf(counterId));
       await tester.pumpAndSettle();
       show(true);
       await tester.pumpAndSettle();
       expect(
         find.textContaining('/picks'),
-        change == 'none' ? findsNothing : findsOneWidget,
+        change == 'none' || change == 'patch' ? findsNothing : findsOneWidget,
       );
       await tester.tap(find.text('Restore edits'));
       await tester.pumpAndSettle();

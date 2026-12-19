@@ -45,7 +45,9 @@ class FormDrafts {
   String? _options(core.ComponentModel component) {
     final options = component.properties['options'];
     if (options is! List ||
-        options.any((o) => o is! Map || o['value'] is! String)) {
+        options.any(
+          (o) => o is! Map || o['value'] is! String || o['label'] is! String,
+        )) {
       return null;
     }
     final encoded = jsonEncode(options);
@@ -115,7 +117,8 @@ class FormDrafts {
           path.isEmpty ||
           path == '/' ||
           key == path ||
-          key.startsWith('$path/'),
+          key.startsWith('$path/') ||
+          key.isNotEmpty && path.startsWith('$key/'),
     );
     if (_active[id]?.edits.isEmpty == true) _active.remove(id);
   }
@@ -137,10 +140,15 @@ class FormDrafts {
 
   bool pending(String id) => _pending.containsKey(id);
 
-  Map<String, _Edit> _restorable(String id, core.SurfaceModel surface) {
+  ({Map<String, _Edit> fields, Object? data}) _restorable(
+    String id,
+    core.SurfaceModel surface,
+  ) {
     final draft = _pending[id];
-    if (draft == null || draft.form == null || draft.form != _form(surface))
-      return {};
+    if (draft == null || draft.form == null || draft.form != _form(surface)) {
+      return (fields: <String, _Edit>{}, data: null);
+    }
+    Object? model = surface.dataModel.get('/');
     final result = <String, _Edit>{};
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
@@ -151,27 +159,40 @@ class FormDrafts {
           binding is! Map ||
           binding['@path'] != entry.key ||
           !surface.dataModel.hasPath(entry.key) ||
-          !_same(surface.dataModel.get(entry.key), edit.original))
+          !_same(surface.dataModel.get(entry.key), edit.original)) {
         continue;
+      }
       if (component.type == 'ChoicePicker') {
-        if (edit.options == null || _options(component) != edit.options)
+        if (edit.options == null || _options(component) != edit.options) {
           continue;
+        }
         final values = {
           for (final item in component.properties['options'] as List)
             item['value'],
         };
         if (!(edit.value as List).every(values.contains)) continue;
       }
-      result[entry.key] = edit;
+      // New surrounding data can make a previously safe edit over-expand.
+      try {
+        final candidate = patchedModel(model, {
+          'path': entry.key,
+          'value': edit.value,
+        });
+        validateExpansion(surface, data: candidate);
+        model = candidate;
+        result[entry.key] = edit;
+      } on FormatException {
+        continue;
+      }
     }
-    return result;
+    return (fields: result, data: model);
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
-      _restorable(id, surface).isNotEmpty;
+      _restorable(id, surface).fields.isNotEmpty;
 
   List<String> skipped(String id, core.SurfaceModel surface) {
-    final kept = _restorable(id, surface);
+    final kept = _restorable(id, surface).fields;
     return [
       for (final item
           in _pending[id]?.edits.entries ?? <MapEntry<String, _Edit>>[])
@@ -181,17 +202,9 @@ class FormDrafts {
 
   void decide(String id, core.SurfaceModel surface, {required bool restore}) {
     if (restore) {
-      final fields = _restorable(id, surface);
+      final (:fields, :data) = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
-      Object? candidate = surface.dataModel.get('/');
-      for (final entry in fields.entries) {
-        candidate = patchedModel(candidate, {
-          'path': entry.key,
-          'value': entry.value.value,
-        });
-      }
-      validateExpansion(surface, data: candidate);
-      surface.dataModel.set('/', candidate);
+      surface.dataModel.set('/', data);
       _active[id] = (form: _pending[id]!.form, edits: fields);
     }
     _pending.remove(id);
