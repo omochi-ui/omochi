@@ -256,23 +256,35 @@ fn properties(
 fn valid_pattern(pattern: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
-    static ESCAPES: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\([a-zA-Z0-9])|\\\\").unwrap());
+    static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]").unwrap()
+    });
     static ATOMS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?s)\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|.").unwrap()
     });
     if pattern.chars().count() > 256
-        || ESCAPES.captures_iter(pattern).any(|m| {
-            m.get(1)
-                .is_some_and(|c| !"bBdDfnrsStuvwWx".contains(c.as_str()))
-        })
         || ATOMS
             .find_iter(pattern)
             .any(|m| matches!(m.as_str(), "[]" | "[^]"))
     {
         return false;
+    }
+    let mut in_class = false;
+    for token in ESCAPES.captures_iter(pattern) {
+        match &token[0] {
+            "[" => in_class = true,
+            "]" => in_class = false,
+            _ => {
+                if let Some(escape) = token.get(1).map(|m| m.as_str())
+                    && !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
+                    && !(escape == "-" && in_class)
+                {
+                    return false;
+                }
+            }
+        }
     }
     // Escaped literals and character classes cannot introduce quantifiers.
     let syntax = ATOMS.replace_all(pattern, "x");

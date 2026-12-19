@@ -292,6 +292,27 @@
       "component": "TextField",
       "props": {
         "value": "",
+        "validationRegexp": "\\u{41}"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "\\-"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "\\!"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
         "validationRegexp": "a++"
       }
     },

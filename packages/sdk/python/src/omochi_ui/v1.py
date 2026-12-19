@@ -102,8 +102,18 @@ def _valid_pattern(pattern: Any) -> bool:
     except (re.error, OverflowError):
         return False
     # Ignore escaped literals and character classes when checking quantifiers.
-    for escape in re.findall(r"\\([a-zA-Z0-9])|\\\\", pattern):
-        if escape and escape not in "bBdDfnrsStuvwWx":
+    in_class = False
+    escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]"
+    for match in re.finditer(escapes, pattern, re.DOTALL):
+        if match[0] == "[":
+            in_class = True
+        elif match[0] == "]":
+            in_class = False
+        elif (
+            match[1]
+            and match[1] not in r"bBdDfnrsStvwW^$\.*+?()[]{}|/"
+            and not (match[1] == "-" and in_class)
+        ):
             return False
     atoms = r"\\.|\[(?:\\.|[^\]\\])*\]"
     if any(atom in ("[]", "[^]") for atom in re.findall(atoms, pattern)):
