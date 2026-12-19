@@ -64,13 +64,7 @@ impl Reconciler {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
-            crate::v1::encode_tree(
-                &mut declaration.root,
-                &mut BTreeSet::new(),
-                &declaration.catalog_id,
-                sites,
-                false,
-            )?;
+            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
         }
         let (component_values, components) = flatten(&declaration.root);
         let mut previous = self.surfaces.get(&surface_id).cloned();

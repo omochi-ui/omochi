@@ -1,6 +1,6 @@
 use crate::{Error, JsonObject, Node, Result};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
@@ -60,11 +60,17 @@ fn expression(value: &Value) -> Value {
     }
 }
 
-fn validate_calls(value: &Value, catalog: &str, in_template: bool) -> Result<()> {
+#[derive(Default)]
+struct IndexScope {
+    uses_index: bool,
+    children: Vec<String>,
+}
+
+fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
     match value {
         Value::Object(o) => {
-            if !in_template && value["@call"] == "@index" {
-                return Err(Error::Declaration("@index outside a template".into()));
+            if value["@call"] == "@index" {
+                scope.uses_index = true;
             }
             if o.contains_key("@call") && o.get("catalogId").is_some_and(|v| v != catalog) {
                 return Err(Error::Declaration("function catalog mismatch".into()));
@@ -76,12 +82,12 @@ fn validate_calls(value: &Value, catalog: &str, in_template: bool) -> Result<()>
                 return Err(Error::Declaration("invalid regex check".into()));
             }
             for v in o.values() {
-                validate_calls(v, catalog, in_template)?
+                validate_calls(v, catalog, scope)?
             }
         }
         Value::Array(a) => {
             for v in a {
-                validate_calls(v, catalog, in_template)?
+                validate_calls(v, catalog, scope)?
             }
         }
         _ => {}
@@ -92,12 +98,16 @@ fn validate_calls(value: &Value, catalog: &str, in_template: bool) -> Result<()>
 pub(crate) type CatalogSites =
     std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
 
-fn child(value: &mut Value) -> Result<()> {
+fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
         }
-        *value = component_id(id).into();
+        let encoded = component_id(id);
+        if !template {
+            scope.children.push(encoded.clone());
+        }
+        *value = encoded.into();
     }
     Ok(())
 }
@@ -108,7 +118,7 @@ fn encode(
     component: &str,
     catalog: &str,
     kind: Option<&str>,
-    in_template: bool,
+    scope: &mut IndexScope,
 ) -> Result<()> {
     let site = format!("{component}.{path}");
     if kind == Some("expression")
@@ -151,15 +161,15 @@ fn encode(
             )
     {
         *value = expression(value);
-        return validate_calls(value, catalog, in_template);
+        return validate_calls(value, catalog, scope);
     }
     if kind == Some("children") {
         if let Some(items) = value.as_array_mut() {
             for item in items {
-                child(item)?;
+                child(item, scope, false)?;
             }
         } else if let Some(id) = value.get_mut("componentId") {
-            child(id)?;
+            child(id, scope, true)?;
         }
         return Ok(());
     }
@@ -180,7 +190,7 @@ fn encode(
                     | "Button.child"
             )
     {
-        return child(value);
+        return child(value, scope, path == "children.componentId");
     }
     match value {
         Value::Object(o) => {
@@ -190,26 +200,12 @@ fn encode(
                 } else {
                     k
                 };
-                encode(
-                    &format!("{path}.{key}"),
-                    v,
-                    component,
-                    catalog,
-                    None,
-                    in_template,
-                )?
+                encode(&format!("{path}.{key}"), v, component, catalog, None, scope)?
             }
         }
         Value::Array(a) => {
             for v in a {
-                encode(
-                    &format!("{path}.*"),
-                    v,
-                    component,
-                    catalog,
-                    None,
-                    in_template,
-                )?
+                encode(&format!("{path}.*"), v, component, catalog, None, scope)?
             }
         }
         _ => {}
@@ -221,7 +217,7 @@ fn properties(
     component: &str,
     catalog: &str,
     sites: &CatalogSites,
-    in_template: bool,
+    scope: &mut IndexScope,
 ) -> Result<JsonObject> {
     props
         .iter()
@@ -247,7 +243,7 @@ fn properties(
                         .map(|(_, kind)| *kind)
                 })
             };
-            encode(name, &mut value, component, catalog, kind, in_template)?;
+            encode(name, &mut value, component, catalog, kind, scope)?;
             let key = match name {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.to_owned(),
@@ -432,14 +428,30 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
     Ok(())
 }
 
-pub fn encode_tree(
+pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
+    let mut scopes = BTreeMap::new();
+    visit(node, catalog, sites, &mut scopes)?;
+    // Ordinary child IDs can alias template nodes. Follow only paths
+    // that never cross a template edge, visiting each ID once.
+    let mut pending = vec![node.key.clone()];
+    while let Some(id) = pending.pop() {
+        if let Some(scope) = scopes.remove(&id) {
+            if scope.uses_index {
+                return Err(Error::Declaration("@index outside a template".into()));
+            }
+            pending.extend(scope.children);
+        }
+    }
+    Ok(())
+}
+
+fn visit(
     node: &mut Node,
-    seen: &mut BTreeSet<String>,
     catalog: &str,
     sites: &CatalogSites,
-    in_template: bool,
+    scopes: &mut BTreeMap<String, IndexScope>,
 ) -> Result<()> {
-    if node.key.is_empty() || !seen.insert(node.key.clone()) {
+    if node.key.is_empty() {
         return Err(Error::Declaration(format!(
             "invalid or duplicate component key {}",
             node.key
@@ -463,21 +475,25 @@ pub fn encode_tree(
             return Err(Error::Declaration("reserved slot".into()));
         }
     }
-    node.props = properties(&node.props, &node.component, catalog, sites, in_template)?;
+    let mut scope = IndexScope::default();
+    node.props = properties(&node.props, &node.component, catalog, sites, &mut scope)?;
     if catalog == BASIC_V1 {
         basic(&node.component, &mut node.props)?;
     }
     validate_checks(&node.props)?;
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
-            encode_tree(
-                child,
-                seen,
-                catalog,
-                sites,
-                in_template || slot.kind == "template",
-            )?;
+            visit(child, catalog, sites, scopes)?;
+            if slot.kind != "template" {
+                scope.children.push(child.key.clone());
+            }
         }
+    }
+    if scopes.insert(node.key.clone(), scope).is_some() {
+        return Err(Error::Declaration(format!(
+            "duplicate component key {}",
+            node.key
+        )));
     }
     Ok(())
 }
