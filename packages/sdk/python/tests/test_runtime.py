@@ -77,6 +77,24 @@ class RuntimeTests(unittest.TestCase):
             base = ROOT / "spec/fixtures/a2ui-v1"
             basic = json.loads((base / "basic.json").read_text())
             action = json.loads((base / "actions.json").read_text())[0]
+            invalid = {
+                **action,
+                "action": {**action["action"], "sourceComponentId": "missing"},
+            }
+            direct, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(current["temperature"], 50)
+            first = await direct.handle(action)
+            self.assertIn("createSurface", first[0])
+            self.assertEqual(current["temperature"], 75)
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(direct.app_revision, 1)
+            receiving, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await receiving.start(messages_transport([invalid]))
+            self.assertEqual(current["temperature"], 50)
             runtime, state = make_runtime("1.0")
             self.assertEqual(runtime.surface("main"), basic["initialMessages"])
             with self.assertRaises(ProtocolError):
