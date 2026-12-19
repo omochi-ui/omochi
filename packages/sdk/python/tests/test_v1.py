@@ -248,6 +248,25 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual(len(fresh.messages()), 1)
 
+    def test_tuple_rows_preserve_unsubmitted_input(self) -> None:
+        root = Node(
+            "root", "TextField", {"label": "Name", "value": {"path": "/rows/0/name"}}
+        )
+        original = {"name": "Initial"}
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            root,
+            {"rows": (original,)},
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        declaration.data = {"rows": ({**original, "optional": None},)}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration)
+        declaration.data = {"rows": [original]}
+        self.assertEqual(reconciler.render(declaration), [])
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]

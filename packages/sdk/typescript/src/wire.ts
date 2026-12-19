@@ -1,4 +1,4 @@
-import { validateReplayDepth, validateCatalog } from '@omochi-ui/core';
+import { validateReplayDepth, validateCatalog } from '@omochi-ui/core/browser';
 import * as v1 from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';

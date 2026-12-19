@@ -34,7 +34,7 @@ def _json_equal(before: Any, after: Any) -> bool:
         return before.keys() == after.keys() and all(
             _json_equal(before[key], after[key]) for key in before
         )
-    if isinstance(before, list) and isinstance(after, list):
+    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
         return len(before) == len(after) and all(
             _json_equal(left, right) for left, right in zip(before, after)
         )
@@ -43,8 +43,15 @@ def _json_equal(before: Any, after: Any) -> bool:
 
 def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> bool:
     if (
-        path.startswith("/inputs/") or path in bindings or "*" in bindings
-    ) and _json_equal(before, after):
+        (
+            path.startswith("/inputs/")
+            or path in bindings
+            or "" in bindings
+            # A relative binding may start at any template row.
+            or any(path[i + 1 :] in bindings for i, ch in enumerate(path) if ch == "/")
+        )
+        and _json_equal(before, after)
+    ):
         return True
     if isinstance(before, dict) and isinstance(after, dict):
         return any(
@@ -56,7 +63,7 @@ def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> b
             )
             for k in before.keys() & after.keys()
         )
-    if isinstance(before, list) and isinstance(after, list):
+    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
         return any(
             _protects_draft(x, y, f"{path}/{i}", bindings)
             for i, (x, y) in enumerate(zip(before, after))
@@ -98,8 +105,8 @@ def _data_diff(
                 )
         return changes
     if (
-        isinstance(before, list)
-        and isinstance(after, list)
+        isinstance(before, (list, tuple))
+        and isinstance(after, (list, tuple))
         and path not in bindings
         and _protects_draft(before, after, path, bindings)
     ):
@@ -167,7 +174,7 @@ class Reconciler:
                 bound = component.get("value")
                 if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
                     ref = bound["@path"]
-                    bindings.add(ref if ref.startswith("/") else "*")
+                    bindings.add(ref)
             for path, has_value, value in _data_diff(
                 previous.data, declaration.data, bindings
             ):
