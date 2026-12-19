@@ -397,9 +397,7 @@
     {
       "props": {
         "accessibility": {
-          "live": [
-            "polite"
-          ]
+          "live": ["polite"]
         }
       }
     },
@@ -480,6 +478,48 @@
       "props": {
         "value": "",
         "validationRegexp": "(a+)+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "((a+))+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(a{1,})+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(?:a*){1,2}"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(?i)abc"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "a++"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "a{65536}"
       }
     },
     {
@@ -582,6 +622,65 @@
         "checks": [],
         "@checks": []
       }
+    },
+    {
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "list",
+          "nodes": [
+            {
+              "key": "items",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "path": "/children",
+                  "kind": "template",
+                  "dataPath": "/items",
+                  "nodes": [
+                    {
+                      "key": "item",
+                      "component": "Card",
+                      "props": {},
+                      "slots": [
+                        {
+                          "path": "/child",
+                          "kind": "single",
+                          "nodes": [
+                            {
+                              "key": "slider",
+                              "component": "Slider",
+                              "props": {
+                                "value": {
+                                  "call": "@index",
+                                  "args": {},
+                                  "returnType": "number"
+                                },
+                                "min": 0,
+                                "max": 100
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "alias",
+              "component": "Card",
+              "props": {
+                "child": "item"
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "timestamps": [

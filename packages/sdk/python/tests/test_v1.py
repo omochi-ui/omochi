@@ -52,6 +52,7 @@ class WireTests(unittest.TestCase):
             (
                 ("Badge", "children", "children"),
                 ("Badge", "dynamic", "expression"),
+                ("Badge", "catalogId", "literal"),
             ),
         )
         self.assertEqual(
