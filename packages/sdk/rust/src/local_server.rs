@@ -489,6 +489,9 @@ async fn serve_connection(
                 continue;
             }
             let publication = shared.publication.lock().await;
+            if publication.snapshot.is_expired_client(&value) {
+                continue;
+            }
             if publication.snapshot.check_client(&value, None).is_err() {
                 break;
             }

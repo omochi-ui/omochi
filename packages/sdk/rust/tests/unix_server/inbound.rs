@@ -314,3 +314,46 @@ async fn oversized_unterminated_frame_disconnects_only_its_sender() {
     .await
     .expect("partial oversized frame must have a finite input buffer");
 }
+
+#[tokio::test]
+async fn late_action_does_not_disconnect_another_surface() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let root = TempRoot::new();
+        let mut transport =
+            LocalServerTransport::bind(LocalServerOptions::new("demo").with_runtime_dir(&root.0))
+                .await
+                .unwrap();
+        for id in ["a", "b"] {
+            transport.send(&json!({"version":"1.0","createSurface":{
+                "surfaceId":id,"catalogId":"test","components":[{"id":"go","component":"Button"}]
+            }})).await.unwrap();
+        }
+        let mut client =
+            BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
+        transport
+            .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
+            .await
+            .unwrap();
+        for id in ["a", "b"] {
+            send(
+                &mut client,
+                &json!({"version":"1.0","action":{
+                    "name":"go", "surfaceId":id, "sourceComponentId":"go",
+                    "timestamp":"2026-12-17T00:00:00Z", "context":{}
+                }}),
+            )
+            .await;
+        }
+        let action = transport.receive().await.unwrap().unwrap();
+        assert_eq!(action["action"]["surfaceId"], "b");
+        send(
+            &mut client,
+            &json!({"version":"1.0","action":{"surfaceId":"a"}}),
+        )
+        .await;
+        while client.read_line(&mut String::new()).await.unwrap() != 0 {}
+        transport.close().await;
+    })
+    .await
+    .expect("malformed late action must close the connection");
+}

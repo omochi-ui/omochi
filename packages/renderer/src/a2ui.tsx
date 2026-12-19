@@ -1,6 +1,5 @@
 import {
   parseSurfaceMessage,
-  validateCatalog,
   validateReplayDepth,
   type ClientMessage,
   type RenderBudget,
@@ -11,6 +10,7 @@ import {
   type ServerMessage,
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
+import { validateComponentCatalog } from './catalog.js';
 import { validateExpansion } from './expansion.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -100,7 +100,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
           } else {
             if ('updateComponents' in message) {
               for (const node of message.updateComponents.components)
-                validateCatalog(node, surface.defaultCatalog?.id ?? '');
+                validateComponentCatalog(node, surface.defaultCatalog);
               validateExpansion(surface, message.updateComponents.components);
             }
             processor.processMessages([message]);

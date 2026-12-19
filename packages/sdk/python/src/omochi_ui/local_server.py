@@ -304,11 +304,20 @@ class LocalServerTransport(Transport):
                 version = self._snapshot.version(surface_id)
                 if version is not None and message.get("version") != version:
                     break
-                if version == "1.0":
+                if message.get("version") == "1.0":
                     try:
-                        validate_client(
-                            message, {surface_id}, self._snapshot.catalog(surface_id)
+                        if not surface_id:
+                            break
+                        catalog = (
+                            self._snapshot.catalog(surface_id)
+                            if version is not None
+                            else payload.get("catalogId", "")
                         )
+                        if not isinstance(catalog, str):
+                            break
+                        validate_client(message, {surface_id}, catalog)
+                        if version is None:
+                            continue
                         if "action" in message and not self._snapshot.has_component(
                             surface_id, payload["sourceComponentId"]
                         ):

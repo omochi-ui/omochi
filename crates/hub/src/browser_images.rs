@@ -245,9 +245,16 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                 let Ok(value) = serde_json::from_str::<Value>(&text) else { break 1002 };
                 if value["omochi"] != "images/1" {
                     let Some(id) = value.get("action").or_else(|| value.get("error")).and_then(|v| v["surfaceId"].as_str()) else { break 1002 };
-                    if pending_surface.as_deref() == Some(id) { continue; }
-                    let Some((_, handle)) = handles.get(id) else { continue };
-                    if handle.is_cancelled() { continue }
+                    let Some((_, handle)) = handles.get(id).filter(|(_, handle)| {
+                        pending_surface.as_deref() != Some(id) && !handle.is_cancelled()
+                    }) else {
+                        // No delivered generation can own this action. Apply the same
+                        // frame validation as the gateway before dropping a late click.
+                        if omochi_ui::A2uiSnapshot::new().is_expired_client(&value) {
+                            continue;
+                        }
+                        break 1002;
+                    };
                     if handle.action(value).await.is_err() && !handle.is_cancelled() { break 1002 }
                     continue;
                 }
@@ -485,6 +492,21 @@ mod tests {
             }
         }
         socket.close(None).await.unwrap();
+        hub.shutdown();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn malformed_action_is_rejected_even_without_a_live_generation() {
+        let hub = Hub::new();
+        let (mut socket, server, _root) = connect_browser(&hub).await;
+        assert_eq!(recv(&mut socket).await["snapshotEnd"], true);
+        send(
+            &mut socket,
+            json!({"version":"1.0","action":{"surfaceId":"deleted"}}),
+        )
+        .await;
+        assert_close(&mut socket, 1002).await;
         hub.shutdown();
         server.await.unwrap().unwrap();
     }

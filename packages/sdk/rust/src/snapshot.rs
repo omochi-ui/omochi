@@ -334,6 +334,8 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
         return Err(invalid());
     }
     for node in nodes {
+        // Account for the service frame, message, body and components array.
+        depth(node, 4)?;
         let id = node["id"].as_str().ok_or_else(invalid)?;
         let identifier = |v: &str| {
             let mut chars = v.chars();
@@ -652,6 +654,9 @@ impl A2uiSnapshot {
                         || create.get("dataModel").is_some_and(|v| !v.is_object())
                     {
                         return Err(invalid());
+                    }
+                    if let Some(metadata) = create.get("metadata") {
+                        depth(metadata, 3)?;
                     }
                     if let Some(nodes) = create.remove("components") {
                         let nodes = nodes.as_array().ok_or_else(invalid)?;

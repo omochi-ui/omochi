@@ -113,6 +113,22 @@ try {
   const remove = () =>
     send({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   remove();
+  // Read the rendered model through a real action. A missing initial key
+  // and a present null field would otherwise produce identical text.
+  const nodes = messages[0].createSurface.components;
+  nodes.find((node) => node.id === 'root').id = 'items';
+  nodes.push(
+    { id: 'root', component: 'Column', children: ['items', 'inspect'] },
+    { id: 'caption', component: 'Text', text: 'Inspect' },
+    {
+      id: 'inspect',
+      component: 'Button',
+      child: 'caption',
+      action: {
+        event: { name: 'inspect', context: { input: { '@path': '/' } } },
+      },
+    },
+  );
   const snapshot = new A2uiSnapshot();
   for (const message of messages) {
     snapshot.apply(message);
@@ -138,6 +154,17 @@ try {
   const liveText = await tab.evaluate(labels);
   assert.ok(liveText);
   assert.equal(await fresh.evaluate(labels), liveText);
+  for (const page of [tab, fresh]) {
+    const start = sent.length;
+    await page.evaluate("document.querySelector('button').click()");
+    const inspect = () =>
+      sent.slice(start).find((m) => m.action?.name === 'inspect');
+    for (let i = 0; i < 100 && !inspect(); i++) await Bun.sleep(20);
+    assert.deepEqual(
+      inspect()?.action.context.input,
+      (await fixture('snapshot')).expectedData,
+    );
+  }
   replay = undefined;
   await tab.command('Page.bringToFront');
   for (const [sample, dataModel, check] of [

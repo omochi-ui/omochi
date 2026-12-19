@@ -46,6 +46,52 @@ async def read_messages(reader: asyncio.StreamReader, count: int) -> list[dict]:
 
 
 class LocalServerTransportTests(unittest.TestCase):
+    def test_late_action_does_not_disconnect_another_surface(self) -> None:
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as root:
+                transport = LocalServerTransport("demo", runtime_dir=root)
+                await transport.start()
+                reader, writer = await asyncio.open_unix_connection(
+                    str(transport.endpoint["path"])
+                )
+                try:
+                    for surface in ["a", "b"]:
+                        await transport.send(
+                            {
+                                "version": "1.0",
+                                "createSurface": {
+                                    "surfaceId": surface,
+                                    "catalogId": "test",
+                                    "components": [{"id": "go", "component": "Button"}],
+                                },
+                            }
+                        )
+                    await transport.send(
+                        {"version": "1.0", "deleteSurface": {"surfaceId": "a"}}
+                    )
+                    for surface in ["a", "b"]:
+                        message = {
+                            "version": "1.0",
+                            "action": {
+                                "name": "go",
+                                "surfaceId": surface,
+                                "sourceComponentId": "go",
+                                "timestamp": "2026-12-17T00:00:00Z",
+                                "context": {},
+                            },
+                        }
+                        writer.write((json.dumps(message) + "\n").encode())
+                    received = await asyncio.wait_for(anext(transport.receive()), 5)
+                    self.assertEqual(received["action"]["surfaceId"], "b")
+                    writer.write(b'{"version":"1.0","action":{"surfaceId":"a"}}\n')
+                    await asyncio.wait_for(reader.read(), 5)
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+                    await transport.close()
+
+        asyncio.run(scenario())
+
     def test_isolates_malformed_client_frames(self) -> None:
         fixtures = Path(__file__).parents[4] / "spec/fixtures"
         actions = json.loads((fixtures / "client-actions.json").read_text())

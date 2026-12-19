@@ -257,13 +257,22 @@ fn properties(
 fn valid_pattern(pattern: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
-    static FORBIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[1-9kpP]").unwrap());
+    static ESCAPES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\([a-zA-Z0-9])|\\\\").unwrap());
     static ATOMS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?s)\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|.").unwrap()
     });
-    if pattern.chars().count() > 256 || FORBIDDEN.is_match(&pattern.replace(r"\\", "")) {
+    if pattern.chars().count() > 256
+        || ESCAPES.captures_iter(pattern).any(|m| {
+            m.get(1)
+                .is_some_and(|c| !"bBdDfnrsStuvwWx".contains(c.as_str()))
+        })
+        || ATOMS
+            .find_iter(pattern)
+            .any(|m| matches!(m.as_str(), "[]" | "[^]"))
+    {
         return false;
     }
     // Escaped literals and character classes cannot introduce quantifiers.

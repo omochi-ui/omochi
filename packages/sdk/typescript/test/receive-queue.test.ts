@@ -217,51 +217,83 @@ function socketPath(transport: LocalServerTransport): string {
   return endpoint.path;
 }
 
-test('deleting a full queue releases stale actions without closing sibling surfaces', async (t) => {
-  const transport = new WebSocketServerTransport({ port: 0 });
-  t.after(() => transport.close());
-  await transport.ready;
-  const create = (surfaceId: string) =>
-    transport.send({
+for (const kind of ['websocket', 'unix'] as const) {
+  test(`${kind} releases stale actions and bytes without closing sibling surfaces`, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'omochi-queue-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const transport =
+      kind === 'websocket'
+        ? new WebSocketServerTransport({ port: 0 })
+        : new LocalServerTransport({ serviceId: 'queue', runtimeDir: root });
+    t.after(() => transport.close());
+    await transport.ready;
+    const { app, stat } = blockedApp();
+    transport.resources = app.resources;
+    t.after(() => app.resources.close());
+    const create = (surfaceId: string) =>
+      transport.send({
+        version: '1.0',
+        createSurface: {
+          surfaceId,
+          catalogId: 'test',
+          components: [{ id: 'go', component: 'Button' }],
+        },
+      });
+    await create('a');
+    await create('b');
+    let write: (value: unknown) => void;
+    let responded = barrier();
+    const inspect = (line: string) => {
+      if (JSON.parse(line).id === stat.id) responded.resolve();
+    };
+    if (transport instanceof WebSocketServerTransport) {
+      const client = new WebSocket(transport.url!);
+      t.after(() => client.terminate());
+      client.on('message', (data) => inspect(data.toString()));
+      await once(client, 'open');
+      write = (value) => client.send(JSON.stringify(value));
+    } else {
+      const client = createConnection(socketPath(transport));
+      t.after(() => client.destroy());
+      createInterface({ input: client }).on('line', inspect);
+      await once(client, 'connect');
+      write = (value) => {
+        client.write(JSON.stringify(value) + '\n');
+      };
+    }
+    const frame = (surfaceId: string, name: string, payload = '') => ({
       version: '1.0',
-      createSurface: {
+      action: {
+        name,
         surfaceId,
-        catalogId: 'test',
-        components: [{ id: 'go', component: 'Button' }],
+        sourceComponentId: 'go',
+        context: { payload },
+        timestamp: '2026-12-17T00:00:00Z',
       },
     });
-  await create('a');
-  await create('b');
-  const client = new WebSocket(transport.url!);
-  t.after(() => client.terminate());
-  await once(client, 'open');
-  const send = (surfaceId: string, name: string) =>
-    client.send(
-      JSON.stringify({
+    const actions = transport[Symbol.asyncIterator]();
+    for (const payload of ['', 'é'.repeat(512 * 1024)]) {
+      const expired = frame('a', 'expired', payload);
+      const capacity = Math.min(
+        MAX_PENDING_MESSAGES,
+        Math.floor(
+          MAX_PENDING_BYTES / Buffer.byteLength(JSON.stringify(expired)),
+        ),
+      );
+      for (let i = 0; i < capacity; i++) write(expired);
+      write(stat);
+      await responded.promise;
+      await transport.send({
         version: '1.0',
-        action: {
-          name,
-          surfaceId,
-          sourceComponentId: 'go',
-          context: {},
-          timestamp: '2026-12-17T00:00:00Z',
-        },
-      }),
-    );
-  const flush = async () => {
-    const reply = once(client, 'pong');
-    client.ping();
-    await reply;
-  };
-  for (let i = 0; i < MAX_PENDING_MESSAGES; i++) send('a', 'expired');
-  await flush();
-  await transport.send({ version: '1.0', deleteSurface: { surfaceId: 'a' } });
-  send('a', 'late');
-  send('b', 'sibling');
-  await flush();
-  await create('a');
-  send('a', 'fresh');
-  const actions = transport[Symbol.asyncIterator]();
-  for (const name of ['sibling', 'fresh'])
-    assert.equal((await actions.next()).value.action.name, name);
-});
+        deleteSurface: { surfaceId: 'a' },
+      });
+      write(frame('a', 'late'));
+      write(frame('b', 'sibling', payload));
+      assert.equal((await actions.next()).value.action.name, 'sibling');
+      await create('a');
+      write(frame('a', 'fresh'));
+      assert.equal((await actions.next()).value.action.name, 'fresh');
+      responded = barrier();
+    }
+  });
+}

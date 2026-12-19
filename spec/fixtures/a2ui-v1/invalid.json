@@ -537,6 +537,34 @@
       "component": "TextField",
       "props": {
         "value": "",
+        "validationRegexp": "[]"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "[^]"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "\\Z"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "\\Afoo"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
         "validationRegexp": "a++"
       }
     },
