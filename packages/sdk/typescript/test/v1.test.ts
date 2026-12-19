@@ -36,6 +36,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   const messages = new Reconciler([], '1.0').render(declaration, [
     ['Badge', 'children', 'children'],
     ['Badge', 'dynamic', 'expression'],
+    ['Badge', 'catalogId', 'literal'],
   ]);
   const update = messages[1]!.updateComponents as { components: JsonValue[] };
   assert.deepEqual(update.components[1], custom.expected);
