@@ -256,6 +256,7 @@ pub struct Ui {
     catalog_id: String,
     root: Node,
     target_path: Vec<(usize, usize)>,
+    sites: crate::v1::CatalogSites,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
     model_tokens: BTreeSet<u64>,
@@ -292,6 +293,7 @@ impl Ui {
                 }],
             },
             target_path: vec![],
+            sites: BTreeMap::new(),
             data: json!({ "inputs": previous_data.and_then(|data| data.get("inputs")).and_then(Value::as_object).cloned().unwrap_or_default() }).as_object().unwrap().clone(),
             locals: BTreeMap::new(),
             model_tokens: BTreeSet::new(),
@@ -407,6 +409,9 @@ impl Ui {
 
     pub fn component<P: ComponentProps>(&mut self, key: impl Into<String>, props: P) -> Result<()> {
         self.append(P::NAME, props.into_props(), Some(key.into()))?;
+        if !P::WIRE_SITES.is_empty() {
+            self.sites.insert(P::NAME, P::WIRE_SITES);
+        }
         Ok(())
     }
 
@@ -718,6 +723,12 @@ impl Ui {
             props,
             options.key,
         )
+    }
+
+    /// Render using generated catalog field types without adding schema data to IR v2.
+    pub fn render(mut self, reconciler: &mut crate::Reconciler) -> Result<Vec<Value>> {
+        let sites = std::mem::take(&mut self.sites);
+        reconciler.render_with_sites(self.build(), &sites)
     }
 
     pub fn build(mut self) -> Declaration {

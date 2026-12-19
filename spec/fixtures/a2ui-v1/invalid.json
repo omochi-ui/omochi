@@ -149,6 +149,48 @@
           "resetKey": "2"
         }
       }
+    },
+    {
+      "data": {
+        "": {
+          "flag": 1
+        }
+      }
+    },
+    {
+      "component": "Card",
+      "props": {
+        "child": ""
+      },
+      "slots": []
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "@index",
+          "args": {},
+          "returnType": "number"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "add",
+          "args": {
+            "value": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          },
+          "returnType": "number"
+        }
+      },
+      "slots": []
     }
   ]
 }

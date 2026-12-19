@@ -60,85 +60,121 @@ fn expression(value: &Value) -> Value {
     }
 }
 
-fn validate_calls(value: &Value, catalog: &str) -> Result<()> {
+fn validate_calls(value: &Value, catalog: &str, in_template: bool) -> Result<()> {
     match value {
         Value::Object(o) => {
+            if !in_template && value["@call"] == "@index" {
+                return Err(Error::Declaration("@index outside a template".into()));
+            }
             if o.contains_key("@call") && o.get("catalogId").is_some_and(|v| v != catalog) {
                 return Err(Error::Declaration("function catalog mismatch".into()));
             }
             for v in o.values() {
-                validate_calls(v, catalog)?
+                validate_calls(v, catalog, in_template)?
             }
         }
         Value::Array(a) => {
             for v in a {
-                validate_calls(v, catalog)?
+                validate_calls(v, catalog, in_template)?
             }
         }
         _ => {}
     }
     Ok(())
 }
-fn encode(path: &str, value: &mut Value, component: &str, catalog: &str) -> Result<()> {
+
+pub(crate) type CatalogSites =
+    std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
+
+fn child(value: &mut Value) -> Result<()> {
+    if let Some(id) = value.as_str() {
+        if id.is_empty() {
+            return Err(Error::Declaration("invalid component key".into()));
+        }
+        *value = component_id(id).into();
+    }
+    Ok(())
+}
+
+fn encode(
+    path: &str,
+    value: &mut Value,
+    component: &str,
+    catalog: &str,
+    kind: Option<&str>,
+    in_template: bool,
+) -> Result<()> {
     let site = format!("{component}.{path}");
-    if matches!(
-        path,
-        "accessibility.label"
-            | "accessibility.description"
-            | "accessibility.hidden"
-            | "checks.*.condition"
-    ) || catalog == BASIC_V1
-        && matches!(
-            site.as_str(),
-            "Text.text"
-                | "Image.url"
-                | "Image.description"
-                | "Icon.name"
-                | "Video.url"
-                | "Video.posterUrl"
-                | "AudioPlayer.url"
-                | "AudioPlayer.description"
-                | "Tabs.tabs.*.title"
-                | "Button.action.functionCall"
-                | "Button.action.event.userMessage"
-                | "Button.action.event.context.*"
-                | "TextField.label"
-                | "TextField.value"
-                | "TextField.placeholder"
-                | "CheckBox.label"
-                | "CheckBox.value"
-                | "ChoicePicker.label"
-                | "ChoicePicker.value"
-                | "ChoicePicker.options.*.label"
-                | "Slider.label"
-                | "Slider.value"
-                | "DateTimeInput.value"
-                | "DateTimeInput.min"
-                | "DateTimeInput.max"
+    if kind == Some("expression")
+        || matches!(
+            path,
+            "accessibility.label"
+                | "accessibility.description"
+                | "accessibility.hidden"
+                | "checks.*.condition"
         )
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Text.text"
+                    | "Image.url"
+                    | "Image.description"
+                    | "Icon.name"
+                    | "Video.url"
+                    | "Video.posterUrl"
+                    | "AudioPlayer.url"
+                    | "AudioPlayer.description"
+                    | "Tabs.tabs.*.title"
+                    | "Button.action.functionCall"
+                    | "Button.action.event.userMessage"
+                    | "Button.action.event.context.*"
+                    | "TextField.label"
+                    | "TextField.value"
+                    | "TextField.placeholder"
+                    | "CheckBox.label"
+                    | "CheckBox.value"
+                    | "ChoicePicker.label"
+                    | "ChoicePicker.value"
+                    | "ChoicePicker.options.*.label"
+                    | "Slider.label"
+                    | "Slider.value"
+                    | "DateTimeInput.label"
+                    | "DateTimeInput.value"
+                    | "DateTimeInput.min"
+                    | "DateTimeInput.max"
+            )
     {
         *value = expression(value);
-        return validate_calls(value, catalog);
+        return validate_calls(value, catalog, in_template);
     }
-    if catalog == BASIC_V1
-        && matches!(
-            site.as_str(),
-            "Row.children.*"
-                | "Column.children.*"
-                | "List.children.*"
-                | "Row.children.componentId"
-                | "Column.children.componentId"
-                | "List.children.componentId"
-                | "Card.child"
-                | "Tabs.tabs.*.child"
-                | "Modal.trigger"
-                | "Modal.content"
-                | "Button.child"
-        )
-    {
-        if let Some(id) = value.as_str() {
-            *value = component_id(id).into();
+    if kind == Some("children") {
+        if let Some(items) = value.as_array_mut() {
+            for item in items {
+                child(item)?;
+            }
+        } else if let Some(id) = value.get_mut("componentId") {
+            child(id)?;
         }
+        return Ok(());
+    }
+    if kind == Some("child")
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Row.children.*"
+                    | "Column.children.*"
+                    | "List.children.*"
+                    | "Row.children.componentId"
+                    | "Column.children.componentId"
+                    | "List.children.componentId"
+                    | "Card.child"
+                    | "Tabs.tabs.*.child"
+                    | "Modal.trigger"
+                    | "Modal.content"
+                    | "Button.child"
+            )
+    {
+        return child(value);
     }
     match value {
         Value::Object(o) => {
@@ -148,19 +184,39 @@ fn encode(path: &str, value: &mut Value, component: &str, catalog: &str) -> Resu
                 } else {
                     k
                 };
-                encode(&format!("{path}.{key}"), v, component, catalog)?
+                encode(
+                    &format!("{path}.{key}"),
+                    v,
+                    component,
+                    catalog,
+                    None,
+                    in_template,
+                )?
             }
         }
         Value::Array(a) => {
             for v in a {
-                encode(&format!("{path}.*"), v, component, catalog)?
+                encode(
+                    &format!("{path}.*"),
+                    v,
+                    component,
+                    catalog,
+                    None,
+                    in_template,
+                )?
             }
         }
         _ => {}
     }
     Ok(())
 }
-fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<JsonObject> {
+fn properties(
+    props: &JsonObject,
+    component: &str,
+    catalog: &str,
+    sites: &CatalogSites,
+    in_template: bool,
+) -> Result<JsonObject> {
     props
         .iter()
         .map(|(name, v)| {
@@ -171,7 +227,17 @@ fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<Json
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
             let mut value = v.clone();
-            encode(name, &mut value, component, catalog)?;
+            let kind = if catalog == BASIC_V1 {
+                None
+            } else {
+                sites.get(component).and_then(|entries| {
+                    entries
+                        .iter()
+                        .find(|(key, _)| *key == name.as_str())
+                        .map(|(_, kind)| *kind)
+                })
+            };
+            encode(name, &mut value, component, catalog, kind, in_template)?;
             let key = match name.as_str() {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.clone(),
@@ -180,7 +246,13 @@ fn properties(props: &JsonObject, component: &str, catalog: &str) -> Result<Json
         })
         .collect()
 }
-pub fn encode_tree(node: &mut Node, seen: &mut BTreeSet<String>, catalog: &str) -> Result<()> {
+pub fn encode_tree(
+    node: &mut Node,
+    seen: &mut BTreeSet<String>,
+    catalog: &str,
+    sites: &CatalogSites,
+    in_template: bool,
+) -> Result<()> {
     if node.key.is_empty() || !seen.insert(node.key.clone()) {
         return Err(Error::Declaration(format!(
             "invalid or duplicate component key {}",
@@ -205,9 +277,17 @@ pub fn encode_tree(node: &mut Node, seen: &mut BTreeSet<String>, catalog: &str) 
             return Err(Error::Declaration("reserved slot".into()));
         }
     }
-    node.props = properties(&node.props, &node.component, catalog)?;
-    for child in node.slots.iter_mut().flat_map(|slot| &mut slot.nodes) {
-        encode_tree(child, seen, catalog)?;
+    node.props = properties(&node.props, &node.component, catalog, sites, in_template)?;
+    for slot in &mut node.slots {
+        for child in &mut slot.nodes {
+            encode_tree(
+                child,
+                seen,
+                catalog,
+                sites,
+                in_template || slot.kind == "template",
+            )?;
+        }
     }
     Ok(())
 }

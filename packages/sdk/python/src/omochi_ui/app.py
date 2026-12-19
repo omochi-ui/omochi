@@ -340,11 +340,13 @@ class Runtime(Generic[StateType, UIType]):
             current_ui.reset(token)
 
     def render(self, surface_id: str = "main") -> list[dict[str, Any]]:
-        return self._reconciler.render(self.declaration(surface_id))
+        return self._reconciler.render(
+            self.declaration(surface_id), self.catalog.wire_sites
+        )
 
     def surface(self, surface_id: str = "main") -> list[dict[str, Any]]:
         return Reconciler(set(self._reconciler.capabilities)).render(
-            self.declaration(surface_id)
+            self.declaration(surface_id), self.catalog.wire_sites
         )
 
     async def _render_all_and_send(self):

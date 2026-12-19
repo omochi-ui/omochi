@@ -225,6 +225,10 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         self.closed = true;
     }
     pub async fn declaration(&self, surface_id: &str) -> Result<Declaration> {
+        Ok(self.build_ui(surface_id).await?.build())
+    }
+
+    async fn build_ui(&self, surface_id: &str) -> Result<Ui> {
         let view = self
             .views
             .get(surface_id)
@@ -232,15 +236,16 @@ impl<S: Send + Sync + 'static> Runtime<S> {
         let state = self.state.lock().await;
         let mut ui = Ui::new(surface_id, &self.catalog_id);
         view(&mut ui, &state)?;
-        Ok(ui.build())
+        Ok(ui)
     }
     pub async fn render(&mut self, surface_id: &str) -> Result<Vec<Value>> {
-        let declaration = self.declaration(surface_id).await?;
-        self.reconciler.render(declaration)
+        self.build_ui(surface_id)
+            .await?
+            .render(&mut self.reconciler)
     }
     pub async fn surface(&self, surface_id: &str) -> Result<Vec<Value>> {
         let mut reconciler = self.reconciler.fresh();
-        reconciler.render(self.declaration(surface_id).await?)
+        self.build_ui(surface_id).await?.render(&mut reconciler)
     }
     async fn render_all_and_send(&mut self) -> Result<Vec<Value>> {
         let mut all = vec![];
