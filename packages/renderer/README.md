@@ -27,9 +27,10 @@ field, or replace the entire array to remove an item. Array indices are
 limited to 10,000 and a patch can create up to 100,000 skipped slots across
 its path. These slots contain JSON null. Numeric object keys are not indices.
 
-Hosts that already handle data patches can select
-`dataModelUpdates: 'processor'` to delegate those
-messages to Web Core unchanged.
+Pass each update to `renderer.apply()` once. It applies data patches to the
+live model, including unsent edits. When migrating a host that used to handle
+patches, remove that handler and its delegation option to avoid applying each
+update twice.
 
 The supplied resource catalog supports Omochi object and null inputs on Basic
 Catalog buttons. Components in custom catalogs retain the action properties

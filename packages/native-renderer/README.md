@@ -36,7 +36,7 @@ cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example
 
 The default examples use the same [input and expected Action](../../spec/fixtures/native-renderer.json). Click the host button to increment its own count. Click **Run** to emit a single Action to stdout. The host applies the fixture's `updateDataModel` to change **Ready** to **Done**.
 
-The Linux x86_64 window captures below show each host before and after one host click and one panel click. Each run printed one 1.0 Action with source component `run`.
+The Linux x86_64 window captures below show each host before and after one host click and one panel click. Each recorded run printed one v0.9 Action with source component `run`.
 
 ![The egui, GPUI, Qt Widgets and Dear ImGui examples each show Ready and count 0 before clicking, then Done and count 1.](evidence/linux-hosts.png)
 

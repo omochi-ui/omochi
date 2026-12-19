@@ -2,6 +2,23 @@ use crate::{output::OutputBuffer, publisher::Publisher};
 use anyhow::Result;
 use omochi_ui::{Reconciler, STANDARD_CATALOG, TextOptions, Ui};
 
+// Command output is untrusted text, even when it resembles Markdown images.
+struct PlainText(String);
+
+impl omochi_ui::ComponentProps for PlainText {
+    const NAME: &'static str = "Text";
+
+    fn into_props(self) -> omochi_ui::JsonObject {
+        omochi_ui::JsonObject::from_iter([
+            ("text".into(), self.0.into()),
+            (
+                "metadata".into(),
+                serde_json::json!({"extensions":{"omochiMarkdown":false}}),
+            ),
+        ])
+    }
+}
+
 pub struct TextSurface {
     reconciler: Reconciler,
     publisher: Publisher,
@@ -61,13 +78,7 @@ impl TextSurface {
                 ..Default::default()
             },
         )?;
-        ui.text_with(
-            output.display_text(),
-            TextOptions {
-                key: Some("output".into()),
-                ..Default::default()
-            },
-        )?;
+        ui.component("output", PlainText(output.display_text()))?;
         for (key, title, text) in sections {
             ui.text_with(
                 *title,
@@ -76,18 +87,28 @@ impl TextSurface {
                     variant: Some("h4".into()),
                 },
             )?;
-            ui.text_with(
-                text.as_str(),
-                TextOptions {
-                    key: Some((*key).into()),
-                    ..Default::default()
-                },
-            )?;
+            ui.component(*key, PlainText(text.clone()))?;
         }
         let messages = self.reconciler.render(ui.build())?;
         if !messages.is_empty() {
             self.publisher.publish(messages).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_output_disables_markdown_image_detection() {
+        let mut ui = Ui::new("main", STANDARD_CATALOG);
+        let log = "![log](report.png) **failed**";
+        ui.component("output", PlainText(log.into())).unwrap();
+        let messages = Reconciler::default().render(ui.build()).unwrap();
+        let text = &messages[1]["updateComponents"]["components"][0];
+        assert_eq!(text["text"], log);
+        assert_eq!(text["@metadata"]["extensions"]["omochiMarkdown"], false);
     }
 }

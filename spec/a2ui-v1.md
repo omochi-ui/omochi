@@ -55,6 +55,9 @@ check their renderer implementations. For hand-written messages, use
 | Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Explicit null as the sole Button input becomes empty context because Web Core rejects a null expression. Both resolve to null in the handler. |
 | a2ui_core 0.11.0, a2ui_flutter 0.7.0, material_ui 1.14.0 | 1.0 | Replace GenUI controllers and widgets, preserve keyed templates, adapt validation, actions and resource access |
 
+Web hosts should pass each update once to `renderer.apply()` and remove any
+separate data patch handler and the old delegation option.
+
 Bind submitted fields explicitly in event context. A 1.0 action omits the
 legacy full-model metadata. Text headings and List styles use
 `@metadata.extensions.omochiHeading` and `omochiListStyle`. TextField
@@ -95,7 +98,7 @@ and `@checks` on one node is an error.
 
 Web and Flutter display plain Text literally. Set
 `@metadata.extensions.omochiMarkdown` to true to render Markdown.
-Markdown image syntax also enables this mode for existing producers.
+Markdown image syntax also enables this mode for existing producers unless the extension is explicitly false, as it is for command output and watch diffs.
 Image requests use the same scoped resolver as Image components.
 
 ### State

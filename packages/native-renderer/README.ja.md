@@ -36,7 +36,7 @@ cargo run --locked --manifest-path "$manifest" -p omochi-renderer-gpui --example
 
 4つの example はデフォルトで同じ入力 JSON と期待する Action を使用します。ホストのボタンを押すとホスト自身のカウントが増えます。**Run** を1回押すと標準出力に Action が1件出力され、ホストが fixture の `updateDataModel` を適用して **Ready** が **Done** に変わります。[共通 fixture](../../spec/fixtures/native-renderer.json)
 
-下の画像は Linux x86_64 上で各ホストの起動時と両方のボタンを1回ずつ押した後を撮影したものです。各ホストから、送信元コンポーネントが `run` の 1.0 Action が1件出力されました。
+下の画像は Linux x86_64 上で各ホストの起動時と両方のボタンを1回ずつ押した後を撮影したものです。各ホストから、送信元コンポーネントが `run` の v0.9 Action が1件出力されました。
 
 ![egui、GPUI、Qt Widgets、Dear ImGui の各画面で、操作前は Ready と 0、操作後は Done と 1 が表示されている。](evidence/linux-hosts.png)
 

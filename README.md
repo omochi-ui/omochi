@@ -2,11 +2,19 @@
 
 English · [Japanese](README.ja.md)
 
-[Migrating to A2UI 1.0](spec/a2ui-v1.md)
-
 Attach interactive browser UIs to Python, TypeScript, and Rust programs.
 Define state, actions, and views in your application's language.
 Arrange views from multiple apps in one dashboard.
+
+## Migrating to A2UI 1.0
+
+This release cannot communicate with v0.9. Upgrade services, Gateway, Hub and renderers together.
+
+1. For a staged upgrade, deploy the [dual-version build from #43](https://github.com/omochi-ui/omochi/pull/43) on both ends first.
+2. Switch all producers to 1.0. Regenerate custom catalog bindings and explicitly bind submitted fields in the button event’s `context.input`. Actions no longer include the entire data model.
+3. Deploy the 1.0-only release at both ends, remove legacy version settings and reconnect services to recreate their surfaces.
+
+[Supported features and migration details](spec/a2ui-v1.md)
 
 ## How it fits together
 
