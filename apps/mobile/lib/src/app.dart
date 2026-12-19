@@ -111,6 +111,12 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    hub.setLanguage(messagesFor(context).localeName);
+  }
+
   void changed() {
     if (!mounted) return;
     final id = selected;

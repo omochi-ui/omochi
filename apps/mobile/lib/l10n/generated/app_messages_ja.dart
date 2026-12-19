@@ -15,6 +15,9 @@ class AppMessagesJa extends AppMessages {
   String get expansionExceeded => '表示できる件数を超えています。件数が減ると、この画面が再表示されます。';
 
   @override
+  String get linkUnavailable => 'このリンクを開けません。';
+
+  @override
   String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
 
   @override

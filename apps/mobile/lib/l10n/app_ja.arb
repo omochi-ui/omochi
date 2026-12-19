@@ -1,6 +1,7 @@
 {
   "@@locale": "ja",
   "expansionExceeded": "表示できる件数を超えています。件数が減ると、この画面が再表示されます。",
+  "linkUnavailable": "このリンクを開けません。",
   "reviewDraft": "再接続しました。入力値がリセットされました。送信前に確認してください。",
   "skippedDraft": "「{field}」は復元できないため、現在の値を使います。",
   "restoreDraft": "下書きを復元",

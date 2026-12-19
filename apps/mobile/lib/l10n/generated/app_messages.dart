@@ -105,6 +105,12 @@ abstract class AppMessages {
   /// **'This screen has too many items to display. It will reopen when the number of items decreases.'**
   String get expansionExceeded;
 
+  /// No description provided for @linkUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This link cannot be opened.'**
+  String get linkUnavailable;
+
   /// No description provided for @reviewDraft.
   ///
   /// In en, this message translates to:

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
@@ -12,6 +13,7 @@ import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as legacy;
 
 import '../messages.dart';
 import 'button.dart';
+import 'catalog_actions.dart';
 import 'client_api.dart';
 import 'column.dart';
 import 'desktop_media.dart';
@@ -22,6 +24,8 @@ import 'row.dart';
 
 List<CatalogImplementation> nativeCatalogs(
   GatewayImageRequest Function(String, String) read, {
+  required core.ReadonlySignal<String> language,
+  required LinkLauncher launchLink,
   required bool Function() useHub,
   required NativeModalRegistry modals,
   required FormEdit onEdit,
@@ -112,6 +116,25 @@ List<CatalogImplementation> nativeCatalogs(
                 )
               : MarkdownBody(
                   data: text,
+                  onTapLink: (_, href, _) async {
+                    if (href == null ||
+                        node.disposed ||
+                        !context.mounted ||
+                        node.context!.surface.isDisposed) {
+                      return;
+                    }
+                    try {
+                      await openWebLink(Uri.parse(href), launchLink);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                          SnackBar(
+                            content: Text(messagesFor(context).linkUnavailable),
+                          ),
+                        );
+                      }
+                    }
+                  },
                   styleSheet: MarkdownStyleSheet.fromTheme(theme)
                       .copyWith(p: style),
                   imageBuilder: (uri, title, alt) => _ResourceImage(
@@ -229,9 +252,31 @@ List<CatalogImplementation> nativeCatalogs(
     );
   }
 
+  final base = current.basicCatalog(
+    locale: language.value,
+    openUrl: (uri) => openWebLink(uri, launchLink),
+  );
+  final dates = {language.value: base.functions['formatDate']!};
+  final localized = base.copyWith(
+    functions: [
+      for (final f in base.functions.values)
+        if (f.name == 'formatDate')
+          LocalDateFunction(
+            f,
+            language,
+            (locale) => dates.putIfAbsent(
+              locale,
+              () =>
+                  current.basicCatalog(locale: locale).functions['formatDate']!,
+            ),
+          )
+        else
+          f,
+    ],
+  );
   return [
-    adapt(legacy.basicCatalog(), false),
-    adapt(current.basicCatalog(), true),
+    adapt(legacy.basicCatalog(locale: language.value), false),
+    adapt(localized, true),
   ];
 }
 

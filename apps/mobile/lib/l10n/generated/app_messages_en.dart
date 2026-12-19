@@ -16,6 +16,9 @@ class AppMessagesEn extends AppMessages {
       'This screen has too many items to display. It will reopen when the number of items decreases.';
 
   @override
+  String get linkUnavailable => 'This link cannot be opened.';
+
+  @override
   String get reviewDraft =>
       'Reconnected. Input values were reset. Review before sending.';
 
