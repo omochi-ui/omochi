@@ -659,6 +659,12 @@
     {
       "component": "TextField",
       "props": {
+        "value": ""
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
         "label": "Input",
         "value": {
           "path": "/input"
