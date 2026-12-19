@@ -128,9 +128,10 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     panel.apply(&definitions).unwrap();
     let action = panel.activate("main", "root").unwrap().unwrap();
     let c = &action["action"]["context"];
-    for key in [
-        "required", "regex", "email", "length", "numeric", "and", "or", "not",
-    ] {
+    for key in ["required", "regex", "email", "length", "numeric"] {
+        assert_eq!(c[key], json!({"valid":true}), "{key}");
+    }
+    for key in ["and", "or", "not"] {
         assert_eq!(c[key], true, "{key}");
     }
     assert_eq!(c["number"], "12345.68");

@@ -173,8 +173,7 @@ pub unsafe extern "C" fn omochi_panel_tree(handle: &mut Handle, surface: Bytes) 
             serde_json::to_value(handle.panel.tree(surface)).map_err(|e| e.to_string())?;
         fn format_text(node: &mut serde_json::Value) {
             if node["kind"] == "Text" {
-                let runs =
-                    omochi_renderer_core::text_runs(node["props"]["text"].as_str().unwrap_or(""));
+                let runs = omochi_renderer_core::component_text_runs(&node["props"]);
                 node["textRuns"] = serde_json::json!(runs);
             }
             if let Some(children) = node.get_mut("children").and_then(|v| v.as_array_mut()) {

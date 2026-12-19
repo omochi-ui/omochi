@@ -57,7 +57,32 @@ pub(super) fn matches_pattern(pattern: &str, value: &str) -> bool {
         .is_some_and(|re| re.is_match(value).unwrap_or(false))
 }
 
+// Basic validation calls return a structured value even when an enclosing
+// check or logical expression consumes only its boolean member.
+pub(super) fn boolean(value: &Value) -> Option<bool> {
+    value.as_bool().or_else(|| value["valid"].as_bool())
+}
+
+fn validation(valid: bool, message: &str) -> Value {
+    if valid {
+        json!({"valid": true})
+    } else {
+        json!({"valid": false, "message": message})
+    }
+}
+
+fn bounds(value: f64, args: &Value, subject: &str) -> Value {
+    if let Some(min) = args["min"].as_f64().filter(|&min| value < min) {
+        validation(false, &format!("Minimum {subject} is {min}."))
+    } else if let Some(max) = args["max"].as_f64().filter(|&max| value > max) {
+        validation(false, &format!("Maximum {subject} is {max}."))
+    } else {
+        json!({"valid":true})
+    }
+}
+
 pub(super) struct Context<'a> {
+    pub index: Option<usize>,
     pub model: Option<&'a Value>,
     pub scope: &'a str,
     pub settings: &'a Settings,
@@ -113,9 +138,23 @@ impl Context<'_> {
                 // A missing required argument is itself a negative validation result.
                 if name == "required" {
                     let value = self.resolve(&v["args"]["value"], depth + 1);
-                    return Some(json!(value.is_some_and(|v| !(v.is_null()
-                        || v.as_str() == Some("")
-                        || v.as_array().is_some_and(Vec::is_empty)))));
+                    let valid = value.is_some_and(|v| {
+                        !(v.is_null()
+                            || v.as_str() == Some("")
+                            || v.as_array().is_some_and(Vec::is_empty))
+                    });
+                    return Some(validation(valid, "This field is required."));
+                }
+                if name == "@index" {
+                    let index = self.index?;
+                    let Some(offset) = v["args"].get("offset") else {
+                        return Some(json!(index));
+                    };
+                    let value = index as f64 + self.resolve(offset, depth + 1)?.as_f64()?;
+                    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
+                        return Some(json!(value as i64));
+                    }
+                    return value.is_finite().then(|| json!(value));
                 }
                 let args = self.resolve(m.get("args")?, depth + 1)?;
                 self.call(name, &args, depth + 1)
@@ -130,31 +169,40 @@ impl Context<'_> {
     }
     fn call(&self, name: &str, a: &Value, depth: usize) -> Option<Value> {
         let v = &a["value"];
-        let in_range = |x: f64| {
-            x.is_finite()
-                && a["min"].as_f64().is_none_or(|min| x >= min)
-                && a["max"].as_f64().is_none_or(|max| x <= max)
-        };
         match name {
-            "regex" => Some(json!(matches_pattern(a["pattern"].as_str()?, v.as_str()?))),
-            "length" => Some(json!(in_range(v.as_str()?.chars().count() as f64))),
-            "numeric" => Some(json!(
-                v.as_f64()
-                    .or_else(|| v.as_str()?.trim().parse().ok())
-                    .is_some_and(in_range)
+            "regex" => Some(validation(
+                matches_pattern(a["pattern"].as_str()?, v.as_str()?),
+                "Value does not match required pattern.",
             )),
-            "email" => {
-                static EMAIL: LazyLock<Regex> =
-                    LazyLock::new(|| Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").unwrap());
-                Some(json!(EMAIL.is_match(v.as_str()?).ok()?))
+            "length" => {
+                let count = match v {
+                    Value::String(text) => text.encode_utf16().count(),
+                    Value::Array(values) => values.len(),
+                    _ => return None,
+                };
+                Some(bounds(count as f64, a, "length"))
             }
-            "not" => Some(json!(!v.as_bool()?)),
+            "numeric" => Some(
+                match v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()) {
+                    Some(x) if x.is_finite() => bounds(x, a, "value"),
+                    _ => validation(false, "Value must be a valid number."),
+                },
+            ),
+            "email" => {
+                static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+                    Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap()
+                });
+                Some(if EMAIL.is_match(v.as_str()?).ok()? {
+                    json!({"valid":true})
+                } else {
+                    json!({"valid":false, "code":"INVALID_EMAIL", "severity":"error",
+                        "message":"Please enter a valid email address (e.g. user@example.com)."})
+                })
+            }
+            "not" => Some(json!(!boolean(v)?)),
             "and" | "or" => {
                 let values = a["values"].as_array()?;
-                let values = values
-                    .iter()
-                    .map(Value::as_bool)
-                    .collect::<Option<Vec<_>>>()?;
+                let values = values.iter().map(boolean).collect::<Option<Vec<_>>>()?;
                 Some(json!(if name == "and" {
                     values.iter().all(|v| *v)
                 } else {

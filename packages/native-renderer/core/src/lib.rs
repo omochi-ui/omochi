@@ -6,7 +6,7 @@ mod intl;
 mod schema;
 mod text;
 mod tree;
-pub use text::{TextRun, TextStyle, text_runs};
+pub use text::{TextRun, TextStyle, component_text_runs, text_runs};
 
 use chrono::{SecondsFormat, Utc};
 use indexmap::IndexMap;
@@ -183,26 +183,22 @@ impl Panel {
             surface
                 .snapshot
                 .with_validated_components(id, batch, |i, component| {
-                    schema::validate(&schema::view_props(component.clone())).map_err(
-                        |(field, message)| {
-                            *error_path = format!("/components/{i}{field}");
-                            format!(
-                                "component {}{field}: {message}",
-                                component["id"].as_str().unwrap_or("?")
-                            )
-                        },
-                    )
+                    schema::validate(component).map_err(|(field, message)| {
+                        *error_path = format!("/components/{i}{field}");
+                        format!(
+                            "component {}{field}: {message}",
+                            component["id"].as_str().unwrap_or("?")
+                        )
+                    })
                 })
                 .map_err(|e| e.to_string())?
         } else {
             if let Some(batch) = body["components"].as_array() {
                 for (i, component) in batch.iter().enumerate() {
-                    schema::validate(&schema::view_props(component.clone())).map_err(
-                        |(field, message)| {
-                            *error_path = format!("/components/{i}{field}");
-                            message
-                        },
-                    )?;
+                    schema::validate(component).map_err(|(field, message)| {
+                        *error_path = format!("/components/{i}{field}");
+                        message
+                    })?;
                 }
             }
             let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
@@ -400,10 +396,18 @@ impl PanelHandle {
             .find(key, instance_only)
             .ok_or("button unavailable or instance ambiguous")?;
         match interaction {
-            Interaction::Event { id, name, context } => {
-                let message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
+            Interaction::Event {
+                id,
+                name,
+                context,
+                user_message,
+            } => {
+                let mut message = json!({"version":s.version,"action":{"surfaceId":surface,"sourceComponentId":id,"name":name,"context":context,
                     "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}});
 
+                if let Some(text) = user_message {
+                    message["action"]["userMessage"] = json!(text);
+                }
                 Ok(Some(message))
             }
             Interaction::Local { url, .. } => {
@@ -425,7 +429,10 @@ impl PanelHandle {
             .map_or("1.0", |s| s.version.as_str());
         let mut e = Self::error(surface, code, message);
         e["version"] = json!(version);
-        if code == "VALIDATION_FAILED" {
+        if matches!(
+            code,
+            "VALIDATION_FAILED" | "UNALLOWED_PARENT" | "UNALLOWED_CHILD"
+        ) {
             e["error"]["path"] = json!(path);
         }
 
@@ -434,7 +441,10 @@ impl PanelHandle {
     pub fn error(surface: &str, code: &str, message: &str) -> Value {
         let mut error =
             json!({"version":"1.0","error":{"code":code,"surfaceId":surface,"message":message}});
-        if code == "VALIDATION_FAILED" {
+        if matches!(
+            code,
+            "VALIDATION_FAILED" | "UNALLOWED_PARENT" | "UNALLOWED_CHILD"
+        ) {
             error["error"]["path"] = json!("");
         }
         error

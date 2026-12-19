@@ -281,11 +281,11 @@ fn validates_component_fields_before_replacing_the_panel() {
     };
     let root = json!({"id":"root","component":"Column","children":["status","run"],
         "align":"stretch","justify":"spaceBetween"});
-    let status = json!({"id":"status","component":"Text","text":{"path":"/status"},
-        "variant":"h2","weight":1.5,"accessibility":{"description":{"path":"/status"}}});
+    let status = json!({"id":"status","component":"Text","text":{"@path":"/status"},
+        "variant":"h2","weight":1.5,"@accessibility":{"description":{"@path":"/status"}}});
     let run = json!({"id":"run","component":"Button","child":"label",
-        "action":{"event":{"name":"run"}},"variant":"primary","checks":[],
-        "accessibility":{"label":"Run","extension":true}});
+        "action":{"event":{"name":"run"}},"variant":"primary","@checks":[],
+        "@accessibility":{"label":"Run"}});
     panel.apply(&batch(json!([root, status, run]))).unwrap();
     assert!(
         matches!(panel.items("main"), [Item::Text { text }, Item::Button { label, .. }]
@@ -300,8 +300,12 @@ fn validates_component_fields_before_replacing_the_panel() {
         ),
         (&run, "variant", json!(12)),
         (&status, "weight", json!("1")),
-        (&status, "accessibility", json!({"description":false})),
-        (&status, "text", json!({"path":"/status","unexpected":true})),
+        (&status, "@accessibility", json!({"description":false})),
+        (
+            &status,
+            "text",
+            json!({"@path":"/status","unexpected":true}),
+        ),
         (
             &run,
             "action",
@@ -311,8 +315,8 @@ fn validates_component_fields_before_replacing_the_panel() {
         (&root, "align", json!(null)),
         (&status, "weight", json!("1")),
         (&status, "variant", json!("heading")),
-        (&status, "accessibility", json!({"label":true})),
-        (&status, "text", json!({"path":"/status","extra":true})),
+        (&status, "@accessibility", json!({"label":true})),
+        (&status, "text", json!({"@path":"/status","extra":true})),
         (
             &run,
             "action",
