@@ -49,7 +49,11 @@
             "id": "title",
             "component": "Text",
             "text": "Contact directory",
-            "variant": "h2",
+            "@metadata": {
+              "extensions": {
+                "omochiHeading": "h2"
+              }
+            },
             "weight": 1
           },
           {

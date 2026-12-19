@@ -107,7 +107,7 @@ fn catalog_instances_edit_validate_and_dispatch_in_their_own_scope() {
 fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     let mut panel = fixture();
     panel.set_locale("en-US").unwrap();
-    let expr = |name: &str, args: Value| json!({"call":name,"args":args});
+    let expr = |name: &str, args: Value| json!({"@call":name,"args":args});
     let context = json!({
         "required":expr("required",json!({"value":false})),
         "regex":expr("regex",json!({"value":"aa","pattern":"^(a)\\1$"})),
@@ -157,7 +157,7 @@ fn urls_require_explicit_interaction_and_a_host_for_relative_paths() {
         p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Image","url":url}]}})).unwrap();
         assert_eq!(p.tree("main").unwrap().props["url"].as_str(), expected);
     }
-    let button = |url: &str| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"call":"openUrl","args":{"url":url}}}}]}});
+    let button = |url: &str| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"@call":"openUrl","args":{"url":url}}}}]}});
     p.apply(&button("docs/index.html")).unwrap();
     assert!(p.can_activate("main", "root"));
     p.apply(&button("file:///private")).unwrap();
@@ -183,16 +183,16 @@ fn validation_feedback_carries_path_and_version_without_models() {
 fn rejects_incomplete_calls_in_nested_arrays_without_replacing_the_panel() {
     let mut panel = fixture();
     for values in [
-        json!([[{"call":"formatDate"}]]),
-        json!([[{"call":"omochiMergeObjects","args":{"objects":[{"a":1}],"entries":[["b",2]]}}]]),
-        json!([[{"call":"omochiMergeObjects","args":{}}]]),
-        json!([[{"call":"omochiMergeObjects","args":{"objects":42}}]]),
-        json!([[{"call":"omochiMergeObjects","args":{"objects":[null]}}]]),
-        json!([[{"call":"omochiMergeObjects","args":{"entries":[1]}}]]),
-        json!([[{"call":"omochiObjectFromEntries","args":{"entries":[["key"]]}}]]),
-        json!([[{"call":"omochiObjectFromEntries","args":{"entries":[[2,true]]}}]]),
-        json!([[{"call":"omochiMergeObjects","args":{"entries":[],"extra":true}}]]),
-        json!({"call":"omochiObjectFromEntries","args":{"entries":{"call":"formatDate","args":{}}}}),
+        json!([[{"@call":"formatDate"}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{"objects":[{"a":1}],"entries":[["b",2]]}}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{}}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{"objects":42}}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{"objects":[null]}}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{"entries":[1]}}]]),
+        json!([[{"@call":"omochiObjectFromEntries","args":{"entries":[["key"]]}}]]),
+        json!([[{"@call":"omochiObjectFromEntries","args":{"entries":[[2,true]]}}]]),
+        json!([[{"@call":"omochiMergeObjects","args":{"entries":[],"extra":true}}]]),
+        json!({"@call":"omochiObjectFromEntries","args":{"entries":{"@call":"formatDate","args":{}}}}),
     ] {
         let update = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"id":"root","component":"Button","child":"saveLabel","action":{"event":{
@@ -247,7 +247,7 @@ fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
         "2026-01-16T00:30Z",
     ] {
         panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-            {"id":"root","component":"Text","text":{"call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
+            {"id":"root","component":"Text","text":{"@call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
         ]}})).unwrap();
         assert_eq!(
             panel.tree("main").unwrap().props["text"],

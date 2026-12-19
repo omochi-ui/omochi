@@ -36,6 +36,8 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"]["format"] =
         json!("uri-reference");
     let mut common = bundled(include_str!("../schema/common_types.json"), "common");
+    // In 1.0 a rule can use a message from the evaluated ValidationResult.
+    common["$defs"]["CheckRule"]["required"] = json!(["condition"]);
     // Preserve the SDK's nested JSON action inputs and object construction helpers.
     let choices = common["$defs"]["DynamicValue"]["oneOf"]
         .as_array_mut()
@@ -169,17 +171,20 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
 /// Translate wire expressions to the native view model. The snapshot retains
 /// the original 1.0 keys for replay and validation.
 pub(super) fn view_props(mut node: Value) -> Value {
-    fn expression(value: &mut Value) {
+    fn expression(value: &mut Value, in_context: bool) {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(expression),
+            Value::Array(items) => items.iter_mut().for_each(|v| expression(v, in_context)),
             Value::Object(fields) => {
-                for child in fields.values_mut() {
-                    expression(child);
-                }
-                for key in ["path", "call"] {
-                    if let Some(item) = fields.remove(&format!("@{key}")) {
-                        fields.insert(key.into(), item);
-                    }
+                // Protect literal path/call keys from the legacy view evaluator.
+                // Decode these and doubled @ keys only when producing the result.
+                for (key, mut child) in std::mem::take(fields) {
+                    expression(&mut child, in_context || key == "context");
+                    let name = match key.as_str() {
+                        "@path" | "@call" => key[1..].to_owned(),
+                        "path" | "call" if in_context => format!("@{key}"),
+                        _ => key,
+                    };
+                    fields.insert(name, child);
                 }
             }
             _ => {}
@@ -202,7 +207,7 @@ pub(super) fn view_props(mut node: Value) -> Value {
                 props.insert(name.into(), v);
             }
         }
-        props.values_mut().for_each(expression);
+        props.values_mut().for_each(|v| expression(v, false));
     }
     node
 }

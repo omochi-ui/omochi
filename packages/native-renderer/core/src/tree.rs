@@ -226,9 +226,22 @@ impl Builder<'_> {
         }
         if let Some(checks) = wire["checks"].as_array() {
             for check in checks {
-                if ctx.eval(&check["condition"]) != Some(Value::Bool(true)) {
+                let condition = &check["condition"];
+                let result = ctx.eval(condition).unwrap_or_default();
+                if !result
+                    .as_bool()
+                    .or_else(|| result["valid"].as_bool())
+                    .unwrap_or(false)
+                {
+                    let explicit = check["message"].as_str();
+                    let returned = result["message"].as_str();
+                    let message = if condition.get("path").is_some() {
+                        returned.or(explicit)
+                    } else {
+                        explicit.or(returned)
+                    };
                     node.errors
-                        .push(check["message"].as_str().unwrap().to_owned());
+                        .push(message.unwrap_or("Invalid value").to_owned());
                 }
             }
         }

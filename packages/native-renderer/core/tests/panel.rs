@@ -63,7 +63,7 @@ fn root_binding_survives_rejected_root_deletion() {
         .iter_mut()
         .find(|component| component["id"] == "run")
         .unwrap();
-    button["action"]["event"]["context"] = json!({"root":{"path":"/"}});
+    button["action"]["event"]["context"] = json!({"root":{"@path":"/"}});
     panel.apply(&components).unwrap();
     assert_eq!(
         panel.action("main", "run").unwrap()["action"]["context"]["root"],
@@ -140,7 +140,7 @@ fn malformed_expressions_in_pending_components_reject_their_own_batch() {
     for malformed in [
         json!({"id":"pending","component":"Text","text":{"path":"bad~2escape"}}),
         json!({"id":"pending","component":"Button","child":"later","action":{
-            "event":{"name":"run","context":{"bad":{"path":12}}}
+            "event":{"name":"run","context":{"bad":{"@path":12}}}
         }}),
     ] {
         assert!(
@@ -305,7 +305,7 @@ fn validates_component_fields_before_replacing_the_panel() {
         (
             &run,
             "action",
-            json!({"event":{"name":"run","context":{"value":{"path":"/status","unexpected":true}}}}),
+            json!({"event":{"name":"run","context":{"value":{"@path":"/status","unexpected":true}}}}),
         ),
         (&root, "justify", json!("left")),
         (&root, "align", json!(null)),
@@ -316,7 +316,7 @@ fn validates_component_fields_before_replacing_the_panel() {
         (
             &run,
             "action",
-            json!({"event":{"name":"run","context":{"x":{"path":"/status","extra":true}}}}),
+            json!({"event":{"name":"run","context":{"x":{"@path":"/status","extra":true}}}}),
         ),
     ] {
         let mut component = base.clone();
@@ -427,4 +427,51 @@ fn shared_snapshot_replays_typed_replacements_into_a_new_panel() {
         assert_eq!(root.props["text"], "New");
         assert!(root.props.get("variant").is_none());
     }
+}
+
+#[test]
+fn escaped_action_keys_and_bindings_are_distinct() {
+    let mut case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer.json"
+    ))
+    .unwrap();
+    let input = json!({"@@path":"literal","path":"ordinary","call":"literal","@@@call":"double","nested":[{"@path":"/status"}]});
+    case["initial"][1]["updateComponents"]["components"][2]["action"]["event"]["context"]["input"] =
+        input;
+    let mut panel = Panel::default();
+    for msg in case["initial"].as_array().unwrap() {
+        panel.apply(msg).unwrap();
+    }
+    assert_eq!(
+        panel.action("main", "run").unwrap()["action"]["context"]["input"],
+        json!({"@path":"literal","path":"ordinary","call":"literal","@@call":"double","nested":["Ready"]})
+    );
+}
+
+#[test]
+fn sdk_checks_accept_optional_messages_and_structured_results() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    let mut components = cases
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| {
+            case["root"]["component"] == "TextField"
+                && case["root"]["props"].get("validationRegexp").is_some()
+        })
+        .unwrap()["expected"]
+        .clone();
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,"dataModel":{"name":"BAD","verdict":{"valid":false,"message":"details"}}}})).unwrap();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    panel.apply(&update(&components)).unwrap();
+    assert_eq!(panel.tree("main").unwrap().errors.len(), 1);
+    components[0]["@checks"] = json!([{"condition":{"@path":"/verdict"},"message":"fallback"}]);
+    panel.apply(&update(&components)).unwrap();
+    assert_eq!(panel.tree("main").unwrap().errors, ["details"]);
+    panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/verdict","value":{"valid":true}}})).unwrap();
+    assert!(panel.tree("main").unwrap().errors.is_empty());
 }

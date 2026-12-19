@@ -4,6 +4,14 @@ use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 use url::Url;
 
+fn literal_key(key: &str) -> String {
+    if key.starts_with("@@") || matches!(key, "@path" | "@call") {
+        key[1..].to_owned()
+    } else {
+        key.to_owned()
+    }
+}
+
 pub(super) fn absolute(scope: &str, path: &str) -> String {
     if path == "/" {
         String::new()
@@ -66,7 +74,7 @@ impl Context<'_> {
         Some(Value::Object(
             v.as_object()?
                 .iter()
-                .map(|(k, v)| Some((k.clone(), self.eval(v)?)))
+                .map(|(k, v)| Some((literal_key(k), self.eval(v)?)))
                 .collect::<Option<_>>()?,
         ))
     }
@@ -114,7 +122,7 @@ impl Context<'_> {
             }
             Value::Object(m) => Some(Value::Object(
                 m.iter()
-                    .map(|(k, v)| Some((k.clone(), self.resolve(v, depth + 1)?)))
+                    .map(|(k, v)| Some((literal_key(k), self.resolve(v, depth + 1)?)))
                     .collect::<Option<_>>()?,
             )),
             _ => Some(v.clone()),
