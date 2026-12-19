@@ -219,9 +219,16 @@ export interface BasicComponentMap {
 }
 
 export type ComponentMap = object;
+/** [component name, property name, reference kind] from generated catalogs. */
+export type WireSites = readonly (readonly [
+  string,
+  string,
+  'expression' | 'child' | 'children',
+])[];
 export interface CatalogDefinition<_Components extends ComponentMap> {
   readonly id: string;
   readonly name: string;
+  readonly wireSites?: WireSites;
 }
 export const BASIC_CATALOG: CatalogDefinition<BasicComponentMap> = {
   id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',

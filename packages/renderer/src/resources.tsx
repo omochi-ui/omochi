@@ -1,4 +1,5 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import { z } from 'zod';
 import type { ImagePolicy } from '@omochi-ui/core/browser';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
@@ -123,6 +124,40 @@ function layoutStyle(
     flexBasis: props.weight !== undefined ? 0 : undefined,
   };
 }
+
+// Web Core's length validator implements array semantics but its argument
+// schema only permits DynamicString, including after a binding resolves.
+const lengthArguments = z.union([
+  v1.LengthApi.schema,
+  z
+    .object({
+      value: z.array(z.unknown()),
+      min: z.number().int().nonnegative().optional(),
+      max: z.number().int().nonnegative().optional(),
+    })
+    .strict()
+    .refine(({ min, max }) => min !== undefined || max !== undefined),
+]);
+
+function NativeResource({
+  uri,
+  children,
+}: {
+  uri: string;
+  children: (src: string) => ReactNode;
+}) {
+  const src = useResource(uri);
+  return children(src);
+}
+
+function displayText(value: unknown): string {
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+    ? String(value)
+    : '';
+}
+
 export function createV1Catalog(policy: ImagePolicy) {
   const catalog = v1.basicCatalog;
   const views = new Map<string, ReactCatalogComponent>();
@@ -133,7 +168,7 @@ export function createV1Catalog(policy: ImagePolicy) {
         context.componentModel.metadataSignal,
       )?.extensions;
       const images = useContext(ResourceContext);
-      const text = String(props.text ?? '');
+      const text = displayText(props.text);
       const heading = extensions?.omochiHeading;
       const tag =
         typeof heading === 'string' && /^h[1-5]$/.test(heading)
@@ -152,8 +187,17 @@ export function createV1Catalog(policy: ImagePolicy) {
           ...accessible(props.accessibility),
         },
         extensions?.omochiMarkdown === true ||
-          /!\[[^\]]*\]\([^)]+\)/.test(text) ? (
-          <ScopedMarkdown imageScope={images.imageScope} text={text} />
+          (extensions?.omochiMarkdown !== false &&
+            /!\[[^\]]*\]\([^)]+\)/.test(text)) ? (
+          <ScopedMarkdown
+            imageScope={images.imageScope}
+            text={text}
+            resolveImage={
+              policy === 'native' && !images.scopedImages && !images.imageScope
+                ? images.resolve
+                : undefined
+            }
+          />
         ) : (
           text
         ),
@@ -164,9 +208,8 @@ export function createV1Catalog(policy: ImagePolicy) {
     'Image',
     createComponentImplementation(v1.A2uiImage, ({ props, context }) => {
       const images = useContext(ResourceContext);
-      const src = useResource(props.url);
       if (typeof props.url !== 'string' || !props.url) return null;
-      if (policy !== 'native' || images.scopedImages)
+      if (policy !== 'native' || images.scopedImages || images.imageScope)
         return (
           <ScopedImage
             scope={images.imageScope}
@@ -175,19 +218,23 @@ export function createV1Catalog(policy: ImagePolicy) {
             style={imageStyle(props)}
           />
         );
-      if (
-        src !== props.url ||
-        props.url.startsWith('omochi:') ||
-        props.accessibility?.label
-      )
-        return (
-          <img
-            alt={props.accessibility?.label ?? props.description ?? ''}
-            src={src || undefined}
-            style={imageStyle(props)}
-          />
-        );
-      return <BasicView implementation={v1.A2uiImage} context={context} />;
+      return (
+        <NativeResource uri={props.url}>
+          {(src) =>
+            src !== props.url ||
+            props.url.startsWith('omochi:') ||
+            props.accessibility?.label ? (
+              <img
+                alt={props.accessibility?.label ?? props.description ?? ''}
+                src={src || undefined}
+                style={imageStyle(props)}
+              />
+            ) : (
+              <BasicView implementation={v1.A2uiImage} context={context} />
+            )
+          }
+        </NativeResource>
+      );
     }),
   );
   for (const api of [v1.A2uiRow, v1.A2uiColumn, v1.A2uiList] as const) {
@@ -241,35 +288,52 @@ export function createV1Catalog(policy: ImagePolicy) {
   views.set(
     'Video',
     createComponentImplementation(v1.A2uiVideo, ({ props, context }) => {
-      const src = useResource(props.url);
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return <span role="status">Video unavailable</span>;
-      return props.url.startsWith('omochi:') ? (
-        <video style={{ maxWidth: '100%' }} controls src={src || undefined} />
-      ) : (
-        <BasicView implementation={v1.A2uiVideo} context={context} />
+      return (
+        <NativeResource uri={props.url}>
+          {(src) =>
+            src !== props.url || props.url.startsWith('omochi:') ? (
+              <video
+                style={{ maxWidth: '100%' }}
+                controls
+                src={src || undefined}
+              />
+            ) : (
+              <BasicView implementation={v1.A2uiVideo} context={context} />
+            )
+          }
+        </NativeResource>
       );
     }),
   );
   views.set(
     'AudioPlayer',
     createComponentImplementation(v1.A2uiAudioPlayer, ({ props, context }) => {
-      const src = useResource(props.url);
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return <span role="status">Audio unavailable</span>;
-      return props.url.startsWith('omochi:') ? (
-        <div>
-          <audio
-            controls
-            aria-label={props.accessibility?.label ?? props.description}
-            src={src || undefined}
-          />
-          {props.description && <p>{props.description}</p>}
-        </div>
-      ) : (
-        <BasicView implementation={v1.A2uiAudioPlayer} context={context} />
+      return (
+        <NativeResource uri={props.url}>
+          {(src) =>
+            src !== props.url || props.url.startsWith('omochi:') ? (
+              <div>
+                <audio
+                  controls
+                  aria-label={props.accessibility?.label ?? props.description}
+                  src={src || undefined}
+                />
+                {props.description && <p>{props.description}</p>}
+              </div>
+            ) : (
+              <BasicView
+                implementation={v1.A2uiAudioPlayer}
+                context={context}
+              />
+            )
+          }
+        </NativeResource>
       );
     }),
   );
@@ -280,9 +344,11 @@ export function createV1Catalog(policy: ImagePolicy) {
       ([name, component]) => views.get(name) ?? component,
     ),
     [
-      ...[...catalog.functions.values()].filter(
-        (fn) => !modernBooleans.some((b) => b.name === fn.name),
-      ),
+      ...[...catalog.functions.values()]
+        .filter((fn) => !modernBooleans.some((b) => b.name === fn.name))
+        .map((fn) =>
+          fn.name === 'length' ? { ...fn, schema: lengthArguments } : fn,
+        ),
       ...modernBooleans,
       mergeObjectsFunction,
       nullInputFunction,

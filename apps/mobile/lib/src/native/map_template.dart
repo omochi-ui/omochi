@@ -1,12 +1,31 @@
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
+import '../surface_update.dart';
+
 typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
 
 // Core expands arrays only. Omochi also iterates objects, where each
 // key denotes a single JSON Pointer segment. Keep the original model so edits,
 // absolute references and actions all address the same surface.
 final _instances = Expando<_Children>();
+
+// A client edit can populate a previously empty object template without a
+// wire update. Check the entire graph once per change, shared across rows.
+final _expansions = Expando<core.ReadonlySignal<bool>>();
+
+bool _canExpand(core.SurfaceModel surface) {
+  final valid = _expansions[surface] ??= core.computed(() {
+    surface.dataModel.watch<Object?>('/').value;
+    try {
+      validateExpansion(surface);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  });
+  return valid.value;
+}
 
 List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   final context = parent.context!;
@@ -19,6 +38,10 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   if (rows is! Map) {
     _instances[parent]?.clear();
     return props.children('children');
+  }
+  if (!_canExpand(context.surface)) {
+    _instances[parent]?.clear();
+    return const [];
   }
   final children = _instances[parent] ??= _Children(parent);
   children.begin();
@@ -74,10 +97,15 @@ class _Children {
     final base = '${id.length}:$id:$path';
     final occurrence = _counts.update(base, (n) => n + 1, ifAbsent: () => 0);
     index ??= context.dataContext.index;
-    final key = '$base:$index:$occurrence';
+    // Keep the element when an earlier row disappears. Core's DataContext
+    // has an immutable index, so renew only its bindings when it moves.
+    final key = '$base:$occurrence';
     _seen.add(key);
     final old = _active[key];
-    if (identical(old?.context.componentModel, component)) return old;
+    if (identical(old?.context.componentModel, component) &&
+        old?.context.dataContext.index == index) {
+      return old;
+    }
     old?.dispose();
     return _active[key] = _Item(
       key,

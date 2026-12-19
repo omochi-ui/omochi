@@ -3,11 +3,11 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from omochi_ui.errors import DeclarationError
+from omochi_ui.errors import DeclarationError, ProtocolError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
 from omochi_ui.snapshot import A2uiSnapshot
-from omochi_ui.v1 import component_id, expression
+from omochi_ui.v1 import component_id, expression, validate_client
 
 
 def fixture(name: str) -> Any:
@@ -41,6 +41,22 @@ class WireTests(unittest.TestCase):
             self.assertEqual(component_id(case["key"]), case["id"])
         for case in fixture("expressions"):
             self.assertEqual(expression(case["input"]), case["expected"])
+
+    def test_catalog_sites(self) -> None:
+        custom = fixture("basic")["custom"]
+        children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
+        root = Node("root", "Column", {}, [Slot("/children", "list", children)])
+        declaration = Declaration("main", "urn:test:catalog", root, {})
+        messages = Reconciler(version="1.0").render(
+            declaration,
+            (
+                ("Badge", "children", "children"),
+                ("Badge", "dynamic", "expression"),
+            ),
+        )
+        self.assertEqual(
+            messages[1]["updateComponents"]["components"][1], custom["expected"]
+        )
 
     def test_reconcile(self) -> None:
         basic = fixture("basic")
@@ -93,6 +109,47 @@ class WireTests(unittest.TestCase):
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
 
+    def test_timestamp_contract(self) -> None:
+        frame = fixture("actions")[0]
+        for test in fixture("invalid")["timestamps"]:
+            frame["action"]["timestamp"] = test["value"]
+            if test["valid"]:
+                validate_client(frame, {"main"}, "demo")
+            else:
+                with self.assertRaises(ProtocolError):
+                    validate_client(frame, {"main"}, "demo")
+
+    def test_generation_metadata(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")["generations"]
+        for message in case["messages"]:
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages(), case["replay"])
+
+    def test_static_custom_fields(self) -> None:
+        snapshot = A2uiSnapshot()
+        components = [
+            {
+                "component": "Inspector",
+                "id": "root",
+                "catalogId": "other",
+                "payload": {"@call": "marker", "catalogId": "other"},
+            }
+        ]
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s",
+                    "catalogId": "custom",
+                    "components": components,
+                },
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"], components
+        )
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
@@ -126,9 +183,27 @@ class WireTests(unittest.TestCase):
                 "main", ir["catalogId"], node(ir["root"]), case["before"]
             )
             reconciler = Reconciler(version="1.0")
-            reconciler.render(declaration)
+            initial = reconciler.render(declaration)
+            client = A2uiSnapshot()
+            if "edit" in case:
+                for message in initial:
+                    client.apply(message)
+                client.apply(case["edit"])
+                declaration.data = case["rejected"]
+                with self.assertRaises(DeclarationError):
+                    reconciler.render(declaration)
+                declaration.data = case["before"]
+                self.assertEqual(reconciler.render(declaration), [])
             declaration.data = case["after"]
-            self.assertEqual(reconciler.render(declaration), case["messages"])
+            changes = reconciler.render(declaration)
+            self.assertEqual(changes, case["messages"])
+            if "edit" in case:
+                for message in changes:
+                    client.apply(message)
+                self.assertEqual(
+                    client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                    case["expectedInputs"],
+                )
 
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}

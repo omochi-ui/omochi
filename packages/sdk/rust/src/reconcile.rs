@@ -40,7 +40,15 @@ impl Reconciler {
         }
     }
 
-    pub fn render(&mut self, mut declaration: Declaration) -> Result<Vec<Value>> {
+    pub fn render(&mut self, declaration: Declaration) -> Result<Vec<Value>> {
+        self.render_with_sites(declaration, &BTreeMap::new())
+    }
+
+    pub(crate) fn render_with_sites(
+        &mut self,
+        mut declaration: Declaration,
+        sites: &crate::v1::CatalogSites,
+    ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let missing: Vec<_> = declaration
             .required_capabilities
@@ -60,6 +68,8 @@ impl Reconciler {
                 &mut declaration.root,
                 &mut BTreeSet::new(),
                 &declaration.catalog_id,
+                sites,
+                false,
             )?;
         }
         let (component_values, components) = flatten(&declaration.root);
@@ -73,6 +83,10 @@ impl Reconciler {
             previous = None;
         }
         if let Some(previous) = previous {
+            if self.version == WireVersion::V1 && previous.data.get("") != declaration.data.get("")
+            {
+                return Err(Error::Declaration("cannot patch the empty root key".into()));
+            }
             let changed: Vec<_> = component_values
                 .iter()
                 .filter(|(key, value)| previous.components.get(key) != Some(value))
@@ -165,6 +179,9 @@ fn data_diff(before: &Value, after: &Value, path: &str) -> Vec<Change> {
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
         if !path.is_empty()
+            // Preserve client edits on unchanged inputs. The wire codec
+            // rejects null writes and empty keys on individual fields.
+            && (path != "/inputs" || !left.iter().any(|(key, value)| right.get(key) == Some(value)))
             && (left.get("") != right.get("")
                 || right
                     .iter()

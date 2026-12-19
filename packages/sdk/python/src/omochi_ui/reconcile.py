@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from .errors import CapabilityError
+from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
 from .wire import (
     PROTOCOL_VERSION,
@@ -45,11 +45,23 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
     if _json_equal(before, after):
         return []
     if isinstance(before, dict) and isinstance(after, dict):
-        if path and (
-            not _json_equal(before.get("", ...), after.get("", ...))
-            or any(
-                value is None and (key not in before or before[key] is not None)
-                for key, value in after.items()
+        if (
+            path
+            # Replacing unchanged inputs would overwrite client-side edits.
+            # Fall through to leaf patches and reject unrepresentable values.
+            and (
+                path != "/inputs"
+                or not any(
+                    _json_equal(before[key], after[key])
+                    for key in before.keys() & after.keys()
+                )
+            )
+            and (
+                not _json_equal(before.get("", ...), after.get("", ...))
+                or any(
+                    value is None and (key not in before or before[key] is not None)
+                    for key, value in after.items()
+                )
             )
         ):
             return [(path, True, deepcopy(after))]
@@ -77,7 +89,9 @@ class Reconciler:
         self.capabilities = capabilities or set()
         self._surfaces: dict[str, SurfaceSnapshot] = {}
 
-    def render(self, declaration: Declaration) -> list[dict[str, Any]]:
+    def render(
+        self, declaration: Declaration, sites: tuple[tuple[str, str, str], ...] = ()
+    ) -> list[dict[str, Any]]:
         missing = declaration.required_capabilities - self.capabilities
         if missing:
             raise CapabilityError(
@@ -87,7 +101,7 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components = flatten(declaration.root, declaration.catalog_id)
+        components = flatten(declaration.root, declaration.catalog_id, sites)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -109,6 +123,10 @@ class Reconciler:
                 ]
             )
         else:
+            if self._version == "1.0" and not _json_equal(
+                previous.data.get("", ...), declaration.data.get("", ...)
+            ):
+                raise DeclarationError("cannot patch the empty root key")
             changed = [
                 value
                 for key, value in components.items()

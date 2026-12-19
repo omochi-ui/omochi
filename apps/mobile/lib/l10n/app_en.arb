@@ -9,6 +9,7 @@
   "forget": "Forget",
   "appImage": "App image",
   "retryImage": "Retry image",
+  "mediaUnavailable": "Media playback is unavailable on this platform.",
   "errorImageNeedsNativeHub": "Connect the built-in Hub to load this image",
   "errorOversizedMessage": "A2UI message exceeds 4 MiB",
   "errorInvalidServerMessage": "Expected one A2UI 1.0 server message",

@@ -202,6 +202,16 @@ async fn run() -> Result<()> {
         }
     })
     .await?;
+    let published = hub.subscribe().await.snapshot;
+    for (node, expected) in ids.iter().zip(["1.0", "1.0"]) {
+        let surface = format!("{node}~app/main");
+        anyhow::ensure!(
+            published
+                .iter()
+                .any(|m| m["createSurface"]["surfaceId"] == surface && m["version"] == expected),
+            "wrong published version for {surface}"
+        );
+    }
     let panel = |index: usize| json!({"id":format!("p{index}"),"title":format!("App {index}"),"reference":{"nodeId":ids[index],"serviceId":"app","surfaceId":"main"},"x":index*6,"y":0,"w":6,"h":5});
     let board = boards
         .mutate(

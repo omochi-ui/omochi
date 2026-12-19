@@ -9,6 +9,7 @@
   "forget": "登録を解除",
   "appImage": "アプリの画像",
   "retryImage": "画像を再読み込み",
+  "mediaUnavailable": "この環境ではメディアを再生できません。",
   "errorImageNeedsNativeHub": "この画像を読み込むには内蔵Hubを接続してください",
   "errorOversizedMessage": "A2UIメッセージが4 MiBを超えています",
   "errorInvalidServerMessage": "A2UI 1.0 のサーバーメッセージが1件必要です",

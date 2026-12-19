@@ -1,6 +1,41 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
 use serde_json::{Value, json};
 #[test]
+fn catalog_sites() {
+    use omochi_ui::{ComponentProps, JsonObject, Ui};
+    struct Badge(JsonObject);
+    impl ComponentProps for Badge {
+        const NAME: &'static str = "Badge";
+        const WIRE_SITES: &'static [(&'static str, &'static str)] =
+            &[("children", "children"), ("dynamic", "expression")];
+        fn into_props(self) -> JsonObject {
+            self.0
+        }
+    }
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let custom = &basic["custom"];
+    let mut ui = Ui::new("main", "urn:test:catalog");
+    ui.text_with(
+        "A",
+        omochi_ui::TextOptions {
+            key: Some("a".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+        .unwrap();
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][1],
+        custom["expected"]
+    );
+}
+
+#[test]
 fn reconcile_v1() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
@@ -97,6 +132,17 @@ fn v1_replay() {
         assert_eq!(snapshot.messages(), replay);
     }
     let mut fresh = A2uiSnapshot::new();
+    let mut generations = A2uiSnapshot::new();
+    for message in case["generations"]["messages"].as_array().unwrap() {
+        generations.apply(message).unwrap();
+    }
+    assert_eq!(json!(generations.messages()), case["generations"]["replay"]);
+    let components = json!([{"component":"Inspector","id":"root","catalogId":"other","payload":{"@call":"marker","catalogId":"other"}}]);
+    generations.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"custom","components":components}})).unwrap();
+    assert_eq!(
+        generations.messages().last().unwrap()["updateComponents"]["components"],
+        components
+    );
     let mut cursor = SnapshotCursor::default();
     while let Some(message) = snapshot.next_message(&mut cursor) {
         fresh.apply(&message).unwrap();
@@ -126,12 +172,30 @@ fn v1_data() {
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         let mut r = Reconciler::with_version([], WireVersion::V1);
         declaration.data = case["before"].as_object().unwrap().clone();
-        r.render(declaration.clone()).unwrap();
+        let initial = r.render(declaration.clone()).unwrap();
+        let mut client = omochi_ui::A2uiSnapshot::new();
+        if let Some(edit) = case.get("edit") {
+            for message in &initial {
+                client.apply(message).unwrap();
+            }
+            client.apply(edit).unwrap();
+            let mut bad = declaration.clone();
+            bad.data = case["rejected"].as_object().unwrap().clone();
+            assert!(r.render(bad).is_err());
+            assert!(r.render(declaration.clone()).unwrap().is_empty());
+        }
         declaration.data = case["after"].as_object().unwrap().clone();
-        assert_eq!(
-            Value::Array(r.render(declaration).unwrap()),
-            case["messages"]
-        );
+        let changes = r.render(declaration).unwrap();
+        if case.get("edit").is_some() {
+            for message in &changes {
+                client.apply(message).unwrap();
+            }
+            assert_eq!(
+                client.messages()[2]["updateDataModel"]["value"]["inputs"],
+                case["expectedInputs"]
+            );
+        }
+        assert_eq!(Value::Array(changes), case["messages"]);
     }
 }
 
@@ -141,12 +205,12 @@ fn replay_depth_includes_update_envelope() {
     s.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"test"}}))
         .unwrap();
     let patch = |n| json!({"version":"1.0","updateDataModel":{"surfaceId":"s","path":"/a".repeat(n),"value":1}});
-    s.apply(&patch(125)).unwrap();
+    s.apply(&patch(124)).unwrap();
     let before = s.messages();
     for m in &before {
         let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
     }
-    assert!(s.apply(&patch(126)).is_err());
+    assert!(s.apply(&patch(125)).is_err());
     assert_eq!(before, s.messages());
 }
 
@@ -164,7 +228,17 @@ fn client_frames_follow_the_surface_generation() {
     let action = &cases[0];
     let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"demo"}});
     s.apply(&create).unwrap();
+    assert!(s.check_client(action, None).is_err());
+    s.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":action["action"]["sourceComponentId"],"component":"Button"}]}})).unwrap();
     s.check_client(action, None).unwrap();
+    for test in invalid["timestamps"].as_array().unwrap() {
+        let mut frame = action.clone();
+        frame["action"]["timestamp"] = test["value"].clone();
+        assert_eq!(
+            s.check_client(&frame, None).is_ok(),
+            test["valid"].as_bool().unwrap()
+        );
+    }
     let before = s.client_generation(action).unwrap();
     for m in invalid["inbound"].as_array().unwrap() {
         assert!(s.check_client(m, None).is_err());
@@ -175,4 +249,5 @@ fn client_frames_follow_the_surface_generation() {
     assert!(!s.is_expired_client(&invalid["inbound"][0]));
     s.apply(&create).unwrap();
     assert_ne!(s.client_generation(action), Some(before));
+    assert!(s.check_client(action, None).is_err());
 }

@@ -225,6 +225,9 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
         return;
     }
     let mut handles: BTreeMap<String, (String, SurfaceHandle)> = BTreeMap::new();
+    // A new handle becomes an action target only once the browser has
+    // acknowledged applying the batch that introduced it.
+    let mut pending_surface: Option<String> = None;
     let mut waiting = None;
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let code = loop {
@@ -241,13 +244,18 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                 };
                 let Ok(value) = serde_json::from_str::<Value>(&text) else { break 1002 };
                 if value["omochi"] != "images/1" {
-                    if hub.action(value).await.is_err() { break 1002 }
+                    let Some(id) = value.get("action").or_else(|| value.get("error")).and_then(|v| v["surfaceId"].as_str()) else { break 1002 };
+                    if pending_surface.as_deref() == Some(id) { continue; }
+                    let Some((_, handle)) = handles.get(id) else { continue };
+                    if handle.is_cancelled() { continue }
+                    if handle.action(value).await.is_err() && !handle.is_cancelled() { break 1002 }
                     continue;
                 }
                 match value["kind"].as_str() {
                     Some("ack") => {
                         let Some(sequence) = value["sequence"].as_u64() else { break 1002 };
                         if waiting != Some(sequence) || subscription.acknowledge(sequence).is_err() { break 1002 }
+                        pending_surface = None;
                         waiting = None;
                     }
                     Some("release") => {
@@ -281,6 +289,7 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     let surface = handle.surface_id();
                     if !handles.contains_key(surface) {
                         if handles.len() >= MAX_HANDLES || handles.keys().map(String::len).sum::<usize>() + surface.len() > MAX_HANDLE_BYTES { break 1009 }
+                        pending_surface = Some(surface.to_owned());
                         handles.insert(surface.into(), (uuid::Uuid::new_v4().simple().to_string(), handle.clone()));
                     }
                     handles.get(surface).map(|(token, _)| token.clone())
@@ -477,6 +486,75 @@ mod tests {
         }
         socket.close(None).await.unwrap();
         hub.shutdown();
+        server.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_and_stdio_actions_cannot_follow_a_reused_id() {
+        let (sdk, bridge) = tokio::io::duplex(65536);
+        let (input, output) = tokio::io::split(bridge);
+        let (hub, backend) = Hub::attach_stdio(input, output);
+        let (input, output) = tokio::io::split(sdk);
+        let mut input = FramedRead::new(input, LinesCodec::new());
+        let mut output = FramedWrite::new(output, LinesCodec::new());
+        let mut updates = hub.subscribe().await.events;
+        let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        let action = |name: &str| json!({"version":"1.0","action":{"surfaceId":"main","sourceComponentId":"go","name":name,"timestamp":"2026-12-17T00:00:00Z","context":{}}});
+        output.send(create.to_string()).await.unwrap();
+        updates.recv().await.unwrap();
+        let (mut socket, server, _root) = connect_browser(&hub).await;
+        let mut batch = recv(&mut socket).await;
+        // Stall the first ACK while the service replaces the same Surface.
+        for update in [
+            json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}),
+            create,
+        ] {
+            output.send(update.to_string()).await.unwrap();
+            updates.recv().await.unwrap();
+        }
+        send(&mut socket, action("stale")).await;
+        loop {
+            send(
+                &mut socket,
+                json!({"omochi":"images/1","kind":"ack","sequence":batch["sequence"]}),
+            )
+            .await;
+            batch = recv(&mut socket).await;
+            if batch["message"].get("createSurface").is_some() {
+                break;
+            }
+        }
+        send(&mut socket, action("before-ack")).await;
+        send(
+            &mut socket,
+            json!({"omochi":"images/1","kind":"ack","sequence":batch["sequence"]}),
+        )
+        .await;
+        send(&mut socket, action("current")).await;
+        let read = async |input: &mut FramedRead<_, LinesCodec>| {
+            let line = tokio::time::timeout(Duration::from_secs(3), input.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        assert_eq!(read(&mut input).await, action("current"));
+        // On the current-thread runtime the writer cannot poll between the
+        // enqueue and the uncontended state update simulating a replacement.
+        hub.action(action("queued")).await.unwrap();
+        {
+            let mut state = hub.standalone.as_ref().unwrap().state.try_lock().unwrap();
+            let scope = state.scopes.get_mut("main").unwrap();
+            scope.stop.cancel();
+            scope.stop = CancellationToken::new();
+            scope.generation += 1;
+        }
+        hub.action(action("after")).await.unwrap();
+        assert_eq!(read(&mut input).await, action("after"));
+        socket.close(None).await.unwrap();
+        hub.shutdown();
+        backend.await.unwrap().unwrap();
         server.await.unwrap().unwrap();
     }
 

@@ -113,8 +113,9 @@ libgstreamer-plugins-base1.0-dev`. Distribute all of
 GStreamer, and an unlocked Secret Service keyring such as GNOME Keyring or
 KWallet. There is no plaintext fallback when protected storage is unavailable.
 GApplication delivers invitation URLs to the existing window through a single
-instance. Linux Video playback is unsupported because a2ui_flutter's video plugin
-has no Linux implementation.
+instance. AudioPlayer and Video playback controls are unavailable on Linux
+and Windows because the bundled video_player plugin lacks backends for both.
+Hub surfaces omit Video posters to keep image requests within the Hub policy.
 
 After extracting the bundle to a permanent location, run the bundled registration
 script if you want browsers to open `omochi://` links. This changes the current

@@ -158,11 +158,15 @@ export class Runtime<
     return ui.build();
   }
   render(surfaceId = 'main'): A2UIMessage[] {
-    return this.reconciler.render(this.declaration(surfaceId));
+    return this.reconciler.render(
+      this.declaration(surfaceId),
+      this.catalog.wireSites,
+    );
   }
   surface(surfaceId = 'main'): A2UIMessage[] {
     return new Reconciler(this.reconciler.capabilities, this.version).render(
       this.declaration(surfaceId),
+      this.catalog.wireSites,
     );
   }
   private enqueue<T>(work: () => Promise<T>): Promise<T> {

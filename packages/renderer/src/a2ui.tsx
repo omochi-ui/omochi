@@ -11,6 +11,7 @@ import {
   type ServerMessage,
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
+import { validateExpansion } from './expansion.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -73,6 +74,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     },
     apply(messages: readonly ServerMessage[], budget?: RenderBudget) {
       if (closed) throw new Error('Renderer is closed');
+      let changed = false;
       applying = true;
       try {
         for (const message of messages) {
@@ -99,13 +101,15 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             if ('updateComponents' in message) {
               for (const node of message.updateComponents.components)
                 validateCatalog(node, surface.defaultCatalog?.id ?? '');
+              validateExpansion(surface, message.updateComponents.components);
             }
             processor.processMessages([message]);
           }
+          changed = true;
         }
       } finally {
         applying = false;
-        publish();
+        if (changed) publish();
       }
     },
     reset() {

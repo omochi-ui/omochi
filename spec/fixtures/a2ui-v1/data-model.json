@@ -167,5 +167,46 @@
         }
       }
     ]
+  },
+  {
+    "before": {
+      "inputs": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
   }
 ]

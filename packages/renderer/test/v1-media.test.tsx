@@ -1,0 +1,162 @@
+import { expect } from 'bun:test';
+import { test } from '@omochi-ui/core/testing';
+import type { ImagePolicy } from '@omochi-ui/core/browser';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { createA2uiRenderer, SurfaceView } from '../src/a2ui.js';
+import { createV1Catalog } from '../src/resources.js';
+import type { BrowserImageScope } from '../src/images.js';
+
+function renderMedia(
+  policy: ImagePolicy,
+  scopedImages = false,
+  imageScope?: BrowserImageScope,
+) {
+  const catalog = createV1Catalog(policy);
+  const renderer = createA2uiRenderer({ catalogs: [catalog], onMessage() {} });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const requests: string[] = [];
+  const resolveResource = (uri: string) => {
+    requests.push(uri);
+    return uri.replace('asset:', 'https://media.example/');
+  };
+  const text = '![label](https://media.example/markdown.png)';
+  const log = '![log](report.png) **failed**';
+  renderer.apply([
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'main',
+        catalogId: catalog.id,
+        dataModel: { label: 'Ready' },
+        components: [
+          {
+            id: 'root',
+            component: 'Column',
+            children: ['photo', 'video', 'audio', 'markdown', 'log', 'label'],
+          },
+          { id: 'photo', component: 'Image', url: 'asset:photo' },
+          { id: 'video', component: 'Video', url: 'asset:clip' },
+          {
+            id: 'audio',
+            component: 'AudioPlayer',
+            url: 'asset:sound',
+            description: 'Description',
+          },
+          { id: 'markdown', component: 'Text', text },
+          {
+            id: 'log',
+            component: 'Text',
+            text: log,
+            '@metadata': { extensions: { omochiMarkdown: false } },
+          },
+          { id: 'label', component: 'Text', text: { '@path': '/label' } },
+        ],
+      },
+    },
+  ]);
+  const render = () =>
+    flushSync(() =>
+      root.render(
+        <SurfaceView
+          processor={renderer.processor}
+          surfaceId="main"
+          scopedImages={scopedImages}
+          imageScope={imageScope}
+          resolveResource={resolveResource}
+        />,
+      ),
+    );
+  render();
+  return {
+    container,
+    requests,
+    log,
+    changeLabel(value: unknown) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateDataModel: { surfaceId: 'main', path: '/label', value },
+          },
+        ]),
+      );
+      render();
+    },
+    dispose() {
+      flushSync(() => root.unmount());
+      renderer.close();
+    },
+  };
+}
+
+test('native 1.0 uses host media URLs and honors a plain text override', (t) => {
+  const view = renderMedia('native');
+  t.after(view.dispose);
+  expect(view.container.querySelector('video')?.src).toBe(
+    'https://media.example/clip',
+  );
+  expect(view.container.querySelector('audio')?.src).toBe(
+    'https://media.example/sound',
+  );
+  expect(
+    view.container.querySelector('img[alt=label]')?.getAttribute('src'),
+  ).toBe('https://media.example/markdown.png');
+  expect(view.container.querySelector('img')?.src).toBe(
+    'https://media.example/photo',
+  );
+  expect(view.container.textContent).toContain('Description');
+  expect(view.container.textContent).toContain(view.log);
+  expect(view.requests).not.toContain('report.png');
+});
+
+test('scoped Markdown never falls back to URL fetching when scopes are missing or expired', (t) => {
+  const expired: BrowserImageScope = {
+    signal: AbortSignal.abort(),
+    async load() {
+      throw new Error('expired');
+    },
+  };
+  for (const [policy, scoped, scope] of [
+    ['native', true, undefined],
+    ['native', true, expired],
+    ['hub', false, undefined],
+  ] as const) {
+    const view = renderMedia(policy, scoped, scope);
+    t.after(view.dispose);
+    expect(view.container.querySelector('img')).toBeNull();
+    expect(view.container.querySelectorAll('canvas')).toHaveLength(2);
+    expect(view.requests).not.toContain('https://media.example/markdown.png');
+  }
+});
+
+test('direct 1.0 never calls the host resolver for media or Markdown', (t) => {
+  const view = renderMedia('sdk-png');
+  t.after(view.dispose);
+  expect(view.requests).toEqual([]);
+  expect(view.container.querySelector('audio,video,img')).toBeNull();
+  expect(view.container.querySelectorAll('canvas')).toHaveLength(2);
+});
+
+test('dynamic Text only converts primitives and leaves sibling views mounted', (t) => {
+  const view = renderMedia('native');
+  t.after(view.dispose);
+  const audio = view.container.querySelector('audio');
+  expect(view.container.textContent).toContain('Ready');
+  for (const value of [
+    { toString: 'not a method' },
+    { name: 'Tea' },
+    ['Tea'],
+  ]) {
+    view.changeLabel(value);
+    expect(view.container.textContent).not.toContain('Ready');
+    expect(view.container.textContent).not.toContain('Tea');
+    expect(view.container.textContent).not.toContain('[object Object]');
+    expect(view.container.querySelector('audio')).toBe(audio);
+  }
+  view.changeLabel(42);
+  expect(view.container.textContent).toContain('42');
+  view.changeLabel(false);
+  expect(view.container.textContent).toContain('false');
+});

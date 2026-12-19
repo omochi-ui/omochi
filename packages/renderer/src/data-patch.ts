@@ -7,7 +7,8 @@ import {
   type V1Message,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
-import type { MessageProcessor, ComponentApi } from '@a2ui/web_core';
+import { guardTemplateData, validateExpansion } from './expansion.js';
+import { MessageProcessor, type ComponentApi } from '@a2ui/web_core';
 
 /** Normalize server patches against the live model, preserving unrelated form drafts. */
 export function applyDirectDataPatch<T extends ComponentApi>(
@@ -37,6 +38,7 @@ export function applyDirectDataPatch<T extends ComponentApi>(
     jsonBytes(normalized) + (plan.byteSize ? 9 + plan.byteSize : 0),
   );
   try {
+    guardTemplateData(surface);
     processor.processMessages([
       {
         ...normalized,
@@ -59,7 +61,29 @@ export function applyDirectCreate<T extends ComponentApi>(
   if (!('createSurface' in message)) throw new SessionFault('RenderError');
   const release = budget?.reserve(jsonBytes(message));
   try {
-    processor.processMessages(rendererBatch(message));
+    const batch = rendererBatch(message);
+    const { surfaceId, components, dataModel } = message.createSurface;
+    if (processor.model.getSurface(surfaceId))
+      throw new SessionFault('ProtocolError');
+    if (components || dataModel) {
+      // Web Core publishes before installing inline components. Validate the
+      // entire normalized create in isolation so failed attempts emit nothing.
+      const staging = new MessageProcessor(processor.catalogs);
+      try {
+        staging.processMessages(batch);
+        validateExpansion(staging.model.getSurface(surfaceId)!);
+      } finally {
+        staging.dispose();
+      }
+    }
+    try {
+      processor.processMessages(batch);
+      guardTemplateData(processor.model.getSurface(surfaceId)!);
+    } catch (failure) {
+      if (processor.model.getSurface(surfaceId))
+        processor.model.deleteSurface(surfaceId);
+      throw failure;
+    }
   } finally {
     release?.();
   }

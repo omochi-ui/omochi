@@ -99,17 +99,26 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
   assert.ok(!('metadata' in siblingFrame));
   socket.push({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   const replay = fixture('snapshot');
-  for (const message of replay.messages) socket.push(message);
+  for (const message of replay.messages.slice(0, -1)) socket.push(message);
+  const { path, value } = replay.clientEdit;
+  const drafts = model.surfacesMap.get('main')!.dataModel;
+  assert.notEqual(drafts.get(path), value);
+  drafts.set(path, value);
+  socket.push(replay.messages.at(-1));
+  const expectedLive = {
+    ...replay.expectedData,
+    $local: { ...replay.expectedData.$local, draft: value },
+  };
   assert.deepEqual(state.errors, []);
   assert.deepEqual(
     model.surfacesMap.get('main')!.dataModel.get('/'),
-    replay.expectedData,
+    expectedLive,
   );
   const live = model.surfacesMap.get('main')!;
   for (const invalid of [...fixture('invalid').state, replay.messages[0]]) {
     socket.push(invalid);
     assert.equal(model.surfacesMap.get('main'), live);
-    assert.deepEqual(live.dataModel.get('/'), replay.expectedData);
+    assert.deepEqual(live.dataModel.get('/'), expectedLive);
   }
   socket.push({
     version: '1.0',

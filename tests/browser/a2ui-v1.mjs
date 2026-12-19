@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { A2uiSnapshot } from '@omochi-ui/core';
 import { chromium } from './cdp.mjs';
 
 const fixture = (name) =>
@@ -19,6 +20,7 @@ components[0]['@metadata'] = { extensions: { omochiHeading: 'h2' } };
 components[0]['@accessibility'] = { live: 'polite' };
 const sent = [];
 let socket;
+let replay;
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -35,6 +37,10 @@ const server = Bun.serve({
   },
   websocket: {
     open(ws) {
+      if (replay) {
+        for (const item of replay) ws.send(JSON.stringify(item));
+        return;
+      }
       socket = ws;
       for (const item of [
         {
@@ -69,15 +75,15 @@ try {
   browser = await chromium(directory);
   const tab = await browser.tab();
   await tab.command('Page.navigate', { url: server.url.href });
-  async function waitFor(expression) {
+  async function waitFor(expression, page = tab) {
     for (let i = 0; i < 150; i++) {
-      if (await tab.evaluate(expression)) return;
+      if (await page.evaluate(expression)) return;
       await Bun.sleep(50);
     }
     throw Error(
       expression +
         ' ' +
-        (await tab.evaluate('document.body.innerHTML')).slice(0, 1800) +
+        (await page.evaluate('document.body.innerHTML')).slice(0, 1800) +
         ' ' +
         JSON.stringify(sent),
     );
@@ -107,10 +113,33 @@ try {
   const remove = () =>
     send({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   remove();
-  for (const message of messages) send(message);
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) {
+    snapshot.apply(message);
+    send(message);
+  }
   await waitFor(
     "document.body.innerText.includes('tea') && !document.body.innerText.includes('water')",
   );
+  // A separate connection receives only the materialized replay.
+  replay = snapshot.messages();
+  assert.deepEqual(
+    replay.find((m) => m.updateDataModel).updateDataModel.value,
+    (await fixture('snapshot')).expectedData,
+  );
+  const fresh = await browser.tab();
+  await fresh.command('Page.navigate', { url: server.url.href });
+  await waitFor(
+    "document.body.innerText.includes('tea') && !document.body.innerText.includes('water')",
+    fresh,
+  );
+  const labels =
+    "Array.from(document.querySelectorAll('.omochi-surface')).map(e=>e.innerText).find(t=>t.includes('tea'))";
+  const liveText = await tab.evaluate(labels);
+  assert.ok(liveText);
+  assert.equal(await fresh.evaluate(labels), liveText);
+  replay = undefined;
+  await tab.command('Page.bringToFront');
   for (const [sample, dataModel, check] of [
     [
       list,

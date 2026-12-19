@@ -1,5 +1,5 @@
 import * as v1 from './v1.js';
-import { BASIC_CATALOG } from './catalog.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { WireVersion } from './types.js';
 import { setOwn } from './json.js';
@@ -38,7 +38,7 @@ export class SurfaceWire {
         (path === '/' &&
           (!value || typeof value !== 'object' || Array.isArray(value))) ||
         bytes(path) > 8192 ||
-        parts.length > 125 ||
+        parts.length > 124 ||
         (path !== '/' &&
           parts.some(
             (part) =>
@@ -64,6 +64,7 @@ export class SurfaceWire {
 export function flatten(
   root: NodeIR,
   catalogId: string,
+  sites?: WireSites,
 ): Map<string, JsonObject> {
   if (root.key !== 'root')
     throw new DeclarationError('expected root component');
@@ -103,17 +104,25 @@ export function flatten(
     if (Array.isArray(target)) target[Number(last)] = value;
     else setOwn(target, last, value);
   };
-  const visit = (node: NodeIR): string => {
+  const visit = (node: NodeIR, inTemplate = false): string => {
     const id = v1.componentId(node.key);
     const value: JsonObject = {
       id,
       component: node.component,
-      ...v1.properties(node.props, node.component, catalogId),
+      ...v1.properties(
+        node.props,
+        node.component,
+        catalogId,
+        inTemplate,
+        sites,
+      ),
     };
     if (BASIC_CATALOG.id === catalogId) v1.basic(node.component, value);
     v1.validateChecks(value);
     for (const slot of node.slots ?? []) {
-      const ids = slot.nodes.map(visit);
+      const ids = slot.nodes.map((child) =>
+        visit(child, inTemplate || slot.kind === 'template'),
+      );
       if (slot.kind === 'single') {
         if (ids.length !== 1)
           throw new Error(

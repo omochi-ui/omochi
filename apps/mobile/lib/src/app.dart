@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart' as modern;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import '../l10n/generated/app_messages.dart';
@@ -23,7 +24,10 @@ class MobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Omochi',
-    localizationsDelegates: AppMessages.localizationsDelegates,
+    localizationsDelegates: const [
+      ...AppMessages.localizationsDelegates,
+      modern.GlobalMaterialLocalizations.delegate,
+    ],
     supportedLocales: AppMessages.supportedLocales,
     theme: ThemeData(
       colorSchemeSeed: const Color(0xff6450aa),

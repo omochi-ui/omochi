@@ -29,7 +29,7 @@ impl SurfaceWire<'_> {
         if value.as_ref().is_some_and(Value::is_null)
             || (path == "/" && !value.as_ref().is_some_and(Value::is_object))
             || path.len() > 8192
-            || path.split('/').count() > 126
+            || path.split('/').count() > 125
             || (path != "/"
                 && path.split('/').skip(1).any(|s| {
                     matches!(s, "" | "__proto__" | "constructor" | "prototype")

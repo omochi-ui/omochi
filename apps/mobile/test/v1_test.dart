@@ -106,6 +106,22 @@ void main() {
     },
   );
   final snapshot = fixture('snapshot');
+  test('resetting the form preserves an unsent local edit', () {
+    final hub = HubSession();
+    addTearDown(hub.dispose);
+    final messages = snapshot['messages'] as List;
+    for (final message in messages.take(messages.length - 1)) {
+      hub.receive(message);
+    }
+    final data = hub.contextForSurface('main').dataModel;
+    final edit = snapshot['clientEdit'];
+    expect(data.get(edit['path']), isNot(edit['value']));
+    data.set(edit['path'], edit['value']);
+    hub.receive(messages.last);
+    expect(hub.error, isNull);
+    expect(data.get(r'/$local/form'), 'reset');
+    expect(data.get(edit['path']), edit['value']);
+  });
   for (final (i, message) in (fixture('invalid')['state'] as List).indexed) {
     test('reject invalid state $i before updating the live model', () {
       final hub = HubSession();
@@ -118,11 +134,12 @@ void main() {
       final root = model.componentsModel.get('root');
       hub.receive(message);
       expect(hub.error, isNotNull);
+      expect(hub.surfaceIds, ['main']);
       expect(model.dataModel.get('/'), snapshot['expectedData']);
       expect(model.componentsModel.get('root'), same(root));
     });
   }
-  for (final style in ['ordered', 'unordered']) {
+  for (final style in [null, 'none', 'ordered', 'unordered']) {
     testWidgets(
       '$style object rows preserve repeated children, indices and actions',
       (tester) async {
@@ -145,9 +162,10 @@ void main() {
               {
                 'id': 'root',
                 'component': 'List',
-                '@metadata': {
-                  'extensions': {'omochiListStyle': style},
-                },
+                if (style != null)
+                  '@metadata': {
+                    'extensions': {'omochiListStyle': style},
+                  },
                 'children': {'path': '/items', 'componentId': 'row'},
               },
               {
@@ -274,6 +292,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('100'), findsOneWidget);
     expect(find.text('Tea'), findsOneWidget);
+    hub.contextForSurface('main').dataModel.set('/items/a~1b', null);
+    await tester.pumpAndSettle();
+    expect(find.text('100'), findsOneWidget);
+    expect(find.text('Tea'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     hub.dispose();
   });
@@ -295,9 +317,17 @@ void main() {
             {
               'id': 'root',
               'component': 'Column',
-              'children': ['plain', 'icon'],
+              'children': ['plain', 'log', 'icon'],
             },
             {'id': 'plain', 'component': 'Text', 'text': '**literal**'},
+            {
+              'id': 'log',
+              'component': 'Text',
+              '@metadata': {
+                'extensions': {'omochiMarkdown': false},
+              },
+              'text': '![log](report.png) **failed**',
+            },
             {
               'id': 'icon',
               'component': 'Text',
@@ -318,6 +348,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('**literal**'), findsOneWidget);
+      expect(find.text('![log](report.png) **failed**'), findsOneWidget);
       expect(scope.images, [uri]);
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();

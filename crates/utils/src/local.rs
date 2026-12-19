@@ -19,9 +19,14 @@ struct State {
     snapshot: A2uiSnapshot,
     events: fanout::Sender,
 }
+struct PendingAction {
+    message: Value,
+    generation: Option<u64>,
+}
+
 pub struct LocalTransport {
     state: Arc<Mutex<State>>,
-    input: mpsc::Receiver<queue::Entry<Value>>,
+    input: mpsc::Receiver<queue::Entry<PendingAction>>,
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
     endpoint: LocalEndpoint,
@@ -88,7 +93,14 @@ impl LocalTransport {
         Ok(())
     }
     pub async fn receive(&mut self) -> Result<Option<Value>> {
-        Ok(self.input.recv().await.map(|entry| entry.into_parts().0))
+        while let Some(entry) = self.input.recv().await {
+            let (pending, _charge) = entry.into_parts();
+            let state = self.state.lock().await;
+            if pending.generation == state.snapshot.client_generation(&pending.message) {
+                return Ok(Some(pending.message));
+            }
+        }
+        Ok(None)
     }
     pub async fn close(&mut self) {
         self.stop.cancel();
@@ -111,7 +123,7 @@ impl Drop for LocalTransport {
 async fn connection(
     stream: LocalStream,
     state: Arc<Mutex<State>>,
-    input: queue::Sender<Value>,
+    input: queue::Sender<PendingAction>,
 ) -> Result<()> {
     let (snapshot, mut events) = {
         let state = state.lock().await;
@@ -145,7 +157,14 @@ async fn connection(
                     continue;
                 }
                 state.snapshot.check_client(&value, None)?;
-                input.try_send(value, line.len())?;
+                let generation = state.snapshot.client_generation(&value);
+                input.try_send(
+                    PendingAction {
+                        message: value,
+                        generation,
+                    },
+                    line.len(),
+                )?;
             }
         }
         Ok::<(), anyhow::Error>(())
@@ -311,7 +330,7 @@ mod tests {
         let mut transport = LocalTransport::bind(options).await.unwrap();
         for id in ["a", "b"] {
             transport
-                .send(&json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test"}}))
+                .send(&json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
                 .await
                 .unwrap();
         }
@@ -325,17 +344,36 @@ mod tests {
                 .unwrap();
             serde_json::from_str::<Value>(&line).unwrap()
         };
-        for _ in 0..2 {
+        for _ in 0..4 {
             read(&mut client).await;
         }
+        let action = |surface: &str, name: &str| {
+            json!({"version":"1.0","action":{"name":name,"surfaceId":surface,"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","context":{}}}).to_string()
+        };
+        client.send(action("a", "queued")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while transport.input.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         transport
             .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
             .await
             .unwrap();
         assert_eq!(read(&mut client).await["deleteSurface"]["surfaceId"], "a");
-        for id in ["a", "b"] {
-            client.send(json!({"version":"1.0","action":{"name":"run","surfaceId":id,"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","context":{}}}).to_string()).await.unwrap();
-        }
+        client.send(action("a", "late")).await.unwrap();
+        client.send(action("b", "sibling")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while transport.input.len() < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        transport.send(&json!({"version":"1.0","createSurface":{"surfaceId":"a","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
+        read(&mut client).await;
         let action = tokio::time::timeout(Duration::from_secs(3), transport.receive())
             .await
             .unwrap()
@@ -354,7 +392,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let options = LocalServerOptions::new("slow").with_runtime_dir(root.path().join("private"));
         let mut transport = LocalTransport::bind(options).await.unwrap();
-        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
+        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
         let mut slow = UnixStream::connect(transport.socket_path()).await.unwrap();
         // Receiving an action proves the connection has taken its subscription.
         slow.write_all(
@@ -392,7 +430,7 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(result, Ok(0)) || result.is_err());
-        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
+        transport.send(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
         let mut idle = UnixStream::connect(transport.socket_path()).await.unwrap();
         idle.write_all(
             b"{\"version\":\"1.0\",\"action\":{\"context\":{},\"sourceComponentId\":\"root\",\"timestamp\":\"2026-12-17T01:00:00Z\",\"surfaceId\":\"main\",\"name\":\"click\"}}\n",
@@ -403,11 +441,13 @@ mod tests {
             transport.receive().await.unwrap().unwrap()["action"]["name"],
             "click"
         );
-        let mut replay = vec![0; 74];
-        idle.read_exact(&mut replay).await.unwrap();
+        let mut idle = Framed::new(idle, LinesCodec::new());
+        for _ in 0..2 {
+            idle.next().await.unwrap().unwrap();
+        }
         let socket = transport.socket_path().to_owned();
         transport.close().await;
-        assert_eq!(idle.read(&mut byte).await.unwrap(), 0);
+        assert!(idle.next().await.is_none());
         assert!(!socket.exists());
         assert!(!root.path().join("svc-native~/manifest.json").exists());
     }
