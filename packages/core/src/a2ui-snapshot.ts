@@ -127,6 +127,7 @@ export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
 ) {
+  if (!validCommon(node)) throw new Error('invalid component');
   if ('@catalogId' in node && node['@catalogId'] !== catalog)
     throw new Error('component catalog mismatch');
   function calls(v: unknown): void {
