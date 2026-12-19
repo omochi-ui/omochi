@@ -24,6 +24,7 @@ export function createActionMessage(action: ActionPayload) {
     context,
     userMessage,
     catalogId,
+    metadata,
   } = action;
   return {
     version: '1.0' as const,
@@ -35,6 +36,7 @@ export function createActionMessage(action: ActionPayload) {
       context,
       ...(userMessage === undefined ? {} : { userMessage }),
       ...(catalogId === undefined ? {} : { catalogId }),
+      ...(metadata === undefined ? {} : { metadata }),
     },
   };
 }

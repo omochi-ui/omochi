@@ -10,7 +10,7 @@ import {
   type ServerMessage,
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
-import { validateComponentCatalog } from './catalog.js';
+import { installCatalogValidation } from './catalog.js';
 import { validateExpansion } from './expansion.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -52,6 +52,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       options.onMessage(createActionMessage(action));
     },
   );
+  installCatalogValidation(processor);
   let snapshot: readonly string[] = [];
   const publish = () => {
     snapshot = [...processor.model.surfacesMap.keys()];
@@ -99,8 +100,6 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             applyDirectDataPatch(processor, message, budget);
           } else {
             if ('updateComponents' in message) {
-              for (const node of message.updateComponents.components)
-                validateComponentCatalog(node, surface.defaultCatalog);
               validateExpansion(surface, message.updateComponents.components);
             }
             processor.processMessages([message]);

@@ -1,4 +1,4 @@
-import { validateComponentCatalog } from './catalog.js';
+import { installCatalogValidation } from './catalog.js';
 import { rendererBatch } from './messages.js';
 import {
   SessionFault,
@@ -66,16 +66,11 @@ export function applyDirectCreate<T extends ComponentApi>(
     const { surfaceId, components, dataModel } = message.createSurface;
     if (processor.model.getSurface(surfaceId))
       throw new SessionFault('ProtocolError');
-    if (components) {
-      const catalog = processor.catalogs.find(
-        (c) => c.id === message.createSurface.catalogId,
-      );
-      for (const node of components) validateComponentCatalog(node, catalog);
-    }
     if (components || dataModel) {
       // Web Core publishes before installing inline components. Validate the
       // entire normalized create in isolation so failed attempts emit nothing.
       const staging = new MessageProcessor(processor.catalogs);
+      installCatalogValidation(staging);
       try {
         staging.processMessages(batch);
         validateExpansion(staging.model.getSurface(surfaceId)!);

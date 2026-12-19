@@ -214,7 +214,10 @@ export function createV1Catalog(policy: ImagePolicy) {
           <ScopedImage
             scope={images.imageScope}
             uri={props.url}
-            description={props.accessibility?.label ?? props.description ?? ''}
+            description={
+              displayText(props.accessibility?.label) ||
+              displayText(props.description)
+            }
             style={imageStyle(props)}
           />
         );
@@ -225,7 +228,10 @@ export function createV1Catalog(policy: ImagePolicy) {
             props.url.startsWith('omochi:') ||
             props.accessibility?.label ? (
               <img
-                alt={props.accessibility?.label ?? props.description ?? ''}
+                alt={
+                  displayText(props.accessibility?.label) ||
+                  displayText(props.description)
+                }
                 src={src || undefined}
                 style={imageStyle(props)}
               />
@@ -287,52 +293,54 @@ export function createV1Catalog(policy: ImagePolicy) {
   }
   views.set(
     'Video',
-    createComponentImplementation(v1.A2uiVideo, ({ props, context }) => {
+    createComponentImplementation(v1.A2uiVideo, ({ props }) => {
+      const images = useContext(ResourceContext);
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return <span role="status">Video unavailable</span>;
+      // A poster is an image. Never load it outside a scoped image resolver.
+      const poster =
+        !images.scopedImages &&
+        !images.imageScope &&
+        typeof props.posterUrl === 'string' &&
+        props.posterUrl
+          ? images.resolve(props.posterUrl)
+          : undefined;
       return (
-        <NativeResource uri={props.url}>
-          {(src) =>
-            src !== props.url || props.url.startsWith('omochi:') ? (
-              <video
-                style={{ maxWidth: '100%' }}
-                controls
-                src={src || undefined}
-              />
-            ) : (
-              <BasicView implementation={v1.A2uiVideo} context={context} />
-            )
-          }
-        </NativeResource>
+        <video
+          {...accessible(props.accessibility)}
+          style={{ maxWidth: '100%' }}
+          controls
+          src={images.resolve(props.url) || undefined}
+          poster={poster || undefined}
+        />
       );
     }),
   );
   views.set(
     'AudioPlayer',
-    createComponentImplementation(v1.A2uiAudioPlayer, ({ props, context }) => {
+    createComponentImplementation(v1.A2uiAudioPlayer, ({ props }) => {
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return <span role="status">Audio unavailable</span>;
+      const description = displayText(props.description);
       return (
         <NativeResource uri={props.url}>
-          {(src) =>
-            src !== props.url || props.url.startsWith('omochi:') ? (
-              <div>
-                <audio
-                  controls
-                  aria-label={props.accessibility?.label ?? props.description}
-                  src={src || undefined}
-                />
-                {props.description && <p>{props.description}</p>}
-              </div>
-            ) : (
-              <BasicView
-                implementation={v1.A2uiAudioPlayer}
-                context={context}
+          {(src) => (
+            <div>
+              <audio
+                controls
+                {...accessible(props.accessibility)}
+                aria-label={
+                  displayText(props.accessibility?.label) ||
+                  description ||
+                  undefined
+                }
+                src={src || undefined}
               />
-            )
-          }
+              {description && <p>{description}</p>}
+            </div>
+          )}
         </NativeResource>
       );
     }),
@@ -360,14 +368,15 @@ export function createV1Catalog(policy: ImagePolicy) {
 function accessible(value?: {
   label?: string;
   description?: string;
-  live?: string;
+  live?: 'assertive' | 'off' | 'polite';
   hidden?: boolean;
 }) {
   return {
-    'aria-label': value?.label,
-    'aria-description': value?.description,
+    'aria-label': displayText(value?.label) || undefined,
+    'aria-description': displayText(value?.description) || undefined,
     'aria-live': value?.live,
-    'aria-hidden': value?.hidden,
+    'aria-hidden':
+      typeof value?.hidden === 'boolean' ? value.hidden : undefined,
   };
 }
 

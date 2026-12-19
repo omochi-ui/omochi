@@ -126,4 +126,42 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
   });
   assert.deepEqual(live.dataModel.get('/rows'), [null, null, 3]);
   assert(model.surfacesMap.has('sibling'));
+  // A per-surface expansion refusal must not retract this service's leases.
+  socket.push({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'oversized',
+      catalogId: basic.initialMessages[0].createSurface.catalogId,
+      components: [
+        {
+          id: 'root',
+          component: 'Column',
+          children: { path: '/items', componentId: 'child' },
+        },
+        { id: 'child', component: 'Text', text: 'Item' },
+      ],
+    },
+  });
+  const tooLarge = model.getSurface('oversized')!;
+  live.dataModel.set('/unsent', 'draft');
+  socket.push({
+    version: '1.0',
+    updateDataModel: {
+      surfaceId: 'oversized',
+      path: '/items',
+      value: Array(10000).fill(1),
+    },
+  });
+  socket.push({
+    version: '1.0',
+    updateDataModel: {
+      surfaceId: 'main',
+      path: '/next',
+      value: 42,
+    },
+  });
+  assert.equal(tooLarge.dataModel.get('/items'), undefined);
+  assert.equal(model.getSurface('main'), live);
+  assert.equal(live.dataModel.get('/next'), 42);
+  assert.equal(live.dataModel.get('/unsent'), 'draft');
 });
