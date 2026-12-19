@@ -492,6 +492,33 @@ fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 impl A2uiSnapshot {
+    /// Check the v0.9 envelope even when the surface has already expired.
+    pub fn is_legacy_client_message(value: &Value) -> bool {
+        let Some(message) = value.as_object() else {
+            return false;
+        };
+        if message.get("version").and_then(Value::as_str) != Some("v0.9")
+            || message.contains_key("action") == message.contains_key("error")
+        {
+            return false;
+        }
+        if let Some(action) = message.get("action") {
+            return action.as_object().is_some_and(|action| {
+                ["name", "surfaceId", "sourceComponentId", "timestamp"]
+                    .iter()
+                    .all(|key| action.get(*key).is_some_and(Value::is_string))
+                    && action.get("context").is_some_and(Value::is_object)
+            });
+        }
+        message["error"].as_object().is_some_and(|error| {
+            error.contains_key("code")
+                && error.get("surfaceId").is_some_and(Value::is_string)
+                && error.get("message").is_some_and(Value::is_string)
+                && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
+                    || (error.len() == 4 && error.get("path").is_some_and(Value::is_string)))
+        })
+    }
+
     /// Resolve a client frame against the active surface before dispatch.
     /// Aggregators pass the namespace that was removed from the frame.
     pub fn client_generation(&self, message: &Value) -> Option<u64> {
