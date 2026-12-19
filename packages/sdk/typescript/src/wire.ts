@@ -1,4 +1,4 @@
-import { validateReplayDepth } from '@omochi-ui/core';
+import { validateReplayDepth, validateCatalog } from '@omochi-ui/core';
 import * as v1 from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
@@ -162,7 +162,17 @@ export function flatten(
     }
     if (modern && result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
-    if (modern) scopes.set(id, scope);
+    if (modern) {
+      try {
+        validateCatalog(
+          value,
+          catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
+        );
+      } catch (cause) {
+        throw new DeclarationError(String(cause));
+      }
+      scopes.set(id, scope);
+    }
     result.set(id, value);
     return id;
   };

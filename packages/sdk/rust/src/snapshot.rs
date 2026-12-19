@@ -328,7 +328,7 @@ fn valid_basic(node: &Value) -> bool {
             .is_none_or(|v| v.get("@call").is_some() && expression(v))
 }
 
-fn valid_common(node: &Value, catalog: &Value) -> bool {
+pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
     if node
         .get("@metadata")
         .is_some_and(|m| !crate::valid_metadata(m))
