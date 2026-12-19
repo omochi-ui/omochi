@@ -223,16 +223,38 @@ class LocalHubSession implements LiveSession {
                 throw new SessionFault('ProtocolError');
               this.update(envelope.message, envelope.handle as string | null);
             }
-          } finally {
-            // ACK application of each incremental frame, never wait for global snapshotEnd.
+          } catch (error) {
+            // A rejection disarms only this generation. The Hub can advance
+            // its cursor without accepting actions from an unapplied view.
             socket.send(
               JSON.stringify({
                 omochi: 'images/1',
-                kind: 'ack',
+                kind: 'reject',
                 sequence: this.sequence,
               }),
             );
+            // Use the trusted envelope handle even when the service payload
+            // failed parsing. Drop only the matching lease and displayed view.
+            if (typeof envelope.handle === 'string') {
+              for (const local of this.leases.values()) {
+                if (local.handle !== envelope.handle) continue;
+                const remove = {
+                  version: local.version,
+                  deleteSurface: { surfaceId: local.lease.surfaceId },
+                };
+                if (isA2uiMessage(remove)) this.update(remove, null);
+                break;
+              }
+            }
+            throw error;
           }
+          socket.send(
+            JSON.stringify({
+              omochi: 'images/1',
+              kind: 'ack',
+              sequence: this.sequence,
+            }),
+          );
           return;
         }
         if (

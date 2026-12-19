@@ -165,4 +165,70 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   assert.equal(model.getSurface('main'), live);
   assert.equal(live.dataModel.get('/next'), 42);
   assert.equal(live.dataModel.get('/unsent'), 'draft');
+
+  // Scoped delivery must distinguish a refusal from a successful ACK.
+  const scoped = new A2uiWebSocketClient('ws://localhost/ws', {
+    onProcessor(value) {
+      state.processor = value;
+    },
+    onStatus() {},
+    onError() {},
+  });
+  t.after(() => scoped.close());
+  scoped.connect();
+  const stream = sockets[1]!;
+  stream.onopen!();
+  stream.push({ omochi: 'images/1', kind: 'hello' });
+  let sequence = 0;
+  const deliver = (handle: string, body: object) =>
+    stream.push({
+      omochi: 'images/1',
+      kind: 'update',
+      sequence: ++sequence,
+      handle,
+      message: { version: '1.0', ...body },
+    });
+  for (const surfaceId of ['a', 'b']) {
+    deliver(surfaceId, {
+      createSurface: {
+        surfaceId,
+        catalogId: basic.initialMessages[0].createSurface.catalogId,
+        components: [
+          {
+            id: 'root',
+            component: 'Column',
+            children: { path: '/items', componentId: 'child' },
+          },
+          { id: 'child', component: 'Text', text: 'Item' },
+        ],
+      },
+    });
+  }
+  const views = state.processor!.model;
+  const sibling = views.getSurface('b')!;
+  sibling.dataModel.set('/unsent', 'draft');
+  sent.length = 0;
+  deliver('a', {
+    updateDataModel: {
+      surfaceId: 'a',
+      path: '/items',
+      value: Array(10000).fill(1),
+    },
+  });
+  deliver('b', {
+    updateDataModel: { surfaceId: 'b', path: '/items', value: [7] },
+  });
+  assert.deepEqual(
+    sent.map((frame) => JSON.parse(frame)),
+    [
+      { omochi: 'images/1', kind: 'reject', sequence: 3 },
+      { omochi: 'images/1', kind: 'ack', sequence: 4 },
+    ],
+  );
+  assert.equal(views.getSurface('a'), undefined);
+  assert.equal(views.getSurface('b'), sibling);
+  assert.equal(sibling.dataModel.get('/unsent'), 'draft');
+  assert.deepEqual(sibling.dataModel.get('/items'), [7]);
+  await sibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
+  assert.equal(JSON.parse(sent.at(-1)!).action.name, 'stillLive');
 });

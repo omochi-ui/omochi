@@ -394,7 +394,7 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
             .where((c) => c['id'] == peer.id && c['name'] is String)
             .firstOrNull?['name'] ??
         peer.name;
-    return name.toString().contains(prefix) ? name : '$name · $prefix';
+    return name == 'Gateway $prefix' ? name : '$name · $prefix';
   }
 
   void _retry() {
