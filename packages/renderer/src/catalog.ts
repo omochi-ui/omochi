@@ -23,7 +23,14 @@ export function validateComponentCatalog<T extends ComponentApi>(
   const root = scrapeComponentBehavior(api?.schema, V10_CHILD_REF_OPTIONS);
   if (
     'catalogId' in node &&
-    (root.type !== 'OBJECT' || !Object.hasOwn(root.shape, 'catalogId'))
+    (root.type !== 'OBJECT' ||
+      !Object.hasOwn(root.shape, 'catalogId') ||
+      // Web Core interprets a string catalogId declared beside id as an
+      // inlined ComponentCommon. It can route to another catalog unless
+      // the standard @catalogId already pins the component to this one.
+      (typeof node.catalogId === 'string' &&
+        Object.hasOwn(root.shape, 'id') &&
+        node['@catalogId'] !== id))
   )
     throw new Error('legacy component catalog');
 

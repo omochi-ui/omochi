@@ -250,7 +250,8 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     }) else {
                         // No delivered generation can own this action. Apply the same
                         // frame validation as the gateway before dropping a late click.
-                        if value["version"] == "v0.9" || omochi_ui::A2uiSnapshot::new().is_expired_client(&value) {
+                        if omochi_ui::A2uiSnapshot::is_legacy_client_message(&value)
+                            || omochi_ui::A2uiSnapshot::new().is_expired_client(&value) {
                             continue;
                         }
                         break 1002;
@@ -498,17 +499,19 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_action_is_rejected_even_without_a_live_generation() {
-        let hub = Hub::new();
-        let (mut socket, server, _root) = connect_browser(&hub).await;
-        assert_eq!(recv(&mut socket).await["snapshotEnd"], true);
-        send(
-            &mut socket,
-            json!({"version":"1.0","action":{"surfaceId":"deleted"}}),
-        )
-        .await;
-        assert_close(&mut socket, 1002).await;
-        hub.shutdown();
-        server.await.unwrap().unwrap();
+        for version in ["v0.9", "1.0"] {
+            let hub = Hub::new();
+            let (mut socket, server, _root) = connect_browser(&hub).await;
+            assert_eq!(recv(&mut socket).await["snapshotEnd"], true);
+            send(
+                &mut socket,
+                json!({"version":version,"action":{"surfaceId":"deleted"}}),
+            )
+            .await;
+            assert_close(&mut socket, 1002).await;
+            hub.shutdown();
+            server.await.unwrap().unwrap();
+        }
     }
 
     #[tokio::test]
