@@ -356,6 +356,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "panels": [
         {
@@ -389,6 +390,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "panels": [
         {

@@ -155,27 +155,260 @@ fn update_at_pointer(
     root: Option<&Value>,
     path: &str,
     value: Option<Value>,
+    modern: bool,
 ) -> Result<Option<Value>> {
-    if path.is_empty() || path == "/" {
+    if path.len() > 8192 {
+        return Err(Error::Protocol("path too long".into()));
+    }
+    let mut parts = if path.is_empty() || path == "/" {
+        vec![]
+    } else {
+        pointer_parts(path)?
+    };
+    if modern {
+        parts.retain(|s| !s.is_empty());
+    }
+    if parts.is_empty() {
+        if modern && !value.as_ref().is_some_and(Value::is_object) {
+            return Err(Error::Protocol("1.0 requires an object root".into()));
+        }
         return Ok(value);
     }
-    let parts = pointer_parts(path)?;
+    if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
+        return Err(Error::Protocol("path limit exceeded".into()));
+    }
+    let mut remaining = 100_000;
+    let check_index = |part: &str| -> Result<usize> {
+        let invalid = || Error::Protocol("array index limit exceeded".into());
+        if part.len() > 6 {
+            return Err(invalid());
+        }
+        let index = parse_index(part)?;
+        if modern && index > 10000 {
+            return Err(invalid());
+        }
+
+        Ok(index)
+    };
     let mut result = match root {
         Some(existing) if is_container(existing) => existing.clone(),
-        _ if is_array_index(&parts[0]) => Value::Array(Vec::new()),
+        _ if !modern && is_array_index(&parts[0]) => Value::Array(Vec::new()),
         _ => Value::Object(Map::new()),
     };
     {
-        let mut remaining = 100_000;
         let mut current = &mut result;
         for index in 0..parts.len() - 1 {
+            let part = &parts[index];
+            let child = if current.is_array() {
+                current.get(check_index(part)?)
+            } else {
+                current.get(part)
+            };
+            if modern && !child.is_some_and(is_container) {
+                if value.is_none() {
+                    return Ok(root.cloned().or_else(|| Some(serde_json::json!({}))));
+                }
+                if child.is_some_and(|v| !v.is_null()) {
+                    return Err(Error::Protocol("cannot traverse scalar".into()));
+                }
+            }
             let next_is_index = is_array_index(&parts[index + 1]);
             current = descend(current, &parts[index], next_is_index, &mut remaining)?;
         }
-        assign(current, &parts[parts.len() - 1], value, &mut remaining)?;
+        let last = parts.last().unwrap();
+        if current.is_array() {
+            check_index(last)?;
+            if modern && value.is_none() {
+                return Err(Error::Protocol(
+                    "replace the array to delete an item".into(),
+                ));
+            }
+        }
+        assign(current, last, value, &mut remaining)?;
     }
     Ok(Some(result))
 }
+
+pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
+    if is_container(value) && n >= 127 {
+        return Err(Error::Protocol("replay depth exceeded".into()));
+    }
+    match value {
+        Value::Object(o) => {
+            for v in o.values() {
+                depth(v, n + 1)?
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                depth(v, n + 1)?
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+fn calls(value: &Value, catalog: &Value) -> bool {
+    match value {
+        Value::Object(o) => {
+            (value["@call"] != "@index" || expression(value))
+                && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
+                && o.values().all(|v| calls(v, catalog))
+        }
+        Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
+        _ => true,
+    }
+}
+fn expression(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if let Some(path) = obj.get("@path") {
+        return path.is_string() && obj.len() == 1;
+    }
+    if value["@call"] == "@index"
+        && obj.get("args").is_some_and(|args| {
+            !args.as_object().is_some_and(|args| {
+                args.iter()
+                    .all(|(k, v)| k == "offset" && (v.is_number() || expression(v)))
+            })
+        })
+    {
+        return false;
+    }
+    obj.get("@call")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            !name.is_empty()
+                && (!name.starts_with('@') || (name == "@index" && !obj.contains_key("catalogId")))
+        })
+        && obj.get("args").is_none_or(Value::is_object)
+        && obj.get("catalogId").is_none_or(Value::is_string)
+        && obj
+            .keys()
+            .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_basic(node: &Value) -> bool {
+    let kind = node["component"].as_str().unwrap_or_default();
+    let required: &[&str] = match kind {
+        "Text" => &["text"],
+        "Image" => &["url"],
+        "Icon" => &["name"],
+        "Video" => &["url"],
+        "AudioPlayer" => &["url"],
+        "Row" => &["children"],
+        "Column" => &["children"],
+        "List" => &["children"],
+        "Card" => &["child"],
+        "Tabs" => &["tabs"],
+        "Modal" => &["trigger", "content"],
+        "Button" => &["child", "action"],
+        "TextField" => &["label", "value"],
+        "CheckBox" => &["label", "value"],
+        "ChoicePicker" => &["options", "value"],
+        "Slider" => &["value", "max"],
+        "DateTimeInput" => &["value"],
+
+        _ => &[],
+    };
+    required.iter().all(|key| !node[*key].is_null())
+        && !["checks", "catalogId", "accessibility", "metadata"]
+            .iter()
+            .any(|key| node.get(*key).is_some())
+        && (node.get("@checks").is_none()
+            || matches!(
+                kind,
+                "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
+            ))
+        && node["action"]
+            .get("functionCall")
+            .is_none_or(|v| v.get("@call").is_some() && expression(v))
+}
+
+pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
+    if node
+        .get("@metadata")
+        .is_some_and(|m| !crate::valid_metadata(m))
+        || node.get("@accessibility").is_some_and(|access| {
+            !access.as_object().is_some_and(|fields| {
+                fields.iter().all(|(k, v)| match k.as_str() {
+                    "live" => matches!(v.as_str(), Some("off" | "assertive" | "polite")),
+                    "label" | "description" => v.is_string() || expression(v),
+                    "hidden" => v.is_boolean() || expression(v),
+                    _ => false,
+                })
+            })
+        })
+        || node.get("@checks").is_some_and(|checks| {
+            !checks.as_array().is_some_and(|items| {
+                items.iter().all(|c| {
+                    expression(&c["condition"])
+                        && c.get("message").is_none_or(Value::is_string)
+                        && c.as_object().is_some_and(|o| {
+                            o.keys()
+                                .all(|k| matches!(k.as_str(), "message" | "condition"))
+                        })
+                })
+            })
+        })
+    {
+        return false;
+    }
+    let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+    (!basic || valid_basic(node))
+        && node
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| match k.as_str() {
+                "@accessibility" | "@checks" => calls(v, catalog),
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "action"
+                | "label" | "value" | "placeholder" | "options" | "min" | "max"
+                    if basic =>
+                {
+                    calls(v, catalog)
+                }
+                _ => true,
+            })
+}
+
+fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
+    let invalid = || Error::Protocol("invalid components".into());
+    let mut seen = std::collections::HashSet::new();
+    if nodes.is_empty() {
+        return Err(invalid());
+    }
+    for node in nodes {
+        // Account for the service frame, message, body and components array.
+        depth(node, 4)?;
+        let id = node["id"].as_str().ok_or_else(invalid)?;
+        let identifier = |v: &str| {
+            let mut chars = v.chars();
+            chars
+                .next()
+                .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+                && chars.all(unicode_ident::is_xid_continue)
+        };
+        if !identifier(id)
+            || !seen.insert(id)
+            || !node["component"].as_str().is_some_and(identifier)
+            || node["component"] == "Surface"
+            || node.get("@catalogId").is_some_and(|id| id != catalog)
+            || !valid_common(node, catalog)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+const KINDS: [&str; 4] = [
+    "createSurface",
+    "updateComponents",
+    "updateDataModel",
+    "deleteSurface",
+];
 
 fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
@@ -224,85 +457,134 @@ impl A2uiSnapshot {
         Ok(next)
     }
 
+    pub fn version(&self, id: &str) -> Option<&str> {
+        self.surfaces[self.index_of(id)?].1.create["version"].as_str()
+    }
+
     pub fn apply(&mut self, message: &Value) -> Result<()> {
-        if message.get("createSurface").is_some() {
-            let id = surface_id(message, "createSurface")?;
-            if self.index_of(id).is_some() {
-                return Err(Error::Protocol(format!("surface already exists: {id:?}")));
+        let invalid = || Error::Protocol("invalid A2UI surface message".into());
+        let version = message["version"].as_str().ok_or_else(invalid)?;
+        let modern = match version {
+            "1.0" => true,
+            "v0.9" => false,
+            _ => return Err(invalid()),
+        };
+        let mut kinds = KINDS.into_iter().filter(|k| message.get(k).is_some());
+        let kind = kinds.next().ok_or_else(invalid)?;
+        if kinds.next().is_some() {
+            return Err(invalid());
+        }
+        let update = message[kind].as_object().ok_or_else(invalid)?;
+        let id = update
+            .get("surfaceId")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if id.is_empty() {
+            return Err(Error::Protocol("expected nonempty string surfaceId".into()));
+        }
+        if self.version(id).is_some_and(|v| v != version) {
+            return Err(Error::Protocol("A2UI version mismatch".into()));
+        }
+        if modern {
+            let allowed: &[&str] = match kind {
+                "createSurface" => &[
+                    "surfaceId",
+                    "catalogId",
+                    "sendDataModel",
+                    "components",
+                    "dataModel",
+                    "metadata",
+                ],
+                "updateComponents" => &["surfaceId", "components"],
+                "updateDataModel" => &["surfaceId", "path", "value"],
+                _ => &["surfaceId"],
+            };
+            if message.as_object().unwrap().len() != 2
+                || update.keys().any(|key| !allowed.contains(&key.as_str()))
+            {
+                return Err(invalid());
             }
-            self.surfaces.push((
-                id.to_owned(),
-                SurfaceSnapshot {
+        }
+        match kind {
+            "createSurface" => {
+                if self.index_of(id).is_some() {
+                    return Err(Error::Protocol(format!("surface already exists: {id:?}")));
+                }
+                let mut surface = SurfaceSnapshot {
                     create: message.clone(),
-                    components: Vec::new(),
+                    components: vec![],
                     data: None,
                     has_data: false,
-                },
-            ));
-        } else if message.get("updateComponents").is_some() {
-            let id = surface_id(message, "updateComponents")?;
-            let components = body(message, "updateComponents")
-                .and_then(|object| object.get("components"))
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    Error::Protocol("updateComponents must contain components".into())
-                })?;
-            let surface = self.surface_mut(id)?;
-            let updates = surface.prepare_components(components, |_, _| Ok(()))?;
-            surface.commit_components(updates);
-        } else if message.get("updateDataModel").is_some() {
-            let id = surface_id(message, "updateDataModel")?;
-            let update = body(message, "updateDataModel")
-                .cloned()
-                .unwrap_or_else(Map::new);
-            let path = update
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("/")
-                .to_owned();
-            let value = update.get("value").cloned();
-            let surface = self.surface_mut(id)?;
-            surface.data = update_at_pointer(surface.data.as_ref(), &path, value)?;
-            surface.has_data = true;
-        } else if message.get("deleteSurface").is_some() {
-            let id = surface_id(message, "deleteSurface")?;
-            self.surfaces.retain(|(existing, _)| existing != id);
-        } else {
-            return Err(Error::Protocol(
-                "expected an A2UI v0.9 server message".into(),
-            ));
+                };
+                if modern {
+                    let create = surface.create[kind].as_object_mut().unwrap();
+                    if !create.get("catalogId").is_some_and(Value::is_string)
+                        || create.get("sendDataModel").is_some_and(|v| !v.is_boolean())
+                        || create
+                            .get("metadata")
+                            .is_some_and(|v| !crate::valid_metadata(v))
+                        || create.get("dataModel").is_some_and(|v| !v.is_object())
+                    {
+                        return Err(invalid());
+                    }
+                    if let Some(metadata) = create.get("metadata") {
+                        depth(metadata, 3)?;
+                    }
+                    if let Some(nodes) = create.remove("components") {
+                        let nodes = nodes.as_array().ok_or_else(invalid)?;
+                        validate_nodes(nodes, &create["catalogId"])?;
+                        surface.components = nodes
+                            .iter()
+                            .map(|v| (v["id"].as_str().unwrap().to_owned(), v.clone()))
+                            .collect();
+                    }
+                    surface.data = create.remove("dataModel");
+                    if let Some(data) = &surface.data {
+                        depth(data, 3)?;
+                    }
+                    surface.has_data = surface.data.is_some();
+                }
+                self.surfaces.push((id.to_owned(), surface));
+            }
+            "updateComponents" => {
+                let surface = self.surface_mut(id)?;
+                let batch = update
+                    .get("components")
+                    .and_then(Value::as_array)
+                    .ok_or_else(invalid)?;
+                let updates = surface.prepare_components(batch, |_, _| Ok(()))?;
+                surface.commit_components(updates);
+            }
+            "updateDataModel" => {
+                let path = match update.get("path") {
+                    None => "/",
+                    Some(v) => v.as_str().ok_or_else(invalid)?,
+                };
+                let mut value = update.get("value").cloned();
+                if modern {
+                    if value.is_none() {
+                        return Err(invalid());
+                    }
+                    value = value.filter(|v| !v.is_null());
+                }
+                let surface = self.surface_mut(id)?;
+                let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
+                if modern {
+                    if let Some(v) = &candidate {
+                        depth(v, 3)?;
+                    }
+                }
+                surface.data = candidate;
+                surface.has_data = true;
+            }
+            _ => self.surfaces.retain(|(existing, _)| existing != id),
         }
         Ok(())
     }
 
     pub fn messages(&self) -> Vec<Value> {
-        let mut messages = Vec::new();
-        for (id, surface) in &self.surfaces {
-            messages.push(surface.create.clone());
-            if !surface.components.is_empty() {
-                messages.push(serde_json::json!({
-                    "version": "v0.9",
-                    "updateComponents": {
-                        "surfaceId": id,
-                        "components": surface
-                            .components
-                            .iter()
-                            .map(|(_, component)| component.clone())
-                            .collect::<Vec<_>>(),
-                    },
-                }));
-            }
-            if surface.has_data {
-                let mut update = Map::new();
-                update.insert("surfaceId".into(), Value::String(id.clone()));
-                update.insert("path".into(), Value::String("/".into()));
-                if let Some(data) = &surface.data {
-                    update.insert("value".into(), data.clone());
-                }
-                messages.push(serde_json::json!({ "version": "v0.9", "updateDataModel": update }));
-            }
-        }
-        messages
+        let mut cursor = SnapshotCursor::default();
+        std::iter::from_fn(|| self.next_message(&mut cursor)).collect()
     }
 
     pub fn next_message(&self, cursor: &mut SnapshotCursor) -> Option<Value> {
@@ -314,7 +596,7 @@ impl A2uiSnapshot {
                 0 => return Some(surface.create.clone()),
                 1 if !surface.components.is_empty() => {
                     return Some(serde_json::json!({
-                        "version": "v0.9",
+                        "version":surface.create["version"],
                         "updateComponents": {"surfaceId": id, "components": surface.components.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()}
                     }));
                 }
@@ -325,7 +607,9 @@ impl A2uiSnapshot {
                     if let Some(data) = &surface.data {
                         body.insert("value".into(), data.clone());
                     }
-                    return Some(serde_json::json!({"version":"v0.9","updateDataModel":body}));
+                    return Some(
+                        serde_json::json!({"version":surface.create["version"],"updateDataModel":body}),
+                    );
                 }
                 3 => {
                     cursor.surface += 1;
@@ -363,6 +647,9 @@ impl SurfaceSnapshot {
         batch: &[Value],
         mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
     ) -> Result<Vec<(String, Value)>> {
+        if self.create["version"] == "1.0" {
+            validate_nodes(batch, &self.create["createSurface"]["catalogId"])?;
+        }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.
         let mut needed = HashSet::new();

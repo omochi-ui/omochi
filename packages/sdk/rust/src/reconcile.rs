@@ -67,6 +67,18 @@ impl Reconciler {
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
         }
         let (component_values, components) = flatten(&declaration.root);
+        if self.version == WireVersion::V1 {
+            let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
+                crate::v1::BASIC_V1
+            } else {
+                &declaration.catalog_id
+            });
+            for (_, node) in &component_values {
+                if !crate::snapshot::valid_common(&Value::Object(node.clone()), &catalog) {
+                    return Err(Error::Declaration("invalid component".into()));
+                }
+            }
+        }
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous

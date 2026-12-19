@@ -1,3 +1,4 @@
+import { validateReplayDepth, validateCatalog } from '@omochi-ui/core/browser';
 import * as v1 from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
@@ -42,7 +43,7 @@ export class SurfaceWire {
         (path === '/' &&
           (!value || typeof value !== 'object' || Array.isArray(value))) ||
         bytes(path) > 8192 ||
-        parts.length > 125 ||
+        parts.length > 124 ||
         (path !== '/' &&
           parts.some(
             (part) =>
@@ -52,6 +53,11 @@ export class SurfaceWire {
           ))
       )
         throw new DeclarationError('unrepresentable data patch');
+      try {
+        validateReplayDepth(value, 3 + (path === '/' ? 0 : parts.length));
+      } catch {
+        throw new DeclarationError('unrepresentable data patch depth');
+      }
     }
     if (value !== undefined || this.version === '1.0')
       update.value = value ?? null;
@@ -156,7 +162,17 @@ export function flatten(
     }
     if (modern && result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
-    if (modern) scopes.set(id, scope);
+    if (modern) {
+      try {
+        validateCatalog(
+          value,
+          catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
+        );
+      } catch (cause) {
+        throw new DeclarationError(String(cause));
+      }
+      scopes.set(id, scope);
+    }
     result.set(id, value);
     return id;
   };

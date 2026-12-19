@@ -6,6 +6,7 @@ from typing import Any
 from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
+from omochi_ui.snapshot import A2uiSnapshot
 from omochi_ui.v1 import component_id, expression
 
 
@@ -55,6 +56,7 @@ class WireTests(unittest.TestCase):
                 ("Badge", "action.event.context", "fields"),
                 ("Badge", "children", "children"),
                 ("Badge", "dynamic", "expression"),
+                ("Badge", "catalogId", "literal"),
             ),
         )
         self.assertEqual(
@@ -111,3 +113,165 @@ class WireTests(unittest.TestCase):
             self.assertEqual(
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
+
+    def test_tuple_replay_and_combined_depth(self) -> None:
+        snapshot = A2uiSnapshot()
+        rows = ({"n": 1},)
+        create = fixture("snapshot")["messages"][0]
+        create["createSurface"]["dataModel"] = {"rows": rows}
+        snapshot.apply(create)
+        rows[0]["n"] = 42
+        first = snapshot.messages()[-1]["updateDataModel"]["value"]["rows"]
+        self.assertEqual(first, [{"n": 1}])
+        first[0]["n"] = 75
+        self.assertEqual(
+            snapshot.messages()[-1]["updateDataModel"]["value"]["rows"], [{"n": 1}]
+        )
+
+        ir = fixture("basic")["declaration"]
+        r = Reconciler(version="1.0")
+
+        def render(data: dict[str, Any]) -> Any:
+            return r.render(
+                Declaration("main", ir["catalogId"], node(ir["root"]), data)
+            )
+
+        render({"z": 0})
+        deep: Any = 0
+        for _ in range(124):
+            deep = {"child": deep}
+        with self.assertRaisesRegex(DeclarationError, "depth"):
+            render({"a": deep, "z": 1})
+        self.assertEqual(
+            [m["updateDataModel"]["path"] for m in render({"a": 1, "z": 1})],
+            ["/a", "/z"],
+        )
+
+    def test_generation_metadata(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")["generations"]
+        for message in case["messages"]:
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages(), case["replay"])
+
+    def test_replay_depth(self) -> None:
+        def nested(depth: int) -> Any:
+            value: Any = 1
+            for _ in range(depth):
+                value = {"a": value}
+            return value
+
+        create = {"surfaceId": "s", "catalogId": "custom"}
+
+        def message(component: bool, inline: bool, depth: int) -> dict[str, Any]:
+            if component:
+                node = {"id": "root", "component": "Panel", "payload": nested(depth)}
+                body: dict[str, Any] = {"components": [node]}
+            elif inline:
+                body = {"dataModel": nested(depth)}
+            else:
+                body = {"path": "/a" * depth, "value": 1}
+            if inline:
+                return {"version": "1.0", "createSurface": {**create, **body}}
+            kind = "updateComponents" if component else "updateDataModel"
+            return {"version": "1.0", kind: {"surfaceId": "s", **body}}
+
+        for component, limit in [(False, 124), (True, 122)]:
+            for inline in [True, False]:
+                snapshot = A2uiSnapshot()
+                if not inline:
+                    snapshot.apply({"version": "1.0", "createSurface": create})
+                before = snapshot.messages()
+                with self.assertRaisesRegex(ValueError, "depth"):
+                    snapshot.apply(message(component, inline, limit + 1))
+                self.assertEqual(snapshot.messages(), before)
+                snapshot.apply(message(component, inline, limit))
+                self.assertEqual(len(snapshot.messages()), 2)
+
+    def test_static_custom_fields(self) -> None:
+        snapshot = A2uiSnapshot()
+        components = [
+            {
+                "component": "Inspector",
+                "id": "root",
+                "catalogId": "other",
+                "payload": {"@call": "marker", "catalogId": "other"},
+            }
+        ]
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s",
+                    "catalogId": "custom",
+                    "components": components,
+                },
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"], components
+        )
+
+    def test_replay(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")
+        for message in case["messages"]:
+            snapshot.apply(message)
+        replay = snapshot.messages()
+        self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        invalid = fixture("invalid")
+        for message in invalid["schema"] + invalid["state"] + case["messages"][:1]:
+            with self.assertRaises(ValueError):
+                snapshot.apply(message)
+            self.assertEqual(snapshot.messages(), replay)
+        fresh = A2uiSnapshot()
+        for message in replay:
+            fresh.apply(message)
+        self.assertEqual(fresh.messages(), replay)
+        for _ in range(2):
+            fresh.apply({"version": "1.0", "deleteSurface": {"surfaceId": "main"}})
+        fresh.apply(
+            {
+                "version": "v0.9",
+                "createSurface": {"surfaceId": "main", "catalogId": "test"},
+            }
+        )
+        self.assertEqual(len(fresh.messages()), 1)
+
+    def test_data(self) -> None:
+        for case in fixture("data-model"):
+            ir = fixture("basic")["declaration"]
+            declaration = Declaration(
+                "main", ir["catalogId"], node(ir["root"]), case["before"]
+            )
+            reconciler = Reconciler(version="1.0")
+            reconciler.render(declaration)
+            declaration.data = case["after"]
+            self.assertEqual(reconciler.render(declaration), case["messages"])
+
+    def test_independent_model_rows(self) -> None:
+        row = {"n": 1}
+        snapshot = A2uiSnapshot()
+        create = {
+            "surfaceId": "s",
+            "catalogId": "test",
+            "dataModel": {"rows": [row, row]},
+        }
+        with self.assertRaises(ValueError):
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {**create, "metadata": {"extensions": []}},
+                }
+            )
+        snapshot.apply({"version": "1.0", "createSurface": create})
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": "/rows/0/n", "value": 2},
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateDataModel"]["value"]["rows"],
+            [{"n": 2}, {"n": 1}],
+        )

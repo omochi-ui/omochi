@@ -18,3 +18,11 @@ export {
   withComponentType,
   ownComponentType,
 } from './surface-message.js';
+export {
+  A2uiSnapshot,
+  parseSurfaceMessage,
+  validateCatalog,
+  validMetadata,
+  validateReplayDepth,
+  type V1Message,
+} from './a2ui-snapshot.js';

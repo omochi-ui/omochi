@@ -42,7 +42,7 @@ impl SurfaceWire<'_> {
             && (value.as_ref().is_some_and(Value::is_null)
                 || (path == "/" && !value.as_ref().is_some_and(Value::is_object))
                 || path.len() > 8192
-                || path.split('/').count() > 126
+                || path.split('/').count() > 125
                 || (path != "/"
                     && path.split('/').skip(1).any(|s| {
                         matches!(s, "" | "__proto__" | "prototype" | "constructor")
@@ -52,6 +52,21 @@ impl SurfaceWire<'_> {
             return Err(crate::Error::Declaration(
                 "unrepresentable data patch".into(),
             ));
+        }
+        if modern {
+            if let Some(v) = value.as_ref() {
+                crate::snapshot::depth(
+                    v,
+                    3 + if path == "/" {
+                        0
+                    } else {
+                        path.matches('/').count()
+                    },
+                )
+                .map_err(|_| {
+                    crate::Error::Declaration("unrepresentable data patch depth".into())
+                })?;
+            }
         }
         let mut update = json!({"surfaceId":self.0,"path":path});
         if modern || value.is_some() {
