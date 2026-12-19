@@ -17,7 +17,7 @@ uint32_t omochi_hub_abi_version(void);
 uint64_t omochi_hub_create(void); /* 0 = instance capacity reached */
 /* 0 = invalid/rejected/at capacity; actions are never buffered for retry.
  * Commands: start, state, pair, forget, retry, reload, suspend, resume,
- * subscribe, next (optional applied sequence ack), action, image, close.
+ * subscribe, next (optional applied sequence ack), action, image, media, close.
  * remote {request:{method,...}}: parse, list, register, connect, forget,
  * disconnect, next (string sequence ack), rpc (value = existing downstream
  * request). Remote and embedded clients use separate host storage namespaces.
@@ -34,7 +34,7 @@ void omochi_hub_string_free(char *value);
 bool omochi_hub_storage_reply(uint64_t hub, uint64_t request,
                               const uint8_t *json, size_t length);
 void omochi_hub_cancel(uint64_t hub, uint64_t request);
-/* Image results contain a blob ID; bytes never pass through JSON/base64.
+/* Image and media results contain a blob ID; bytes never pass through JSON/base64.
  * Reads copy <= 64 KiB and recheck handle lifetime. -1 = invalid/expired.
  * Two blobs maximum; free even if decoding/copying is cancelled or fails.
  */
