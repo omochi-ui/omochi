@@ -105,11 +105,13 @@ export interface IndexScope {
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
   const pending = ['root'];
+  const visited = new Set<string>();
   while (pending.length) {
     const id = pending.pop()!;
     const scope = scopes.get(id);
-    if (!scope) continue;
-    scopes.delete(id);
+    if (!scope) throw new DeclarationError('undefined child reference ' + id);
+    if (visited.has(id)) continue;
+    visited.add(id);
     if (scope.usesIndex)
       throw new DeclarationError('@index outside a template');
     for (const child of scope.children) pending.push(child);
@@ -151,7 +153,24 @@ export function properties(
     scope.children.push(id);
     return id;
   }
-  function encode(path: string, value: JsonValue, kind?: string): JsonValue {
+  function segment(key: string) {
+    return key
+      .replaceAll('~', '~0')
+      .replaceAll('.', '~1')
+      .replaceAll('*', '~2');
+  }
+  function encode(path: string, value: JsonValue): JsonValue {
+    const kind = custom.get(path);
+    if (
+      kind === 'fields' &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      const result = fields(value);
+      validateCalls(result, catalog, scope);
+      return result;
+    }
     const site = component + '.' + path;
     if (
       common.has(path) ||
@@ -185,7 +204,11 @@ export function properties(
         Object.entries(value).map(([key, item]) => [
           key,
           encode(
-            path + '.' + (path === 'action.event.context' ? '*' : key),
+            path +
+              '.' +
+              (catalog === BASIC_V1 && path === 'action.event.context'
+                ? '*'
+                : segment(key)),
             item,
           ),
         ]),
@@ -196,13 +219,14 @@ export function properties(
     Object.entries(props).map(([name, value]) => {
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
+      if (custom.has(name)) return [name, encode(segment(name), value)];
       if (name === 'catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
       return [
         ['metadata', 'accessibility', 'checks', 'catalogId'].includes(name)
           ? '@' + name
           : name,
-        encode(name, value, custom.get(name)),
+        encode(segment(name), value),
       ];
     }),
   );

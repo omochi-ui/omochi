@@ -49,6 +49,10 @@ class WireTests(unittest.TestCase):
         messages = Reconciler(version="1.0").render(
             declaration,
             (
+                ("Badge", "metadata", "literal"),
+                ("Badge", "panels.*.child", "child"),
+                ("Badge", "panels.*.title", "expression"),
+                ("Badge", "action.event.context", "fields"),
                 ("Badge", "children", "children"),
                 ("Badge", "dynamic", "expression"),
             ),
