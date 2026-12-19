@@ -5,8 +5,13 @@ import type { A2UIMessage, JsonObject } from '../types.js';
 export class A2uiSnapshot {
   private readonly snapshot = new SharedSnapshot();
 
-  private readonly generations = new Map<string, symbol>();
-  private readonly pending = new WeakMap<object, symbol | undefined>();
+  private readonly generations = new Map<string, number>();
+  private readonly pending = new WeakMap<object, number | undefined>();
+  private epoch = 0;
+
+  get deletionEpoch(): number {
+    return this.epoch;
+  }
   isCurrent(message: object & { action?: unknown }) {
     const id = (message.action as Record<string, unknown> | undefined)
       ?.surfaceId;
@@ -18,16 +23,17 @@ export class A2uiSnapshot {
   apply(message: A2UIMessage, received?: ReceiveQueue<JsonObject>): void {
     const applied = this.snapshot.apply(message);
     if ('createSurface' in applied)
-      this.generations.set(applied.createSurface.surfaceId, Symbol());
+      this.generations.set(applied.createSurface.surfaceId, this.epoch);
     if ('deleteSurface' in applied) {
-      this.generations.delete(applied.deleteSurface.surfaceId);
+      if (this.generations.delete(applied.deleteSurface.surfaceId))
+        this.epoch++;
       received?.retain((item) => this.isCurrent(item));
     }
   }
   messages(): A2UIMessage[] {
     return this.snapshot.messages() as A2UIMessage[];
   }
-  checkClient(value: unknown): boolean {
+  checkClient(value: unknown, acknowledged = this.epoch): boolean {
     if (!value || typeof value !== 'object')
       throw new Error('invalid client frame');
     const frame = value as Record<string, unknown>;
@@ -35,11 +41,21 @@ export class A2uiSnapshot {
       Record<string, unknown> | undefined;
     const id = payload?.surfaceId;
     if (typeof id !== 'string') throw new Error('missing surface ID');
+    const generation = this.generations.get(id);
+    const stale = generation !== undefined && generation > acknowledged;
+    if (stale && frame.version === '1.0') {
+      // Validate stale frames without consulting the replacement catalog.
+      if (!isV1Client(value)) throw new Error('invalid client frame');
+      return false;
+    }
     const version = this.snapshot.version(id);
     if (version && version !== frame.version)
       throw new Error('invalid client frame');
     if (frame.version === '1.0') {
-      if (!id || !isV1Client(value, undefined, this.snapshot.catalog(id)))
+      if (
+        (!id && !('error' in frame)) ||
+        !isV1Client(value, undefined, this.snapshot.catalog(id))
+      )
         throw new Error('invalid client frame');
       if (!version) return false;
       if (
@@ -48,7 +64,8 @@ export class A2uiSnapshot {
       )
         throw new Error('unknown action source');
     }
-    this.pending.set(value, this.generations.get(id));
+    if (stale) return false;
+    this.pending.set(value, generation);
     return true;
   }
 }

@@ -6,6 +6,7 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:sliver_dashboard/sliver_dashboard.dart' as grid;
 
 import '../hub_session.dart';
+import '../input_review.dart';
 import '../messages.dart';
 import 'board_models.dart';
 import 'board_layout.dart';
@@ -549,6 +550,19 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                             )) {
                               return const Center(
                                 child: Icon(Icons.cloud_off_outlined),
+                              );
+                            }
+                            if (widget.session.overLimit(p.reference.id)) {
+                              return Center(
+                                child: Text(
+                                  messagesFor(context).expansionExceeded,
+                                ),
+                              );
+                            }
+                            if (widget.session.needsReview(p.reference.id)) {
+                              return InputReview(
+                                widget.session,
+                                p.reference.id,
                               );
                             }
                             final surface = widget.session.contextForSurface(

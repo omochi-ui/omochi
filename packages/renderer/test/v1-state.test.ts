@@ -1,6 +1,11 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
-import { Catalog, ComponentContext, GenericBinder } from '@a2ui/web_core';
+import {
+  Catalog,
+  ComponentContext,
+  GenericBinder,
+  NodeResolver,
+} from '@a2ui/web_core';
 import { DynamicStringSchema } from '@a2ui/web_core/v1_0';
 import { createComponentImplementation } from '@a2ui/react';
 import { z } from 'zod';
@@ -217,7 +222,11 @@ test('custom components stay in their surface catalog while declared data remain
     createComponentImplementation(
       {
         name: 'Display',
-        schema: z.object({ catalogId: z.string(), meta: z.unknown() }),
+        schema: z.object({
+          catalogId: z.string(),
+          meta: z.unknown(),
+          title: DynamicStringSchema.optional(),
+        }),
       },
       () => null,
     ),
@@ -262,13 +271,34 @@ test('custom components stay in their surface catalog while declared data remain
     expect(() => create(node)).toThrow(/catalog/);
     expect(renderer.processor.model.getSurface('main')).toBeUndefined();
   }
-  const data = { catalogId: b.id, meta: call };
+  const data = {
+    catalogId: b.id,
+    meta: { '@call': 'marker', catalogId: 'unregistered' },
+  };
   create({ id: 'root', component: 'Display', ...data });
   const surface = renderer.processor.model.getSurface('main')!;
   const update = (node: Record<string, unknown> & { id: string }) =>
     renderer.apply([
       { version, updateComponents: { surfaceId: 'main', components: [node] } },
     ]);
+  const binder = new GenericBinder<{ meta: unknown }>(
+    new ComponentContext(surface, 'root'),
+    a.components.get('Display')!.schema,
+  );
+  t.after(() => binder.dispose());
+  binder.subscribe(() => {});
+  expect(binder.snapshot.meta).toEqual(data.meta);
+  update({ id: 'root', component: 'Display', ...data, meta: [data.meta] });
+  expect(binder.snapshot.meta).toEqual([data.meta]);
+  update({ id: 'root', component: 'Display', ...data });
+  for (const title of [
+    call,
+    { '@call': 'formatString', args: { value: false } },
+  ]) {
+    expect(() =>
+      update({ id: 'root', component: 'Display', ...data, title }),
+    ).toThrow();
+  }
   for (const node of invalid) {
     expect(() => update(node)).toThrow(/catalog/);
     expect(surface.componentsModel.get('root')!.catalog).toBe(a);
@@ -276,4 +306,57 @@ test('custom components stay in their surface catalog while declared data remain
   }
   update({ ...badge, entries: [{ label: { ...call, catalogId: a.id } }] });
   expect(surface.componentsModel.get('root')!.type).toBe('Badge');
+});
+
+test('a mounted resolver never expands an oversized intermediate batch', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const root = {
+    id: 'root',
+    component: 'Column',
+    children: Array(100).fill('row'),
+  };
+  const row = { id: 'row', component: 'Row', children: ['label'] };
+  renderer.apply([
+    { version, createSurface: { ...main, components: [root, row, text] } },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const resolver = new NodeResolver(surface);
+  t.after(() => resolver.dispose());
+  const counts = [resolver.activeNodeCount];
+  const observer = surface.componentsModel
+    .get('row')!
+    .onUpdated.subscribe(() => {
+      counts.push(resolver.activeNodeCount);
+    });
+  t.after(() => observer.unsubscribe());
+  const expand = { ...row, children: Array(100).fill('label') };
+  const shrink = { ...root, children: ['row'] };
+  const apply = (components: (typeof expand)[]) =>
+    renderer.apply([
+      { version, updateComponents: { surfaceId: 'main', components } },
+    ]);
+  expect(() => apply([expand, shrink])).toThrow();
+  expect(counts).toEqual([201]);
+  apply([shrink, expand]);
+  expect(resolver.activeNodeCount).toBe(102);
+  expect(Math.max(...counts)).toBeLessThanOrEqual(10000);
+});
+
+test('explicit action metadata survives without attaching the full model', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  renderer.apply([
+    { version, createSurface: { ...main, dataModel: { secret: 'private' } } },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const metadata = { extensions: { trace: 'sample' } };
+  await surface.dispatchAction({ event: { name: 'run' } }, 'root', metadata);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ version, action: { metadata } });
+  expect(sent[0]).not.toHaveProperty('metadata');
 });

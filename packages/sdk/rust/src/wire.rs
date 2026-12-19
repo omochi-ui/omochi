@@ -53,6 +53,21 @@ impl SurfaceWire<'_> {
                 "unrepresentable data patch".into(),
             ));
         }
+        if modern {
+            if let Some(v) = value.as_ref() {
+                crate::snapshot::depth(
+                    v,
+                    3 + if path == "/" {
+                        0
+                    } else {
+                        path.matches('/').count()
+                    },
+                )
+                .map_err(|_| {
+                    crate::Error::Declaration("unrepresentable data patch depth".into())
+                })?;
+            }
+        }
         let mut update = json!({"surfaceId":self.0,"path":path});
         if modern || value.is_some() {
             update["value"] = value.unwrap_or(Value::Null);

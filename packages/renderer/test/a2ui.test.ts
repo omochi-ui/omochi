@@ -660,3 +660,27 @@ test('submitting a field preserves literal action input keys through SDK validat
     },
   ]);
 });
+
+test('v0.9 repeated child references have the same surface expansion limit', (t) => {
+  const renderer = createA2uiRenderer({
+    catalogs: [resourceCatalog],
+    onMessage() {},
+  });
+  t.after(() => renderer.close());
+  const version = 'v0.9';
+  const surfaceId = 'legacy';
+  renderer.apply([
+    { version, createSurface: { surfaceId, catalogId: resourceCatalog.id } },
+  ]);
+  const components = [
+    { id: 'root', component: 'Column', children: ['row', 'row'] },
+    { id: 'row', component: 'Row', children: Array(5000).fill('label') },
+    { id: 'label', component: 'Text', text: 'ok' },
+  ];
+  expect(() =>
+    renderer.apply([{ version, updateComponents: { surfaceId, components } }]),
+  ).toThrow();
+  expect(
+    renderer.processor.model.getSurface(surfaceId)!.componentsModel.get('root'),
+  ).toBeUndefined();
+});

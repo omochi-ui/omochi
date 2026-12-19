@@ -9,7 +9,20 @@ Json prepareMessage(Json message) {
     return message;
   }
   final copy = jsonDecode(jsonEncode(message)) as Json;
-  for (final component in copy['updateComponents']['components'] as List) {
+  final update = copy['updateComponents'] as Map;
+  // Legacy updates replace in order. The last definition inherits the
+  // previous type when omitted, even when both occur in one wire frame.
+  final byId = <String, Json>{};
+  for (final component in (update['components'] as List).cast<Json>()) {
+    final id = component['id'] as String;
+    final type = byId[id]?['component'];
+    if (!component.containsKey('component') && type is String) {
+      component['component'] = type;
+    }
+    byId[id] = component;
+  }
+  update['components'] = byId.values.toList();
+  for (final component in byId.values) {
     final event = component['action']?['event'];
     if (event is Map && event['context'] is Map) {
       event['context'] = {'inputJson': jsonEncode(event['context'])};

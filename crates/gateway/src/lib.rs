@@ -114,16 +114,26 @@ impl Gateway {
             .context("service disconnected or replaced")
     }
     pub async fn subscribe(&self, id: &str, generation: u64) -> Result<Subscription> {
+        Ok(self.subscribe_with_generation(id, generation).await?.0)
+    }
+    async fn subscribe_with_generation(
+        &self,
+        id: &str,
+        generation: u64,
+    ) -> Result<(Subscription, u64)> {
         let service = self.running(id, generation).await?;
         let state = service.state.lock().await;
-        // Snapshot and subscription are taken under the same publication lock.
-        Ok(Subscription {
-            snapshot: state.snapshot.messages(),
-            events: state.events.subscribe(),
-        })
+        // Capture the frozen replay, cursor and generation under one lock.
+        Ok((
+            Subscription {
+                snapshot: state.snapshot.messages(),
+                events: state.events.subscribe(),
+            },
+            state.snapshot.generation_watermark(),
+        ))
     }
     pub async fn action(&self, id: &str, generation: u64, message: Value) -> Result<()> {
-        self.action_from(id, generation, message, CommandOrigin::Local)
+        self.action_from(id, generation, message, CommandOrigin::Local, u64::MAX)
             .await
     }
     async fn action_from(
@@ -132,14 +142,25 @@ impl Gateway {
         generation: u64,
         message: Value,
         origin: CommandOrigin,
+        delivered: u64,
     ) -> Result<()> {
         let running = self.running(id, generation).await?;
         let state = running.state.lock().await;
         if state.snapshot.is_expired_client(&message) {
             return Ok(());
         }
-        state.snapshot.check_client(&message, None)?;
         let surface = state.snapshot.client_generation(&message);
+        if surface.is_some_and(|generation| generation > delivered) {
+            // This connection has not received the new owner. Validate the
+            // envelope independently of the replacement's version/catalog.
+            if A2uiSnapshot::new().is_expired_client(&message)
+                || A2uiSnapshot::is_legacy_client_message(&message)
+            {
+                return Ok(());
+            }
+            bail!("invalid client frame");
+        }
+        state.snapshot.check_client(&message, None)?;
         let bytes = serde_json::to_vec(&message)?.len();
         if bytes > MAX_FRAME_BYTES {
             bail!("action too large")
@@ -769,6 +790,109 @@ mod tests {
         assert!(response.await.is_err());
         task.abort();
         let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn blocked_subscription_cannot_assign_a_replacement_generation_to_a_click() {
+        use omochi_protocol::{OpenStream, read_frame, session::ServiceFrame, write_frame};
+        let gateway = Gateway::new();
+        let (input, mut receiver) = omochi_protocol::queue::channel(8, 8192, 1024);
+        let (events, _) = omochi_protocol::fanout::channel(8, 65536);
+        let create = |id| json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+        let click = |id, name| json!({"version":"1.0","action":{"surfaceId":id,"name":name,"timestamp":"2026-12-17T03:00:00Z","sourceComponentId":"go","context":{}}});
+        let mut snapshot = A2uiSnapshot::new();
+        snapshot.apply(&create("sibling")).unwrap();
+        snapshot.apply(&create("main")).unwrap();
+        let running = Arc::new(Running {
+            service: Service {
+                id: "app".into(),
+                name: "App".into(),
+                generation: 1,
+                icon: None,
+            },
+            input,
+            state: Mutex::new(StreamState {
+                snapshot,
+                events,
+                resources: false,
+            }),
+        });
+        gateway
+            .services
+            .lock()
+            .await
+            .insert("app".into(), running.clone());
+        let (stream, mut hub) = tokio::io::duplex(512);
+        let (read, write) = tokio::io::split(stream);
+        let task =
+            tokio::spawn(async move { gateway.serve_stream(read, write, "node", "hub").await });
+        write_frame(
+            &mut hub,
+            &OpenStream::Service {
+                service: "app".into(),
+                generation: 1,
+            },
+        )
+        .await
+        .unwrap();
+        while !matches!(
+            read_frame::<_, ServiceFrame>(&mut hub)
+                .await
+                .unwrap()
+                .unwrap(),
+            ServiceFrame::SnapshotEnd
+        ) {}
+        {
+            let mut state = running.state.lock().await;
+            for message in [
+                json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/","value":{"text":"x".repeat(16384)}}}),
+                json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}),
+                create("main"),
+            ] {
+                state.snapshot.apply(&message).unwrap();
+                state.events.send(Arc::new(message)).unwrap();
+            }
+        }
+        // Do not read the update until the sibling action proves that both
+        // inbound frames were processed.
+        write_frame(&mut hub, &click("main", "old")).await.unwrap();
+        write_frame(&mut hub, &click("sibling", "alive"))
+            .await
+            .unwrap();
+        let next_name = |entry: omochi_protocol::queue::Entry<Command>| {
+            let (Command::Action(message, ..), _) = entry.into_parts() else {
+                panic!()
+            };
+            message["action"]["name"].clone()
+        };
+        let timeout = Duration::from_secs(2);
+        assert_eq!(
+            next_name(
+                tokio::time::timeout(timeout, receiver.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+            ),
+            "alive"
+        );
+        for _ in 0..3 {
+            read_frame::<_, ServiceFrame>(&mut hub)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        write_frame(&mut hub, &click("main", "new")).await.unwrap();
+        assert_eq!(
+            next_name(
+                tokio::time::timeout(timeout, receiver.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+            ),
+            "new"
+        );
+        drop(hub);
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test]
