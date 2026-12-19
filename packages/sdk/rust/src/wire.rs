@@ -31,10 +31,10 @@ impl SurfaceWire<'_> {
             || path.len() > 8192
             || path.split('/').count() > 126
             || (path != "/"
-                && path
-                    .split('/')
-                    .skip(1)
-                    .any(|s| s.is_empty() || s.replace("~1", "/").replace("~0", "~").len() > 1024))
+                && path.split('/').skip(1).any(|s| {
+                    matches!(s, "" | "__proto__" | "constructor" | "prototype")
+                        || s.replace("~1", "/").replace("~0", "~").len() > 1024
+                }))
         {
             return Err(crate::Error::Declaration(
                 "unrepresentable data patch".into(),

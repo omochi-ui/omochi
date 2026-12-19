@@ -52,7 +52,7 @@ check their renderer implementations. For hand-written messages, use
 | Consumer | Released support | Omochi adapters and limits |
 | --- | --- | --- |
 | Native Gateway v4, Hub and browser transport | 1.0 | Route by surface version, validate before replay and preserve resource leases |
-| Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Explicit null as the sole Button input becomes empty context because Web Core rejects a null expression. Both resolve to null in the handler. |
+| Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Basic Buttons omit a null `context.input` and retain other context fields. A missing input resolves to null in the handler. |
 | a2ui_core 0.11.0, a2ui_flutter 0.7.0, material_ui 1.14.0 | 1.0 | Replace GenUI controllers and widgets, preserve keyed templates, adapt validation, actions and resource access |
 
 Web hosts should pass each update once to `renderer.apply()` and remove any
@@ -109,7 +109,10 @@ unit for deletions. Reject invalid indices before allocation. Validate a
 candidate before publishing or notifying. Reset only the changed local
 key and preserve drafts on other keys. For an explicit null field or
 empty key, replace its containing object. Reject a diff that would require
-replacing the entire model or all local drafts to preserve such a field.
+replacing the entire model, all local drafts, or an unchanged input to preserve
+such a field. Literal JSON keys are preserved in values, but Gateway v4
+forbids the path segments `__proto__`, `constructor` and `prototype`.
+SDKs reject these patches before committing their reconciliation state.
 
 ## Conformance
 

@@ -196,13 +196,12 @@ fn dynamic(v: &Value) -> bool {
 }
 
 fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
-    // Web Core rejects null expressions. Empty context resolves to the same null input.
+    // Web Core rejects null expressions. A missing input resolves to null.
     if component == "Button"
         && let Some(context) = props
             .get_mut("action")
             .and_then(|action| action.pointer_mut("/event/context"))
             .and_then(Value::as_object_mut)
-        && context.len() == 1
         && context.get("input") == Some(&Value::Null)
     {
         context.remove("input");

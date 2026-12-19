@@ -20,26 +20,26 @@
       "name": "add",
       "state": {
         "data": {
-          "inputs": {"__proto__": "first", "constructor": "first", "toString": "first"},
-          "nested": {"a/b~": {"__proto__": "first", "constructor": "first", "toString": "first"}},
-          "__proto__": "first",
-          "constructor": "first",
+          "inputs": {"__defineGetter__": "first", "hasOwnProperty": "first", "toString": "first"},
+          "nested": {"a/b~": {"__defineGetter__": "first", "hasOwnProperty": "first", "toString": "first"}},
+          "__defineGetter__": "first",
+          "hasOwnProperty": "first",
           "toString": "first"
         },
-        "locals": {"__proto__": {"initial": {"value": "first"}}, "constructor": {"initial": {"value": "first"}}, "toString": {"initial": {"value": "first"}}}
+        "locals": {"__defineGetter__": {"initial": {"value": "first"}}, "hasOwnProperty": {"initial": {"value": "first"}}, "toString": {"initial": {"value": "first"}}}
       },
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": "first"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": "first"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": "first"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": "first"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": "first"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__proto__", "value": {"value": "first"}}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/constructor", "value": {"value": "first"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__defineGetter__", "value": {"value": "first"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/hasOwnProperty", "value": {"value": "first"}}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/toString", "value": {"value": "first"}}}
       ]
     },
@@ -47,30 +47,30 @@
       "name": "update",
       "state": {
         "data": {
-          "inputs": {"__proto__": "second", "constructor": "second", "toString": "second"},
-          "nested": {"a/b~": {"__proto__": "second", "constructor": "second", "toString": "second"}},
-          "__proto__": "second",
-          "constructor": "second",
+          "inputs": {"__defineGetter__": "second", "hasOwnProperty": "second", "toString": "second"},
+          "nested": {"a/b~": {"__defineGetter__": "second", "hasOwnProperty": "second", "toString": "second"}},
+          "__defineGetter__": "second",
+          "hasOwnProperty": "second",
           "toString": "second"
         },
         "locals": {
-          "__proto__": {"initial": {"value": "second"}, "resetKey": 1},
-          "constructor": {"initial": {"value": "second"}, "resetKey": 1},
+          "__defineGetter__": {"initial": {"value": "second"}, "resetKey": 1},
+          "hasOwnProperty": {"initial": {"value": "second"}, "resetKey": 1},
           "toString": {"initial": {"value": "second"}, "resetKey": 1}
         }
       },
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": "second"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": "second"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": "second"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": "second"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": "second"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__proto__", "value": {"value": "second"}}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/constructor", "value": {"value": "second"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__defineGetter__", "value": {"value": "second"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/hasOwnProperty", "value": {"value": "second"}}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/toString", "value": {"value": "second"}}}
       ]
     },
@@ -78,22 +78,22 @@
       "name": "preserve locals",
       "state": {
         "data": {
-          "inputs": {"__proto__": "third", "constructor": "third", "toString": "third"},
-          "nested": {"a/b~": {"__proto__": "third", "constructor": "third", "toString": "third"}},
-          "__proto__": "third",
-          "constructor": "third",
+          "inputs": {"__defineGetter__": "third", "hasOwnProperty": "third", "toString": "third"},
+          "nested": {"a/b~": {"__defineGetter__": "third", "hasOwnProperty": "third", "toString": "third"}},
+          "__defineGetter__": "third",
+          "hasOwnProperty": "third",
           "toString": "third"
         },
-        "locals": {"__proto__": {"initial": {"value": "third"}, "resetKey": 1}, "constructor": {"initial": {"value": "third"}, "resetKey": 1}, "toString": {"initial": {"value": "third"}, "resetKey": 1}}
+        "locals": {"__defineGetter__": {"initial": {"value": "third"}, "resetKey": 1}, "hasOwnProperty": {"initial": {"value": "third"}, "resetKey": 1}, "toString": {"initial": {"value": "third"}, "resetKey": 1}}
       },
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": "third"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": "third"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": "third"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": "third"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": "third"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": "third"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": "third"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": "third"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": "third"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": "third"}}
       ]
@@ -102,17 +102,17 @@
       "name": "delete",
       "state": {"data": {"inputs": {}, "nested": {"a/b~": {}}}, "locals": {}},
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/toString", "value": null}}
       ]
     },
@@ -120,26 +120,26 @@
       "name": "re-add",
       "state": {
         "data": {
-          "inputs": {"__proto__": "again", "constructor": "again", "toString": "again"},
-          "nested": {"a/b~": {"__proto__": "again", "constructor": "again", "toString": "again"}},
-          "__proto__": "again",
-          "constructor": "again",
+          "inputs": {"__defineGetter__": "again", "hasOwnProperty": "again", "toString": "again"},
+          "nested": {"a/b~": {"__defineGetter__": "again", "hasOwnProperty": "again", "toString": "again"}},
+          "__defineGetter__": "again",
+          "hasOwnProperty": "again",
           "toString": "again"
         },
-        "locals": {"__proto__": {"initial": {"value": "again"}}, "constructor": {"initial": {"value": "again"}}, "toString": {"initial": {"value": "again"}}}
+        "locals": {"__defineGetter__": {"initial": {"value": "again"}}, "hasOwnProperty": {"initial": {"value": "again"}}, "toString": {"initial": {"value": "again"}}}
       },
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": "again"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": "again"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": "again"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": "again"}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": "again"}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__proto__", "value": {"value": "again"}}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/constructor", "value": {"value": "again"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__defineGetter__", "value": {"value": "again"}}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/hasOwnProperty", "value": {"value": "again"}}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/toString", "value": {"value": "again"}}}
       ]
     },
@@ -147,17 +147,17 @@
       "name": "delete again",
       "state": {"data": {"inputs": {}, "nested": {"a/b~": {}}}, "locals": {}},
       "expectedMessages": [
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/constructor", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/hasOwnProperty", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/inputs/toString", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/nested/a~1b~0/toString", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/toString", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__proto__", "value": null}},
-        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/constructor", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/__defineGetter__", "value": null}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/hasOwnProperty", "value": null}},
         {"version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/$local/toString", "value": null}}
       ]
     }

@@ -47,6 +47,7 @@ class SurfaceWire:
                 path != "/"
                 and any(
                     not part
+                    or part in {"__proto__", "constructor", "prototype"}
                     or len(part.replace("~1", "/").replace("~0", "~").encode()) > 1024
                     for part in parts
                 )

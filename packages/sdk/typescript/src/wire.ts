@@ -43,6 +43,7 @@ export class SurfaceWire {
           parts.some(
             (part) =>
               !part ||
+              ['__proto__', 'constructor', 'prototype'].includes(part) ||
               bytes(part.replaceAll('~1', '/').replaceAll('~0', '~')) > 1024,
           ))
       )
