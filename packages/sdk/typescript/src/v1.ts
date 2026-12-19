@@ -336,7 +336,7 @@ function safeRepeats(pattern: string) {
     let terms = 0,
       repeated = false,
       nestedAlternatives = false;
-    do {
+    for (;;) {
       let nullable = true;
       const branch = new Set<number>(),
         previous = new Set<number>();
@@ -383,7 +383,7 @@ function safeRepeats(pattern: string) {
       if (tokens[i] !== '|') break;
       terms += 2;
       i++;
-    } while (true);
+    }
     return {
       first,
       chars,
