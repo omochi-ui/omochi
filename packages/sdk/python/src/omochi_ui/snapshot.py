@@ -258,7 +258,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         kind = node["component"]
         action = node.get("action")
         if (
-            node.keys() & set(["checks", "catalogId", "accessibility", "metadata"])
+            node.keys() & {"checks", "catalogId", "accessibility", "metadata"}
             or any(node.get(field) is None for field in _BASIC_REQUIRED.get(kind, []))
             or "@checks" in node
             and kind
