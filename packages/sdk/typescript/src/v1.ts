@@ -223,7 +223,30 @@ function validPattern(pattern: unknown): boolean {
   // Escapes and character classes are atoms, even when they contain '+'.
   if (/\\(?:[1-9kpP])/u.test(pattern.replaceAll('\\\\', ''))) return false;
   const syntax = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gu, 'x');
-  return !/\(\?<|\([^)]*[*+][^)]*\)[*+{]/u.test(syntax);
+  // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
+  const groups = [false];
+  let closed = false;
+  let quantified = false;
+  const tokens = /\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|./gsu;
+  for (const [token, min, range] of syntax.matchAll(tokens)) {
+    const repeat = '*+?{'.includes(token[0]);
+    if (token === '(?') return false;
+    if (token.startsWith('(')) groups.push(false);
+    else if (token === ')') {
+      closed = groups.pop()!;
+      groups[groups.length - 1] ||= closed;
+    } else if (repeat) {
+      if (quantified || token === '{') return false;
+      const upper = range === undefined ? min : range.slice(1);
+      const max = token[0] === '?' ? 1 : upper ? Number(upper) : Infinity;
+      if (Number(min) > 65535 || Number(upper) > 65535 || (closed && max > 1))
+        return false;
+      groups[groups.length - 1] ||= max === Infinity;
+    }
+    if (token !== ')') closed = false;
+    quantified = repeat;
+  }
+  return true;
 }
 
 export function validateClient(

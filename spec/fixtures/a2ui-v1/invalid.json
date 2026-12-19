@@ -235,6 +235,48 @@
       }
     },
     {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "((a+))+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(a{1,})+"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(?:a*){1,2}"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "(?i)abc"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "a++"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": "",
+        "validationRegexp": "a{65536}"
+      }
+    },
+    {
       "props": {
         "accessibility": {
           "label": {

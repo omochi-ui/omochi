@@ -263,14 +263,66 @@ fn valid_pattern(pattern: &str) -> bool {
     static FORBIDDEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[1-9kpP]").unwrap());
     static ATOMS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
-    static NESTED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\(\?<|\([^)]*[*+][^)]*\)[*+{]").unwrap());
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|.").unwrap()
+    });
     if pattern.chars().count() > 256 || FORBIDDEN.is_match(&pattern.replace(r"\\", "")) {
         return false;
     }
     // Escaped literals and character classes cannot introduce quantifiers.
     let syntax = ATOMS.replace_all(pattern, "x");
-    if NESTED.is_match(&syntax) {
+    // Propagate unbounded repeats through every enclosing group.
+    let mut groups = vec![false];
+    let (mut closed, mut quantified) = (false, false);
+    for captures in TOKENS.captures_iter(&syntax) {
+        let token = &captures[0];
+        let repeat = token.starts_with(['*', '+', '?', '{']);
+        match token {
+            "(?" | "{" => return false,
+            ")" => {
+                if groups.len() == 1 {
+                    return false;
+                }
+                closed = groups.pop().unwrap();
+                *groups.last_mut().unwrap() |= closed;
+            }
+            _ if token.starts_with('(') => groups.push(false),
+            _ if repeat => {
+                if quantified {
+                    return false;
+                }
+                let max = if token.starts_with('?') {
+                    Some(1)
+                } else if let Some(min) = captures.get(1) {
+                    let Ok(min) = min.as_str().parse::<u16>() else {
+                        return false;
+                    };
+                    match captures.get(2).map(|m| m.as_str()) {
+                        None => Some(min),
+                        Some(",") => None,
+                        Some(bounds) => {
+                            let Ok(max) = bounds[1..].parse::<u16>() else {
+                                return false;
+                            };
+                            Some(max)
+                        }
+                    }
+                } else {
+                    None
+                };
+                if closed && max.is_none_or(|n| n > 1) {
+                    return false;
+                }
+                *groups.last_mut().unwrap() |= max.is_none();
+            }
+            _ => {}
+        }
+        if token != ")" {
+            closed = false;
+        }
+        quantified = repeat;
+    }
+    if groups.len() != 1 {
         return false;
     }
     // Validate only, never match user data. Rust has no lookahead operator.

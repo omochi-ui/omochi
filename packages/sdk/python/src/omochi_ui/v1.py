@@ -104,7 +104,36 @@ def _valid_pattern(pattern: Any) -> bool:
     if re.search(r"\\[1-9kpP]", pattern.replace("\\\\", "")):
         return False
     syntax = re.sub(r"\\.|\[(?:\\.|[^\]\\])*\]", "x", pattern)
-    return not re.search(r"\(\?<|\([^)]*[*+][^)]*\)[*+{]", syntax)
+    # Propagate unbounded repeats through every enclosing group.
+    groups = [False]
+    closed = quantified = False
+    tokens = r"\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|."
+    for match in re.finditer(tokens, syntax, re.DOTALL):
+        token, minimum, bounds = match[0], match[1], match[2]
+        repeat = token[0] in "*+?{"
+        if token == "(?":
+            return False
+        if token.startswith("("):
+            groups.append(False)
+        elif token == ")":
+            if len(groups) == 1:
+                return False
+            closed = groups.pop()
+            groups[-1] |= closed
+        elif repeat:
+            if quantified or token == "{":
+                return False
+            upper = minimum if bounds is None else bounds[1:]
+            maximum = 1 if token[0] == "?" else int(upper) if upper else None
+            if int(minimum or 0) > 65535 or (maximum or 0) > 65535:
+                return False
+            if closed and (maximum is None or maximum > 1):
+                return False
+            groups[-1] |= maximum is None
+        if token != ")":
+            closed = False
+        quantified = repeat
+    return len(groups) == 1
 
 
 def _validate_calls(value: Any, catalog: str, in_template: bool) -> None:
