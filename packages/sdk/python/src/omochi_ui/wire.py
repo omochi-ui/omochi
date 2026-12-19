@@ -112,7 +112,10 @@ def flatten(
         else:
             current[last] = value
 
-    def visit(node: Node, in_template: bool = False) -> str:
+    scopes: dict[str, v1.IndexScope] = {}
+
+    def visit(node: Node) -> str:
+        scope = v1.IndexScope()
         node_id = v1.component_id(node.key) if modern else node.key
         value: dict[str, Any] = {
             "id": node_id,
@@ -122,7 +125,7 @@ def flatten(
                     node.props,
                     node.component,
                     v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id,
-                    in_template,
+                    scope,
                     sites,
                 )
                 if modern
@@ -130,10 +133,9 @@ def flatten(
             ),
         }
         for slot in node.slots:
-            ids = [
-                visit(child, in_template or slot.kind == "template")
-                for child in slot.nodes
-            ]
+            ids = [visit(child) for child in slot.nodes]
+            if modern and slot.kind != "template":
+                scope.children.extend(ids)
             if slot.kind == "single":
                 if len(ids) != 1:
                     raise ValueError(
@@ -151,8 +153,12 @@ def flatten(
             set_pointer(value, slot.path, slot_value)
         if modern and node_id in result:
             raise DeclarationError(f"duplicate component key {node.key}")
+        if modern:
+            scopes[node_id] = scope
         result[node_id] = value
         return node_id
 
     visit(root)
+    if modern:
+        v1.validate_index_scopes(scopes)
     return result

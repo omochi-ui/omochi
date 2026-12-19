@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import DeclarationError
@@ -90,24 +91,43 @@ _COMMON = {
 }
 
 
-def _validate_calls(value: Any, catalog: str, in_template: bool) -> None:
-    if isinstance(value, dict):
-        if not in_template and value.get("@call") == "@index":
+@dataclass
+class IndexScope:
+    uses_index: bool = False
+    children: list[str] = field(default_factory=list)
+
+
+def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
+    # An ordinary child ID can alias a template node. Follow all paths
+    # from root that never cross a template edge, visiting each ID once.
+    pending = ["root"]
+    while pending:
+        scope = scopes.pop(pending.pop(), None)
+        if scope is None:
+            continue
+        if scope.uses_index:
             raise DeclarationError("@index outside a template")
+        pending.extend(scope.children)
+
+
+def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
+    if isinstance(value, dict):
+        if value.get("@call") == "@index":
+            scope.uses_index = True
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise DeclarationError("function catalog mismatch")
         for item in value.values():
-            _validate_calls(item, catalog, in_template)
+            _validate_calls(item, catalog, scope)
     if isinstance(value, list):
         for item in value:
-            _validate_calls(item, catalog, in_template)
+            _validate_calls(item, catalog, scope)
 
 
 def properties(
     props: dict[str, Any],
     component: str,
     catalog: str,
-    in_template: bool,
+    scope: IndexScope,
     sites: tuple[tuple[str, str, str], ...],
 ) -> dict[str, Any]:
     custom = {
@@ -115,6 +135,13 @@ def properties(
         for name, field, kind in sites
         if name == component and catalog != BASIC_V1
     }
+
+    def child(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        key = component_id(value)
+        scope.children.append(key)
+        return key
 
     def encode(path: str, value: Any, kind: str | None = None) -> Any:
         site = component + "." + path
@@ -124,17 +151,19 @@ def properties(
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             encoded = expression(value)
-            _validate_calls(encoded, catalog, in_template)
+            _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children":
             if isinstance(value, list):
-                return [component_id(v) if isinstance(v, str) else v for v in value]
+                return [child(v) for v in value]
             if isinstance(value, dict) and isinstance(value.get("componentId"), str):
                 return {**value, "componentId": component_id(value["componentId"])}
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
-            return component_id(value)
+            return (
+                component_id(value) if path == "children.componentId" else child(value)
+            )
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):

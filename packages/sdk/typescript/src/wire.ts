@@ -111,7 +111,9 @@ export function flatten(
     if (Array.isArray(target)) target[Number(last)] = value;
     else setOwn(target, last, value);
   };
-  const visit = (node: NodeIR, inTemplate = false): string => {
+  const scopes = new Map<string, v1.IndexScope>();
+  const visit = (node: NodeIR): string => {
+    const scope: v1.IndexScope = { usesIndex: false, children: [] };
     const id = modern ? v1.componentId(node.key) : node.key;
     const value: JsonObject = {
       id,
@@ -121,15 +123,15 @@ export function flatten(
             node.props,
             node.component,
             catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
-            inTemplate,
+            scope,
             sites,
           )
         : structuredClone(node.props)),
     };
     for (const slot of node.slots ?? []) {
-      const ids = slot.nodes.map((child) =>
-        visit(child, inTemplate || slot.kind === 'template'),
-      );
+      const ids = slot.nodes.map(visit);
+      if (modern && slot.kind !== 'template')
+        for (const id of ids) scope.children.push(id);
       if (slot.kind === 'single') {
         if (ids.length !== 1)
           throw new Error(
@@ -151,9 +153,11 @@ export function flatten(
     }
     if (modern && result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
+    if (modern) scopes.set(id, scope);
     result.set(id, value);
     return id;
   };
   visit(root);
+  if (modern) v1.validateIndexScopes(scopes);
   return result;
 }

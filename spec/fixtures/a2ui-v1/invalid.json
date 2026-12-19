@@ -191,6 +191,65 @@
         }
       },
       "slots": []
+    },
+    {
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "list",
+          "nodes": [
+            {
+              "key": "items",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "path": "/children",
+                  "kind": "template",
+                  "dataPath": "/items",
+                  "nodes": [
+                    {
+                      "key": "item",
+                      "component": "Card",
+                      "props": {},
+                      "slots": [
+                        {
+                          "path": "/child",
+                          "kind": "single",
+                          "nodes": [
+                            {
+                              "key": "slider",
+                              "component": "Slider",
+                              "props": {
+                                "value": {
+                                  "call": "@index",
+                                  "args": {},
+                                  "returnType": "number"
+                                },
+                                "min": 0,
+                                "max": 100
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "alias",
+              "component": "Card",
+              "props": {
+                "child": "item"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
