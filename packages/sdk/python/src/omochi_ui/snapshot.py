@@ -24,7 +24,7 @@ def _calls(value: Any, catalog: str) -> None:
             raise ValueError("wrong function catalog")
         for v in value.values():
             _calls(v, catalog)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for v in value:
             _calls(v, catalog)
 
