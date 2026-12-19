@@ -204,8 +204,8 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
     });
   }
   const views = state.processor!.model;
-  const sibling = views.getSurface('b')!;
-  sibling.dataModel.set('/unsent', 'draft');
+  const liveSibling = views.getSurface('b')!;
+  liveSibling.dataModel.set('/unsent', 'draft');
   sent.length = 0;
   deliver('a', {
     updateDataModel: {
@@ -225,9 +225,9 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
     ],
   );
   assert.equal(views.getSurface('a'), undefined);
-  assert.equal(views.getSurface('b'), sibling);
-  assert.equal(sibling.dataModel.get('/unsent'), 'draft');
-  assert.deepEqual(sibling.dataModel.get('/items'), [7]);
-  await sibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
+  assert.equal(views.getSurface('b'), liveSibling);
+  assert.equal(liveSibling.dataModel.get('/unsent'), 'draft');
+  assert.deepEqual(liveSibling.dataModel.get('/items'), [7]);
+  await liveSibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
   assert.equal(JSON.parse(sent.at(-1)!).action.name, 'stillLive');
 });
