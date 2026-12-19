@@ -299,3 +299,43 @@ test('previous templates cannot supply undeclared static children', () => {
   );
   assert.deepEqual(r.render({ ...declaration, root: references }), []);
 });
+
+test('reject combined path and value depth before committing siblings', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  r.render({ ...declaration, data: { z: 0 } });
+  let deep: JsonValue = 0;
+  for (let i = 0; i < 124; i++) deep = { child: deep };
+  assert.throws(
+    () => r.render({ ...declaration, data: { a: deep, z: 1 } }),
+    /depth/,
+  );
+  assert.deepEqual(
+    r
+      .render({ ...declaration, data: { a: 1, z: 1 } })
+      .map((m) => m.updateDataModel),
+    [
+      { surfaceId: 'main', path: '/a', value: 1 },
+      { surfaceId: 'main', path: '/z', value: 1 },
+    ],
+  );
+});
+
+test('each common-field negative case admits its corrected control', () => {
+  for (const message of fixture('invalid').state) {
+    const body = message.createSurface ?? message.updateComponents;
+    const node = body?.components?.[1];
+    if (node?.component !== 'TextField' || node.id !== 'bad') continue;
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply(fixture('snapshot').messages[0]);
+    body.components[1] = {
+      id: node.id,
+      component: 'TextField',
+      label: node.label,
+      value: '',
+      '@accessibility': { hidden: false },
+      '@checks': [{ condition: { '@path': '/enabled' } }],
+    };
+    snapshot.apply(message);
+  }
+});

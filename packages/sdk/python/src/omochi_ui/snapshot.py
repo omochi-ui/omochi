@@ -7,9 +7,9 @@ from .v1 import valid_metadata
 
 
 def _clone(value: Any, depth: int = 0) -> Any:
-    if isinstance(value, (list, dict)) and depth >= 127:
+    if isinstance(value, (list, tuple, dict)) and depth >= 127:
         raise ValueError("replay depth exceeded")
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_clone(v, depth + 1) for v in value]
     if isinstance(value, dict):
         return {k: _clone(v, depth + 1) for k, v in value.items()}
@@ -18,6 +18,8 @@ def _clone(value: Any, depth: int = 0) -> Any:
 
 def _calls(value: Any, catalog: str) -> None:
     if isinstance(value, dict):
+        if value.get("@call") == "@index" and not _expression(value):
+            raise ValueError("invalid @index arguments")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise ValueError("wrong function catalog")
         for v in value.values():
@@ -183,6 +185,14 @@ def _expression(value: Any) -> bool:
     if "@path" in value:
         return isinstance(value["@path"], str) and len(value) == 1
     name = value.get("@call")
+    if name == "@index":
+        args = value.get("args", {})
+        if not isinstance(args, dict) or args.keys() - {"offset"}:
+            return False
+        if "offset" in args:
+            offset = args["offset"]
+            if type(offset) not in (int, float) and not _expression(offset):
+                return False
     return (
         isinstance(name, str)
         and bool(name)
@@ -193,6 +203,28 @@ def _expression(value: Any) -> bool:
         and isinstance(value.get("catalogId", ""), str)
         and value.keys() <= {"@call", "catalogId", "args"}
     )
+
+
+_BASIC_REQUIRED = {
+    "Text": ["text"],
+    "Image": ["url"],
+    "Icon": ["name"],
+    "Video": ["url"],
+    "AudioPlayer": ["url"],
+    "Row": ["children"],
+    "Column": ["children"],
+    "List": ["children"],
+    "Card": ["child"],
+    "Tabs": ["tabs"],
+    "Modal": ["trigger", "content"],
+    "Divider": [],
+    "Button": ["child", "action"],
+    "TextField": ["label", "value"],
+    "CheckBox": ["label", "value"],
+    "ChoicePicker": ["options", "value"],
+    "Slider": ["value", "max"],
+    "DateTimeInput": ["value"],
+}
 
 
 def _common(node: dict[str, Any], catalog: str) -> None:
@@ -223,8 +255,29 @@ def _common(node: dict[str, Any], catalog: str) -> None:
     _calls(access, catalog)
     _calls(checks, catalog)
     if catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json":
-        if "catalogId" in node:
-            raise ValueError("legacy component catalog")
+        kind = node["component"]
+        action = node.get("action")
+        if (
+            node.keys() & set(["checks", "catalogId", "accessibility", "metadata"])
+            or any(node.get(field) is None for field in _BASIC_REQUIRED.get(kind, []))
+            or "@checks" in node
+            and kind
+            not in [
+                "Button",
+                "TextField",
+                "CheckBox",
+                "ChoicePicker",
+                "Slider",
+                "DateTimeInput",
+            ]
+            or isinstance(action, dict)
+            and "functionCall" in action
+            and (
+                not _expression(action["functionCall"])
+                or "@call" not in action["functionCall"]
+            )
+        ):
+            raise ValueError("invalid Basic component")
         for key in (
             "text",
             "url",

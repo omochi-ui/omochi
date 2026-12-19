@@ -202,3 +202,22 @@ fn replay_depth_includes_update_envelope() {
         let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn combined_depth_rejection_keeps_sibling_diffs() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    declaration.data = json!({"z":0}).as_object().unwrap().clone();
+    r.render(declaration.clone()).unwrap();
+    let deep = (0..124).fold(json!(0), |v, _| json!({"child":v}));
+    declaration.data.insert("a".into(), deep);
+    declaration.data.insert("z".into(), json!(1));
+    assert!(r.render(declaration.clone()).is_err());
+    declaration.data.insert("a".into(), json!(1));
+    let messages = r.render(declaration).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
+}

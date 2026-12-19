@@ -1,3 +1,4 @@
+import { validateReplayDepth } from '@omochi-ui/core';
 import * as v1 from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
@@ -52,6 +53,11 @@ export class SurfaceWire {
           ))
       )
         throw new DeclarationError('unrepresentable data patch');
+      try {
+        validateReplayDepth(value, 3 + (path === '/' ? 0 : parts.length));
+      } catch {
+        throw new DeclarationError('unrepresentable data patch depth');
+      }
     }
     if (value !== undefined || this.version === '1.0')
       update.value = value ?? null;
