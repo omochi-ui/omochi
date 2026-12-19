@@ -1,6 +1,9 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
-import { ComponentContext, GenericBinder } from '@a2ui/web_core';
+import { Catalog, ComponentContext, GenericBinder } from '@a2ui/web_core';
+import { DynamicStringSchema } from '@a2ui/web_core/v1_0';
+import { createComponentImplementation } from '@a2ui/react';
+import { z } from 'zod';
 import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
 import { createA2uiRenderer } from '../src/a2ui.js';
 import { validateExpansion } from '../src/expansion.js';
@@ -188,4 +191,78 @@ test('length checks track multiple ChoicePicker selections and still accept stri
     surface.dataModel.set('/picks', picks);
     expect(binder.snapshot.isValid).toBe(picks.length === 1);
   }
+});
+
+test('custom components stay in their surface catalog while declared data remains opaque', (t) => {
+  const components = [
+    createComponentImplementation(
+      {
+        name: 'Badge',
+        schema: z.object({
+          entries: z.array(z.object({ label: DynamicStringSchema })),
+        }),
+      },
+      () => null,
+    ),
+    createComponentImplementation(
+      {
+        name: 'Display',
+        schema: z.object({ catalogId: z.string(), meta: z.unknown() }),
+      },
+      () => null,
+    ),
+  ];
+  const custom = (id: string) =>
+    new Catalog(id, '1.0', components, [...catalog.functions.values()]);
+  const a = custom('https://example.org/a');
+  const b = custom('https://example.org/b');
+  const renderer = createA2uiRenderer({ catalogs: [a, b], onMessage() {} });
+  t.after(() => renderer.close());
+  const call = {
+    '@call': 'formatString',
+    catalogId: b.id,
+    args: { value: 'literal' },
+  };
+  const badge = {
+    id: 'root',
+    component: 'Badge',
+    entries: [{ label: 'hello' }],
+  };
+  const invalid = [
+    { ...badge, catalogId: b.id },
+    { ...badge, entries: [{ label: call }] },
+    {
+      ...badge,
+      entries: [{ label: { ...call, catalogId: a.id, args: { value: call } } }],
+    },
+  ];
+  const create = (node: Record<string, unknown> & { id: string }) =>
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          surfaceId: 'main',
+          catalogId: a.id,
+          components: [node],
+        },
+      },
+    ]);
+  for (const node of invalid) {
+    expect(() => create(node)).toThrow(/catalog/);
+    expect(renderer.processor.model.getSurface('main')).toBeUndefined();
+  }
+  const data = { catalogId: b.id, meta: call };
+  create({ id: 'root', component: 'Display', ...data });
+  const surface = renderer.processor.model.getSurface('main')!;
+  const update = (node: Record<string, unknown> & { id: string }) =>
+    renderer.apply([
+      { version, updateComponents: { surfaceId: 'main', components: [node] } },
+    ]);
+  for (const node of invalid) {
+    expect(() => update(node)).toThrow(/catalog/);
+    expect(surface.componentsModel.get('root')!.catalog).toBe(a);
+    expect(surface.componentsModel.get('root')!.properties).toEqual(data);
+  }
+  update({ ...badge, entries: [{ label: { ...call, catalogId: a.id } }] });
+  expect(surface.componentsModel.get('root')!.type).toBe('Badge');
 });
