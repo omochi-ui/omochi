@@ -157,6 +157,10 @@ class Reconciler:
         )
         return messages
 
+    def has_component(self, surface_id: str, source: str) -> bool | None:
+        surface = self._surfaces.get(surface_id)
+        return source in surface.components if surface is not None else None
+
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:
             return []

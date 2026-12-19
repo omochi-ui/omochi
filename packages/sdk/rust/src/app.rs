@@ -391,6 +391,20 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             })
             .ok_or_else(|| Error::Protocol("invalid action surface or version".into()))?;
         let name = string_field(payload, "name")?;
+        let id = string_field(payload, "surfaceId")?;
+        let source = string_field(payload, "sourceComponentId")?;
+        let exists = match self.reconciler.has_component(&id, &source) {
+            Some(exists) => exists,
+            None => {
+                // Inspect unrendered views without consuming the first render's initial diff.
+                let mut preview = self.reconciler.fresh();
+                self.build_ui(&id).await?.render(&mut preview)?;
+                preview.has_component(&id, &source) == Some(true)
+            }
+        };
+        if !exists {
+            return Err(Error::Protocol("unknown action source".into()));
+        }
         let input = payload
             .get("context")
             .and_then(Value::as_object)
