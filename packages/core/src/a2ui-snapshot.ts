@@ -211,7 +211,14 @@ interface SurfaceSnapshot {
 function modelCopy(value: unknown, depth = 3): unknown {
   if (!value || typeof value !== 'object') return value;
   if (depth >= 127) throw new Error('replay depth exceeded');
-  if (Array.isArray(value)) return value.map((v) => modelCopy(v, depth + 1));
+  if (Array.isArray(value)) {
+    // Array.map also visits inherited indices. Keep holes out of the model.
+    const copy = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i++) {
+      if (Object.hasOwn(value, i)) copy[i] = modelCopy(value[i], depth + 1);
+    }
+    return copy;
+  }
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [k, modelCopy(v, depth + 1)]),
   );

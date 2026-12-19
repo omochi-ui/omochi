@@ -96,6 +96,7 @@ void validateExpansion(
   core.SurfaceModel? surface, {
   List? components,
   Object? data,
+  ({String path, Object? value})? edit,
   int maxNodes = 10000,
 }) {
   final changes = {
@@ -130,10 +131,14 @@ void validateExpansion(
           children['path'] as String,
           path,
         );
-        final model = data == null
-            ? surface?.dataModel
-            : candidate ??= core.DataModel(data);
-        final rows = model?.get(base);
+        // Only clone for forms whose graph actually reads a template.
+        if (candidate == null && edit != null) {
+          candidate = core.DataModel(surface!.dataModel.get('/'));
+          candidate!.set(edit.path, edit.value);
+        } else if (data != null) {
+          candidate ??= core.DataModel(data);
+        }
+        final rows = (candidate ?? surface?.dataModel)?.get(base);
         if (rows is List) {
           for (var i = 0; i < rows.length; i++) {
             visit(template, core.DataModel.resolvePath('$i', base));

@@ -186,6 +186,7 @@ List<CatalogImplementation> nativeCatalogs(
                   props = ComponentProps({...props}..remove('posterUrl'));
                 }
               }
+              props = guardFormBinding(node, props);
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)

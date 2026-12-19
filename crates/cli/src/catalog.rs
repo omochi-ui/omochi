@@ -1000,7 +1000,9 @@ fn render(m: &Model, lang: Language) -> Result<String> {
         let props = props.join("\n");
         let mut rust_fields = vec![];
         for p in &c.properties {
-            if let Some(kind) = wire_role(&p.schema) {
+            if let Some(kind) =
+                wire_role(&p.schema).or_else(|| (p.name == "catalogId").then_some("literal"))
+            {
                 let entry = format!("{}, {}, {}", quote(&c.name), quote(&p.name), quote(kind));
                 match lang {
                     Ts => sites.push(format!("[{entry}]")),
