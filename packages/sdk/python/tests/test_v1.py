@@ -248,6 +248,25 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual(len(fresh.messages()), 1)
 
+    def test_tuple_rows_preserve_unsubmitted_input(self) -> None:
+        root = Node(
+            "root", "TextField", {"label": "Name", "value": {"path": "/rows/0/name"}}
+        )
+        original = {"name": "Initial"}
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            root,
+            {"rows": (original,)},
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        declaration.data = {"rows": ({**original, "optional": None},)}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration)
+        declaration.data = {"rows": [original]}
+        self.assertEqual(reconciler.render(declaration), [])
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
@@ -255,9 +274,35 @@ class WireTests(unittest.TestCase):
                 "main", ir["catalogId"], node(ir["root"]), case["before"]
             )
             reconciler = Reconciler(version="1.0")
-            reconciler.render(declaration)
+            if "binding" in case:
+                declaration.root = Node(
+                    "root",
+                    "TextField",
+                    {"label": "Input", "value": {"path": case["binding"]}},
+                )
+            initial = reconciler.render(declaration)
+            client = A2uiSnapshot()
+            if "edit" in case:
+                for message in initial:
+                    client.apply(message)
+                client.apply(case["edit"])
+                declaration.data = case["rejected"]
+                with self.assertRaises(DeclarationError):
+                    reconciler.render(declaration)
+                declaration.data = case["before"]
+                self.assertEqual(reconciler.render(declaration), [])
             declaration.data = case["after"]
-            self.assertEqual(reconciler.render(declaration), case["messages"])
+            changes = reconciler.render(declaration)
+            self.assertEqual(changes, case["messages"])
+            if "edit" in case:
+                for message in changes:
+                    client.apply(message)
+                self.assertEqual(
+                    client.messages()[2]["updateDataModel"]["value"][
+                        case.get("expectedKey", "inputs")
+                    ],
+                    case["expectedInputs"],
+                )
 
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}

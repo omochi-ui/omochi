@@ -53,9 +53,51 @@ function equal(
 
 type DataChange = { path: string; value?: JsonValue };
 
+// Relative bindings can be rooted at any template row. Match whole segments.
+function mayBind(path: string, bindings: Set<string>): boolean {
+  if (bindings.has(path) || bindings.has('')) return true;
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    if (bindings.has(path.slice(i + 1))) return true;
+  }
+  return false;
+}
+
+// A renderer can edit a bound value without changing the declaration.
+function protectsDraft(
+  before: JsonValue,
+  after: JsonValue,
+  path: string,
+  bindings: Set<string>,
+): boolean {
+  if (
+    (path.startsWith('/inputs/') || mayBind(path, bindings)) &&
+    equal(before, after)
+  )
+    return true;
+  if (
+    !before ||
+    !after ||
+    typeof before !== 'object' ||
+    typeof after !== 'object'
+  )
+    return false;
+  return Object.keys(before).some(
+    (k) =>
+      Object.hasOwn(after, k) &&
+      protectsDraft(
+        (before as JsonObject)[k]!,
+        (after as JsonObject)[k]!,
+        path + '/' + k.replaceAll('~', '~0').replaceAll('/', '~1'),
+        bindings,
+      ),
+  );
+}
+
 function dataDiff(
   before: JsonValue,
   after: JsonValue,
+  bindings: Set<string>,
+  modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
@@ -66,6 +108,20 @@ function dataDiff(
   if (beforeObject && afterObject) {
     const left = before as JsonObject;
     const right = after as JsonObject;
+    // A null patch deletes a field. Keep nullable fields by replacing only
+    // their server-owned parent, never the root containing client drafts.
+    if (
+      modern &&
+      path &&
+      // Unchanged input declarations can have different live values. Keep
+      // leaf patches here so the wire codec rejects unrepresentable edits.
+      (!equal(left[''], right['']) ||
+        Object.keys(right).some(
+          (key) => right[key] === null && left[key] !== null,
+        )) &&
+      !protectsDraft(left, right, path, bindings)
+    )
+      return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
     ].sort();
@@ -75,9 +131,17 @@ function dataDiff(
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
       if (!Object.hasOwn(left, key))
         return [{ path: childPath, value: clone(right[key]!) }];
-      return dataDiff(left[key]!, right[key]!, childPath);
+      return dataDiff(left[key]!, right[key]!, bindings, modern, childPath);
     });
   }
+  if (
+    modern &&
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    !bindings.has(path) &&
+    protectsDraft(before, after, path, bindings)
+  )
+    throw new DeclarationError('array replacement would reset an input');
   return [{ path: path || '/', value: clone(after) }];
 }
 
@@ -142,7 +206,25 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      for (const change of dataDiff(previous.data, declaration.data)) {
+      const bindings = new Set<string>();
+      for (const node of previous.components.values()) {
+        const v = node.value;
+        if (
+          v &&
+          typeof v === 'object' &&
+          !Array.isArray(v) &&
+          typeof v['@path'] === 'string'
+        ) {
+          const path = v['@path'];
+          bindings.add(path);
+        }
+      }
+      for (const change of dataDiff(
+        previous.data,
+        declaration.data,
+        bindings,
+        this.version === '1.0',
+      )) {
         messages.push(wire.data(change.path, change.value));
       }
       const localKeys = [

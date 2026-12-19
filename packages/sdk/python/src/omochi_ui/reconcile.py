@@ -34,17 +34,64 @@ def _json_equal(before: Any, after: Any) -> bool:
         return before.keys() == after.keys() and all(
             _json_equal(before[key], after[key]) for key in before
         )
-    if isinstance(before, list) and isinstance(after, list):
+    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
         return len(before) == len(after) and all(
             _json_equal(left, right) for left, right in zip(before, after)
         )
     return before == after
 
 
-def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool, Any]]:
+def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> bool:
+    if (
+        (
+            path.startswith("/inputs/")
+            or path in bindings
+            or "" in bindings
+            # A relative binding may start at any template row.
+            or any(path[i + 1 :] in bindings for i, ch in enumerate(path) if ch == "/")
+        )
+        and _json_equal(before, after)
+    ):
+        return True
+    if isinstance(before, dict) and isinstance(after, dict):
+        return any(
+            _protects_draft(
+                before[k],
+                after[k],
+                path + "/" + k.replace("~", "~0").replace("/", "~1"),
+                bindings,
+            )
+            for k in before.keys() & after.keys()
+        )
+    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
+        return any(
+            _protects_draft(x, y, f"{path}/{i}", bindings)
+            for i, (x, y) in enumerate(zip(before, after))
+        )
+    return False
+
+
+def _data_diff(
+    before: Any, after: Any, bindings: set[str], modern: bool, path: str = ""
+) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     if isinstance(before, dict) and isinstance(after, dict):
+        if (
+            modern
+            and path
+            # Replacing unchanged inputs would overwrite client-side edits.
+            # Fall through to leaf patches and reject unrepresentable values.
+            and (
+                not _json_equal(before.get("", ...), after.get("", ...))
+                or any(
+                    value is None and (key not in before or before[key] is not None)
+                    for key, value in after.items()
+                )
+            )
+            and not _protects_draft(before, after, path, bindings)
+        ):
+            return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
         for key in sorted(before.keys() | after.keys()):
             escaped = key.replace("~", "~0").replace("/", "~1")
@@ -54,8 +101,18 @@ def _data_diff(before: Any, after: Any, path: str = "") -> list[tuple[str, bool,
             elif key not in before:
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
-                changes.extend(_data_diff(before[key], after[key], child_path))
+                changes.extend(
+                    _data_diff(before[key], after[key], bindings, modern, child_path)
+                )
         return changes
+    if (
+        modern
+        and isinstance(before, (list, tuple))
+        and isinstance(after, (list, tuple))
+        and path not in bindings
+        and _protects_draft(before, after, path, bindings)
+    ):
+        raise DeclarationError("array replacement would reset an input")
     return [(path or "/", True, deepcopy(after))]
 
 
@@ -116,7 +173,15 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            for path, has_value, value in _data_diff(previous.data, declaration.data):
+            bindings: set[str] = set()
+            for component in previous.components.values():
+                bound = component.get("value")
+                if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
+                    ref = bound["@path"]
+                    bindings.add(ref)
+            for path, has_value, value in _data_diff(
+                previous.data, declaration.data, bindings, self._version == "1.0"
+            ):
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)

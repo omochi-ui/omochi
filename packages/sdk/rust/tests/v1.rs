@@ -178,13 +178,35 @@ fn v1_data() {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         let mut r = Reconciler::with_version([], WireVersion::V1);
+        if let Some(path) = case.get("binding") {
+            declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();
+        }
         declaration.data = case["before"].as_object().unwrap().clone();
-        r.render(declaration.clone()).unwrap();
+        let initial = r.render(declaration.clone()).unwrap();
+        let mut client = omochi_ui::A2uiSnapshot::new();
+        if let Some(edit) = case.get("edit") {
+            for message in &initial {
+                client.apply(message).unwrap();
+            }
+            client.apply(edit).unwrap();
+            let mut bad = declaration.clone();
+            bad.data = case["rejected"].as_object().unwrap().clone();
+            assert!(r.render(bad).is_err());
+            assert!(r.render(declaration.clone()).unwrap().is_empty());
+        }
         declaration.data = case["after"].as_object().unwrap().clone();
-        assert_eq!(
-            Value::Array(r.render(declaration).unwrap()),
-            case["messages"]
-        );
+        let changes = r.render(declaration).unwrap();
+        if case.get("edit").is_some() {
+            for message in &changes {
+                client.apply(message).unwrap();
+            }
+            assert_eq!(
+                client.messages()[2]["updateDataModel"]["value"]
+                    [case["expectedKey"].as_str().unwrap_or("inputs")],
+                case["expectedInputs"]
+            );
+        }
+        assert_eq!(Value::Array(changes), case["messages"]);
     }
 }
 

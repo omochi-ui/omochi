@@ -19,9 +19,15 @@ struct State {
     snapshot: A2uiSnapshot,
     events: fanout::Sender,
 }
+struct PendingAction {
+    message: Value,
+    generation: Option<u64>,
+}
+
 pub struct LocalTransport {
     state: Arc<Mutex<State>>,
-    input: mpsc::Receiver<queue::Entry<Value>>,
+    input: mpsc::Receiver<queue::Entry<PendingAction>>,
+    pending: Option<queue::Entry<PendingAction>>,
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
     endpoint: LocalEndpoint,
@@ -73,6 +79,7 @@ impl LocalTransport {
         Ok(Self {
             state,
             input,
+            pending: None,
             stop,
             task: Some(task),
             endpoint,
@@ -88,7 +95,21 @@ impl LocalTransport {
         Ok(())
     }
     pub async fn receive(&mut self) -> Result<Option<Value>> {
-        Ok(self.input.recv().await.map(|entry| entry.into_parts().0))
+        loop {
+            if self.pending.is_none() {
+                let Some(entry) = self.input.recv().await else {
+                    return Ok(None);
+                };
+                // Publisher can select a command while we wait for the lock.
+                // Keep both the action and its byte permit until we can commit.
+                self.pending = Some(entry);
+            }
+            let state = self.state.lock().await;
+            let (pending, _charge) = self.pending.take().unwrap().into_parts();
+            if pending.generation == state.snapshot.client_generation(&pending.message) {
+                return Ok(Some(pending.message));
+            }
+        }
     }
     pub async fn close(&mut self) {
         self.stop.cancel();
@@ -97,6 +118,7 @@ impl LocalTransport {
             let _ = task.await;
         }
         self.task.take();
+        self.pending = None;
         self.input.close();
     }
 }
@@ -111,7 +133,7 @@ impl Drop for LocalTransport {
 async fn connection(
     stream: LocalStream,
     state: Arc<Mutex<State>>,
-    input: queue::Sender<Value>,
+    input: queue::Sender<PendingAction>,
 ) -> Result<()> {
     let (snapshot, mut events) = {
         let state = state.lock().await;
@@ -140,7 +162,19 @@ async fn connection(
             }
             let value: Value = serde_json::from_str(&line)?;
             if value.get("action").is_some() {
-                input.try_send(value, line.len())?;
+                let state = state.lock().await;
+                if state.snapshot.is_expired_client(&value) {
+                    continue;
+                }
+                state.snapshot.check_client(&value, None)?;
+                let generation = state.snapshot.client_generation(&value);
+                input.try_send(
+                    PendingAction {
+                        message: value,
+                        generation,
+                    },
+                    line.len(),
+                )?;
             }
         }
         Ok::<(), anyhow::Error>(())
@@ -299,15 +333,126 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_generation_check_preserves_order_and_byte_reservations() {
+        use serde_json::json;
+        let dir = private_root();
+        let options = LocalServerOptions::new("demo").with_runtime_dir(dir.path());
+        let mut transport = LocalTransport::bind(options).await.unwrap();
+        transport
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+            .await
+            .unwrap();
+        let (sender, input) = queue::channel(3, 200, 100);
+        transport.input = input;
+        let shared = transport.state.clone();
+        let state = shared.lock().await;
+        let action = |name| {
+            let message = json!({"action":{"name":name,"surfaceId":"main"}});
+            PendingAction {
+                generation: state.snapshot.client_generation(&message),
+                message,
+            }
+        };
+        sender.try_send(action("A"), 100).unwrap();
+        sender.try_send(action("B"), 100).unwrap();
+        tokio::select! {
+            biased;
+            value = transport.receive() => panic!("expected lock contention: {value:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(
+            sender.try_send(action("C"), 100),
+            Err(queue::SendError::Busy)
+        );
+        drop(state);
+        drop(sender);
+        for expected in ["A", "B"] {
+            assert_eq!(
+                transport.receive().await.unwrap().unwrap()["action"]["name"],
+                expected
+            );
+        }
+        assert_eq!(transport.receive().await.unwrap(), None);
+        transport.close().await;
+    }
+
+    #[tokio::test]
+    async fn expired_action_keeps_sibling_surface_live() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let options = LocalServerOptions::new("demo").with_runtime_dir(dir.path().join("private"));
+        let mut transport = LocalTransport::bind(options).await.unwrap();
+        for id in ["a", "b"] {
+            transport
+                .send(&json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
+                .await
+                .unwrap();
+        }
+        let stream = UnixStream::connect(transport.socket_path()).await.unwrap();
+        let mut client = Framed::new(stream, LinesCodec::new());
+        let read = async |client: &mut Framed<UnixStream, LinesCodec>| {
+            let line = tokio::time::timeout(Duration::from_secs(3), client.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        for _ in 0..4 {
+            read(&mut client).await;
+        }
+        let action = |surface: &str, name: &str| {
+            json!({"version":"1.0","action":{"name":name,"surfaceId":surface,"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","context":{}}}).to_string()
+        };
+        client.send(action("a", "queued")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while transport.input.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        transport
+            .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
+            .await
+            .unwrap();
+        assert_eq!(read(&mut client).await["deleteSurface"]["surfaceId"], "a");
+        client.send(action("a", "late")).await.unwrap();
+        client.send(action("b", "sibling")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while transport.input.len() < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        transport.send(&json!({"version":"1.0","createSurface":{"surfaceId":"a","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
+        read(&mut client).await;
+        let action = tokio::time::timeout(Duration::from_secs(3), transport.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(action["action"]["surfaceId"], "b");
+        let update =
+            json!({"version":"1.0","updateDataModel":{"surfaceId":"b","path":"/x","value":2}});
+        transport.send(&update).await.unwrap();
+        assert_eq!(read(&mut client).await, update);
+        transport.close().await;
+    }
+
+    #[tokio::test]
     async fn a_slow_reader_is_disconnected_after_exceeding_the_byte_budget() {
         let root = tempfile::tempdir().unwrap();
         let options = LocalServerOptions::new("slow").with_runtime_dir(root.path().join("private"));
         let mut transport = LocalTransport::bind(options).await.unwrap();
         let mut slow = UnixStream::connect(transport.socket_path()).await.unwrap();
         // Receiving an action proves the connection has taken its subscription.
-        slow.write_all(b"{\"action\":{\"name\":\"ready\"}}\n")
-            .await
-            .unwrap();
+        slow.write_all(
+            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"ready\"}}\n",
+        )
+        .await
+        .unwrap();
         transport.receive().await.unwrap().unwrap();
         transport.send(&serde_json::json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}})).await.unwrap();
         let message = serde_json::json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","value":{"text":"x".repeat(1024 * 1024)}}});
@@ -340,9 +485,11 @@ mod tests {
             .unwrap();
         assert!(matches!(result, Ok(0)) || result.is_err());
         let mut idle = UnixStream::connect(transport.socket_path()).await.unwrap();
-        idle.write_all(b"{\"action\":{\"surfaceId\":\"main\",\"name\":\"click\"}}\n")
-            .await
-            .unwrap();
+        idle.write_all(
+            b"{\"version\":\"v0.9\",\"action\":{\"surfaceId\":\"main\",\"name\":\"click\"}}\n",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             transport.receive().await.unwrap().unwrap()["action"]["name"],
             "click"

@@ -105,7 +105,12 @@ async fn run() -> Result<()> {
     for index in 0..2 {
         let runtime = sockets.path().join(index.to_string());
         std::fs::create_dir_all(&runtime)?;
-        let mut app = App::new(State::default());
+        let version = if index == 0 {
+            omochi_ui::WireVersion::V1
+        } else {
+            omochi_ui::WireVersion::V0_9
+        };
+        let mut app = App::new(State::default()).with_version(version);
         let mut png = vec![];
         image::codecs::png::PngEncoder::new(&mut png).write_image(
             &[255, 0, 0, 255, 255, 0, 0, 255],
@@ -202,6 +207,16 @@ async fn run() -> Result<()> {
         }
     })
     .await?;
+    let published = hub.subscribe().await.snapshot;
+    for (node, expected) in ids.iter().zip(["1.0", "v0.9"]) {
+        let surface = format!("{node}~app/main");
+        anyhow::ensure!(
+            published
+                .iter()
+                .any(|m| m["createSurface"]["surfaceId"] == surface && m["version"] == expected),
+            "wrong published version for {surface}"
+        );
+    }
     let panel = |index: usize| json!({"id":format!("p{index}"),"title":format!("App {index}"),"reference":{"nodeId":ids[index],"serviceId":"app","surfaceId":"main"},"x":index*6,"y":0,"w":6,"h":5});
     let board = boards
         .mutate(

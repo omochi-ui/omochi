@@ -38,6 +38,8 @@ mod transport;
 #[cfg(feature = "embedded")]
 mod v1;
 #[cfg(feature = "embedded")]
+pub use v1::BASIC_V1;
+#[cfg(feature = "embedded")]
 mod wire;
 
 #[cfg(feature = "embedded")]

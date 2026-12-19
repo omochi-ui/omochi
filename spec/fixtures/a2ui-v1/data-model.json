@@ -72,5 +72,379 @@
         }
       }
     ]
+  },
+  {
+    "before": {
+      "inputs": {
+        "optional": 3
+      }
+    },
+    "after": {
+      "inputs": {
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs",
+          "value": {
+            "optional": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "": 1,
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "": 2,
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "": 2,
+            "keep": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "": null,
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "keep": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "box": {
+        "keep": 1
+      }
+    },
+    "after": {
+      "box": {
+        "": null,
+        "keep": 1
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/box",
+          "value": {
+            "": null,
+            "keep": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "before": {
+      "inputs": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "binding": "/inputs/profile/name",
+    "before": {
+      "inputs": {
+        "profile": {
+          "name": "Initial"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "profile": {
+          "name": "Initial",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "inputs": {
+        "profile": {
+          "name": "Initial",
+          "optional": "Added"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "profile": {
+        "name": "Edited",
+        "optional": "Added"
+      }
+    }
+  },
+  {
+    "binding": "/profile/name",
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "binding": "/inputs/temperature",
+    "before": {
+      "inputs": {
+        "temperature": 50
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/temperature",
+        "value": 75
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "temperature": 50.0,
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "temperature": 50,
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "temperature": 75,
+      "optional": "Added"
+    }
+  },
+  {
+    "binding": "/rows/0/name",
+    "before": {
+      "rows": [
+        {
+          "name": "Initial"
+        }
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "name": "Initial",
+          "optional": null
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {
+          "name": "Initial"
+        }
+      ]
+    },
+    "messages": [],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "name": "Edited"
+      }
+    ]
+  },
+  {
+    "binding": "profile/name",
+    "before": {
+      "profile": {
+        "name": "Initial"
+      },
+      "logs": [
+        1
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      },
+      "logs": [
+        1
+      ]
+    },
+    "after": {
+      "profile": {
+        "name": "Initial"
+      },
+      "logs": [
+        1,
+        2
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/logs",
+          "value": [
+            1,
+            2
+          ]
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited"
+    }
   }
 ]
