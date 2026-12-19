@@ -71,6 +71,9 @@ class HubSession extends ChangeNotifier {
   bool needsReview(String id) => _drafts.pending(id);
   bool canRestore(String id) => _drafts.canRestore(id, contextForSurface(id));
 
+  List<String> skippedDrafts(String id) =>
+      _drafts.skipped(id, contextForSurface(id));
+
   void reviewInput(String id, {required bool restore}) {
     if (!needsReview(id) || !surfaceIds.contains(id)) return;
     try {

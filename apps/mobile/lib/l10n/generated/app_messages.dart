@@ -111,6 +111,12 @@ abstract class AppMessages {
   /// **'Reconnected. Input values were reset. Review before sending.'**
   String get reviewDraft;
 
+  /// No description provided for @skippedDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot restore {field}. Its current value will be kept.'**
+  String skippedDraft(Object field);
+
   /// No description provided for @restoreDraft.
   ///
   /// In en, this message translates to:

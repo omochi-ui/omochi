@@ -20,6 +20,11 @@ class AppMessagesEn extends AppMessages {
       'Reconnected. Input values were reset. Review before sending.';
 
   @override
+  String skippedDraft(Object field) {
+    return 'Cannot restore $field. Its current value will be kept.';
+  }
+
+  @override
   String get restoreDraft => 'Restore edits';
 
   @override

@@ -302,6 +302,89 @@ void main() {
     hub.dispose();
   });
 
+  for (final change in ['none', 'options', 'original']) {
+    testWidgets('restore memo independently of picker change=$change', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      void show(bool fresh) {
+        client.scope = TestScope(fresh ? 'new' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['memo', 'picker'],
+              },
+              {
+                'id': 'memo',
+                'component': 'TextField',
+                'label': 'Memo',
+                'value': {'@path': '/memo'},
+              },
+              {
+                'id': 'picker',
+                'component': 'ChoicePicker',
+                'variant': 'multipleSelection',
+                'options': [
+                  {'label': 'First', 'value': 'a'},
+                  {
+                    'label': fresh && change == 'options'
+                        ? 'Different'
+                        : 'Second',
+                    'value': 'b',
+                  },
+                ],
+                'value': {'@path': '/picks'},
+              },
+            ],
+            data: {
+              'memo': 'original',
+              'picks': [if (!(fresh && change == 'original')) 'a'],
+            },
+          ),
+        );
+      }
+
+      show(false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(modern.TextField), 'unsaved');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Second'));
+      await tester.pumpAndSettle();
+      expect(hub.contextForSurface(counterId).dataModel.get('/picks'), [
+        'a',
+        'b',
+      ]);
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      show(true);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('/picks'),
+        change == 'none' ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text('Restore edits'));
+      await tester.pumpAndSettle();
+      final data = hub.contextForSurface(counterId).dataModel;
+      expect(data.get('/memo'), 'unsaved');
+      expect(data.get('/picks'), [
+        if (change != 'original') 'a',
+        if (change == 'none') 'b',
+      ]);
+      expect(client.scope!.actions, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final change in ['none', 'default', 'parent', 'before retract']) {
     testWidgets('review unsent edits after reconnect with change=$change', (
       tester,

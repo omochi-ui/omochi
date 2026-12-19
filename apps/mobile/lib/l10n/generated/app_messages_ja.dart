@@ -18,6 +18,11 @@ class AppMessagesJa extends AppMessages {
   String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
 
   @override
+  String skippedDraft(Object field) {
+    return '「$field」は復元できないため、現在の値を使います。';
+  }
+
+  @override
   String get restoreDraft => '下書きを復元';
 
   @override
