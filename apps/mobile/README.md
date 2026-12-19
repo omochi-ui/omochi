@@ -113,9 +113,24 @@ libgstreamer-plugins-base1.0-dev`. Distribute all of
 GStreamer, and an unlocked Secret Service keyring such as GNOME Keyring or
 KWallet. There is no plaintext fallback when protected storage is unavailable.
 GApplication delivers invitation URLs to the existing window through a single
-instance. AudioPlayer and Video playback controls are unavailable on Linux
-and Windows because the bundled video_player plugin lacks backends for both.
+instance.
+
+For in-app AudioPlayer and Video controls install libmpv 2 on Linux
+(`libmpv.so.2`) or ship the matching `libmpv-2.dll` beside the Windows app.
+Desktop builds include the renderer FFI. Press Play to load an audio or video
+resource through the embedded Hub. Pause and resume preserve playback position.
+The embedded Hub accepts scoped Omochi resources and public HTTPS on port 443,
+with an audio or video MIME type and an 8 MiB limit. Remote dashboard Hub
+connections support images only. No media URL is handed to the decoder.
 Hub surfaces omit Video posters to keep image requests within the Hub policy.
+
+To check the native player, set `OMOCHI_RENDERER_LIBRARY` to the absolute path
+of the bundled `libomochi_renderer_ffi.so` or `omochi_renderer_ffi.dll`,
+`OMOCHI_TEST_WAV` to a 3-second PCM WAV file, and `OMOCHI_TEST_WEBM` to a
+3-second WebM file with VP9 video and Opus audio. Run
+`flutter test test/desktop_player_test.dart` to verify decoding and position
+across a pause. Also play both clips in the application on each desktop OS
+to check audible sound and video output.
 
 After extracting the bundle to a permanent location, run the bundled registration
 script if you want browsers to open `omochi://` links. This changes the current

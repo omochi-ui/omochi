@@ -13,6 +13,7 @@ import '../messages.dart';
 import 'button.dart';
 import 'client_api.dart';
 import 'column.dart';
+import 'desktop_media.dart';
 import 'image_budget.dart';
 import 'map_template.dart';
 import 'modal.dart';
@@ -23,6 +24,7 @@ List<CatalogImplementation> nativeCatalogs(
   required bool Function() useHub,
   required NativeModalRegistry modals,
   required FormEdit onEdit,
+  required GatewayImageRequest Function(String, String) media,
 }) {
   CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
@@ -172,13 +174,14 @@ List<CatalogImplementation> nativeCatalogs(
                   component.name == 'AudioPlayer') {
                 if (defaultTargetPlatform == TargetPlatform.linux ||
                     defaultTargetPlatform == TargetPlatform.windows) {
-                  final description = props.string('description');
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (description != null) Text(description),
-                      Text(messagesFor(context).mediaUnavailable),
-                    ],
+                  final uri = props.string('url') ?? '';
+                  final surface = node.context!.surface;
+                  final video = component.name == 'Video';
+                  return DesktopMedia(
+                    key: ValueKey((surface, node.instanceId, uri, video)),
+                    video: video,
+                    description: props.string('description'),
+                    load: () => media(surface.id, uri),
                   );
                 }
                 // The stock Video widget passes this URL to Image.network.

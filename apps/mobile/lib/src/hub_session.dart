@@ -138,6 +138,13 @@ class HubSession extends ChangeNotifier {
             if (scope != null) return scope.image(uri);
             throw StateError(messages.errorImageNeedsNativeHub);
           },
+          media: (surfaceId, uri) {
+            final scope = _renderScopes[surfaceId];
+            if (scope is! GatewayMediaSurface) {
+              throw UnsupportedError('Desktop media requires the embedded Hub');
+            }
+            return scope.media(uri);
+          },
           useHub: () => true,
           modals: _modals,
           onEdit: (node, path, before, after) {

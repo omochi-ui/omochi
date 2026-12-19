@@ -60,7 +60,7 @@ Windows の開発には Flutter が対応する Visual Studio の Desktop develo
 
 Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、GStreamer と base plugins の開発パッケージが必要です。Debian / Ubuntu では `libgtk-3-dev libsecret-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` などを導入します。配布は `build/linux/x64/release/bundle` 全体を使用します。Hub は `lib/libomochi_native_bridge.so` からロードします。実行時にも GTK 3 / libsecret / GStreamer と、ロック解除された Secret Service 対応 keyring（GNOME Keyring、KWallet等）が必要です。保護ストレージが利用できない場合、平文へフォールバックしません。GApplication の単一インスタンスで招待 URL を起動済み画面へ届けます。
 
-同梱の video_player プラグインには Linux と Windows の実装がないため、両 OS では AudioPlayer と Video の再生操作を無効にしています。Hub 経由の画面では、画像の取得方針を守るため Video のポスターを表示しません。
+デスクトップ版では、Linux に libmpv 2（`libmpv.so.2`）をインストールするか、Windows の実行ファイルの隣に対応する `libmpv-2.dll` を配置してください。同梱のレンダラー FFI で AudioPlayer と Video の再生・一時停止・再開ができます。再生ボタンを押すと、内蔵 Hub が音声・動画の MIME 型を持つ最大 8 MiB のデータを取得します。取得対象は権限のある Omochi リソースと公開 HTTPS（443 番ポート）です。外部ダッシュボード Hub 接続は画像のみ対応します。Hub 経由の画面では、画像の取得方針を守るため Video のポスターを表示しません。
 
 bundle を永続的な場所に展開した後、ブラウザーからの `omochi://` 起動を使う場合だけ、同梱の登録スクリプトを実行します。既存の `omochi://` ハンドラーを、このユーザーの Omochi アプリに変更します。
 

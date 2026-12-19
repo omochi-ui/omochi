@@ -421,26 +421,40 @@ impl Session {
                 self.handle(handle)?.surface.action(message).await?;
                 Ok(Value::Null)
             }
-            Command::Image { handle, uri } => {
+            request @ (Command::Image { .. } | Command::Media { .. }) => {
+                let (handle, uri, media) = match request {
+                    Command::Image { handle, uri } => (handle, uri, false),
+                    Command::Media { handle, uri } => (handle, uri, true),
+                    _ => unreachable!(),
+                };
                 let permit = self
                     .image_slots
                     .clone()
                     .try_acquire_owned()
                     .context("image reader is busy; retry later")?;
                 let handle = self.handle(handle)?;
-                let image = tokio::select! {
+                let (bytes, mut result) = tokio::select! {
                     _=handle.render.cancelled()=>bail!("Surface handle expired"),
-                    image=handle.surface.image(&uri,cancel)=>image?,
+                    result=async {
+                        if media {
+                            let bytes=handle.surface.media(&uri,cancel).await?;
+                            Ok::<_, anyhow::Error>((bytes, json!({})))
+                        } else {
+                            let image=handle.surface.image(&uri,cancel).await?;
+                            Ok((image.bytes,json!({"mime":image.mime,"width":image.width,"height":image.height})))
+                        }
+                    } => result?,
                 };
                 if handle.expired() {
                     bail!("Surface handle expired")
                 }
                 let id = self.next_id();
-                let result = json!({"blob":id,"length":image.bytes.len(),"mime":image.mime,"width":image.width,"height":image.height});
+                result["blob"] = id.into();
+                result["length"] = bytes.len().into();
                 self.blobs.lock().unwrap().insert(
                     id,
                     Blob {
-                        bytes: image.bytes,
+                        bytes,
                         handle: Some(handle),
                         remote: None,
                         _permit: permit,
@@ -552,6 +566,10 @@ enum Command {
         message: Value,
     },
     Image {
+        handle: u64,
+        uri: String,
+    },
+    Media {
         handle: u64,
         uri: String,
     },
