@@ -11,6 +11,7 @@ function renderMedia(
   policy: ImagePolicy,
   scopedImages = false,
   imageScope?: BrowserImageScope,
+  clip = 'asset:clip',
 ) {
   const catalog = createV1Catalog(policy);
   const renderer = createA2uiRenderer({ catalogs: [catalog], onMessage() {} });
@@ -29,7 +30,7 @@ function renderMedia(
       createSurface: {
         surfaceId: 'main',
         catalogId: catalog.id,
-        dataModel: { label: 'Ready' },
+        dataModel: { label: 'Ready', description: 'Description' },
         components: [
           {
             id: 'root',
@@ -37,12 +38,18 @@ function renderMedia(
             children: ['photo', 'video', 'audio', 'markdown', 'log', 'label'],
           },
           { id: 'photo', component: 'Image', url: 'asset:photo' },
-          { id: 'video', component: 'Video', url: 'asset:clip' },
+          {
+            id: 'video',
+            component: 'Video',
+            url: clip,
+            posterUrl: 'asset:poster',
+          },
           {
             id: 'audio',
             component: 'AudioPlayer',
             url: 'asset:sound',
-            description: 'Description',
+            description: { '@path': '/description' },
+            '@accessibility': { label: { '@path': '/description' } },
           },
           { id: 'markdown', component: 'Text', text },
           {
@@ -73,12 +80,12 @@ function renderMedia(
     container,
     requests,
     log,
-    changeLabel(value: unknown) {
+    changeLabel(value: unknown, path = '/label') {
       flushSync(() =>
         renderer.apply([
           {
             version: '1.0',
-            updateDataModel: { surfaceId: 'main', path: '/label', value },
+            updateDataModel: { surfaceId: 'main', path, value },
           },
         ]),
       );
@@ -94,6 +101,9 @@ function renderMedia(
 test('native 1.0 uses host media URLs and honors a plain text override', (t) => {
   const view = renderMedia('native');
   t.after(view.dispose);
+  expect(view.container.querySelector('video')?.getAttribute('poster')).toBe(
+    'https://media.example/poster',
+  );
   expect(view.container.querySelector('video')?.src).toBe(
     'https://media.example/clip',
   );
@@ -159,4 +169,29 @@ test('dynamic Text only converts primitives and leaves sibling views mounted', (
   expect(view.container.textContent).toContain('42');
   view.changeLabel(false);
   expect(view.container.textContent).toContain('false');
+});
+
+test('a native video resolves a poster even when the clip URL is unchanged', (t) => {
+  const view = renderMedia(
+    'native',
+    false,
+    undefined,
+    'https://media.example/video',
+  );
+  t.after(view.dispose);
+  expect(view.container.querySelector('video')?.getAttribute('poster')).toBe(
+    'https://media.example/poster',
+  );
+});
+
+test('nonprimitive audio descriptions and labels do not unmount siblings', (t) => {
+  const view = renderMedia('native');
+  t.after(view.dispose);
+  const audio = view.container.querySelector('audio');
+  expect(audio?.getAttribute('aria-label')).toBe('Description');
+  view.changeLabel({ label: 'invalid' }, '/description');
+  expect(view.container.querySelector('audio')).toBe(audio);
+  expect(audio?.hasAttribute('aria-label')).toBe(false);
+  expect(view.container.textContent).not.toContain('Description');
+  expect(view.container.textContent).toContain('Ready');
 });

@@ -4,6 +4,7 @@ import {
   extractRefFields,
   MAX_GLOBAL_DEPTH,
   V10_CHILD_REF_OPTIONS,
+  V09_CHILD_REF_OPTIONS,
   type ComponentApi,
   type SurfaceModel,
 } from '@a2ui/web_core';
@@ -11,7 +12,7 @@ import { SessionFault } from '@omochi-ui/core/browser';
 
 const maxSurfaceInstances = 10_000;
 
-type Definition = Record<string, unknown> & { id: string };
+type Definition = Record<string, unknown>;
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -27,21 +28,31 @@ export function validateExpansion<T extends ComponentApi>(
   updates: readonly Definition[] = [],
   candidate: () => DataModel = () => surface.dataModel,
 ): number {
-  const changes = new Map(updates.map((item) => [item.id, item]));
+  const legacy = surface.protocolVersion === 'v0.9';
+  const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
+  const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
   let instances = 0;
   let model: DataModel | undefined;
   function visit(id: string, path: string) {
-    if (++instances > maxSurfaceInstances)
-      throw new SessionFault('CapacityExceeded');
-    if (ancestors.size > MAX_GLOBAL_DEPTH || ancestors.has(id))
+    // Reject this message before mutation. This is not a session-wide
+    // allocation failure: other surfaces and their drafts remain usable.
+    if (
+      ++instances > maxSurfaceInstances ||
+      ancestors.size > MAX_GLOBAL_DEPTH ||
+      ancestors.has(id)
+    )
       throw new SessionFault('ProtocolError');
 
     const change = changes.get(id);
     const current = surface.componentsModel.get(id);
     const type = change?.component ?? current?.type;
     if (typeof type !== 'string') return;
-    const api = surface.defaultCatalog?.components.get(type);
+    const catalog =
+      legacy && typeof change?.catalogId === 'string'
+        ? surface.availableCatalogs.get(change.catalogId)
+        : (current?.catalog ?? surface.defaultCatalog);
+    const api = catalog?.components.get(type);
     const props = change ?? current?.properties;
     if (!api || !props) return;
 
@@ -63,10 +74,7 @@ export function validateExpansion<T extends ComponentApi>(
         }
       }
     }
-    for (const [key, ref] of extractRefFields(
-      api.schema,
-      V10_CHILD_REF_OPTIONS,
-    )) {
+    for (const [key, ref] of extractRefFields(api.schema, options)) {
       const value: unknown = props[key];
       if (!Array.isArray(value)) {
         child(value);
@@ -83,6 +91,24 @@ export function validateExpansion<T extends ComponentApi>(
       }
     }
     ancestors.delete(id);
+  }
+  // Core notifies mounted resolvers as each definition is installed, even
+  // inside batchWrite. Check the prefix before any change that can remove
+  // edges. Between such changes expansion can only grow, so a batch of new
+  // definitions or leaf edits needs just one traversal.
+  for (const update of updates) {
+    if (typeof update.id !== 'string') throw new SessionFault('ProtocolError');
+    const old = surface.componentsModel.get(update.id);
+    if (
+      changes.size &&
+      old &&
+      extractRefFields(old.catalog.components.get(old.type)?.schema, options)
+        .size
+    ) {
+      visit(surface.rootId, '/');
+      instances = 0;
+    }
+    changes.set(update.id, update);
   }
   visit(surface.rootId, '/');
   return instances;
