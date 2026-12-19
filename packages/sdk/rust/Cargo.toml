@@ -19,7 +19,7 @@ runtime = ["embedded", "dep:async-trait", "dep:futures", "dep:libc", "dep:omochi
 
 [dependencies]
 unicode-ident = "1"
-regex = {version="1", default-features=false, features=["std"], optional=true}
+regex = {version="1", default-features=false, features=["std", "unicode-perl"], optional=true}
 omochi-local = { version = "=0.2.2", path = "local", optional = true }
 libc = { version = "0.2", optional = true }
 omochi-ui-macros = { version = "=0.2.2", path = "macros", optional = true }

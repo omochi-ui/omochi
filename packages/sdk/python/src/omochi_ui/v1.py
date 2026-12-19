@@ -148,7 +148,80 @@ def _valid_pattern(pattern: Any) -> bool:
         if token != ")":
             closed = False
         quantified = repeat
-    return len(groups) == 1
+    return len(groups) == 1 and _safe_repeats(pattern)
+
+
+def _safe_repeats(pattern: str) -> bool:
+    # Same bounded interval samples and group summaries as the other SDKs.
+    points = set(range(129))
+    for ch in re.sub(
+        r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
+        lambda m: chr(int(m[1] or m[2], 16)),
+        pattern,
+        flags=re.I,
+    ):
+        points.update((ord(ch), min(0x10FFFF, ord(ch) + 1)))
+    tokens = re.findall(
+        r"\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|.",
+        pattern,
+        re.S,
+    )
+    i = 0
+    safe = True
+
+    def group() -> tuple[set[int], set[int], bool, bool]:
+        nonlocal i, safe
+        first: set[int] = set()
+        chars: set[int] = set()
+        empty = ambiguous = False
+        while True:
+            nullable = True
+            branch: set[int] = set()
+            previous: set[int] = set()
+            while i < len(tokens) and tokens[i] not in (")", "|"):
+                token = tokens[i]
+                i += 1
+                if token.startswith("("):
+                    starts, consumed, blank, alternatives = group()
+                    i += 1
+                    if token in ("(?=", "(?!"):
+                        continue
+                else:
+                    if token in ("^", "$", r"\b", r"\B"):
+                        continue
+                    atom = re.compile(token, re.ASCII)
+                    starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
+                    blank = alternatives = False
+                q = ""
+                if i < len(tokens) and tokens[i][0] in "+*?{":
+                    q = tokens[i]
+                    i += 1
+                unbounded = q.startswith(("+", "*")) or ",}" in q
+                if unbounded and (alternatives or previous & consumed):
+                    safe = False
+                optional = blank or q.startswith(("*", "?", "{0,", "{0}"))
+                if not optional:
+                    previous.clear()
+                if unbounded:
+                    previous.update(consumed)
+                if not q.startswith(("{0}", "{0,0}")):
+                    if nullable:
+                        branch.update(starts)
+                    chars.update(consumed)
+                nullable = nullable and optional
+            ambiguous |= bool(first & branch)
+            first.update(branch)
+            empty |= nullable
+            if i >= len(tokens) or tokens[i] != "|":
+                break
+            i += 1
+        return first, chars, empty, ambiguous
+
+    try:
+        group()
+    except re.error:
+        return False
+    return safe
 
 
 @dataclass
@@ -361,8 +434,11 @@ def basic(component: str, props: dict[str, Any]) -> None:
             raise DeclarationError("TextField requires value")
         if "validationRegexp" in props:
             checks = props.setdefault("@checks", [])
-            if not isinstance(checks, list) or not _valid_pattern(
-                props["validationRegexp"]
+            if (
+                not isinstance(props["value"], dict)
+                or not isinstance(props["value"].get("@path"), str)
+                or not isinstance(checks, list)
+                or not _valid_pattern(props["validationRegexp"])
             ):
                 raise DeclarationError("invalid TextField check")
             checks.append(
@@ -390,7 +466,8 @@ def basic(component: str, props: dict[str, Any]) -> None:
         raise DeclarationError("component does not support checks")
     access = props.get("@accessibility", {})
     if not isinstance(access, dict) or any(
-        (
+        k not in ("label", "description", "hidden", "live")
+        or (
             v not in ("off", "polite", "assertive")
             if k == "live"
             else not dynamic(v) and not isinstance(v, bool if k == "hidden" else str)

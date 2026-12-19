@@ -300,10 +300,10 @@ fn valid_pattern(pattern: &str) -> bool {
             "[" => in_class = true,
             "]" => in_class = false,
             _ => {
-                if let Some(escape) = token.get(1).map(|m| m.as_str())
-                    && !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
-                    && !(escape == "-" && in_class)
-                {
+                if token.get(1).map(|m| m.as_str()).is_some_and(|escape| {
+                    !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
+                        && !(escape == "-" && in_class)
+                }) {
                     return false;
                 }
             }
@@ -366,10 +366,111 @@ fn valid_pattern(pattern: &str) -> bool {
         return false;
     }
     // Validate only, never match user data. Rust has no lookahead operator.
-    regex::bytes::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
-        .unicode(false)
+    regex::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
         .build()
         .is_ok()
+        && safe_repeats(pattern)
+}
+// As in the other SDKs, use interval boundaries as representatives. Only
+// single character atoms are ever matched, never the entire user pattern.
+fn safe_repeats(pattern: &str) -> bool {
+    use regex::Regex;
+    use std::{collections::BTreeSet, sync::LazyLock};
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{[0-9]+(?:,[0-9]*)?\})\??|.").unwrap()
+    });
+    static HEX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})").unwrap());
+    let mut points: BTreeSet<char> = (0..=128).filter_map(char::from_u32).collect();
+    for n in pattern.chars().map(u32::from).chain(
+        HEX.find_iter(pattern)
+            .filter_map(|m| u32::from_str_radix(&m.as_str()[2..], 16).ok()),
+    ) {
+        points.extend([n, n + 1].into_iter().filter_map(char::from_u32));
+    }
+    #[derive(Default)]
+    struct Summary {
+        first: BTreeSet<char>,
+        chars: BTreeSet<char>,
+        empty: bool,
+        ambiguous: bool,
+    }
+    fn group(
+        tokens: &mut std::iter::Peekable<impl Iterator<Item = impl AsRef<str>>>,
+        points: &BTreeSet<char>,
+    ) -> Option<Summary> {
+        let mut result = Summary::default();
+        loop {
+            let mut nullable = true;
+            let mut branch = BTreeSet::new();
+            let mut previous = BTreeSet::new();
+            while tokens
+                .peek()
+                .is_some_and(|t| !matches!(t.as_ref(), ")" | "|"))
+            {
+                let item = tokens.next()?;
+                let t = item.as_ref();
+                let atom = if t.starts_with('(') {
+                    let nested = group(tokens, points)?;
+                    tokens.next()?;
+                    if matches!(t, "(?=" | "(?!") {
+                        continue;
+                    }
+                    nested
+                } else {
+                    if matches!(t, "^" | "$" | r"\b" | r"\B") {
+                        continue;
+                    }
+                    let re = Regex::new(t).ok()?;
+                    let chars: BTreeSet<_> = points
+                        .iter()
+                        .copied()
+                        .filter(|c| re.is_match(c.encode_utf8(&mut [0; 4])))
+                        .collect();
+                    Summary {
+                        first: chars.clone(),
+                        chars,
+                        ..Default::default()
+                    }
+                };
+                let quantifier = tokens.next_if(|q| q.as_ref().starts_with(['+', '*', '?', '{']));
+                let q = quantifier.as_ref().map(AsRef::as_ref).unwrap_or("");
+                let unbounded = q.starts_with(['+', '*']) || q.contains(",}");
+                if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
+                    return None;
+                }
+                let optional = atom.empty
+                    || q.starts_with(['*', '?'])
+                    || q.starts_with("{0,")
+                    || q.starts_with("{0}");
+                if !optional {
+                    previous.clear()
+                }
+                if unbounded {
+                    previous.extend(&atom.chars)
+                }
+                if !q.starts_with("{0}") && !q.starts_with("{0,0}") {
+                    if nullable {
+                        branch.extend(atom.first)
+                    }
+                    result.chars.extend(atom.chars);
+                }
+                nullable &= optional;
+            }
+            result.ambiguous |= !result.first.is_disjoint(&branch);
+            result.first.extend(branch);
+            result.empty |= nullable;
+            if tokens.next_if(|t| t.as_ref() == "|").is_none() {
+                break;
+            }
+        }
+        Some(result)
+    }
+    group(
+        &mut TOKENS.find_iter(pattern).map(|m| m.as_str()).peekable(),
+        &points,
+    )
+    .is_some()
 }
 fn dynamic(v: &Value) -> bool {
     v["@path"].is_string() || v["@call"].is_string()
@@ -415,7 +516,9 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
                 .entry("@checks")
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
-                .filter(|_| pattern.as_str().is_some_and(valid_pattern))
+                .filter(|_| {
+                    value["@path"].is_string() && pattern.as_str().is_some_and(valid_pattern)
+                })
                 .ok_or_else(|| Error::Declaration("invalid TextField check".into()))?;
             checks.push(
                 json!({"condition":{"@call":"regex","args":{"value":value,"pattern":pattern}}}),
@@ -440,7 +543,8 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
             o.iter().all(|(k, v)| match k.as_str() {
                 "live" => matches!(v.as_str(), Some("off" | "polite" | "assertive")),
                 "hidden" => v.is_boolean() || dynamic(v),
-                _ => v.is_string() || dynamic(v),
+                "label" | "description" => v.is_string() || dynamic(v),
+                _ => false,
             })
         }) {
             return Err(Error::Declaration("invalid accessibility".into()));
