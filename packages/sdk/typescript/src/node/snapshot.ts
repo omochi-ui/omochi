@@ -24,7 +24,7 @@ export class A2uiSnapshot {
   messages(): A2UIMessage[] {
     return this.snapshot.messages() as A2UIMessage[];
   }
-  checkClient(value: unknown): void {
+  checkClient(value: unknown): boolean {
     if (!value || typeof value !== 'object')
       throw new Error('invalid client frame');
     const frame = value as Record<string, unknown>;
@@ -33,12 +33,19 @@ export class A2uiSnapshot {
     const id = payload?.surfaceId;
     if (typeof id !== 'string') throw new Error('missing surface ID');
     const version = this.snapshot.version(id);
-    this.pending.set(value, this.generations.get(id));
-    if (
-      (version && version !== frame.version) ||
-      (frame.version === '1.0' &&
-        (!version || !isV1Client(value, undefined, this.snapshot.catalog(id))))
-    )
+    if (version && version !== frame.version)
       throw new Error('invalid client frame');
+    if (frame.version === '1.0') {
+      if (!id || !isV1Client(value, undefined, this.snapshot.catalog(id)))
+        throw new Error('invalid client frame');
+      if (!version) return false;
+      if (
+        'action' in value &&
+        !this.snapshot.hasComponent(id, value.action.sourceComponentId)
+      )
+        throw new Error('unknown action source');
+    }
+    this.pending.set(value, this.generations.get(id));
+    return true;
   }
 }

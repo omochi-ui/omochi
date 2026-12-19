@@ -1,3 +1,4 @@
+import { isV1Client } from '@omochi-ui/core';
 import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,6 +24,21 @@ test('1.0 identities and dynamic values', () => {
     assert.equal(componentId(key), id);
   for (const { input, expected } of fixture('expressions'))
     assert.deepEqual(expression(input as JsonValue), expected);
+});
+
+test('1.0 converts generated catalog sites and leaves static JSON alone', () => {
+  const { declaration, custom } = fixture('basic');
+  declaration.catalogId = 'urn:test:catalog';
+  declaration.root.slots[0].nodes = [
+    { key: 'a', component: 'Empty', props: {} },
+    { key: 'b', component: 'Badge', props: custom.props },
+  ];
+  const messages = new Reconciler([], '1.0').render(declaration, [
+    ['Badge', 'children', 'children'],
+    ['Badge', 'dynamic', 'expression'],
+  ]);
+  const update = messages[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(update.components[1], custom.expected);
 });
 
 test('1.0 reconciles a complete declaration and rejects duplicate keys atomically', () => {
@@ -156,4 +172,72 @@ test('1.0 retries sibling changes after an invalid reset', () => {
       updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
     },
   ]);
+});
+
+test('snapshot retains only current surface and component metadata', () => {
+  const { messages, replay } = fixture('snapshot').generations;
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages(), replay);
+});
+
+test('model rows are independent JSON values even for shared inputs', () => {
+  for (const inline of [true, false]) {
+    const row = { n: 1 };
+    const dataModel = { rows: [row, row] };
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's',
+        catalogId: 'test',
+        ...(inline ? { dataModel } : {}),
+      },
+    });
+    if (!inline)
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path: '/', value: dataModel },
+      });
+    snapshot.apply({
+      version: '1.0',
+      updateDataModel: { surfaceId: 's', path: '/rows/0/n', value: 2 },
+    });
+    assert.deepEqual(snapshot.messages().at(-1), {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's',
+        path: '/',
+        value: { rows: [{ n: 2 }, { n: 1 }] },
+      },
+    });
+  }
+});
+
+test('custom catalog static fields survive replay verbatim', () => {
+  const snapshot = new A2uiSnapshot();
+  const components = [
+    {
+      component: 'Inspector',
+      id: 'root',
+      catalogId: 'other',
+      payload: { '@call': 'marker', catalogId: 'other' },
+    },
+  ];
+  snapshot.apply({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: 'custom', components },
+  });
+  assert.deepEqual(snapshot.messages()[1], {
+    version: '1.0',
+    updateComponents: { surfaceId: 's', components },
+  });
+});
+
+test('1.0 client timestamps match Gateway acceptance', () => {
+  const [frame] = fixture('actions');
+  for (const { value, valid } of fixture('invalid').timestamps) {
+    frame.action.timestamp = value;
+    assert.equal(isV1Client(frame), valid);
+  }
 });

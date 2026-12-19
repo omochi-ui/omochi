@@ -2,12 +2,12 @@ import {
   parseSurfaceMessage,
   validateCatalog,
   validateReplayDepth,
-  planDataPatch,
   type ClientMessage,
   type RenderBudget,
-  jsonBytes,
 } from '@omochi-ui/core/browser';
-import { rendererBatch, type ServerMessage } from './messages.js';
+import type { ServerMessage } from './messages.js';
+import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
+import { validateExpansion } from './expansion.js';
 import {
   createActionMessage,
   messageSurfaceId,
@@ -174,6 +174,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     },
     apply(messages: readonly ServerMessage[], budget?: RenderBudget) {
       if (closed) throw new Error('Renderer is closed');
+      let changed = false;
       applying = true;
       try {
         for (const message of messages) {
@@ -189,43 +190,22 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             throw new Error('Surface ID must be a nonempty string');
           if (message.version === '1.0') {
             parseSurfaceMessage(message);
-            if ('createSurface' in message)
+            if ('createSurface' in message) {
               validateReplayDepth(message.createSurface.dataModel);
-            else if (!surface) {
+              applyDirectCreate(processor, message, budget);
+            } else if (!surface) {
               if ('deleteSurface' in message) continue;
               throw new Error('unknown surface');
-            } else if ('updateComponents' in message) {
-              for (const node of message.updateComponents.components)
-                validateCatalog(node, surface.defaultCatalog?.id ?? '');
             } else if ('updateDataModel' in message) {
-              const { path = '/', value } = message.updateDataModel;
-              const plan = planDataPatch(
-                surface.dataModel.get('/'),
-                path,
-                value !== null,
-                value,
-                true,
-              );
-              const normalized = {
-                version: '1.0' as const,
-                updateDataModel: {
-                  surfaceId: id,
-                  path: '/',
-                  value: null as unknown,
-                },
-              };
-              const release = budget?.reserve(
-                jsonBytes(normalized) - 4 + plan.byteSize,
-              );
-              try {
-                normalized.updateDataModel.value = plan.materialize();
-                processor.processMessages([normalized]);
-              } finally {
-                release?.();
+              applyDirectDataPatch(processor, message, budget);
+            } else {
+              if ('updateComponents' in message) {
+                for (const node of message.updateComponents.components)
+                  validateCatalog(node, surface.defaultCatalog?.id ?? '');
+                validateExpansion(surface, message.updateComponents.components);
               }
-              continue;
+              processor.processMessages([message]);
             }
-            processor.processMessages(rendererBatch(message));
           } else if (
             'updateDataModel' in message &&
             options.dataModelUpdates !== 'processor'
@@ -236,10 +216,11 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               processor,
               prepareSurfaceMessage(message, processor.model),
             );
+          changed = true;
         }
       } finally {
         applying = false;
-        publish();
+        if (changed) publish();
       }
     },
     reset() {
