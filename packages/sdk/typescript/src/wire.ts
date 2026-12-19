@@ -42,7 +42,7 @@ export class SurfaceWire {
         (path === '/' &&
           (!value || typeof value !== 'object' || Array.isArray(value))) ||
         bytes(path) > 8192 ||
-        parts.length > 125 ||
+        parts.length > 124 ||
         (path !== '/' &&
           parts.some(
             (part) =>

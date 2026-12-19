@@ -151,6 +151,178 @@
           }
         ]
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other"
+          }
+        ]
+      }
     }
   ],
   "inbound": [

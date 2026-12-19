@@ -93,6 +93,37 @@ class WireTests(unittest.TestCase):
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
 
+    def test_generation_metadata(self) -> None:
+        snapshot = A2uiSnapshot()
+        case = fixture("snapshot")["generations"]
+        for message in case["messages"]:
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages(), case["replay"])
+
+    def test_static_custom_fields(self) -> None:
+        snapshot = A2uiSnapshot()
+        components = [
+            {
+                "component": "Inspector",
+                "id": "root",
+                "catalogId": "other",
+                "payload": {"@call": "marker", "catalogId": "other"},
+            }
+        ]
+        snapshot.apply(
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s",
+                    "catalogId": "custom",
+                    "components": components,
+                },
+            }
+        )
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"], components
+        )
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")

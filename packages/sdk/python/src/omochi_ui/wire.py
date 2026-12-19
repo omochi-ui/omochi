@@ -47,7 +47,7 @@ class SurfaceWire:
                 (present and value is None)
                 or (path == "/" and not isinstance(value, dict))
                 or len(path.encode()) > 8192
-                or len(parts) > 125
+                or len(parts) > 124
                 or (
                     path != "/"
                     and any(

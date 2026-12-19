@@ -258,6 +258,73 @@ fn calls(value: &Value, catalog: &Value) -> bool {
         _ => true,
     }
 }
+fn expression(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if let Some(path) = obj.get("@path") {
+        return path.is_string() && obj.len() == 1;
+    }
+    obj.get("@call")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            !name.is_empty()
+                && (!name.starts_with('@') || (name == "@index" && !obj.contains_key("catalogId")))
+        })
+        && obj.get("args").is_none_or(Value::is_object)
+        && obj.get("catalogId").is_none_or(Value::is_string)
+        && obj
+            .keys()
+            .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_common(node: &Value, catalog: &Value) -> bool {
+    if node
+        .get("@metadata")
+        .is_some_and(|m| !crate::valid_metadata(m))
+        || node.get("@accessibility").is_some_and(|access| {
+            !access.as_object().is_some_and(|fields| {
+                fields.iter().all(|(k, v)| match k.as_str() {
+                    "live" => matches!(v.as_str(), Some("off" | "assertive" | "polite")),
+                    "label" | "description" => v.is_string() || expression(v),
+                    "hidden" => v.is_boolean() || expression(v),
+                    _ => false,
+                })
+            })
+        })
+        || node.get("@checks").is_some_and(|checks| {
+            !checks.as_array().is_some_and(|items| {
+                items.iter().all(|c| {
+                    expression(&c["condition"])
+                        && c.get("message").is_none_or(Value::is_string)
+                        && c.as_object().is_some_and(|o| {
+                            o.keys()
+                                .all(|k| matches!(k.as_str(), "message" | "condition"))
+                        })
+                })
+            })
+        })
+    {
+        return false;
+    }
+    let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+    (!basic || node.get("catalogId").is_none())
+        && node
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| match k.as_str() {
+                "@accessibility" | "@checks" => calls(v, catalog),
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "action"
+                | "label" | "value" | "placeholder" | "options" | "min" | "max"
+                    if basic =>
+                {
+                    calls(v, catalog)
+                }
+                _ => true,
+            })
+}
+
 fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
     let invalid = || Error::Protocol("invalid components".into());
     let mut seen = std::collections::HashSet::new();
@@ -278,17 +345,7 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
             || !node["component"].as_str().is_some_and(identifier)
             || node["component"] == "Surface"
             || node.get("@catalogId").is_some_and(|id| id != catalog)
-            || node.get("@accessibility").is_some_and(|a| {
-                !a.is_object()
-                    || a.get("live").is_some_and(|v| {
-                        !matches!(v.as_str(), Some("off" | "assertive" | "polite"))
-                    })
-            })
-            || !node
-                .as_object()
-                .unwrap()
-                .iter()
-                .all(|(k, v)| k == "@metadata" || calls(v, catalog))
+            || !valid_common(node, catalog)
         {
             return Err(invalid());
         }
@@ -430,7 +487,7 @@ impl A2uiSnapshot {
                     }
                     surface.data = create.remove("dataModel");
                     if let Some(data) = &surface.data {
-                        depth(data, 2)?;
+                        depth(data, 3)?;
                     }
                     surface.has_data = surface.data.is_some();
                 }
@@ -461,7 +518,7 @@ impl A2uiSnapshot {
                 let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
                 if modern {
                     if let Some(v) = &candidate {
-                        depth(v, 2)?;
+                        depth(v, 3)?;
                     }
                 }
                 surface.data = candidate;
