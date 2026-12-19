@@ -226,7 +226,8 @@ function modelCopy(value: unknown, depth = 3): unknown {
   if (depth >= 127) throw new Error('replay depth exceeded');
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
-    const copy = new Array<unknown>(value.length);
+    const copy: unknown[] = [];
+    copy.length = value.length;
     for (let i = 0; i < value.length; i++) {
       if (Object.hasOwn(value, i)) copy[i] = modelCopy(value[i], depth + 1);
     }
