@@ -75,6 +75,59 @@ static void check_accessibility(omochi::Panel &panel, omochi::QtPanel &view) {
 #endif
 }
 
+static void check_button_names(omochi::Panel &panel, omochi::QtPanel &view) {
+  auto patch = omochi::parse_json(R"({
+    "version":"1.0","updateComponents":{"surfaceId":"main","components":[
+      {"id":"root","component":"Column","children":["button","popup"]},
+      {"id":"button","component":"Button","child":"aux","action":{"event":{"name":"save"}}},
+      {"id":"aux","component":"Text","text":"補足","@accessibility":{"hidden":true}},
+      {"id":"popup","component":"Modal","trigger":"open","content":"aux"},
+      {"id":"open","component":"Button","child":"caption","action":{"event":{"name":"open"}},
+       "@accessibility":{"hidden":true}},
+      {"id":"caption","component":"Text","text":"Open"}
+    ]}})");
+  auto update = [&] {
+    panel.apply(omochi::json_wire(patch));
+    view.refresh();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  };
+  update();
+  auto *button = control<QPushButton>(view, "button");
+  auto *trigger = control<QPushButton>(view, "popup");
+  auto *buttonAccess = QAccessible::queryAccessibleInterface(button);
+  auto *triggerAccess = QAccessible::queryAccessibleInterface(trigger);
+  auto *triggerGroup =
+      QAccessible::queryAccessibleInterface(trigger->parentWidget());
+  auto visible = [](QPushButton *control, const QString &caption) {
+    if (control->isVisible() && control->text() == caption)
+      return true;
+    for (auto *label : control->findChildren<QLabel *>())
+      if (label->isVisible() && label->text() == caption)
+        return true;
+    return false;
+  };
+  require(visible(button, "補足") && visible(trigger, "Open"),
+          "hidden button captions stopped rendering");
+  require(buttonAccess->text(QAccessible::Name).isEmpty() &&
+              triggerAccess->text(QAccessible::Name).isEmpty(),
+          "Qt exposed a hidden caption as an implicit button name");
+  require(triggerGroup->state().invisible && !triggerGroup->childCount(),
+          "hidden modal trigger remained in the accessibility tree");
+  auto &components = patch["updateComponents"]["components"];
+  components[1u]["@accessibility"]["label"] = "Save";
+  components[4u]["@accessibility"]["hidden"] = false;
+  update();
+  require(buttonAccess->text(QAccessible::Name) == "Save" &&
+              !triggerGroup->state().invisible &&
+              triggerAccess->text(QAccessible::Name) == "Open",
+          "explicit name or visible trigger caption was suppressed");
+  components[1u].removeMember("@accessibility");
+  components[2u]["@accessibility"]["hidden"] = false;
+  update();
+  require(buttonAccess->text(QAccessible::Name) == "補足",
+          "Qt failed to restore a visible automatic caption");
+}
+
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   try {
@@ -206,6 +259,7 @@ int main(int argc, char **argv) {
     require(saw_contrast,
             "formatted primary button label lost its contrast color");
     check_accessibility(panel, view);
+    check_button_names(panel, view);
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

@@ -119,6 +119,52 @@ fn accesskit_inherits_hidden_and_updates_live_regions() {
 }
 
 #[test]
+fn button_keeps_hidden_caption_visible_without_using_it_as_an_accesskit_label() {
+    use serde_json::json;
+    let mut screen = Screen::new();
+    screen.ctx.enable_accesskit();
+    for (hidden, attributes, expected) in [
+        (true, json!({}), None),
+        (true, json!({"label":"Save"}), Some("Save")),
+        (false, json!({}), Some("補足")),
+    ] {
+        screen
+            .panel
+            .apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main","components":[
+                    {"id":"root","component":"Button","child":"aux","@accessibility":attributes,
+                     "action":{"event":{"name":"send"}}},
+                    {"id":"aux","component":"Text","text":"補足","@accessibility":{"hidden":hidden}}
+                ]
+            }}))
+            .unwrap();
+        let mut output = screen.ctx.run_ui(Default::default(), |ui| {
+            show(ui, &screen.panel, "main");
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "補足")
+        }));
+        let update = output.platform_output.accesskit_update.unwrap();
+        let (_, button) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::Button)
+            .unwrap();
+        assert!(!button.is_hidden());
+        assert_eq!(button.label(), expected);
+        if hidden {
+            assert!(
+                update
+                    .nodes
+                    .iter()
+                    .all(|(_, node)| node.label() != Some("補足") && node.value() != Some("補足"))
+            );
+        }
+    }
+}
+
+#[test]
 fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     let mut s = Screen::new();
     s.click("Aki");

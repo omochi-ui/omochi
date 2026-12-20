@@ -183,7 +183,11 @@ class QtPanel : public QWidget {
     if (slot.wrapper->parentWidget() != parent)
       slot.wrapper->setParent(parent);
     const auto &a11y = p["accessibility"];
-    const bool hidden = flag(a11y, "hidden");
+    // The modal uses this same control for its trigger.
+    const bool hidden =
+        flag(a11y, "hidden") ||
+        (kind == "Modal" &&
+         flag(children[0u]["props"]["accessibility"], "hidden"));
     if (hidden != slot.wrapper->property("accessibilityHidden").toBool()) {
       slot.wrapper->setProperty("accessibilityHidden", hidden);
       QAccessibleEvent event(slot.wrapper, hidden ? QAccessible::ObjectHide
@@ -244,12 +248,17 @@ class QtPanel : public QWidget {
       const auto &child = kind == "Modal" && trigger["kind"] == "Button"
                               ? trigger["children"][0u]
                               : trigger;
-      const bool plain = child.isNull() || (child["kind"] == "Text" &&
-                                            styled_html(child).isEmpty());
+      // Qt falls back to QPushButton::text() when its accessible name
+      // is empty. Keep hidden captions in their own visual-only subtree.
+      const bool hiddenCaption =
+          flag(child["props"]["accessibility"], "hidden");
+      const bool plain =
+          child.isNull() || (child["kind"] == "Text" && !hiddenCaption &&
+                             styled_html(child).isEmpty());
       QString text =
           plain ? QString::fromStdString(visible_text(child)) : QString();
       button->setText(text.replace("&", "&&"));
-      if (button->accessibleName().isEmpty())
+      if (!hiddenCaption && button->accessibleName().isEmpty())
         button->setAccessibleName(QString::fromStdString(visible_text(child)));
       empty_layout(slot.body);
       QWidget *content = nullptr;
