@@ -280,12 +280,16 @@ function validPattern(pattern: unknown): boolean {
   // Use fixed-width hex escapes across engines. A hyphen may be
   // escaped only inside a class. Escaped brackets never change scope.
   let inClass = false;
-  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]/gsu;
+  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]|&&|--/gsu;
   for (const [token, escape] of pattern.matchAll(escapes)) {
     if (token === '[') {
       if (inClass) return false;
       inClass = true;
-    } else if (token === ']') inClass = false;
+    } else if (token === ']') {
+      if (!inClass) return false;
+      inClass = false;
+    } else if (inClass && (token === '&&' || token === '--')) return false;
+    else if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
     else if (
       escape &&
       !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
