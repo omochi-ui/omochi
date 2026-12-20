@@ -293,12 +293,16 @@ class HubSession extends ChangeNotifier {
         }
         if (key == 'updateComponents' ||
             key == 'createSurface' && body.containsKey('components')) {
-          validateComponents(
+          final validated = validateComponents(
             body['components'],
             key == 'createSurface'
                 ? body['catalogId'] as String
                 : existing!.defaultCatalog!.id,
           );
+          renderMessage = {
+            ...renderMessage,
+            key: {...renderMessage[key], 'components': validated},
+          };
         }
         if (key == 'createSurface' && body.containsKey('dataModel')) {
           patchedModel(null, {'value': body['dataModel']});
