@@ -77,6 +77,35 @@ function expression(value: unknown): boolean {
     Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
   );
 }
+function validAction(action: unknown): boolean {
+  if (!record(action) || Object.keys(action).length !== 1) return false;
+  if ('functionCall' in action) {
+    const call = action.functionCall;
+    return record(call) && '@call' in call && expression(call);
+  }
+  const event = action.event;
+  return (
+    record(event) &&
+    typeof event.name === 'string' &&
+    Object.keys(event).every((key) =>
+      ['name', 'context', 'userMessage'].includes(key),
+    ) &&
+    (!('context' in event) ||
+      (record(event.context) &&
+        Object.values(event.context).every(
+          (entry) =>
+            !record(entry) ||
+            expression(entry) ||
+            Object.keys(entry).every(
+              (key) => !key.startsWith('@') || key.startsWith('@@'),
+            ),
+        ))) &&
+    (!('userMessage' in event) ||
+      typeof event.userMessage === 'string' ||
+      expression(event.userMessage))
+  );
+}
+
 function validCommon(node: Record<string, unknown>) {
   const access = node['@accessibility'];
   const checks = node['@checks'];
@@ -139,7 +168,7 @@ export function validateCatalog(
   function calls(v: unknown): void {
     if (Array.isArray(v)) v.forEach(calls);
     else if (record(v)) {
-      if (v['@call'] === '@index' && !validIndex(v))
+      if (v['@call'] === '@index' && !expression(v))
         throw new Error('invalid @index arguments');
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
@@ -169,11 +198,7 @@ export function validateCatalog(
         'Slider',
         'DateTimeInput',
       ].includes(kind)) ||
-    (record(node.action) &&
-      'functionCall' in node.action &&
-      (!record(node.action.functionCall) ||
-        !('@call' in node.action.functionCall) ||
-        !expression(node.action.functionCall)))
+    (kind === 'Button' && !validAction(node.action))
   )
     throw new Error('invalid Basic component');
   for (const k of [

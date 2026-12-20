@@ -164,6 +164,7 @@ def flatten(
             raise DeclarationError(f"duplicate component key {node.key}")
         if modern:
             try:
+                value = _clone(value, 4)
                 _common(
                     value, v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id
                 )
