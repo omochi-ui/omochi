@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+pub use crate::snapshot::BASIC_V1;
 
 fn component_id(key: &str) -> String {
     if key == "root" {
