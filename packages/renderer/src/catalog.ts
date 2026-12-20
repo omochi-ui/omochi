@@ -39,6 +39,7 @@ export function validateComponentCatalog<T extends ComponentApi>(
     throw new Error('legacy component catalog');
 
   const expressions: unknown[] = [];
+  let validation = node;
   let hasOpaqueDirectives = false;
   function visit(value: unknown, behavior: BehaviorNode): unknown {
     if (!value || typeof value !== 'object') return value;
@@ -82,10 +83,17 @@ export function validateComponentCatalog<T extends ComponentApi>(
       }
       case 'DYNAMIC':
       case 'ACTION':
-      case 'CHECKABLE':
-        expressions.push(value);
-        checkExpressions(value);
+      case 'CHECKABLE': {
+        const checked =
+          behavior.type === 'ACTION' ? validationAction(value) : value;
+        if (checked !== value) {
+          hasOpaqueDirectives = true;
+          if (value === node.action) validation = { ...node, action: checked };
+        }
+        expressions.push(checked);
+        checkExpressions(checked);
         return behavior.type === 'ACTION' ? guardActionInput(value) : value;
+      }
       case 'STATIC':
         if (containsDirective(value)) hasOpaqueDirectives = true;
     }
@@ -98,12 +106,21 @@ export function validateComponentCatalog<T extends ComponentApi>(
       (typeof value['@path'] !== 'string' || Object.keys(value).length !== 1)
     )
       throw new Error('invalid input reference');
-    if ('@call' in value && 'catalogId' in value && value.catalogId !== id)
-      throw new Error('function catalog mismatch');
+    if ('@call' in value) {
+      if (typeof value['@call'] !== 'string' || !value['@call'])
+        throw new Error('invalid input function');
+      if ('catalogId' in value && value.catalogId !== id)
+        throw new Error('function catalog mismatch');
+      // Function argument names are not expression markers either.
+      if ('args' in value && value.args && typeof value.args === 'object') {
+        Object.values(value.args).forEach(checkExpressions);
+        return;
+      }
+    }
     Object.values(value).forEach(checkExpressions);
   }
   const guarded = visit(node, root) as Record<string, unknown>;
-  return { expressions, hasOpaqueDirectives, guarded };
+  return { expressions, hasOpaqueDirectives, guarded, validation };
 }
 
 function containsDirective(value: unknown): boolean {
@@ -116,18 +133,16 @@ function containsDirective(value: unknown): boolean {
   );
 }
 
-// Web Core 0.18's DynamicValue union accepts arrays but still treats any
-// object with a bare path or call key as a legacy expression. Validate such
-// 1.0 objects inside an array so the nested-call walk still sees every field.
-// The model and its action binder receive the original object.
-function basicValidationPayload(node: Record<string, unknown>) {
-  if (node.component !== 'Button') return node;
-  const action = node.action as {
-    event?: { context?: Record<string, unknown> };
-  };
-  const context = action.event?.context;
-  if (!context) return node;
-  const values = Object.entries(context).map(([key, value]) => {
+// Core 0.18 scans the context map itself for directives and interprets bare
+// path/call keys in its values as legacy expressions. Use neutral keys and
+// wrap those literals for validation only, keeping all nested values visible.
+function validationAction(action: object) {
+  const { event } = action as { event?: { context?: Record<string, unknown> } };
+  const context = event?.context;
+  if (!context || typeof context !== 'object' || Array.isArray(context))
+    return action;
+  let changed = false;
+  const values = Object.entries(context).map(([key, value], index) => {
     const literal =
       value &&
       typeof value === 'object' &&
@@ -135,14 +150,13 @@ function basicValidationPayload(node: Record<string, unknown>) {
       !('@path' in value) &&
       !('@call' in value) &&
       ('path' in value || 'call' in value);
-    return [key, literal ? [value] : value];
+    if (literal || key.startsWith('@')) changed = true;
+    return [index, literal ? [value] : value];
   });
+  if (!changed) return action;
   return {
-    ...node,
-    action: {
-      ...action,
-      event: { ...action.event, context: Object.fromEntries(values) },
-    },
+    ...action,
+    event: { ...event, context: Object.fromEntries(values) },
   };
 }
 
@@ -168,14 +182,14 @@ export function installCatalogValidation<T extends ComponentApi>(
     const catalog = surface.defaultCatalog;
     if (surface.protocolVersion !== '1.0' || !catalog)
       return validate(node, surface);
-    const { expressions, hasOpaqueDirectives, guarded } =
+    const { expressions, hasOpaqueDirectives, guarded, validation } =
       validateComponentCatalog(node, catalog);
     if (guarded !== node) guardedNodes.set(node, guarded);
     if (
       catalog.id ===
       'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
     )
-      return validate(basicValidationPayload(node), surface);
+      return validate(validation, surface);
     if (!hasOpaqueDirectives) return validate(node, surface);
 
     // First check all original properties against the real schema. Then run
