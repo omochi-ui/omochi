@@ -6,14 +6,14 @@ import {
 } from '@a2ui/web_core';
 import { z } from 'zod';
 
+const depthError = Symbol('action input exceeds maximum expression depth');
 function checkExpressionDepth(depth: number): void {
-  if (depth > 100)
-    throw new Error('action input exceeds maximum expression depth');
+  if (depth > 100) throw new Error(depthError.description);
 }
 
 /** The 1.0 binder has already resolved the action by dispatch time. Walk only
  * its declared input syntax, counting a call's arguments as its children. */
-export function assertInputExpressionDepth(value: unknown, depth = 0): void {
+function assertInputExpressionDepth(value: unknown, depth = 0): void {
   checkExpressionDepth(depth);
   if (!value || typeof value !== 'object' || '@path' in value) return;
   const children =
@@ -21,6 +21,22 @@ export function assertInputExpressionDepth(value: unknown, depth = 0): void {
   if (children && typeof children === 'object')
     for (const item of Object.values(children))
       assertInputExpressionDepth(item, depth + 1);
+}
+
+/** Check the declaration before the binder resolves it, but fail only when
+ * this particular action is invoked. The private marker can't occur in JSON. */
+export function guardActionInput(action: object) {
+  const { event } = action as { event?: { context?: Record<string, unknown> } };
+  if (!event?.context) return action;
+  try {
+    assertInputExpressionDepth(event.context.input);
+    return action;
+  } catch {
+    return {
+      ...action,
+      event: { ...event, context: { ...event.context, input: depthError } },
+    };
+  }
 }
 
 /** Resolve expression syntax once; values obtained from the model are already data. */
@@ -127,6 +143,7 @@ export const mergeObjectsFunction = createFunctionImplementation(
 );
 
 export function assertResolvedInput(value: unknown): void {
+  if (value === depthError) throw new Error(depthError.description);
   if (value === undefined)
     throw new Error('action input could not be resolved');
   if (value && typeof value === 'object')

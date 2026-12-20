@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,9 @@ class WireTests(unittest.TestCase):
             declaration,
             (
                 ("Badge", "metadata", "literal"),
+                ("Badge", "accessibility", "literal"),
+                ("Badge", "accessibility.label", "child"),
+                ("Badge", "checks", "literal"),
                 ("Badge", "panels.*.child", "child"),
                 ("Badge", "panels.*.title", "expression"),
                 ("Badge", "action.event.context", "fields"),
@@ -251,11 +255,28 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 2)
 
+    def test_rejected_name_preserves_unsent_data(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration("main", "urn:test", Node("root", "Panel"), {"z": 0})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        d.data["z"] = 1
+        for name in ("Surface", "bad-name"):
+            d.root.component = name
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+        d.root.component = "Panel"
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
         for message in case["messages"]:
             snapshot.apply(message)
+        snapshot.apply(case["contextMap"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
         invalid = fixture("invalid")
@@ -339,18 +360,25 @@ class WireTests(unittest.TestCase):
             if "edit" in case:
                 for message in initial:
                     client.apply(message)
-                client.apply(case["edit"])
+                edit = case["edit"]
+                for message in edit if isinstance(edit, list) else [edit]:
+                    client.apply(message)
+                rejected = replace(
+                    declaration,
+                    root=node(case["afterRoot"])
+                    if "afterRoot" in case
+                    else declaration.root,
+                    data=case["rejected"],
+                )
                 if "beforeSync" in case:
                     synced = Reconciler(version="1.0")
                     declaration.data = case["beforeSync"]
                     synced.render(declaration)
                     synced.sync_data("main", case["before"])
-                    declaration.data = case["rejected"]
                     with self.assertRaises(DeclarationError):
-                        synced.render(declaration)
-                declaration.data = case["rejected"]
+                        synced.render(rejected)
                 with self.assertRaises(DeclarationError):
-                    reconciler.render(declaration)
+                    reconciler.render(rejected)
                 declaration.data = case["before"]
                 self.assertEqual(reconciler.render(declaration), [])
             if "afterRoot" in case:
@@ -359,13 +387,15 @@ class WireTests(unittest.TestCase):
             changes = reconciler.render(declaration)
             self.assertEqual(changes, case["messages"])
             if "edit" in case:
+                if "afterRoot" in case:
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
                 for message in changes:
                     client.apply(message)
+                model = client.messages()[2]["updateDataModel"]["value"]
+                key = case.get("expectedKey", "inputs")
                 self.assertEqual(
-                    client.messages()[2]["updateDataModel"]["value"][
-                        case.get("expectedKey", "inputs")
-                    ],
-                    case["expectedInputs"],
+                    model if key is None else model[key], case["expectedInputs"]
                 )
 
     def test_independent_model_rows(self) -> None:

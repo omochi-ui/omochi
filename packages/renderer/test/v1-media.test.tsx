@@ -31,14 +31,24 @@ function renderMedia(
       createSurface: {
         surfaceId: 'main',
         catalogId: catalog.id,
-        dataModel: { label: 'Ready', description: 'Description' },
+        dataModel: { label: 'Ready', description: 'Description', hidden: true },
         components: [
           {
             id: 'root',
             component: 'Column',
             children: ['photo', 'video', 'audio', 'markdown', 'log', 'label'],
           },
-          { id: 'photo', component: 'Image', url: 'asset:photo' },
+          {
+            id: 'photo',
+            component: 'Image',
+            url: 'asset:photo',
+            '@accessibility': {
+              label: 'Decorative',
+              description: 'decoration',
+              live: 'polite',
+              hidden: { '@path': '/hidden' },
+            },
+          },
           {
             id: 'video',
             component: 'Video',
@@ -98,6 +108,25 @@ function renderMedia(
     },
   };
 }
+
+test('1.0 Image shares dynamic accessibility across URL, canvas and fallback views', (t) => {
+  for (const policy of ['native', 'hub', 'sdk-png'] as const) {
+    const view = renderMedia(policy);
+    t.after(view.dispose);
+    for (const hidden of [true, false]) {
+      if (!hidden) view.changeLabel(false, '/hidden');
+      const images = view.container.querySelectorAll(
+        '[aria-label="Decorative"], img[alt="Decorative"]',
+      );
+      expect(images).toHaveLength(policy === 'native' ? 1 : 2);
+      for (const image of images) {
+        expect(image.getAttribute('aria-hidden')).toBe(String(hidden));
+        expect(image.getAttribute('aria-description')).toBe('decoration');
+        expect(image.getAttribute('aria-live')).toBe('polite');
+      }
+    }
+  }
+});
 
 test('native 1.0 uses host media URLs and honors a plain text override', (t) => {
   const view = renderMedia('native');

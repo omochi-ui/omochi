@@ -11,6 +11,7 @@ struct Snapshot {
     catalog_id: String,
     components: BTreeMap<String, JsonObject>,
     scopes: BTreeMap<String, crate::v1::IndexScope>,
+    submitted_drafts: BTreeSet<String>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
 }
@@ -85,6 +86,7 @@ impl Reconciler {
         let after = Value::Object(declaration.data.clone());
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
+        let mut submitted_drafts = BTreeSet::new();
         if previous
             .as_ref()
             .is_some_and(|value| value.catalog_id != declaration.catalog_id)
@@ -107,11 +109,14 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             let before = Value::Object(previous.data);
+            let mut old = input_paths(&previous.components, &previous.scopes, &before).paths;
+            old.extend(previous.submitted_drafts);
             let protected = draft_parents(
-                &input_paths(&previous.components, &previous.scopes, &before),
-                &input_paths(&components, &scopes, &after),
+                &old,
+                input_paths(&components, &scopes, &after),
                 &before,
                 &after,
+                &mut submitted_drafts,
             );
             for change in data_diff(&before, &after, "", &protected) {
                 if protected.contains(&change.path) {
@@ -167,6 +172,7 @@ impl Reconciler {
                 catalog_id: declaration.catalog_id,
                 components,
                 scopes,
+                submitted_drafts,
                 data: declaration.data,
                 locals: declaration.locals,
             },
@@ -247,12 +253,22 @@ fn resolve(base: &str, path: &str) -> String {
     resolved
 }
 
+#[derive(Default)]
+struct Bindings {
+    paths: BTreeSet<String>,
+    submitted: BTreeSet<String>,
+}
+
 fn input_paths(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     data: &Value,
-) -> BTreeSet<String> {
-    let mut paths = BTreeSet::new();
+) -> Bindings {
+    let mut bindings = Bindings::default();
+    // A picker can populate an empty collection. Discover its templates in
+    // either order, including when both are relative to another template row.
+    let mut selections = BTreeSet::new();
+    let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
     let mut pending = vec![("root", String::new())];
@@ -264,11 +280,21 @@ fn input_paths(
             continue;
         }
         if let Some(path) = node.get("value").and_then(|v| v["@path"].as_str()) {
-            paths.insert(resolve(&base, path));
+            let binding = resolve(&base, path);
+            if node["component"] == "ChoicePicker" {
+                selections.insert(binding.clone());
+                if let Some(targets) = waiting.remove(&binding) {
+                    pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
+                }
+            }
+            bindings.paths.insert(binding);
         }
         let Some(scope) = scopes.get(id) else {
             continue;
         };
+        bindings
+            .submitted
+            .extend(scope.submitted.iter().map(|field| resolve(&base, field)));
         pending.extend(
             scope
                 .children
@@ -281,37 +307,64 @@ fn input_paths(
             // absolute bindings remain reachable without assuming a count.
             if prefix == "/$local" || prefix.starts_with("/$local/") {
                 pending.push((target.as_str(), "/$local".to_owned()));
-            } else if let Some(rows) = data.pointer(&prefix).and_then(Value::as_array) {
-                pending.extend((0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))));
+                continue;
+            }
+            match data.pointer(&prefix) {
+                Some(Value::Array(rows)) if !rows.is_empty() => {
+                    pending.extend(
+                        (0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))),
+                    );
+                }
+                Some(Value::Object(rows)) => {
+                    for name in rows.keys().filter(|key| !key.is_empty()) {
+                        let segment = name.replace('~', "~0").replace('/', "~1");
+                        pending.push((target.as_str(), format!("{prefix}/{segment}")));
+                    }
+                }
+                _ if selections.contains(&prefix) => {
+                    pending.push((target.as_str(), "/$local".to_owned()))
+                }
+                _ => waiting.entry(prefix).or_default().push(target),
             }
         }
     }
-    paths
+    bindings
 }
 
 fn draft_parents(
     old: &BTreeSet<String>,
-    current: &BTreeSet<String>,
+    current: Bindings,
     before: &Value,
     after: &Value,
+    submitted_drafts: &mut BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let mut surviving: BTreeSet<_> = old.intersection(current).cloned().collect();
+    let mut candidates = old.clone();
     // Builder inputs can also be consumed directly by action contexts.
     if let Some(inputs) = before["inputs"].as_object() {
         for key in inputs.keys() {
             let path = format!("/inputs/{}", key.replace('~', "~0").replace('/', "~1"));
-            if !old.contains(&path) {
-                surviving.insert(path);
-            }
+            candidates.insert(path);
         }
     }
     let mut parents = BTreeSet::new();
-    for path in surviving {
+    for path in candidates {
         // Missing in both declarations still permits a local edit.
         if optional_equal(before.pointer(&path), after.pointer(&path)) {
-            for (index, _) in path.match_indices('/').skip(1) {
-                parents.insert(path[..index].to_owned());
+            let ancestors = path.match_indices('/').skip(1).map(|(i, _)| &path[..i]);
+            // A confirmation screen may remove an editor but still submit its
+            // value or a containing object. Read-only fields never create drafts.
+            if old.contains(&path) && !current.paths.contains(&path) {
+                if !current.submitted.contains(&path)
+                    && !current.submitted.contains("")
+                    && !ancestors
+                        .clone()
+                        .any(|parent| current.submitted.contains(parent))
+                {
+                    continue;
+                }
+                submitted_drafts.insert(path.clone());
             }
+            parents.extend(ancestors.map(str::to_owned));
         }
     }
     parents

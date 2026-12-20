@@ -38,6 +38,17 @@ BADGE = {
                 "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
             },
         },
+        "byChild": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"
+                    },
+                },
+                {"type": "object", "additionalProperties": {"type": "string"}},
+            ]
+        },
         "self": {"type": "string"},
         "data-label": {"type": "string"},
         "details": {"type": "object", "properties": {"key": {"type": "string"}}},
@@ -155,7 +166,15 @@ def main() -> None:
             ("single", {"Badge": BADGE}, "TestCatalog", None),
             (
                 "multiple",
-                {"Badge": BADGE, "Empty": {"properties": {}}},
+                {
+                    "Badge": BADGE,
+                    "Empty": {
+                        "properties": {
+                            "checks": {"type": "string"},
+                            "accessibility": {"type": "string"},
+                        }
+                    },
+                },
                 "TestCatalog",
                 None,
             ),
@@ -169,6 +188,7 @@ def main() -> None:
                 json.dumps(
                     {
                         "enableTypeIgnoreComments": False,
+                        "extraPaths": [str(SDK)],
                     }
                 )
             )
@@ -226,14 +246,17 @@ basic.text("hello", key="label")
                 positive += 'other = TestCatalogUI("other", TESTCATALOG, lambda *args: "unused")\n'
                 positive += 'other.component("Empty", key="empty")\n'
                 positive += """from omochi_ui.reconcile import Reconciler
-other.component("Empty", key="a")
+other.component("Empty", key="a", accessibility="private", checks="private")
 other.component("Empty", key="x61")
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
-    caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
+    byChild={"selected": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
 declaration = other.build()
 assert declaration.root.slots[0].nodes[0].props == {}
 messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
+empty = messages[1]["updateComponents"]["components"][1]
+assert empty["checks"] == empty["accessibility"] == "private"
 badge = messages[1]["updateComponents"]["components"][3]
+assert badge["byChild"] == {"selected": "x783631"}
 assert badge["rule"]["condition"] == {"@path": "/valid"}
 assert badge["caption"]["label"] == {"@path": "/title"}
 assert badge["byName"] == {"selected": "x783631", "fixed": "x61", "~3": "x61"}

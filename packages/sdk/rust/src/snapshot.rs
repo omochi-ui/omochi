@@ -250,12 +250,37 @@ pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     }
     Ok(())
 }
+fn has_basic_arguments(value: &Value, name: &str) -> bool {
+    let required: &[&str] = match name {
+        "required" | "length" | "numeric" | "email" | "formatString" | "formatNumber" | "not" => {
+            &["value"]
+        }
+        "regex" => &["value", "pattern"],
+        "formatCurrency" => &["currency", "value"],
+        "formatDate" => &["format", "value"],
+        "pluralize" => &["value", "other"],
+        "openUrl" => &["url"],
+        "and" | "or" => &["values"],
+        _ => return true,
+    };
+    required.iter().all(|key| value["args"].get(*key).is_some())
+}
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
         Value::Object(o) => {
-            (value["@call"] != "@index" || expression(value))
+            (catalog != crate::v1::BASIC_V1
+                || value["@call"]
+                    .as_str()
+                    .is_none_or(|name| has_basic_arguments(value, name)))
+                && (value["@call"] != "@index" || expression(value))
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
-                && o.values().all(|v| calls(v, catalog))
+                && (if o.contains_key("@call") {
+                    value["args"].as_object().unwrap_or(o)
+                } else {
+                    o
+                })
+                .values()
+                .all(|v| calls(v, catalog))
         }
         Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
         _ => true,
@@ -359,9 +384,20 @@ fn valid_basic(node: &Value) -> bool {
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
-    if node
-        .get("@metadata")
-        .is_some_and(|m| !crate::valid_metadata(m))
+    let identifier = |v: &str| {
+        let mut chars = v.chars();
+        chars
+            .next()
+            .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+            && chars.all(unicode_ident::is_xid_continue)
+    };
+    if !node["id"].as_str().is_some_and(identifier)
+        || !node["component"].as_str().is_some_and(identifier)
+        || node["component"] == "Surface"
+        || node.get("@catalogId").is_some_and(|id| id != catalog)
+        || node
+            .get("@metadata")
+            .is_some_and(|m| !crate::valid_metadata(m))
         || node.get("@accessibility").is_some_and(|access| {
             !access.as_object().is_some_and(|fields| {
                 fields.iter().all(|(k, v)| match k.as_str() {
@@ -395,8 +431,15 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             .iter()
             .all(|(k, v)| match k.as_str() {
                 "@accessibility" | "@checks" => calls(v, catalog),
-                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "action"
-                | "label" | "value" | "placeholder" | "options" | "min" | "max"
+                "action" if basic => {
+                    calls(&v["functionCall"], catalog)
+                        && calls(&v["event"]["userMessage"], catalog)
+                        && v["event"]["context"].as_object().is_none_or(|entries| {
+                            entries.values().all(|entry| calls(entry, catalog))
+                        })
+                }
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label"
+                | "value" | "placeholder" | "options" | "min" | "max"
                     if basic =>
                 {
                     calls(v, catalog)
@@ -415,20 +458,7 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
         // Account for the service frame, message, body and components array.
         depth(node, 4)?;
         let id = node["id"].as_str().ok_or_else(invalid)?;
-        let identifier = |v: &str| {
-            let mut chars = v.chars();
-            chars
-                .next()
-                .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
-                && chars.all(unicode_ident::is_xid_continue)
-        };
-        if !identifier(id)
-            || !seen.insert(id)
-            || !node["component"].as_str().is_some_and(identifier)
-            || node["component"] == "Surface"
-            || node.get("@catalogId").is_some_and(|id| id != catalog)
-            || !valid_common(node, catalog)
-        {
+        if !seen.insert(id) || !valid_common(node, catalog) {
             return Err(invalid());
         }
     }

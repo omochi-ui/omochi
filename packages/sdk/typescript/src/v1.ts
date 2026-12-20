@@ -15,12 +15,18 @@ export function componentId(key: string): string {
   return id;
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
+export function expression(value: JsonValue, submitted?: string[]): JsonValue {
+  if (Array.isArray(value)) return value.map((v) => expression(v, submitted));
   if (!value || typeof value !== 'object') return value;
   const keys = Object.keys(value);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+  if (
+    keys.length === 1 &&
+    keys[0] === 'path' &&
+    typeof value.path === 'string'
+  ) {
+    submitted?.push(value.path);
     return { '@path': value.path };
+  }
   if (
     Object.hasOwn(value, 'call') &&
     typeof value.call === 'string' &&
@@ -31,21 +37,24 @@ export function expression(value: JsonValue): JsonValue {
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
   ) {
     const result: JsonObject = { '@call': value.call };
-    result.args = fields(value.args);
+    result.args = fields(value.args, submitted);
     if (Object.hasOwn(value, 'catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item),
+      expression(item, submitted),
     ]),
   );
 }
 
-function fields(values: JsonObject): JsonObject {
+function fields(values: JsonObject, submitted?: string[]): JsonObject {
   return Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [key, expression(value)]),
+    Object.entries(values).map(([key, value]) => [
+      key,
+      expression(value, submitted),
+    ]),
   );
 }
 
@@ -92,6 +101,7 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  submitted: string[];
   children: string[];
   templates: [string, string][];
 }
@@ -186,17 +196,20 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      const result = fields(value);
+      const result = fields(value, scope.submitted);
       validateCalls(result, catalog, scope);
       return result;
     }
     const site = component + '.' + path;
     if (
-      common.has(path) ||
+      (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      const result = expression(value);
+      const result = expression(
+        value,
+        site === 'Button.action.event.context.*' ? scope.submitted : undefined,
+      );
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -273,13 +286,27 @@ function validPattern(pattern: unknown): boolean {
   // Escapes and character classes are atoms, even when they contain '+'.
   // Use fixed-width hex escapes across engines. A hyphen may be
   // escaped only inside a class. Escaped brackets never change scope.
+  let classStart = -1;
   let inClass = false;
-  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]/gsu;
-  for (const [token, escape] of pattern.matchAll(escapes)) {
-    if (token === '[') {
+  const escapes =
+    /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?/gsu;
+  for (const match of pattern.matchAll(escapes)) {
+    const [token, escape] = match;
+    if (token.startsWith('[')) {
       if (inClass) return false;
       inClass = true;
-    } else if (token === ']') inClass = false;
+      classStart = match.index + token.length;
+    } else if (token === ']') {
+      if (!inClass) return false;
+      inClass = false;
+    } else if (
+      inClass &&
+      (token === '&&' ||
+        token === '---' ||
+        (token === '--' && match.index !== classStart))
+    )
+      return false;
+    else if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
     else if (
       escape &&
       !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&

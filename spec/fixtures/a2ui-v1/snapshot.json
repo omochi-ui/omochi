@@ -228,5 +228,32 @@
         }
       }
     ]
+  },
+  "contextMap": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "main",
+      "components": [
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "item",
+          "action": {
+            "event": {
+              "name": "save",
+              "context": {
+                "@call": "formatString",
+                "amount": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": 42
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
   }
 }

@@ -378,7 +378,17 @@
             }
           }
         }
-      }
+      },
+      "accessibility": {
+        "label": "a"
+      },
+      "checks": [
+        {
+          "condition": {
+            "path": "literal"
+          }
+        }
+      ]
     },
     "expected": {
       "id": "x62",
@@ -412,7 +422,17 @@
             }
           }
         }
-      }
+      },
+      "accessibility": {
+        "label": "x61"
+      },
+      "checks": [
+        {
+          "condition": {
+            "path": "literal"
+          }
+        }
+      ]
     }
   }
 }

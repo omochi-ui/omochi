@@ -16,10 +16,18 @@ fn component_id(key: &str) -> String {
     id
 }
 
-fn expression(value: &Value) -> Value {
+fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
     match value {
-        Value::Array(items) => Value::Array(items.iter().map(expression).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| expression(item, submitted.as_deref_mut()))
+                .collect(),
+        ),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
+            if let Some(paths) = submitted {
+                paths.push(value["path"].as_str().unwrap().to_owned());
+            }
             json!({"@path":value["path"]})
         }
         Value::Object(obj)
@@ -33,7 +41,7 @@ fn expression(value: &Value) -> Value {
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v)))
+                        .map(|(k, v)| (k.clone(), expression(v, submitted.as_deref_mut())))
                         .collect(),
                 );
             }
@@ -51,7 +59,7 @@ fn expression(value: &Value) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v),
+                        expression(v, submitted.as_deref_mut()),
                     )
                 })
                 .collect(),
@@ -63,6 +71,7 @@ fn expression(value: &Value) -> Value {
 #[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     uses_index: bool,
+    pub(crate) submitted: Vec<String>,
     pub(crate) children: Vec<String>,
     pub(crate) templates: Vec<(String, String)>,
 }
@@ -134,7 +143,7 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                *argument = expression(argument);
+                *argument = expression(argument, Some(&mut scope.submitted));
                 validate_calls(argument, catalog, scope)?;
             }
         }
@@ -148,7 +157,9 @@ fn encode(
                 | "accessibility.description"
                 | "accessibility.hidden"
                 | "checks.*.condition"
-        )
+        ) && !roles
+            .iter()
+            .any(|(field, _)| Some(*field) == path.split('.').next())
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
@@ -180,7 +191,10 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        *value = expression(value);
+        *value = expression(
+            value,
+            (site == "Button.action.event.context.*").then_some(&mut scope.submitted),
+        );
         return validate_calls(value, catalog, scope);
     }
     if kind == Some("children")
@@ -283,11 +297,32 @@ fn properties(
         .collect()
 }
 
+// Preserve Unicode literals and ranges. Restrict only the shorthand
+// escapes to their Web Core definitions, including inside a class.
+fn web_pattern(token: &str) -> std::borrow::Cow<'_, str> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
+    ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
+        r"\w" => "[A-Za-z0-9_]".to_owned(),
+        r"\W" => "[^A-Za-z0-9_]".to_owned(),
+        r"\d" => "[0-9]".to_owned(),
+        r"\D" => "[^0-9]".to_owned(),
+        r"\s" => {
+            r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]".to_owned()
+        }
+        r"\S" => {
+            r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]".to_owned()
+        }
+        escape => escape.to_owned(),
+    })
+}
+
 fn valid_pattern(pattern: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]").unwrap()
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?").unwrap()
     });
     static ATOMS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
@@ -301,12 +336,26 @@ fn valid_pattern(pattern: &str) -> bool {
     {
         return false;
     }
+    let mut class_start = None;
     let mut in_class = false;
     for token in ESCAPES.captures_iter(pattern) {
         match &token[0] {
-            "[" if in_class => return false,
-            "[" => in_class = true,
+            "[" | "[^" if in_class => return false,
+            "[" | "[^" => {
+                in_class = true;
+                class_start = token.get(0).map(|m| m.end());
+            }
+            "]" if !in_class => return false,
             "]" => in_class = false,
+            "&&" | "---" if in_class => return false,
+            "--" if in_class && token.get(0).map(|m| m.start()) != class_start => return false,
+            escape
+                if escape.starts_with(r"\u")
+                    && u16::from_str_radix(&escape[2..], 16)
+                        .is_ok_and(|cp| (0xd800..=0xdfff).contains(&cp)) =>
+            {
+                return false;
+            }
             _ => {
                 if token.get(1).map(|m| m.as_str()).is_some_and(|escape| {
                     !r"bBdDfnrsStvwW^$\.*+?()[]{}|/".contains(escape)
@@ -374,9 +423,13 @@ fn valid_pattern(pattern: &str) -> bool {
         return false;
     }
     // Validate only, never match user data. Rust has no lookahead operator.
-    regex::RegexBuilder::new(&pattern.replace("(?=", "(?:").replace("(?!", "(?:"))
-        .build()
-        .is_ok()
+    regex::RegexBuilder::new(
+        &web_pattern(pattern)
+            .replace("(?=", "(?:")
+            .replace("(?!", "(?:"),
+    )
+    .build()
+    .is_ok()
         && safe_repeats(pattern)
 }
 // As in the other SDKs, use interval boundaries as representatives. Only
@@ -397,25 +450,11 @@ fn safe_repeats(pattern: &str) -> bool {
         ])
         .filter_map(char::from_u32)
         .collect();
-    // Preserve Unicode literals and ranges. Restrict only the shorthand
-    // escapes to their Web Core definitions, including inside a class.
     fn web_atom(token: &str) -> Option<Regex> {
-        static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
         if token == "." {
             return Regex::new(r"[^\n\r\u2028\u2029]").ok();
         }
-        let atom = ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
-            r"\w" => "[A-Za-z0-9_]".to_owned(),
-            r"\W" => "[^A-Za-z0-9_]".to_owned(),
-            r"\d" => "[0-9]".to_owned(),
-            r"\D" => "[^0-9]".to_owned(),
-            r"\s" => r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]"
-                .to_owned(),
-            r"\S" => r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]"
-                .to_owned(),
-            escape => escape.to_owned(),
-        });
-        Regex::new(&atom).ok()
+        Regex::new(&web_pattern(token)).ok()
     }
     for n in pattern.chars().map(u32::from).chain(
         HEX.find_iter(pattern)
@@ -746,7 +785,7 @@ mod tests {
         ))
         .unwrap();
         for case in values {
-            assert_eq!(expression(&case["input"]), case["expected"]);
+            assert_eq!(expression(&case["input"], None), case["expected"]);
         }
     }
 }

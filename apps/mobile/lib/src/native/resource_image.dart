@@ -286,6 +286,7 @@ List<CatalogImplementation> nativeCatalogs(
                 'List',
                 'Card',
                 'Tabs',
+                'Modal',
               }.contains(component.name);
               return KeyedSubtree(
                 key: ValueKey(node.componentId),

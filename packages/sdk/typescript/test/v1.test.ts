@@ -35,6 +35,9 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   ];
   const messages = new Reconciler([], '1.0').render(declaration, [
     ['Badge', 'metadata', 'literal'],
+    ['Badge', 'accessibility', 'literal'],
+    ['Badge', 'accessibility.label', 'child'],
+    ['Badge', 'checks', 'literal'],
     ['Badge', 'panels.*.child', 'child'],
     ['Badge', 'panels.*.title', 'expression'],
     ['Badge', 'action.event.context', 'fields'],
@@ -95,6 +98,39 @@ test('direct Button declarations require an action', () => {
   // @ts-expect-error A child does not specify what activating the button does.
   const missing: import('../src/catalog.js').ButtonProps = { child: 'label' };
   assert.equal(missing.action, undefined);
+  const event = { name: 'approve', userMessage: 'Approved' };
+  const functionCall = {
+    call: 'formatString',
+    args: { value: 'x' },
+    returnType: 'string' as const,
+  };
+  const accept = (action: import('../src/catalog.js').WireAction) => action;
+  accept({ event });
+  accept({ functionCall });
+  // @ts-expect-error An action must have exactly one variant.
+  accept({ event, functionCall });
+  // @ts-expect-error An action with no variant cannot be dispatched.
+  accept({});
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'Button',
+    props: { action: { event } },
+    slots: [
+      {
+        path: '/child',
+        kind: 'single',
+        nodes: [
+          { key: 'label', component: 'Text', props: { text: 'Approve' } },
+        ],
+      },
+    ],
+  };
+  const messages = new Reconciler([], '1.0').render(declaration);
+  const update = messages[1]!.updateComponents as {
+    components: { action?: unknown }[];
+  };
+  assert.deepEqual(update.components.at(-1)?.action, { event });
 });
 
 test('direct TextField declarations require a value', () => {
@@ -104,9 +140,10 @@ test('direct TextField declarations require a value', () => {
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
-  const { messages, expectedData } = fixture('snapshot');
+  const { messages, expectedData, contextMap } = fixture('snapshot');
   const snapshot = new A2uiSnapshot();
   for (const message of messages) snapshot.apply(message);
+  snapshot.apply(contextMap);
   const replay = snapshot.messages();
   assert.deepEqual(replay[2]!.updateDataModel, {
     surfaceId: 'main',
@@ -118,6 +155,17 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     assert.throws(() => snapshot.apply(message));
     assert.deepEqual(snapshot.messages(), replay);
   }
+  const corrected = invalid.state.find(
+    (m: { updateComponents?: { components: { component: string }[] } }) =>
+      m.updateComponents?.components[0]?.component === 'Button',
+  );
+  corrected.updateComponents.components[0].action.event.context.input.args.value =
+    'ok';
+  const accepted = new A2uiSnapshot();
+  for (const message of [...replay, corrected]) accepted.apply(message);
+  const restored = new A2uiSnapshot();
+  for (const message of accepted.messages()) restored.apply(message);
+  assert.deepEqual(restored.messages(), accepted.messages());
   const fresh = new A2uiSnapshot();
   for (const message of replay) fresh.apply(message);
   assert.deepEqual(fresh.messages(), replay);
@@ -159,25 +207,36 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     const client = new A2uiSnapshot();
     if (edit) {
       for (const message of initial) client.apply(message);
-      client.apply(edit);
+      for (const message of Array.isArray(edit) ? edit : [edit])
+        client.apply(message);
+      const invalid = {
+        ...declaration,
+        root: afterRoot ?? declaration.root,
+        data: rejected,
+      };
       if (beforeSync) {
         const synced = new Reconciler([], '1.0');
         synced.render({ ...declaration, data: beforeSync });
         synced.syncData('main', before);
-        assert.throws(() => synced.render({ ...declaration, data: rejected }));
+        assert.throws(() => synced.render(invalid));
       }
-      assert.throws(() => r.render({ ...declaration, data: rejected }));
+      assert.throws(() => r.render(invalid));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
     }
     if (afterRoot) declaration.root = afterRoot;
     const changes = r.render({ ...declaration, data: after });
     assert.deepEqual(changes, messages);
     if (edit) {
+      if (afterRoot)
+        assert.throws(() => r.render({ ...declaration, data: rejected }));
       for (const message of changes) client.apply(message);
       const update = client.messages()[2]!.updateDataModel as {
         value: Record<string, JsonValue>;
       };
-      assert.deepEqual(update.value[expectedKey], expectedInputs);
+      assert.deepEqual(
+        expectedKey === null ? update.value : update.value[expectedKey],
+        expectedInputs,
+      );
     }
   }
 });
@@ -209,6 +268,31 @@ test('1.0 only charges newly allocated array gaps', () => {
     });
   patch('rows');
   assert.throws(() => patch('missing'));
+});
+
+test('rejected custom component names do not commit sibling data', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  declaration.catalogId = 'urn:test';
+  declaration.root = { key: 'root', component: 'Panel', props: {} };
+  declaration.data = { z: 0 };
+  r.render(declaration);
+  declaration.data.z = 1;
+  for (const name of ['Surface', 'bad-name']) {
+    declaration.root.component = name;
+    assert.throws(() => r.render(declaration));
+  }
+  declaration.root.component = 'Panel';
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: declaration.surfaceId,
+        path: '/z',
+        value: 1,
+      },
+    },
+  ]);
 });
 
 test('1.0 retries sibling changes after an invalid reset', () => {

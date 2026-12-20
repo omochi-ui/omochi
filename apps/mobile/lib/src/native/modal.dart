@@ -5,6 +5,8 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 // ignore: implementation_imports
 import 'package:a2ui_flutter/src/surface_scope.dart';
 
+import 'surface_interaction.dart';
+
 /// One registry per renderer; each token belongs to one Surface generation.
 class NativeModalRegistry {
   final _surfaces = <String, _SurfaceModals>{};
@@ -31,7 +33,12 @@ class NativeModalRegistry {
       return target == null ? const SizedBox.shrink() : buildChild(target);
     }
 
-    return _NativeModal(key: ObjectKey(owner), owner: owner, item: child);
+    return _NativeModal(
+      key: ObjectKey(owner),
+      owner: owner,
+      item: child,
+      interact: SurfaceInteraction.canInteract(context),
+    );
   };
 }
 
@@ -62,7 +69,13 @@ void _removeRoute(ModalBottomSheetRoute<void> route) {
 }
 
 class _NativeModal extends StatefulWidget {
-  const _NativeModal({super.key, required this.owner, required this.item});
+  const _NativeModal({
+    super.key,
+    required this.owner,
+    required this.item,
+    required this.interact,
+  });
+  final bool interact;
   final _SurfaceModals? owner;
   final Widget Function(String) item;
 
@@ -141,7 +154,12 @@ class _NativeModalState extends State<_NativeModal> {
                   ),
                   child: SurfaceScope(
                     surface: surface,
-                    child: SafeArea(child: current('content')),
+                    // A route inherits neither the source surface nor its
+                    // interaction permission from the modal's trigger.
+                    child: SurfaceInteraction(
+                      interact: widget.interact,
+                      child: SafeArea(child: current('content')),
+                    ),
                   ),
                 );
               },

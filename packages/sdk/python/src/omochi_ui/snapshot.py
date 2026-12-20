@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .v1 import valid_metadata
+from .v1 import BASIC_V1, valid_metadata
 
 
 def _clone(value: Any, depth: int = 0) -> Any:
@@ -16,12 +16,40 @@ def _clone(value: Any, depth: int = 0) -> Any:
     return value
 
 
+_BASIC_ARGUMENTS = {
+    "required": ["value"],
+    "regex": ["value", "pattern"],
+    "length": ["value"],
+    "numeric": ["value"],
+    "email": ["value"],
+    "formatString": ["value"],
+    "formatNumber": ["value"],
+    "formatCurrency": ["currency", "value"],
+    "formatDate": ["format", "value"],
+    "pluralize": ["value", "other"],
+    "openUrl": ["url"],
+    "and": ["values"],
+    "or": ["values"],
+    "not": ["value"],
+}
+
+
 def _calls(value: Any, catalog: str) -> None:
     if isinstance(value, dict):
         if value.get("@call") == "@index" and not _expression(value):
             raise ValueError("invalid @index arguments")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise ValueError("wrong function catalog")
+        name = value.get("@call")
+        if catalog == BASIC_V1 and isinstance(name, str) and name in _BASIC_ARGUMENTS:
+            args = value.get("args")
+            if not isinstance(args, dict) or any(
+                k not in args for k in _BASIC_ARGUMENTS[name]
+            ):
+                raise ValueError("missing Basic function argument")
+        # Argument names, like context keys, are not expression markers.
+        if "@call" in value and isinstance(value.get("args"), dict):
+            value = value["args"]
         for v in value.values():
             _calls(v, catalog)
     elif isinstance(value, (list, tuple)):
@@ -259,7 +287,12 @@ def _common(node: dict[str, Any], catalog: str) -> None:
     access = node.get("@accessibility", {})
     checks = node.get("@checks", [])
     if (
-        node.get("@catalogId", catalog) != catalog
+        not isinstance(node.get("id"), str)
+        or not node["id"].isidentifier()
+        or not isinstance(node.get("component"), str)
+        or not node["component"].isidentifier()
+        or node["component"] == "Surface"
+        or node.get("@catalogId", catalog) != catalog
         or not valid_metadata(node.get("@metadata", {}))
         or not isinstance(access, dict)
         or not access.keys() <= {"label", "description", "hidden", "live"}
@@ -282,7 +315,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         raise ValueError("invalid component")
     _calls(access, catalog)
     _calls(checks, catalog)
-    if catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json":
+    if catalog == BASIC_V1:
         kind = node["component"]
         action = node.get("action")
         if (
@@ -302,6 +335,15 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             and not _valid_action(action)
         ):
             raise ValueError("invalid Basic component")
+        if isinstance(action, dict):
+            _calls(action.get("functionCall"), catalog)
+            event = action.get("event")
+            if isinstance(event, dict):
+                _calls(event.get("userMessage"), catalog)
+                context = event.get("context")
+                if isinstance(context, dict):
+                    for entry in context.values():
+                        _calls(entry, catalog)
         for key in (
             "text",
             "url",
@@ -309,7 +351,6 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             "name",
             "posterUrl",
             "tabs",
-            "action",
             "label",
             "value",
             "placeholder",
@@ -328,16 +369,7 @@ def _components(
     components = {}
     for node in nodes:
         key = node.get("id") if isinstance(node, dict) else None
-        if not isinstance(key, str) or (
-            modern
-            and (
-                not key.isidentifier()
-                or key in components
-                or not isinstance(node.get("component"), str)
-                or not node["component"].isidentifier()
-                or node["component"] == "Surface"
-            )
-        ):
+        if not isinstance(key, str) or (modern and key in components):
             raise ValueError("invalid component")
         if modern:
             _common(node, surface.create["createSurface"]["catalogId"])

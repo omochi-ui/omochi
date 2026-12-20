@@ -9,6 +9,9 @@ fn catalog_sites() {
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("catalogId", "literal"),
             ("metadata", "literal"),
+            ("accessibility", "literal"),
+            ("accessibility.label", "child"),
+            ("checks", "literal"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),
@@ -126,6 +129,7 @@ fn v1_replay() {
     for message in case["messages"].as_array().unwrap() {
         snapshot.apply(message).unwrap();
     }
+    snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
     for message in invalid["schema"]
@@ -194,9 +198,17 @@ fn v1_data() {
             for message in &initial {
                 client.apply(message).unwrap();
             }
-            client.apply(edit).unwrap();
+            for message in edit
+                .as_array()
+                .map_or(std::slice::from_ref(edit), Vec::as_slice)
+            {
+                client.apply(message).unwrap();
+            }
             let mut bad = declaration.clone();
             bad.data = case["rejected"].as_object().unwrap().clone();
+            if let Some(root) = case.get("afterRoot") {
+                bad.root = serde_json::from_value(root.clone()).unwrap();
+            }
             if let Some(empty) = case.get("beforeSync") {
                 let mut synced = Reconciler::with_version([], WireVersion::V1);
                 let mut initial = declaration.clone();
@@ -212,16 +224,22 @@ fn v1_data() {
             declaration.root = serde_json::from_value(root.clone()).unwrap();
         }
         declaration.data = case["after"].as_object().unwrap().clone();
-        let changes = r.render(declaration).unwrap();
+        let changes = r.render(declaration.clone()).unwrap();
         if case.get("edit").is_some() {
+            if case.get("afterRoot").is_some() {
+                declaration.data = case["rejected"].as_object().unwrap().clone();
+                assert!(r.render(declaration).is_err());
+            }
             for message in &changes {
                 client.apply(message).unwrap();
             }
-            assert_eq!(
-                client.messages()[2]["updateDataModel"]["value"]
-                    [case["expectedKey"].as_str().unwrap_or("inputs")],
-                case["expectedInputs"]
-            );
+            let model = &client.messages()[2]["updateDataModel"]["value"];
+            let actual = match case.get("expectedKey") {
+                None => &model["inputs"],
+                Some(Value::Null) => model,
+                Some(key) => &model[key.as_str().unwrap()],
+            };
+            assert_eq!(actual, &case["expectedInputs"]);
         }
         assert_eq!(Value::Array(changes), case["messages"]);
     }
@@ -278,6 +296,29 @@ fn client_frames_follow_the_surface_generation() {
     s.apply(&create).unwrap();
     assert_ne!(s.client_generation(action), Some(before));
     assert!(s.check_client(action, None).is_err());
+}
+
+#[test]
+fn rejected_name_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut ir = basic["declaration"].clone();
+    ir["root"] = json!({"key":"root","component":"Panel","props":{}});
+    ir["data"] = json!({"z":0});
+    ir["catalogId"] = json!("urn:test");
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(ir).unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("z".into(), json!(1));
+    for name in ["Surface", "bad-name"] {
+        d.root.component = name.into();
+        assert!(r.render(d.clone()).is_err());
+    }
+    d.root.component = "Panel".into();
+    let messages = r.render(d).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["updateDataModel"]["path"], "/z");
+    assert_eq!(messages[0]["updateDataModel"]["value"], 1);
 }
 
 #[test]

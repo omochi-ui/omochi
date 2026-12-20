@@ -15,10 +15,14 @@ class SurfaceInteraction extends InheritedWidget {
   bool updateShouldNotify(SurfaceInteraction oldWidget) =>
       interact != oldWidget.interact;
 
+  static bool canInteract(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<SurfaceInteraction>()
+          ?.interact ??
+      true;
+
   static Widget guard(BuildContext context, Widget child) {
-    final scope = context
-        .dependOnInheritedWidgetOfExactType<SurfaceInteraction>();
-    if (scope?.interact != false) return child;
+    if (canInteract(context)) return child;
     return ExcludeFocus(child: IgnorePointer(child: child));
   }
 }

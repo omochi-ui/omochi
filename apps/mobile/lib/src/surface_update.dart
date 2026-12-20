@@ -107,9 +107,13 @@ void validateExpansion(
   final ancestors = <String>{};
   core.DataModel? candidate;
   var remaining = maxNodes;
+  var checkingPrefix = false;
   void visit(String id, String path) {
     if (--remaining < 0) throw const ExpansionExceeded();
     if (ancestors.length > 50 || !ancestors.add(id)) {
+      // A prefix can grow without bound even though the completed graph
+      // fits. Only the mounted resolver needs to avoid seeing that prefix.
+      if (checkingPrefix) throw const ExpansionExceeded();
       throw const FormatException('Surface depth limit or cycle');
     }
     final props = changes[id] ?? surface?.componentsModel.get(id)?.properties;
@@ -157,9 +161,19 @@ void validateExpansion(
   }
 
   try {
+    // Always validate the complete graph before considering whether to
+    // detach. A real cycle must fail before any component is applied.
+    for (final item in components ?? const []) {
+      changes[item['id'] as String] = item as Map;
+    }
+    visit(surface?.rootId ?? 'root', '/');
+    if (surface == null || components == null || components.length < 2) return;
+
+    checkingPrefix = true;
+    changes.clear();
     // Only replacing an existing branch can shrink a graph: placeholders
     // already count as leaf instances. Check a growing prefix before it can
-    // shrink, and once at the end, avoiding a walk per new definition.
+    // shrink, avoiding a walk per new definition.
     bool branch(Map? props) =>
         props != null &&
         const [
@@ -170,11 +184,9 @@ void validateExpansion(
           'tabs',
         ].any(props.containsKey);
     var grew = false;
-    for (final item in components ?? const []) {
+    for (final item in components) {
       final id = item['id'] as String;
-      if (grew &&
-          surface != null &&
-          branch(surface.componentsModel.get(id)?.properties)) {
+      if (grew && branch(surface.componentsModel.get(id)?.properties)) {
         remaining = maxNodes;
         visit(surface.rootId, '/');
         grew = false;
@@ -182,8 +194,6 @@ void validateExpansion(
       changes[id] = item as Map;
       grew |= branch(item);
     }
-    remaining = maxNodes;
-    visit(surface?.rootId ?? 'root', '/');
   } finally {
     candidate?.dispose();
   }

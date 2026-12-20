@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { A2uiSnapshot } from '@omochi-ui/core';
+import { Reconciler } from '@omochi-ui/sdk';
 import { chromium } from './cdp.mjs';
 
 const fixture = (name) =>
@@ -167,6 +168,35 @@ try {
   }
   replay = undefined;
   await tab.command('Page.bringToFront');
+
+  // Move from editor to confirmation without sending the local draft.
+  remove();
+  const confirm = (await fixture('data-model')).find(
+    (test) => test.name === 'confirm inputs',
+  );
+  const declaration = (await fixture('basic')).declaration;
+  const reconciler = new Reconciler([], '1.0');
+  function render(root, data) {
+    for (const message of reconciler.render({ ...declaration, root, data }))
+      send(message);
+  }
+  render(confirm.root, confirm.before);
+  await waitFor("document.querySelector('input')?.value === 'Initial'");
+  await tab.evaluate(`(() => {
+    const editor = document.querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(editor,'Edited');
+    editor.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  assert.throws(() => render(confirm.afterRoot, confirm.rejected));
+  render(confirm.afterRoot, confirm.after);
+  await waitFor(
+    "!document.querySelector('input') && document.body.innerText.includes('Edited')",
+  );
+  await tab.evaluate("document.querySelector('button').click()");
+  const save = () => sent.find((m) => m.action?.name === 'save');
+  for (let i = 0; i < 100 && !save(); i++) await Bun.sleep(20);
+  assert.equal(save()?.action.context.input, 'Edited');
+
   for (const [sample, dataModel, check] of [
     [
       list,

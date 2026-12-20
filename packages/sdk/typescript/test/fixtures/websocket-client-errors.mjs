@@ -106,6 +106,20 @@ try {
     invalid.send(JSON.stringify(frame));
     assert.equal((await closed)[0], 1007, JSON.stringify(message));
   }
+  // A valid frame buffered behind an invalid one belongs to a closing socket.
+  const closing = new WebSocket(transport.url);
+  clients.push(closing);
+  await once(closing, 'open');
+  const closed = once(closing, 'close');
+  closing.send('not json');
+  const valid = actions.actions[0];
+  closing.send(
+    JSON.stringify({
+      ...valid,
+      action: { ...valid.action, sourceComponentId },
+    }),
+  );
+  assert.equal((await closed)[0], 1007);
   await invoke(fixture.reports.length + actions.actions.length + 1);
 } finally {
   for (const client of clients) client.terminate();

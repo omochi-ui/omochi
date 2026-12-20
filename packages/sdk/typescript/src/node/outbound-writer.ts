@@ -13,7 +13,9 @@ export function* encodeReplay(
 
 /** One connection's writer. Publication never waits for a slow connection. */
 export class OutboundWriter {
-  private readonly pending: { text: string; delivered?: () => void }[] = [];
+  private readonly pending: string[] = [];
+  readonly retired = new Set<string>();
+  private retiredBytes = 0;
   private bytes = 0;
   private active = false;
   private stopped = false;
@@ -28,14 +30,24 @@ export class OutboundWriter {
     private readonly limit = MAX_OUTBOUND_BYTES,
   ) {}
 
+  // A transport write (including a WebSocket Pong) does not confirm
+  // that the UI has applied the new generation.
+  canPublish(created?: string, deleted?: string): boolean {
+    if (created !== undefined) return !this.retired.has(created);
+    if (deleted === undefined) return true;
+    this.retired.add(deleted);
+    this.retiredBytes += Buffer.byteLength(deleted);
+    return this.retired.size <= 1024 && this.retiredBytes <= 64 * 1024;
+  }
+
   start(replay: Iterable<string>): void {
     this.replay = replay[Symbol.iterator]();
     this.pump();
   }
 
-  send(text: string, delivered?: () => void): void {
+  send(text: string): void {
     if (this.stopped || !this.reserve(text)) return;
-    this.pending.push({ text, delivered });
+    this.pending.push(text);
     this.pump();
   }
 
@@ -72,8 +84,7 @@ export class OutboundWriter {
         if (!this.reserve(text)) return;
       }
     }
-    const live = text === undefined ? this.pending.shift() : undefined;
-    text ??= live?.text;
+    text ??= this.pending.shift();
     if (text === undefined) return;
     this.active = true;
     const bytes = Buffer.byteLength(text);
@@ -86,7 +97,6 @@ export class OutboundWriter {
       }
       this.bytes -= bytes;
       this.active = false;
-      live?.delivered?.();
       // Also support writers whose completion callback runs synchronously.
       queueMicrotask(() => this.pump());
     };

@@ -31,9 +31,15 @@ export interface Checkable {
   validationErrors?: string[];
 }
 export interface EventAction {
-  event: { name: string; context?: Record<string, DynamicValue> };
+  event: {
+    name: string;
+    context?: Record<string, DynamicValue>;
+    userMessage?: DynamicString;
+  };
+  functionCall?: never;
 }
 export interface FunctionAction {
+  event?: never;
   functionCall: FunctionCall;
 }
 export type WireAction = EventAction | FunctionAction;

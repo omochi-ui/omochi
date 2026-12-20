@@ -92,7 +92,22 @@ class _PlatformMediaState extends State<PlatformMedia>
   }
 
   void _checkPlayback() {
-    if (_player?.value.hasError != true) return;
+    final player = _player;
+    if (player != null && player.value.hasError) _playbackFailed(player);
+  }
+
+  Future<void> _togglePlayback(VideoPlayerController player) async {
+    if (!identical(player, _player)) return;
+    try {
+      await (player.value.isPlaying ? player.pause() : player.play());
+    } catch (_) {
+      // Some backends reject the command without sending an error event.
+      _playbackFailed(player);
+    }
+  }
+
+  void _playbackFailed(VideoPlayerController player) {
+    if (!mounted || !identical(player, _player)) return;
     setState(() {
       _close();
       _failure = _Failure.playback;
@@ -219,7 +234,7 @@ class _PlatformMediaState extends State<PlatformMedia>
           Row(
             children: [
               IconButton(
-                onPressed: value.isPlaying ? player.pause : player.play,
+                onPressed: () => _togglePlayback(player),
                 tooltip: value.isPlaying ? l.mediaPause : l.mediaResume,
                 icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
               ),

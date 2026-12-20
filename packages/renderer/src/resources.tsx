@@ -219,6 +219,7 @@ export function createV1Catalog(policy: ImagePolicy) {
         return (
           <ScopedImage
             scope={images.imageScope}
+            aria={accessible(props.accessibility)}
             uri={props.url}
             description={
               displayText(props.accessibility?.label) ||
@@ -232,8 +233,9 @@ export function createV1Catalog(policy: ImagePolicy) {
           {(src) =>
             src !== props.url ||
             props.url.startsWith('omochi:') ||
-            props.accessibility?.label ? (
+            props.accessibility ? (
               <img
+                {...accessible(props.accessibility)}
                 alt={
                   displayText(props.accessibility?.label) ||
                   displayText(props.description)

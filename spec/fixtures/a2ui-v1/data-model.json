@@ -808,5 +808,757 @@
         }
       }
     ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "beforeSync": {
+      "items": {}
+    },
+    "before": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "b": {
+          "name": "Water"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/b/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "b": {
+          "name": "Water",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "items": {
+        "b": {
+          "name": "Water"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/items/a",
+          "value": null
+        }
+      }
+    ],
+    "expectedKey": "items",
+    "expectedInputs": {
+      "b": {
+        "name": "Edited"
+      }
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "beforeSync": {
+      "items": {}
+    },
+    "before": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "a/b~c": {
+          "name": "Water"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/a~1b~0c/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "a/b~c": {
+          "name": "Water",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "items": {
+        "a/b~c": {
+          "name": "Water"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/items/a",
+          "value": null
+        }
+      }
+    ],
+    "expectedKey": "items",
+    "expectedInputs": {
+      "a/b~c": {
+        "name": "Edited"
+      }
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "picker",
+              "component": "ChoicePicker",
+              "props": {
+                "variant": "multipleSelection",
+                "options": [
+                  {
+                    "label": "A",
+                    "value": "a"
+                  }
+                ],
+                "value": {
+                  "path": "/picks"
+                }
+              }
+            },
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/picks",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "/profile/name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "picks": [],
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "locals": {},
+    "edit": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/picks",
+          "value": [
+            "a"
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/name",
+          "value": "Edited"
+        }
+      }
+    ],
+    "rejected": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": null,
+    "expectedInputs": {
+      "picks": [
+        "a"
+      ],
+      "profile": {
+        "name": "Edited",
+        "optional": "Added"
+      },
+      "$local": {}
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/picks",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/profile/name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "picks": [],
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "after": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile",
+          "value": {
+            "name": "Initial",
+            "optional": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "confirm inputs",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/inputs/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "path": "/inputs/name"
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/inputs/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "path": "/inputs/name"
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "inputs": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "component": "Text",
+              "id": "x6e616d65",
+              "text": {
+                "@path": "/inputs/name"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "name": "confirm profile",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "component": "Text",
+              "id": "x6e616d65",
+              "text": {
+                "@path": "/profile/name"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile",
+          "value": {
+            "name": "Initial",
+            "optional": null
+          }
+        }
+      }
+    ]
   }
 ]
