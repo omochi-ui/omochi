@@ -16,8 +16,8 @@ import { MessageProcessor, type ComponentApi } from '@a2ui/web_core';
 export function applyDirectDataPatch<T extends ComponentApi>(
   processor: MessageProcessor<T>,
   message: V1Message,
-  budget: RenderBudget | undefined,
-  keys: JsonKeyPolicy,
+  budget?: RenderBudget,
+  keys: JsonKeyPolicy = 'restricted',
 ): void {
   if (!('updateDataModel' in message)) throw new SessionFault('RenderError');
   const update = message.updateDataModel;
