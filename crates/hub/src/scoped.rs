@@ -284,6 +284,15 @@ impl ScopedSubscription {
         Ok(self.in_flight.take().expect("checked above"))
     }
     pub async fn next_batch(&mut self) -> Result<Arc<ScopedBatch>> {
+        self.read_batch(true).await
+    }
+
+    #[cfg(feature = "browser")]
+    pub(crate) async fn next_plain_frame(&mut self) -> Result<Arc<ScopedBatch>> {
+        self.read_batch(false).await
+    }
+
+    async fn read_batch(&mut self, enveloped: bool) -> Result<Arc<ScopedBatch>> {
         if self.stop.is_cancelled() {
             bail!("subscription ended")
         }
@@ -327,8 +336,14 @@ impl ScopedSubscription {
             }
         }
         if let Some(event) = &event {
-            // Include origin metadata and reserve space for the binding envelope.
-            if serde_json::to_vec(event.as_ref())?.len() + 256 > MAX_BATCH_BYTES {
+            // Plain /ws sends only the original message. Scoped transports
+            // include origin metadata and reserve space for the binding envelope.
+            let oversized = if enveloped {
+                serde_json::to_vec(event.as_ref())?.len() + 256 > MAX_BATCH_BYTES
+            } else {
+                serde_json::to_vec(event.message.as_ref())?.len() > omochi_protocol::MAX_FRAME_BYTES
+            };
+            if oversized {
                 self.cancel();
                 return Err(CapacityError::MessageLimit.into());
             }
