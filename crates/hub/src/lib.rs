@@ -800,27 +800,34 @@ impl Hub {
         let write = async {
             while let Some(action) = rx.recv().await {
                 let (action, _charge) = action.into_parts();
-                if let Some((surface, subscription)) = action.scope {
-                    if surface.is_cancelled() || subscription.is_cancelled() {
-                        continue;
-                    }
-                    tokio::select! {
-                        _ = surface.cancelled() => bail!("Surface expired during action write"),
-                        _ = subscription.cancelled() => bail!("subscription ended during action write"),
-                        result = tokio::time::timeout(Duration::from_secs(5), write_frame(&mut writer, &action.message)) => result??,
-                    }
-                } else {
-                    tokio::time::timeout(
-                        Duration::from_secs(5),
-                        write_frame(&mut writer, &action.message),
-                    )
-                    .await??;
-                }
+                write_gateway_action(&mut writer, action).await?;
             }
             Ok::<_, anyhow::Error>(())
         };
         tokio::select! { result = read => result, result = write => result }
     }
+}
+
+async fn write_gateway_action(
+    writer: &mut (impl AsyncWrite + Unpin),
+    action: OutboundAction,
+) -> Result<()> {
+    let write = tokio::time::timeout(Duration::from_secs(5), write_frame(writer, &action.message));
+    if let Some((surface, subscription)) = action.scope {
+        if surface.is_cancelled() || subscription.is_cancelled() {
+            return Ok(());
+        }
+        // The stream is shared between tabs. Once admitted, finish the
+        // frame even if its tab closes. Surface and channel revocation still
+        // cancel the surface token and invalidate the stream.
+        tokio::select! {
+            _ = surface.cancelled() => bail!("Surface expired during action write"),
+            result = write => result??,
+        }
+    } else {
+        write.await??;
+    }
+    Ok(())
 }
 
 fn apply_snapshot(snapshot: &mut A2uiSnapshot, message: &Value) -> Result<()> {
@@ -836,6 +843,51 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use std::os::unix::fs::PermissionsExt;
     use tokio_util::codec::{Framed, LinesCodec};
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_a_tab_during_a_gateway_write_preserves_frame_and_sibling() {
+        let (mut hub, mut gateway) = tokio::io::duplex(8);
+        let lifetime = CancellationToken::new();
+        let surface = lifetime.child_token();
+        let tab = CancellationToken::new();
+        let action = |name: &str, subscription: &CancellationToken| OutboundAction {
+            message: json!({"version":"v0.9","action":{"surfaceId":"main","name":name}}),
+            scope: Some((surface.clone(), subscription.clone())),
+        };
+        let first = action("admitted", &tab);
+        let expected = first.message.clone();
+        {
+            let mut writing = std::pin::pin!(write_gateway_action(&mut hub, first));
+            // Only eight bytes fit. Cancel the tab after the frame has started.
+            assert!(futures_util::poll!(&mut writing).is_pending());
+            tab.cancel();
+            assert!(futures_util::poll!(&mut writing).is_pending());
+            let (sent, received) = tokio::join!(&mut writing, read_frame::<_, Value>(&mut gateway));
+            sent.unwrap();
+            assert_eq!(received.unwrap(), Some(expected));
+        }
+
+        // Pending work from the closed tab is skipped. The next complete
+        // frame belongs to a live sibling subscription.
+        write_gateway_action(&mut hub, action("queued", &tab))
+            .await
+            .unwrap();
+        let sibling = action("sibling", &CancellationToken::new());
+        let expected = sibling.message.clone();
+        let (sent, received) = tokio::join!(
+            write_gateway_action(&mut hub, sibling),
+            read_frame::<_, Value>(&mut gateway)
+        );
+        sent.unwrap();
+        assert_eq!(received.unwrap(), Some(expected));
+
+        let last = action("revoked", &CancellationToken::new());
+        let mut writing = std::pin::pin!(write_gateway_action(&mut hub, last));
+        assert!(futures_util::poll!(&mut writing).is_pending());
+        lifetime.cancel();
+        assert!(writing.await.is_err());
+    }
+
     #[tokio::test]
     async fn unix_gateway_to_hub_preserves_browser_routes_and_action_isolation() {
         let root = tempfile::tempdir().unwrap();
