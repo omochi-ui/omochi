@@ -766,6 +766,53 @@
           }
         ]
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@path": 42
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@call": "formatString",
+                    "returnType": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "inbound": [
