@@ -263,6 +263,10 @@ impl Hub {
                 scope: Some((scope.stop.clone(), self.stop.clone())),
             });
         }
+        // A renderer can fail before it knows a surface or service ID.
+        if message["error"]["surfaceId"] == "" && A2uiSnapshot::new().is_expired_client(&message) {
+            return Ok(());
+        }
         let (route, message) = routing::route_action(message)?;
         let bytes = serde_json::to_vec(&message)?.len();
         let state = self.state.lock().await;
@@ -272,7 +276,14 @@ impl Hub {
         {
             bail!("gateway authorization revoked")
         }
-        let channel = state.channels.get(&route).context("service unavailable")?;
+        let Some(channel) = state.channels.get(&route) else {
+            // A service stream can be between teardown and resubscription.
+            // As with a missing surface, only ignore a valid expired frame.
+            if A2uiSnapshot::new().is_expired_client_on(&message, Some(&route)) {
+                return Ok(());
+            }
+            bail!("service unavailable")
+        };
         if channel
             .snapshot
             .is_expired_client_on(&message, Some(&route))
@@ -900,6 +911,23 @@ mod tests {
             serde_json::from_str::<Value>(&first).unwrap()["createSurface"]["surfaceId"],
             format!("{route}/main")
         );
+        // Keep the shared socket alive for the next service when the renderer
+        // has no destination, or a service is between subscriptions.
+        let report = json!({"version":"1.0","error":{
+            "surfaceId":"","code":"VALIDATION_FAILED","path":"/version","message":"invalid version"
+        }});
+        let late = json!({"version":"1.0","action":{
+            "surfaceId":format!("{node}~other/main"),"name":"click","sourceComponentId":"go",
+            "timestamp":"2026-12-17T03:00:00Z","context":{}
+        }});
+        for frame in [&report, &late] {
+            browser
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    frame.to_string().into(),
+                ))
+                .await
+                .unwrap();
+        }
         browser.send(tokio_tungstenite::tungstenite::Message::Text(json!({"version":"v0.9","action":{"surfaceId":format!("{route}/main"),"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{format!("{route}/main"): {"value":"local"},format!("{node}~other/main"): {"value":"secret"}}}}}).to_string().into())).await.unwrap();
         let action = tokio::time::timeout(Duration::from_secs(3), action_rx)
             .await
@@ -912,6 +940,15 @@ mod tests {
                 .unwrap(),
             &json!({"main":{"value":"local"}})
         );
+        let mut invalid = report;
+        invalid["error"]["path"] = Value::Null;
+        assert!(hub.action(invalid).await.is_err());
+        let mut invalid = late.clone();
+        invalid["action"]["surfaceId"] = json!("");
+        assert!(hub.action(invalid).await.is_err());
+        let mut invalid = late;
+        invalid["action"]["context"] = Value::Null;
+        assert!(hub.action(invalid).await.is_err());
         browser.close(None).await.unwrap();
         drop(browser);
         hub.shutdown();
