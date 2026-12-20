@@ -1,5 +1,6 @@
 #pragma once
 #include "qt_media.hpp"
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDateTimeEdit>
@@ -52,6 +53,38 @@ inline void empty_layout(QLayout *layout) {
 }
 
 class QtPanel : public QWidget {
+  // Hide the whole accessible subtree without changing painting, focus,
+  // or the widget-specific interfaces of visible controls.
+  class AccessibleGroup final : public QAccessibleWidget {
+    bool hidden() const {
+      return widget()->property("accessibilityHidden").toBool();
+    }
+
+  public:
+    explicit AccessibleGroup(QWidget *widget) : QAccessibleWidget(widget) {}
+    QAccessible::State state() const override {
+      auto result = QAccessibleWidget::state();
+      if (hidden())
+        result.invisible = true;
+      return result;
+    }
+    int childCount() const override {
+      return hidden() ? 0 : QAccessibleWidget::childCount();
+    }
+    QAccessibleInterface *child(int index) const override {
+      return hidden() ? nullptr : QAccessibleWidget::child(index);
+    }
+    int indexOfChild(const QAccessibleInterface *item) const override {
+      return hidden() ? -1 : QAccessibleWidget::indexOfChild(item);
+    }
+    QAccessibleInterface *focusChild() const override {
+      return hidden() ? nullptr : QAccessibleWidget::focusChild();
+    }
+    QAccessibleInterface *childAt(int x, int y) const override {
+      return hidden() ? nullptr : QAccessibleWidget::childAt(x, y);
+    }
+  };
+
   struct Slot {
     QPointer<QWidget> wrapper, control;
     QLabel *label{}, *error{};
@@ -59,6 +92,7 @@ class QtPanel : public QWidget {
     QDialog *dialog{};
     QLineEdit *filter{};
     QString type;
+    QString announcement;
   };
   Panel &panel;
   std::string surface;
@@ -127,6 +161,8 @@ class QtPanel : public QWidget {
     if (fresh) {
       slot.type = type;
       slot.wrapper = new QWidget(parent);
+      QAccessible::registerAccessibleInterface(
+          new AccessibleGroup(slot.wrapper));
       slot.wrapper->setObjectName(QString::fromStdString(key));
       slot.wrapper->setProperty("componentId", qtext(node, "id"));
       auto *outer = new QVBoxLayout(slot.wrapper);
@@ -146,6 +182,14 @@ class QtPanel : public QWidget {
     }
     if (slot.wrapper->parentWidget() != parent)
       slot.wrapper->setParent(parent);
+    const auto &a11y = p["accessibility"];
+    const bool hidden = flag(a11y, "hidden");
+    if (hidden != slot.wrapper->property("accessibilityHidden").toBool()) {
+      slot.wrapper->setProperty("accessibilityHidden", hidden);
+      QAccessibleEvent event(slot.wrapper, hidden ? QAccessible::ObjectHide
+                                                  : QAccessible::ObjectShow);
+      QAccessible::updateAccessibility(&event);
+    }
     auto *control = slot.control.data();
     const auto label = qtext(p, "label");
     bool show_label = !label.isEmpty() && kind != "CheckBox";
@@ -160,7 +204,6 @@ class QtPanel : public QWidget {
         errors << QString::fromStdString(msg.asString());
     slot.error->setText(errors.join('\n'));
     slot.error->setVisible(!errors.empty());
-    const auto &a11y = p["accessibility"];
     control->setAccessibleName(
         qtext(a11y, "label").isEmpty() ? label : qtext(a11y, "label"));
     auto description = qtext(a11y, "description");
@@ -345,6 +388,26 @@ class QtPanel : public QWidget {
         date->setSpecialValueText({});
       focusable(date);
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Announce changed content once. Never include editable text, which
+    // can contain obscured input.
+    QStringList parts{control->accessibleName(),
+                      QString::fromStdString(visible_text(node)),
+                      control->accessibleDescription()};
+    parts.removeAll(QString());
+    parts.removeDuplicates();
+    const auto announcement = parts.join(' ');
+    const auto mode = str(a11y, "live");
+    if (!fresh && !hidden && !announcement.isEmpty() &&
+        announcement != slot.announcement &&
+        (mode == "polite" || mode == "assertive")) {
+      QAccessibleAnnouncementEvent event(control, announcement);
+      if (mode == "assertive")
+        event.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
+      QAccessible::updateAccessibility(&event);
+    }
+    slot.announcement = announcement;
+#endif
     return slot.wrapper;
   }
 

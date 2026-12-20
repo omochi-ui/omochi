@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
     }
     require(received_image, "tab failed to display decoded SVG pixels");
     root(
-        R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"path":"/users/1/subscribed"}})");
+        R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"@path":"/users/1/subscribed"}})");
     frame();
     click(center);
     require(omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==

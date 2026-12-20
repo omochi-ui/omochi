@@ -51,10 +51,36 @@ pub(super) fn resolve_url(raw: &str, base: Option<&Url>, media: bool) -> Option<
     };
     (matches!(url.scheme(), "http" | "https") && url.host().is_some()).then(|| url.into())
 }
-pub(super) fn matches_pattern(pattern: &str, value: &str) -> bool {
-    Regex::new(pattern)
+
+fn matches_pattern(pattern: &str, value: &str) -> bool {
+    // As in the SDK's web_pattern, keep Unicode literals and ranges but use
+    // Web character classes. Match every escape so \\d stays a literal.
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
+    let pattern = ESCAPE.replace_all(pattern, |m: &fancy_regex::Captures<'_, str>| {
+        match &m[0] {
+            r"\w" => "[A-Za-z0-9_]",
+            r"\W" => "[^A-Za-z0-9_]",
+            r"\d" => "[0-9]",
+            r"\D" => "[^0-9]",
+            r"\s" => r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]",
+            r"\S" => r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]",
+            escape => escape,
+        }
+        .to_owned()
+    });
+    Regex::new(&pattern)
         .ok()
         .is_some_and(|re| re.is_match(value).unwrap_or(false))
+}
+
+#[test]
+fn web_regex_shorthands_preserve_literals_and_escaped_backslashes() {
+    assert!(matches_pattern(
+        r"^[\w\d]+日本\D\W\s\S$",
+        "a_0日本５é\u{feff}\u{85}"
+    ));
+    assert!(!matches_pattern(r"^[\w\d]+$", "é５"));
+    assert!(matches_pattern(r"^\\d$", r"\d"));
 }
 
 // Apply DynamicBoolean coercion only after resolving expressions, so a
@@ -104,7 +130,7 @@ impl Context<'_> {
         Some(Value::Object(
             v.as_object()?
                 .iter()
-                .map(|(k, v)| Some((literal_key(k), self.eval(v)?)))
+                .map(|(k, v)| Some((k.clone(), self.eval(v)?)))
                 .collect::<Option<_>>()?,
         ))
     }

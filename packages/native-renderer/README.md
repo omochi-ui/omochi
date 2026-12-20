@@ -22,6 +22,8 @@ The Rust host can advertise `Panel::capabilities()` in A2A metadata. `Panel::tre
 
 Audio and video use Qt Multimedia in Qt Widgets. Install libmpv ABI 2 on the runtime library path for playback in egui, GPUI and Dear ImGui. The available codecs depend on the installed media backend. GPUI 0.2.2 and Dear ImGui expose accessibility labels and descriptions as tooltips. Qt Widgets and egui also set accessibility metadata on native controls.
 
+Qt Widgets and egui keep `@accessibility.hidden` content on screen while hiding the entire subtree from assistive technology. egui forwards `live` to AccessKit. Qt 6.8 and later announce changed text, labels and descriptions with the requested politeness. Qt announcements omit editable values.
+
 ## Linux examples
 
 Run the commands from the repository root on a Linux x86_64 desktop. The Rust examples require a current stable Rust toolchain, a C/C++ toolchain, `pkg-config`, and Linux windowing/graphics development libraries. GPUI 0.2.2 additionally uses Vulkan, fontconfig/FreeType, libxkbcommon, Wayland and XCB. The lockfile pins the dependencies used for these examples.

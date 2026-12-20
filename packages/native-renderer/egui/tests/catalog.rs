@@ -75,6 +75,50 @@ impl Screen {
     }
 }
 #[test]
+fn accesskit_inherits_hidden_and_updates_live_regions() {
+    use egui::accesskit::Live;
+    use serde_json::json;
+    let mut screen = Screen::new();
+    screen.ctx.enable_accesskit();
+    for (hidden, mode, expected) in [
+        (true, "polite", None),
+        (false, "polite", Some(Live::Polite)),
+        (false, "assertive", Some(Live::Assertive)),
+        (false, "off", Some(Live::Off)),
+    ] {
+        screen
+            .panel
+            .apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main","components":[
+                    {"id":"root","component":"Column","children":["status"],
+                        "@accessibility":{"label":"Group","hidden":hidden,"live":mode}},
+                    {"id":"status","component":"Text","text":"Ready",
+                        "@accessibility":{"label":"Status","hidden":false}}
+                ]
+            }}))
+            .unwrap();
+        let mut output = screen.ctx.run_ui(Default::default(), |ui| {
+            show(ui, &screen.panel, "main");
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.unwrap();
+        for name in ["Group", "Status"] {
+            let mut nodes = update
+                .nodes
+                .iter()
+                .map(|(_, node)| node)
+                .filter(|node| node.label() == Some(name))
+                .peekable();
+            assert!(nodes.peek().is_some(), "{name}");
+            for node in nodes {
+                assert_eq!(node.is_hidden(), hidden, "{name}");
+                assert_eq!(node.live(), expected, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
 fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     let mut s = Screen::new();
     s.click("Aki");
@@ -230,7 +274,7 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
 fn set_empty_time_clamps_to_minute_precision_minimum() {
     let mut s = Screen::new();
     s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-        {"id":"root","component":"DateTimeInput","label":"Time","value":{"path":"/time"},"enableTime":true,"min":"09:30"}
+        {"id":"root","component":"DateTimeInput","label":"Time","value":{"@path":"/time"},"enableTime":true,"min":"09:30"}
     ]}})).unwrap();
     s.frame(vec![]);
     s.click("Set");

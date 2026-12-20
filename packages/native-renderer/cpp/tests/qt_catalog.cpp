@@ -15,6 +15,66 @@ static T *control(QWidget &view, const char *id, int occurrence = 0) {
   }
   throw std::runtime_error(std::string("Missing control: ") + id);
 }
+static void check_accessibility(omochi::Panel &panel, omochi::QtPanel &view) {
+  auto patch = omochi::parse_json(R"({
+    "version":"1.0","updateComponents":{"surfaceId":"main","components":[
+      {"id":"root","component":"Column","children":["status"],
+       "@accessibility":{"hidden":true,"live":"polite"}},
+      {"id":"status","component":"Text","text":"Waiting",
+       "@accessibility":{"hidden":false}}
+    ]}})");
+  auto &components = patch["updateComponents"]["components"];
+  auto update = [&](const char *text) {
+    components[1u]["text"] = text;
+    panel.apply(omochi::json_wire(patch));
+    view.refresh();
+  };
+  update("Waiting");
+  QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  const auto tree = omochi::parse_json(panel.tree_json("main"));
+  auto *status =
+      view.findChild<QWidget *>(omochi::qtext(tree["children"][0u], "key"));
+  require(status && status->isVisible(), "hidden removed the visual content");
+  auto *access = QAccessible::queryAccessibleInterface(status);
+  require(access && access->state().invisible && access->childCount() == 0 &&
+              !access->child(0),
+          "hidden left descendants in the accessibility tree");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+  using Mode = QAccessible::AnnouncementPoliteness;
+  static std::vector<std::pair<QString, Mode>> announcements;
+  const bool active = QAccessible::isActive();
+  QAccessible::setActive(true);
+  const auto previous =
+      QAccessible::installUpdateHandler([](QAccessibleEvent *event) {
+        if (event->type() == QAccessible::Announcement) {
+          auto *message = static_cast<QAccessibleAnnouncementEvent *>(event);
+          announcements.emplace_back(message->message(), message->politeness());
+        }
+      });
+#endif
+  update("Hidden");
+  components[0u]["@accessibility"]["hidden"] = false;
+  update("Hidden");
+  require(!access->state().invisible && access->childCount() > 0,
+          "visible update failed to restore the accessibility tree");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+  update("Ready");
+  view.refresh();
+  components[1u]["@accessibility"]["live"] = "assertive";
+  update("Attention");
+  components[1u]["@accessibility"]["live"] = "off";
+  update("Quiet");
+  QAccessible::installUpdateHandler(previous);
+  QAccessible::setActive(active);
+  require(announcements.size() == 2 &&
+              announcements[0] ==
+                  std::make_pair(QString("Ready"), Mode::Polite) &&
+              announcements[1] ==
+                  std::make_pair(QString("Attention"), Mode::Assertive),
+          "unexpected Qt live region announcements");
+#endif
+}
+
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   try {
@@ -145,6 +205,7 @@ int main(int argc, char **argv) {
                        QColor(Qt::white);
     require(saw_contrast,
             "formatted primary button label lost its contrast color");
+    check_accessibility(panel, view);
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
