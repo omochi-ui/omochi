@@ -138,7 +138,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
       message.version === '1.0' &&
       message.createSurface.catalogId !== selected.id
     )
-      throw new SessionFault('RenderError');
+      throw new SessionFault('ProtocolError');
     if (source.imagePolicy !== 'sdk-png') return;
     const nodes =
       'updateComponents' in message
