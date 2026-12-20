@@ -194,7 +194,7 @@ export function properties(
     }
     const site = component + '.' + path;
     if (
-      common.has(path) ||
+      (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
@@ -279,16 +279,26 @@ function validPattern(pattern: unknown): boolean {
   // Escapes and character classes are atoms, even when they contain '+'.
   // Use fixed-width hex escapes across engines. A hyphen may be
   // escaped only inside a class. Escaped brackets never change scope.
+  let classStart = -1;
   let inClass = false;
-  const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]|&&|--/gsu;
-  for (const [token, escape] of pattern.matchAll(escapes)) {
-    if (token === '[') {
+  const escapes =
+    /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?/gsu;
+  for (const match of pattern.matchAll(escapes)) {
+    const [token, escape] = match;
+    if (token.startsWith('[')) {
       if (inClass) return false;
       inClass = true;
+      classStart = match.index + token.length;
     } else if (token === ']') {
       if (!inClass) return false;
       inClass = false;
-    } else if (inClass && (token === '&&' || token === '--')) return false;
+    } else if (
+      inClass &&
+      (token === '&&' ||
+        token === '---' ||
+        (token === '--' && match.index !== classStart))
+    )
+      return false;
     else if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
     else if (
       escape &&

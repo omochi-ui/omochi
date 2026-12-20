@@ -148,7 +148,9 @@ fn encode(
                 | "accessibility.description"
                 | "accessibility.hidden"
                 | "checks.*.condition"
-        )
+        ) && !roles
+            .iter()
+            .any(|(field, _)| Some(*field) == path.split('.').next())
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
@@ -307,7 +309,7 @@ fn valid_pattern(pattern: &str) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]|&&|--").unwrap()
+        Regex::new(r"(?s)\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?").unwrap()
     });
     static ATOMS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[(?:\\.|[^\]\\])*\]").unwrap());
@@ -321,14 +323,19 @@ fn valid_pattern(pattern: &str) -> bool {
     {
         return false;
     }
+    let mut class_start = None;
     let mut in_class = false;
     for token in ESCAPES.captures_iter(pattern) {
         match &token[0] {
-            "[" if in_class => return false,
-            "[" => in_class = true,
+            "[" | "[^" if in_class => return false,
+            "[" | "[^" => {
+                in_class = true;
+                class_start = token.get(0).map(|m| m.end());
+            }
             "]" if !in_class => return false,
             "]" => in_class = false,
-            "&&" | "--" if in_class => return false,
+            "&&" | "---" if in_class => return false,
+            "--" if in_class && token.get(0).map(|m| m.start()) != class_start => return false,
             escape
                 if escape.starts_with(r"\u")
                     && u16::from_str_radix(&escape[2..], 16)
