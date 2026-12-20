@@ -251,6 +251,22 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 2)
 
+    def test_rejected_name_preserves_unsent_data(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration("main", "urn:test", Node("root", "Panel"), {"z": 0})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        d.data["z"] = 1
+        for name in ("Surface", "bad-name"):
+            d.root.component = name
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+        d.root.component = "Panel"
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
