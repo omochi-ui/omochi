@@ -307,13 +307,6 @@ impl Builder<'_> {
                 }
             }
         }
-        if let Some(pattern) = wire["validationRegexp"].as_str() {
-            let text = node.props["value"].as_str().unwrap_or("");
-            if !crate::expressions::matches_pattern(pattern, text) {
-                node.errors
-                    .push("Value does not match the required format".into());
-            }
-        }
         let mut occurrences = HashMap::new();
         let mut add = |this: &mut Self,
                        child: &str,

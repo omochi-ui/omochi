@@ -53,6 +53,21 @@ fn slider_edit(props: &Value, value: Value) -> Option<Value> {
     }
     let position = slider_position(min, max, selected);
     let tick = (position * steps).round();
+    // For decimal grids, interpolate in exact integer units and only round
+    // once, when converting the tick back to a number. Even an exact span
+    // divided by steps can otherwise miss an inclusive bound (0.1 + 0.2).
+    let mut scale = 1.;
+    for _ in 0..=15 {
+        let lo = (min * scale).round();
+        let hi = (max * scale).round();
+        if lo.abs() + hi.abs() > 9_007_199_254_740_991. {
+            break;
+        }
+        if lo / scale == min && hi / scale == max && (hi - lo) % steps == 0. {
+            return Some(Value::from((lo + tick * ((hi - lo) / steps)) / scale));
+        }
+        scale *= 10.;
+    }
     let span = max - min;
     let step = span / steps;
     // Use the tick number when the interval is exact. A round trip through

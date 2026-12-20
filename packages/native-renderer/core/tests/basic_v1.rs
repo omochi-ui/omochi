@@ -191,6 +191,136 @@ fn slider_edits_snap_to_the_current_divisions_on_local_and_bound_values() {
 }
 
 #[test]
+fn context_names_are_opaque_while_values_are_expressions() {
+    let mut panel = Panel::default();
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Button","child":"label",
+                    "action":{"event":{"name":"run","context":{
+                        "@call":"formatString","amount":{"@path":"/status"},"@@id":"tag",
+                        "path":"ordinary","call":"literal","catalogId":BASIC_CATALOG,
+                        "obj":{"@@id":"nested","path":"sample"}
+                    }}}},
+                {"id":"label","component":"Text","text":"Run"}
+            ]),
+            json!({"status":"Ready"}),
+        ))
+        .unwrap();
+    assert_eq!(
+        panel.action("main", "root").unwrap()["action"]["context"],
+        json!({
+            "@call":"formatString","amount":"Ready","@@id":"tag",
+            "path":"ordinary","call":"literal","catalogId":BASIC_CATALOG,
+            "obj":{"@id":"nested","path":"sample"}
+        })
+    );
+}
+
+#[test]
+fn check_arguments_can_be_literal_objects_with_path_or_call_keys() {
+    for value in [
+        json!({"path":"sample"}),
+        json!({"path":"sample","size":45}),
+        json!({"call":"sample"}),
+    ] {
+        let mut panel = Panel::default();
+        panel
+            .apply(&create(
+                json!([
+                    {"id":"root","component":"Button","child":"label",
+                        "@checks":[{"condition":{"@call":"required","args":{"value":value}}}],
+                        "action":{"event":{"name":"send"}}},
+                    {"id":"label","component":"Text","text":"Send"}
+                ]),
+                json!({}),
+            ))
+            .unwrap();
+        assert!(panel.can_activate("main", "root"), "{value}");
+    }
+}
+
+#[test]
+fn shared_regex_rejects_full_width_digits_in_field_and_button() {
+    let catalog: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    let mut field = catalog
+        .into_iter()
+        .find(|case| case["root"]["props"]["validationRegexp"] == r"^\d+[a-z]+$")
+        .unwrap()["expected"][0]
+        .take();
+    field["id"] = json!("field");
+    let mut panel = Panel::default();
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Column","children":["field","send"]},
+                field,
+                {"id":"send","component":"Button","child":"label","@checks":field["@checks"],
+                    "action":{"event":{"name":"send"}}},
+                {"id":"label","component":"Text","text":"Send"}
+            ]),
+            json!({"input":""}),
+        ))
+        .unwrap();
+    for (input, valid) in [("１２３abc", false), ("123abc", true)] {
+        panel.edit("main", "field", json!(input)).unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].errors.is_empty(),
+            valid
+        );
+        assert_eq!(panel.can_activate("main", "send"), valid);
+    }
+}
+
+#[test]
+fn removed_basic_attributes_cannot_replace_an_existing_view() {
+    let mut panel = Panel::default();
+    panel.apply(&create(json!([
+        {"id":"root","component":"Text","text":"Kept","@metadata":{"extensions":{"omochiHeading":"h2"}}}
+    ]),json!({}))).unwrap();
+    for invalid in [
+        json!({"id":"root","component":"Text","text":"Invalid","variant":"h1"}),
+        json!({"id":"root","component":"TextField","label":"Input","value":"","validationRegexp":"^a$"}),
+    ] {
+        assert!(panel.apply(&update(json!([invalid]))).is_err(), "{invalid}");
+        let tree = panel.tree("main").unwrap();
+        assert_eq!(tree.props["text"], "Kept");
+        assert_eq!(tree.props["variant"], "h2");
+    }
+}
+
+#[test]
+fn decimal_slider_ticks_preserve_an_inclusive_maximum() {
+    let mut panel = Panel::default();
+    let amount = json!({"@path":"/amount"});
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Column","children":["slider","send"]},
+                {"id":"slider","component":"Slider","min":0.1,"max":0.5,"steps":4,"value":amount},
+                {"id":"send","component":"Button","child":"label",
+                    "@checks":[{"condition":{"@call":"numeric","args":{"value":amount,"max":0.3}}}],
+                    "action":{"event":{"name":"save","context":{"amount":amount}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]),
+            json!({"amount":0.3}),
+        ))
+        .unwrap();
+    assert!(panel.can_activate("main", "send"));
+    for value in [0.3, 0.31] {
+        panel.edit("main", "slider", json!(value)).unwrap();
+        assert!(panel.can_activate("main", "send"));
+        assert_eq!(
+            panel.action("main", "send").unwrap()["action"]["context"]["amount"],
+            0.3
+        );
+    }
+}
+
+#[test]
 fn integer_slider_ticks_pass_inclusive_bounds_and_send_the_exact_value() {
     let mut panel = Panel::default();
     let amount = json!({"@path":"/amount"});

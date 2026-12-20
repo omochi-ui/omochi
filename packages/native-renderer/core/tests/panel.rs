@@ -138,7 +138,7 @@ fn malformed_expressions_in_pending_components_reject_their_own_batch() {
     }
     let batch = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     for malformed in [
-        json!({"id":"pending","component":"Text","text":{"path":"bad~2escape"}}),
+        json!({"id":"pending","component":"Text","text":{"@path":"bad~2escape"}}),
         json!({"id":"pending","component":"Button","child":"later","action":{
             "event":{"name":"run","context":{"bad":{"@path":12}}}
         }}),
@@ -282,7 +282,7 @@ fn validates_component_fields_before_replacing_the_panel() {
     let root = json!({"id":"root","component":"Column","children":["status","run"],
         "align":"stretch","justify":"spaceBetween"});
     let status = json!({"id":"status","component":"Text","text":{"@path":"/status"},
-        "variant":"h2","weight":1.5,"@accessibility":{"description":{"@path":"/status"}}});
+        "@metadata":{"extensions":{"omochiHeading":"h2"}},"weight":1.5,"@accessibility":{"description":{"@path":"/status"}}});
     let run = json!({"id":"run","component":"Button","child":"label",
         "action":{"event":{"name":"run"}},"variant":"primary","@checks":[],
         "@accessibility":{"label":"Run"}});

@@ -44,9 +44,15 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     // These 1.0 properties survive conversion to the normalized names used
     // by the offline validators. Display-only extensions are added later.
     let string = json!({"$ref":"#/$defs/common/$defs/DynamicString"});
+    basic["components"]["Text"]["allOf"][2]["properties"]["variant"]["enum"] =
+        json!(["caption", "body"]);
     basic["components"]["Icon"]["allOf"][2]["properties"]["name"]["oneOf"][1]["properties"]["svgPath"] =
         string.clone();
     let text_field = &mut basic["components"]["TextField"]["allOf"][3];
+    text_field["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("validationRegexp");
     text_field["required"] = json!(["component", "label", "value"]);
     text_field["properties"]["placeholder"] = string.clone();
     basic["components"]["Slider"]["allOf"][3]["properties"]["steps"] =
@@ -177,7 +183,7 @@ fn validate_paths(component: &Value) -> Result<(), String> {
         } else if field != "accessibility" {
             paths(value)?;
         } else {
-            for field in ["label", "description"] {
+            for field in ["label", "description", "hidden"] {
                 if let Some(expr) = value.get(field) {
                     paths(expr)?;
                 }
@@ -209,9 +215,9 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
 /// Translate wire expressions to the native view model. The snapshot retains
 /// the original 1.0 keys for replay and validation.
 fn normalized_props(mut node: Value) -> Value {
-    fn expression(value: &mut Value, in_context: bool) {
+    fn expression(value: &mut Value) {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(|v| expression(v, in_context)),
+            Value::Array(items) => items.iter_mut().for_each(expression),
             Value::Object(fields) => {
                 // The offline function schemas have no catalogId field. Only
                 // elide an explicit reference to the active Basic catalog.
@@ -225,10 +231,10 @@ fn normalized_props(mut node: Value) -> Value {
                 // Protect literal path/call keys from the legacy view evaluator.
                 // Decode these and doubled @ keys only when producing the result.
                 for (key, mut child) in std::mem::take(fields) {
-                    expression(&mut child, in_context || key == "context");
+                    expression(&mut child);
                     let name = match key.as_str() {
                         "@path" | "@call" => key[1..].to_owned(),
-                        "path" | "call" if in_context => format!("@{key}"),
+                        "path" | "call" => format!("@{key}"),
                         _ => key,
                     };
                     fields.insert(name, child);
@@ -245,7 +251,25 @@ fn normalized_props(mut node: Value) -> Value {
                 props.insert(name.into(), v);
             }
         }
-        props.values_mut().for_each(|v| expression(v, false));
+        for (name, value) in props {
+            // children.path belongs to the template, not an expression.
+            if name == "children" {
+                continue;
+            }
+            // The event context is a field map. Only its values are expressions.
+            if name == "action"
+                && let Some(event) = value.get_mut("event")
+            {
+                if let Some(fields) = event.get_mut("context").and_then(Value::as_object_mut) {
+                    fields.values_mut().for_each(expression);
+                }
+                if let Some(message) = event.get_mut("userMessage") {
+                    expression(message);
+                }
+            } else {
+                expression(value);
+            }
+        }
     }
     node
 }

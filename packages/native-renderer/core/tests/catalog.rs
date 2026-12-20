@@ -248,7 +248,7 @@ fn formatted_dates_preserve_wall_time_on_both_sides_of_midnight() {
         "2026-01-16T00:30Z",
     ] {
         panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-            {"id":"root","component":"Text","text":{"@call":"formatDate","returnType":"string","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
+            {"id":"root","component":"Text","text":{"@call":"formatDate","args":{"value":stamp,"format":"yyyy-MM-dd HH:mm"}}}
         ]}})).unwrap();
         assert_eq!(
             panel.tree("main").unwrap().props["text"],
@@ -408,7 +408,7 @@ fn markdown_separates_visible_blocks_and_keeps_horizontal_rules() {
 fn date_input_enforces_literal_and_bound_limits_on_zoned_minute_edits() {
     let mut panel = fixture();
     panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/latest","value":"2026-05-01T10:30Z"}})).unwrap();
-    for max in [json!("2026-05-01T10:30:00Z"), json!({"path":"/latest"})] {
+    for max in [json!("2026-05-01T10:30:00Z"), json!({"@path":"/latest"})] {
         panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
             {"component":"DateTimeInput","id":"root","value":"2026-05-01T12:29+02:00","enableDate":true,"enableTime":true,"max":max}
         ]}})).unwrap();
@@ -454,7 +454,7 @@ fn embedded_media_policy_filters_theme_and_bound_resources() {
     p.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,"metadata":{"extensions":{"omochiTheme":{"iconUrl":"https://example.org/icon.png"}}}}})).unwrap();
     assert!(p.theme("main")["iconUrl"].is_null());
     for kind in ["Image", "Video", "AudioPlayer"] {
-        p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":kind,"url":{"path":"/resource"}}]}})).unwrap();
+        p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":kind,"url":{"@path":"/resource"}}]}})).unwrap();
         for (url, expected) in [
             ("assets/picture", None),
             ("https://example.org/media", None),
@@ -474,7 +474,7 @@ fn component_replacements_require_a_unique_id_and_type() {
     let mut p = fixture();
     let update = |entries: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":entries}});
     p.apply(&update(
-        json!([{"id":"root","component":"Text","text":"old","variant":"h1"}]),
+        json!([{"id":"root","component":"Text","text":"old","@metadata":{"extensions":{"omochiHeading":"h1"}}}]),
     ))
     .unwrap();
     assert!(p.apply(&update(json!([{"id":"root","component":"Column","children":[]},{"id":"root","component":"Text","text":"new"}]))).is_err());
