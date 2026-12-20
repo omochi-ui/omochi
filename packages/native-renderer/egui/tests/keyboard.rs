@@ -72,6 +72,25 @@ fn slider_keyboard_edits_follow_current_divisions() {
         panel.tree("main").unwrap().props["value"].as_f64(),
         Some(4.)
     );
+    for (min, max, value, steps, expected) in [
+        (-1., 0.1, -0.12, 5, 0.1),
+        (-1e308, 1e308, 0., 2, 1e308),
+        (0., 0.001, 0., 5, 0.0002),
+    ] {
+        panel
+            .apply(&json!({"version":"1.0","updateComponents":{
+                "surfaceId":"main", "components":[{
+                    "id":"root","component":"Slider","min":min,"max":max,"value":value,"steps":steps
+                }]
+            }}))
+            .unwrap();
+        frame(&ctx, &panel, None);
+        frame(&ctx, &panel, Some(Key::ArrowRight));
+        assert_eq!(
+            panel.tree("main").unwrap().props["value"].as_f64(),
+            Some(expected)
+        );
+    }
 }
 
 #[test]

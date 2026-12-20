@@ -43,6 +43,21 @@ static void check_slider_steps() {
   check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
                 .asDouble() == 0.75,
         "Qt single step did not update the value");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","min":-1,"max":0.1,"value":-1,"steps":5}]}})");
+  view.refresh();
+  slider->setValue(slider->maximum());
+  check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                .asDouble() == 0.1,
+        "Qt could not select the exact decimal maximum");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","min":-1e308,"max":1e308,"value":1e308,"steps":2}]}})");
+  view.refresh();
+  check(slider->value() == 2, "Qt overflowed positioning the maximum");
+  slider->triggerAction(QAbstractSlider::SliderSingleStepSub);
+  check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                .asDouble() == 0.,
+        "Qt could not select the midpoint of a wide range");
 }
 
 static void tab_to(const char *label) {

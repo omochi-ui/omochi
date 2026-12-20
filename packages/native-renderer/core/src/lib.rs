@@ -1,7 +1,7 @@
 //! Transport-independent A2UI 1.0 Basic Catalog client.
 mod expressions;
 mod inputs;
-pub use inputs::{parse_input_datetime, parse_zoned_datetime};
+pub use inputs::{parse_input_datetime, parse_zoned_datetime, slider_position, slider_value};
 mod intl;
 mod schema;
 mod text;

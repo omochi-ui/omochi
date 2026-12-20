@@ -51,22 +51,35 @@ fn slider_edit(props: &Value, value: Value) -> Option<Value> {
     if selected == min || selected == max {
         return Some(value);
     }
-    let range = max - min;
-    let position = if range.is_finite() {
-        (selected - min) / range
-    } else {
-        // Both endpoints can be finite even when their difference overflows.
-        (selected * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
-    };
+    let position = slider_position(min, max, selected);
     let fraction = (position * steps).round() / steps;
-    let snapped = if min < 0. && max > 0. {
-        min * (1. - fraction) + max * fraction
-    } else if fraction == 1. {
+    Some(Value::from(slider_value(min, max, fraction)))
+}
+
+/// Convert a finite value to a position along a slider with ordered bounds.
+pub fn slider_position(min: f64, max: f64, value: f64) -> f64 {
+    if max <= min || value <= min {
+        return 0.;
+    }
+    if value >= max {
+        return 1.;
+    }
+    // Both endpoints can be finite even when their difference overflows.
+    let scale = if (max - min).is_finite() { 1. } else { 0.5 };
+    (value * scale - min * scale) / (max * scale - min * scale)
+}
+
+/// Interpolate a slider position without losing the exact end values.
+pub fn slider_value(min: f64, max: f64, fraction: f64) -> f64 {
+    if fraction <= 0. || max <= min {
+        min
+    } else if fraction >= 1. {
         max
+    } else if min < 0. && max > 0. {
+        min * (1. - fraction) + max * fraction
     } else {
-        min + fraction * range
-    };
-    Some(Value::from(snapped.clamp(min, max)))
+        (min + fraction * (max - min)).clamp(min, max)
+    }
 }
 
 pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, String> {

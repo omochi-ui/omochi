@@ -298,12 +298,13 @@ class QtPanel : public QWidget {
       slider->setRange(0, static_cast<int>(std::min(
                               number(p, "steps", 10000),
                               double(std::numeric_limits<int>::max()))));
-      slider->setValue(
-          hi > lo
-              ? int(std::round(
-                    slider->maximum() *
-                    std::clamp((number(p, "value") - lo) / (hi - lo), 0., 1.)))
-              : 0);
+      double position = 0;
+      if (hi > lo) {
+        const double value = std::clamp(number(p, "value"), lo, hi);
+        const double scale = std::isfinite(hi - lo) ? 1. : .5;
+        position = (value * scale - lo * scale) / (hi * scale - lo * scale);
+      }
+      slider->setValue(int(std::round(slider->maximum() * position)));
       focusable(slider);
     } else if (kind == "ChoicePicker") {
       configure_choices(slot, p, key);
@@ -476,7 +477,9 @@ class QtPanel : public QWidget {
       connect(slider, &QSlider::valueChanged, this, [this, key, slider](int x) {
         auto lo = slider->property("minimumValue").toDouble(),
              hi = slider->property("maximumValue").toDouble();
-        edit(key, lo + (hi - lo) * (double(x) / slider->maximum()));
+        const double fraction = double(x) / slider->maximum();
+        if (hi >= lo)
+          edit(key, std::clamp(lo * (1. - fraction) + hi * fraction, lo, hi));
       });
       return slider;
     }

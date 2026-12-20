@@ -10,7 +10,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
     slider::{Slider, SliderEvent, SliderState},
 };
-use omochi_renderer_core::Node;
+use omochi_renderer_core::{Node, slider_position, slider_value};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -203,7 +203,8 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                 let divisions = steps
                     .unwrap_or(1000.)
                     .min(f64::from(1 << f32::MANTISSA_DIGITS));
-                let position = ((val - min) / (max - min)).clamp(0., 1.) as f32;
+                let fraction = slider_position(min, max, val);
+                let position = fraction as f32;
                 let state = w.use_keyed_state(
                     SharedString::from(format!("slider/{min}/{max}/{divisions}")),
                     cx,
@@ -224,8 +225,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                     |w, cx| {
                         cx.subscribe_in(&state, w, move |_, _, event, w, cx| {
                             let SliderEvent::Change(value) = event;
-                            let next = min + f64::from(value.start()) * (max - min);
-                            edit(json!(next.clamp(min, max)), w, cx);
+                            edit(json!(slider_value(min, max, value.start().into())), w, cx);
                         })
                     },
                 );
@@ -245,15 +245,15 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                             .track_focus(&focus)
                             .focus(|style| style.border_1().border_color(rgb(0x52749b)))
                             .on_key_down(move |event, w, cx| {
-                                let step = (max - min) / steps.unwrap_or(100.);
+                                let step = 1. / steps.unwrap_or(100.);
                                 let next = match event.keystroke.key.as_str() {
-                                    "left" | "down" => val - step,
-                                    "right" | "up" => val + step,
-                                    "home" => min,
-                                    "end" => max,
+                                    "left" | "down" => fraction - step,
+                                    "right" | "up" => fraction + step,
+                                    "home" => 0.,
+                                    "end" => 1.,
                                     _ => return,
                                 };
-                                surf.edit(&key, json!(next.clamp(min, max)), w, cx);
+                                surf.edit(&key, json!(slider_value(min, max, next)), w, cx);
                                 cx.stop_propagation();
                             })
                             .child(slider),

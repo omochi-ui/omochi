@@ -623,9 +623,13 @@ class ImGuiTree {
       double v = number(p, "value"), lo = number(p, "min"),
              hi = number(p, "max", 1);
       ImGui::SetNextItemWidth(size.x);
+      const bool stepped = p.isMember("steps");
+      ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
+      if (stepped)
+        flags |= ImGuiSliderFlags_NoRoundToFormat;
       if (hi >= lo &&
           ImGui::SliderScalar("##value", ImGuiDataType_Double, &v, &lo, &hi,
-                              "%.3f", ImGuiSliderFlags_AlwaysClamp))
+                              stepped ? "%.12g" : "%.3f", flags))
         edit(n, v);
     } else if (k == "ChoicePicker") {
       choices(n, pos, size.x);
