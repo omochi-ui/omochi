@@ -385,7 +385,10 @@ def properties(
         ):
             encoded = expression(
                 value,
-                scope.submitted if site == "Button.action.event.context.*" else None,
+                scope.submitted
+                if site == "Button.action.event.context.*"
+                or path.endswith(".event.userMessage")
+                else None,
             )
             _validate_calls(encoded, catalog, scope)
             return encoded

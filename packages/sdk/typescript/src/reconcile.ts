@@ -151,6 +151,13 @@ function inputPaths(
   return { paths, submitted };
 }
 
+function ancestorsOf(path: string) {
+  const ancestors: string[] = [];
+  for (let i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1))
+    ancestors.push(path.slice(0, i));
+  return ancestors;
+}
+
 function draftParents(
   previous: SurfaceSnapshot,
   current: ReturnType<typeof inputPaths>,
@@ -171,18 +178,21 @@ function draftParents(
       candidates.add(path);
     }
   }
+  // Reading one selected item still depends on the entire edited selection.
+  const submittedParents = new Set<string>();
+  for (const field of current.submitted)
+    for (const parent of ancestorsOf(field)) submittedParents.add(parent);
   const parents = new Set<string>();
   for (const path of candidates) {
     // Missing in both declarations still permits a local edit.
     if (equal(lookup(previous.data, path), lookup(data, path))) {
-      const ancestors: string[] = [];
-      for (let i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1))
-        ancestors.push(path.slice(0, i));
+      const ancestors = ancestorsOf(path);
       // A confirmation screen may remove an editor but still submit its
       // value or a containing object. Read-only fields never create drafts.
       if (old.has(path) && !current.paths.has(path)) {
         if (
           !current.submitted.has(path) &&
+          !submittedParents.has(path) &&
           !current.submitted.has('') &&
           !ancestors.some((parent) => current.submitted.has(parent))
         )
@@ -202,6 +212,22 @@ function dataDiff(
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
+  // Keep array positions stable when patching siblings of a live input.
+  if (
+    protectedParents.has(path) &&
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    before.length === after.length
+  )
+    return before.flatMap((item, index) =>
+      dataDiff(
+        item,
+        after[index]!,
+        protectedParents,
+        modern,
+        `${path}/${index}`,
+      ),
+    );
   const beforeObject =
     before !== null && typeof before === 'object' && !Array.isArray(before);
   const afterObject =
