@@ -213,19 +213,18 @@ fn encode(
     match value {
         Value::Object(o) => {
             for (k, v) in o {
-                let key = if catalog == BASIC_V1 && path == "action.event.context" {
-                    "*"
-                } else {
-                    &segment(k)
-                };
-                encode(
-                    &format!("{path}.{key}"),
-                    v,
-                    component,
-                    catalog,
-                    roles,
-                    scope,
-                )?
+                let mut field = format!("{path}.{}", segment(k));
+                if catalog == BASIC_V1 && path == "action.event.context" {
+                    field = format!("{path}.*");
+                } else if !roles.is_empty() {
+                    let extra = format!("{path}.~3");
+                    if roles.iter().any(|(site, _)| *site == extra)
+                        && !roles.iter().any(|(site, _)| *site == field)
+                    {
+                        field = extra;
+                    }
+                }
+                encode(&field, v, component, catalog, roles, scope)?
             }
         }
         Value::Array(a) => {

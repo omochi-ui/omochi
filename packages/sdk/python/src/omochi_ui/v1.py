@@ -156,6 +156,13 @@ def properties(
     def segment(key: str) -> str:
         return key.replace("~", "~0").replace(".", "~1").replace("*", "~2")
 
+    def field_path(path: str, key: str) -> str:
+        if catalog == BASIC_V1 and path == "action.event.context":
+            return path + ".*"
+        exact = path + "." + segment(key)
+        extra = path + ".~3"
+        return extra if extra in custom and exact not in custom else exact
+
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
@@ -188,19 +195,7 @@ def properties(
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):
-            return {
-                k: encode(
-                    path
-                    + "."
-                    + (
-                        "*"
-                        if catalog == BASIC_V1 and path == "action.event.context"
-                        else segment(k)
-                    ),
-                    v,
-                )
-                for k, v in value.items()
-            }
+            return {k: encode(field_path(path, k), v) for k, v in value.items()}
         return value
 
     result = {}

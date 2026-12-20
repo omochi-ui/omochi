@@ -166,6 +166,13 @@ export function properties(
       .replaceAll('.', '~1')
       .replaceAll('*', '~2');
   }
+  function fieldPath(path: string, key: string): string {
+    if (catalog === BASIC_V1 && path === 'action.event.context')
+      return path + '.*';
+    const exact = path + '.' + segment(key);
+    const extra = path + '.~3';
+    return custom.has(extra) && !custom.has(exact) ? extra : exact;
+  }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
     if (
@@ -211,14 +218,7 @@ export function properties(
       return Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          encode(
-            path +
-              '.' +
-              (catalog === BASIC_V1 && path === 'action.event.context'
-                ? '*'
-                : segment(key)),
-            item,
-          ),
+          encode(fieldPath(path, key), item),
         ]),
       );
     return value;
