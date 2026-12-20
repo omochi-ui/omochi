@@ -874,40 +874,49 @@ fn add_site(out: &mut Sites, path: String, role: &'static str) -> Result<()> {
     Ok(())
 }
 
-fn collect_layers<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
+// A generated binding has one fixed set of conversions. Null is unchanged
+// by every conversion. Keep the other branch as a schema until we know
+// which sibling allOf layers also constrain each dictionary entry.
+fn collect_layers<'a>(schema: &'a Value, path: &str, layers: &mut Vec<&'a Value>) -> Result<()> {
     layers.push(schema);
     if let Some(parts) = schema["allOf"].as_array() {
         for part in parts {
-            collect_layers(part, layers);
+            collect_layers(part, path, layers)?;
         }
     }
+    for keyword in ["anyOf", "oneOf"] {
+        let Some(branches) = schema[keyword].as_array() else {
+            continue;
+        };
+        let mut alternatives = branches
+            .iter()
+            .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]));
+        let Some(first) = alternatives.next() else {
+            continue;
+        };
+        let mut representative = Vec::new();
+        collect_layers(first, path, &mut representative)?;
+        let mut rest = alternatives.peekable();
+        if rest.peek().is_some() {
+            let mut common = Sites::new();
+            layer_sites(&representative, path, &mut common)?;
+            for branch in rest {
+                let mut sites = Sites::new();
+                wire_sites(branch, path, &mut sites)?;
+                if common != sites {
+                    bail!("{path}: ambiguous {keyword} wire roles");
+                }
+            }
+        }
+        layers.extend(representative);
+    }
+    Ok(())
 }
 
 fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
     let mut layers = Vec::new();
-    collect_layers(schema, &mut layers);
+    collect_layers(schema, path, &mut layers)?;
     layer_sites(&layers, path, out)
-}
-
-// A generated binding has one fixed set of conversions, regardless of which
-// alternative matched. Null passes unchanged through every conversion.
-fn union_sites(branches: &[Value], path: &str, keyword: &str, out: &mut Sites) -> Result<()> {
-    let mut common = None;
-    for branch in branches {
-        if branch["type"] == "null" || branch["enum"] == json!([null]) {
-            continue;
-        }
-        let mut sites = Sites::new();
-        wire_sites(branch, path, &mut sites)?;
-        if common.as_ref().is_some_and(|prior| prior != &sites) {
-            bail!("{path}: ambiguous {keyword} wire roles");
-        }
-        common = Some(sites);
-    }
-    for (field, role) in common.unwrap_or_default() {
-        add_site(out, field, role)?;
-    }
-    Ok(())
 }
 
 fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
@@ -932,11 +941,6 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
             }
             _ => {}
         }
-        for keyword in ["anyOf", "oneOf"] {
-            if let Some(branches) = schema[keyword].as_array() {
-                union_sites(branches, path, keyword, out)?;
-            }
-        }
         if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
             if schema["patternProperties"]
                 .as_object()
@@ -950,13 +954,13 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
                     );
                 }
             }
-            collect_layers(extra, &mut extras);
+            collect_layers(extra, &format!("{path}.~3"), &mut extras)?;
         }
         if let Some(props) = schema["properties"].as_object() {
             properties.extend(props.keys());
         }
         if let Some(item) = schema.get("items") {
-            collect_layers(item, &mut items);
+            collect_layers(item, &format!("{path}.*"), &mut items)?;
         }
     }
     if !items.is_empty() {
@@ -977,7 +981,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
                 .get(key)
                 .or_else(|| layer.get("additionalProperties").filter(|v| v.is_object()))
             {
-                collect_layers(child, &mut constraints);
+                collect_layers(child, &field, &mut constraints)?;
             }
         }
         if !extras.is_empty() {
@@ -1342,7 +1346,14 @@ mod tests {
         let child = json!({"type":"object","additionalProperties":{"$ref":"#/$defs/Child"}});
         let strings = json!({"type":"object","properties":{"selected":{"type":"string"}},"additionalProperties":{"type":"string"},
             "patternProperties":{"^label_":{"type":"string"}}});
-        for layers in [json!([child, strings]), json!([strings, child])] {
+        let nullable = json!({"anyOf":[strings,{"enum":[null]}]});
+        let same_roles = json!({"oneOf":[strings, strings, {"enum":[null]}]});
+        for layers in [
+            json!([child, strings]),
+            json!([strings, child]),
+            json!([child, nullable]),
+            json!([same_roles, child]),
+        ] {
             let mut sites = BTreeMap::new();
             wire_sites(&json!({"allOf":layers}), "byName", &mut sites).unwrap();
             assert_eq!(sites["byName.~3"], "child");
