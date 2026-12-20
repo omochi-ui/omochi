@@ -25,6 +25,21 @@ struct State {
     snapshot: A2uiSnapshot,
     events: fanout::Sender,
 }
+impl State {
+    fn publish(&mut self, message: &Value) -> Result<()> {
+        let absent_delete = message["version"] == "1.0"
+            && message
+                .pointer("/deleteSurface/surfaceId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| self.snapshot.version(id).is_none());
+        self.snapshot.apply(message)?;
+        if !absent_delete {
+            self.events.send(Arc::new(message.clone()))?;
+        }
+        Ok(())
+    }
+}
+
 struct PendingAction {
     message: Value,
     generation: Option<u64>,
@@ -95,10 +110,7 @@ impl LocalTransport {
         &self.endpoint
     }
     pub async fn send(&mut self, message: &Value) -> Result<()> {
-        let mut state = self.state.lock().await;
-        state.snapshot.apply(message)?;
-        state.events.send(Arc::new(message.clone()))?;
-        Ok(())
+        self.state.lock().await.publish(message)
     }
     pub async fn receive(&mut self) -> Result<Option<Value>> {
         loop {
@@ -158,16 +170,37 @@ async fn connection(
     // connection, so each complete create advances this peer by exactly one.
     let delivered = AtomicU64::new(watermark);
     let write = async {
+        // JSONL has no generation acknowledgement. Like the Gateway, require
+        // a fresh subscription before reusing an ID because part of an old
+        // click may still be in the reader's buffer.
+        let mut retired = std::collections::HashSet::new();
+        let mut retired_bytes = 0;
         loop {
             let message = events.recv().await?;
+            if let Some(id) = message
+                .pointer("/deleteSurface/surfaceId")
+                .and_then(Value::as_str)
+            {
+                if retired.insert(id.to_owned()) {
+                    retired_bytes += id.len();
+                }
+                if retired.len() > 1024 || retired_bytes > 64 * 1024 {
+                    return Ok::<(), anyhow::Error>(());
+                }
+            }
+            if message
+                .pointer("/createSurface/surfaceId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| retired.contains(id))
+            {
+                return Ok(());
+            }
             tokio::time::timeout(Duration::from_secs(5), writer.send(message.to_string()))
                 .await??;
             if message.get("createSurface").is_some() {
                 delivered.fetch_add(1, Ordering::Relaxed);
             }
         }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
     };
     let read = async {
         while let Some(line) = reader.next().await {
@@ -447,8 +480,7 @@ mod tests {
             {
                 let mut state = state.lock().await;
                 for message in [update, delete, create("main")] {
-                    state.snapshot.apply(&message).unwrap();
-                    state.events.send(Arc::new(message)).unwrap();
+                    state.publish(&message).unwrap();
                 }
             }
             // The first frame cannot fit in the duplex buffer. A sibling click
@@ -464,24 +496,75 @@ mod tests {
             }
             let (pending, _) = received.recv().await.unwrap().into_parts();
             assert_eq!(pending.message, click("other", "sibling"));
-            for _ in 0..3 {
+            // Finish the blocked update and delete. The replacement requires
+            // a new subscription even when it fits into the socket buffer.
+            for _ in 0..2 {
                 client.next_line().await.unwrap().unwrap();
             }
-            let fresh = click("main", "new");
-            client
-                .get_mut()
-                .get_mut()
-                .write_all(format!("{fresh}\n").as_bytes())
-                .await
-                .unwrap();
-            let (pending, _) = received.recv().await.unwrap().into_parts();
-            assert_eq!(pending.message, fresh);
-            drop(client);
+            assert!(client.next_line().await.unwrap().is_none());
             task.await.unwrap().unwrap();
+            assert!(received.recv().await.is_none());
         };
         tokio::time::timeout(Duration::from_secs(3), scenario)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn partial_click_cannot_span_fast_surface_reuse() {
+        use serde_json::json;
+        let create = json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]
+        }});
+        let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}});
+        let click = json!({"version":"1.0","action":{
+            "surfaceId":"main","name":"old","sourceComponentId":"root",
+            "timestamp":"2026-12-17T00:00:00Z","context":{}
+        }});
+        let (events, _) = fanout::channel(8, 65536);
+        let state = Arc::new(Mutex::new(State {
+            snapshot: A2uiSnapshot::new(),
+            events,
+        }));
+        let (input, mut received) = queue::channel(8, 8192, 1024);
+        let (server, client) = tokio::io::duplex(4096);
+        let mut connection = Box::pin(connection(server, state.clone(), input));
+        let mut client = Framed::new(client, LinesCodec::new());
+        assert!(futures_util::poll!(&mut connection).is_pending());
+        {
+            let mut state = state.lock().await;
+            state.publish(&delete).unwrap(); // Absent ID, no retirement.
+            state.publish(&create).unwrap();
+        }
+        assert!(futures_util::poll!(&mut connection).is_pending());
+        let first = tokio::time::timeout(Duration::from_secs(3), client.next())
+            .await
+            .unwrap();
+        assert_eq!(first.unwrap().unwrap(), create.to_string());
+
+        // Poll the peer with the complete action except its final newline.
+        client
+            .get_mut()
+            .write_all(click.to_string().as_bytes())
+            .await
+            .unwrap();
+        assert!(futures_util::poll!(&mut connection).is_pending());
+        {
+            let mut state = state.lock().await;
+            state.publish(&delete).unwrap();
+            state.publish(&create).unwrap();
+        }
+        client.get_mut().write_all(b"\n").await.unwrap();
+        // Both frames would fit. Neither poll order can publish the replacement
+        // on this connection or admit the previously buffered action.
+        assert!(matches!(
+            futures_util::poll!(&mut connection),
+            std::task::Poll::Ready(Ok(()))
+        ));
+        drop(connection);
+        assert_eq!(client.next().await.unwrap().unwrap(), delete.to_string());
+        assert!(client.next().await.is_none());
+        assert!(received.recv().await.is_none());
     }
 
     #[tokio::test]
@@ -534,18 +617,36 @@ mod tests {
         })
         .await
         .unwrap();
-        transport.send(&json!({"version":"1.0","createSurface":{"surfaceId":"a","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
-        read(&mut client).await;
-        let action = tokio::time::timeout(Duration::from_secs(3), transport.receive())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(action["action"]["surfaceId"], "b");
         let update =
             json!({"version":"1.0","updateDataModel":{"surfaceId":"b","path":"/x","value":2}});
         transport.send(&update).await.unwrap();
         assert_eq!(read(&mut client).await, update);
+        transport.send(&json!({"version":"1.0","createSurface":{"surfaceId":"a","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), client.next())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let sibling = tokio::time::timeout(Duration::from_secs(3), transport.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(sibling["action"]["surfaceId"], "b");
+        let stream = UnixStream::connect(transport.socket_path()).await.unwrap();
+        let mut fresh = Framed::new(stream, LinesCodec::new());
+        let replay = transport.state.lock().await.snapshot.messages();
+        for message in replay {
+            assert_eq!(read(&mut fresh).await, message);
+        }
+        fresh.send(action("a", "fresh")).await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(3), transport.receive())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(next["action"]["name"], "fresh");
         transport.close().await;
     }
 
