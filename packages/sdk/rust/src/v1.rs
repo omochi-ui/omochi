@@ -142,7 +142,9 @@ fn encode(
                 | "accessibility.description"
                 | "accessibility.hidden"
                 | "checks.*.condition"
-        )
+        ) && !roles
+            .iter()
+            .any(|(field, _)| Some(*field) == path.split('.').next())
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),

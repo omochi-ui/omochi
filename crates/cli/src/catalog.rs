@@ -886,21 +886,27 @@ fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static st
     // without an explicit property schema, including nested object values.
     if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
         let wildcard = format!("{path}.~3");
-        out.entry(wildcard.clone()).or_insert("literal");
-        wire_sites(extra, &wildcard, out)?;
+        // Only this layer's fallback excludes its pattern-matched keys.
+        let mut fallback = BTreeMap::new();
+        wire_sites(extra, &wildcard, &mut fallback)?;
         // The site format has no pattern matcher. Never silently rewrite a
         // pattern-matched literal using the fallback dictionary role.
         if schema["patternProperties"]
             .as_object()
             .is_some_and(|p| !p.is_empty())
-            && (out[&wildcard] != "literal"
-                || out
-                    .keys()
-                    .any(|key| key.starts_with(&format!("{wildcard}."))))
+            && fallback.values().any(|role| *role != "literal")
         {
             bail!(
                 "{path}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
             );
+        }
+        fallback.entry(wildcard).or_insert("literal");
+        for (field, role) in fallback {
+            if role == "literal" {
+                out.entry(field).or_insert(role);
+            } else {
+                out.insert(field, role);
+            }
         }
         if let Some(props) = schema["properties"].as_object() {
             for name in props.keys() {
@@ -1241,7 +1247,8 @@ mod tests {
     #[test]
     fn dictionary_sites_respect_aliases_constraints_and_patterns() {
         let child = json!({"type":"object","additionalProperties":{"$ref":"#/$defs/Child"}});
-        let strings = json!({"type":"object","additionalProperties":{"type":"string"}});
+        let strings = json!({"type":"object","additionalProperties":{"type":"string"},
+            "patternProperties":{"^label_":{"type":"string"}}});
         for layers in [json!([child, strings]), json!([strings, child])] {
             let mut sites = BTreeMap::new();
             wire_sites(&json!({"allOf":layers}), "byName", &mut sites).unwrap();

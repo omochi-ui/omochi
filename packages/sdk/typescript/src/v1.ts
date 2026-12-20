@@ -187,7 +187,7 @@ export function properties(
     }
     const site = component + '.' + path;
     if (
-      common.has(path) ||
+      (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
