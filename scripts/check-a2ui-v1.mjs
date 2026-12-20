@@ -27,6 +27,7 @@ ajv.addSchema(common, new URL('common_types.json', catalog.$id).href);
 const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
 const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
 const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
+const dataBinding = ajv.getSchema(common.$id + '#/$defs/DataBinding');
 const dir = 'spec/fixtures/a2ui-v1';
 const remaining = new Set(readdirSync(dir));
 function fixture(name) {
@@ -43,10 +44,16 @@ for (const message of [
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
   ...fixture('data-model').flatMap((test) => test.messages),
-]) {
+])
+  validateBasicMessage(message);
+function validateBasicMessage(message) {
   assert(outbound(message), ajv.errorsText(outbound.errors));
+  if (message.createSurface)
+    assert.equal(message.createSurface.catalogId, catalog.$id);
   for (const node of (message.createSurface ?? message.updateComponents)
     ?.components ?? []) {
+    if (Object.hasOwn(node, '@catalogId'))
+      assert.equal(node['@catalogId'], catalog.$id);
     const validate = ajv.getSchema(
       catalog.$id + '#/components/' + node.component,
     );
@@ -76,7 +83,9 @@ for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
 function validateCalls(value) {
   if (!value || typeof value !== 'object') return;
-  if (Object.hasOwn(value, '@call')) {
+  if (Object.hasOwn(value, '@path')) {
+    assert(dataBinding(value), ajv.errorsText(dataBinding.errors));
+  } else if (Object.hasOwn(value, '@call')) {
     assert(functionCall(value), ajv.errorsText(functionCall.errors));
     if (Object.hasOwn(value, 'catalogId'))
       assert.equal(value.catalogId, catalog.$id);
@@ -118,6 +127,26 @@ function validateComponentCalls(node) {
   for (const argument of Object.values(node.action?.event?.context ?? {}))
     validateCalls(argument);
 }
+const create = structuredClone(basic.initialMessages[0]);
+delete create.createSurface.catalogId;
+assert.throws(() => validateBasicMessage(create));
+const update = structuredClone(basic.initialMessages[1]);
+const text = update.updateComponents.components[0];
+text['@catalogId'] = 'other';
+assert.throws(() => validateBasicMessage(update));
+text['@catalogId'] = catalog.$id;
+text['@metadata'] = { extensions: { example: { '@path': 123 } } };
+const context = update.updateComponents.components.find(
+  (node) => node.component === 'Button',
+).action.event.context;
+context.input = { temperature: { '@path': 123 } };
+assert.throws(() => validateBasicMessage(update));
+context.input = { temperature: { '@@path': 123 } };
+validateBasicMessage(update);
+create.createSurface.catalogId = catalog.$id;
+create.createSurface.dataModel = { temperature: { '@path': 123 } };
+validateBasicMessage(create);
+
 const call = { '@call': 'formatString', args: { value: 'hi' } };
 const nestedCall = (temperature) => ({
   action: { event: { context: { input: { temperature } } } },
