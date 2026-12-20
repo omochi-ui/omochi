@@ -624,13 +624,26 @@ class ImGuiTree {
              hi = number(p, "max", 1);
       ImGui::SetNextItemWidth(size.x);
       const bool stepped = p.isMember("steps");
+      const double previous = v;
       ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
       if (stepped)
         flags |= ImGuiSliderFlags_NoRoundToFormat;
       if (hi >= lo &&
           ImGui::SliderScalar("##value", ImGuiDataType_Double, &v, &lo, &hi,
-                              stepped ? "%.12g" : "%.3f", flags))
+                              stepped ? "%.12g" : "%.3f", flags)) {
+        // ImGui normally nudges a floating-point slider by 1% of its
+        // range. The shared grid would round that back to the same tick.
+        if (stepped && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+            !ImGui::GetIO().WantTextInput) {
+          const int direction = int(ImGui::IsKeyDown(ImGuiKey_RightArrow)) -
+                                int(ImGui::IsKeyDown(ImGuiKey_LeftArrow));
+          if (direction)
+            v = std::clamp(previous +
+                               direction * ((hi - lo) / number(p, "steps")),
+                           lo, hi);
+        }
         edit(n, v);
+      }
     } else if (k == "ChoicePicker") {
       choices(n, pos, size.x);
     } else if (k == "DateTimeInput") {
