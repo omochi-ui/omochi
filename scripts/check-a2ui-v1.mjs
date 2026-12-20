@@ -26,6 +26,7 @@ const common = schemas.get('common_types.json');
 ajv.addSchema(common, new URL('common_types.json', catalog.$id).href);
 const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
 const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
+const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 const dir = 'spec/fixtures/a2ui-v1';
 const remaining = new Set(readdirSync(dir));
 function fixture(name) {
@@ -80,6 +81,9 @@ const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
 function validateCalls(value) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@call')) {
+    assert(functionCall(value), ajv.errorsText(functionCall.errors));
+    if (Object.hasOwn(value, 'catalogId'))
+      assert.equal(value.catalogId, catalog.$id);
     const name = value['@call'];
     const validate =
       name === '@index'
@@ -118,6 +122,19 @@ function validateComponentCalls(node) {
   for (const argument of Object.values(node.action?.event?.context ?? {}))
     validateCalls(argument);
 }
+const call = { '@call': 'formatString', args: { value: 'hi' } };
+const nestedCall = (temperature) => ({
+  action: { event: { context: { input: { temperature } } } },
+});
+for (const invalidCall of [
+  { ...call, returnType: 'string' },
+  { ...call, catalogId: 'others' },
+]) {
+  assert.throws(() => validateComponentCalls(nestedCall(invalidCall)));
+  assert.throws(() => validateComponentCalls({ text: invalidCall }));
+  validateComponentCalls({ '@metadata': invalidCall });
+}
+validateComponentCalls(nestedCall({ ...call, catalogId: catalog.$id }));
 const legacy = { '@call': 'formatString', args: { value: { path: '/title' } } };
 assert.throws(() => validateComponentCalls({ text: legacy }));
 assert.throws(() =>

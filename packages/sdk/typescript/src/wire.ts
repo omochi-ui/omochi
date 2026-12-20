@@ -119,7 +119,11 @@ export function flatten(
   };
   const scopes = new Map<string, v1.IndexScope>();
   const visit = (node: NodeIR): string => {
-    const scope: v1.IndexScope = { usesIndex: false, children: [] };
+    const scope: v1.IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+    };
     const id = modern ? v1.componentId(node.key) : node.key;
     const value: JsonObject = {
       id,

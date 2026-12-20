@@ -757,9 +757,7 @@
     {
       "props": {
         "accessibility": {
-          "live": [
-            "polite"
-          ]
+          "live": ["polite"]
         }
       }
     },
@@ -1287,6 +1285,66 @@
         "accessibility": {
           "role": "button"
         }
+      }
+    },
+    {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^\\x00-\\x7F]+\\s+[a-zA-Z]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^<>[\\]]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[\\u3000]+[\\s]+$"
       }
     }
   ]
