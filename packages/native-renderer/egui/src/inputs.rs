@@ -38,11 +38,15 @@ impl View<'_> {
                 }
                 .text(label);
                 if let Some(steps) = node.props["steps"].as_f64() {
-                    slider = slider.step_by(if wide {
-                        1. / steps
-                    } else {
-                        (max - min) / steps
-                    });
+                    // The model may supply a value between ticks. Only a
+                    // user edit should snap it to the current grid.
+                    slider = slider
+                        .clamping(egui::SliderClamping::Edits)
+                        .step_by(if wide {
+                            1. / steps
+                        } else {
+                            (max - min) / steps
+                        });
                 }
                 let r = ui.add(slider);
                 if r.changed() {

@@ -35,6 +35,52 @@ fn frame(ctx: &Context, panel: &Panel, key: Option<Key>) -> Vec<String> {
 }
 
 #[test]
+fn off_grid_slider_keeps_the_bound_value_until_edited() {
+    let ctx = Context::default();
+    let mut panel = Panel::default();
+    let slider = |steps| {
+        json!({
+            "id":"slider","component":"Slider","max":100,"steps":steps,"value":{"@path":"/amount"}
+        })
+    };
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main", "catalogId":omochi_renderer_core::BASIC_CATALOG,
+            "components":[
+                {"id":"root","component":"Column","children":["slider","send"]},
+                slider(4),
+                {"id":"send","component":"Button","child":"label","action":{"event":{
+                    "name":"save","context":{"amount":{"@path":"/amount"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ],"dataModel":{"amount":30}
+        }}))
+        .unwrap();
+    let amount = |panel: &Panel| {
+        panel.action("main", "send").unwrap()["action"]["context"]["amount"]
+            .as_f64()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        frame(&ctx, &panel, None);
+        assert_eq!(amount(&panel), 30.);
+    }
+    panel
+        .apply(&json!({"version":"1.0","updateComponents":{
+            "surfaceId":"main","components":[slider(5)]
+        }}))
+        .unwrap();
+    frame(&ctx, &panel, None);
+    assert_eq!(amount(&panel), 30.);
+    for _ in 0..2 {
+        frame(&ctx, &panel, Some(Key::Tab));
+    }
+    frame(&ctx, &panel, None);
+    assert_eq!(amount(&panel), 30.);
+    frame(&ctx, &panel, Some(Key::ArrowRight));
+    assert_eq!(amount(&panel), 60.);
+}
+
+#[test]
 fn slider_keyboard_edits_follow_current_divisions() {
     let ctx = Context::default();
     let mut panel = Panel::default();
