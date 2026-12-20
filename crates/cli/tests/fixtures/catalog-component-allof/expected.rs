@@ -44,6 +44,7 @@ pub struct NestedProps {
 }
 impl ComponentProps for NestedProps {
     const NAME: &'static str = "Nested";
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("accessibility.description", "expression"), ("accessibility.hidden", "expression"), ("accessibility.label", "expression"), ("checks.*.condition", "expression")];
     fn into_props(self) -> JsonObject { serde_json::to_value(self).unwrap().as_object().unwrap().clone() }
 }
 
