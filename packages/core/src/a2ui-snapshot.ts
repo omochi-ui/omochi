@@ -94,11 +94,12 @@ function validAction(action: unknown): boolean {
       (record(event.context) &&
         Object.values(event.context).every(
           (entry) =>
-            !record(entry) ||
-            expression(entry) ||
-            Object.keys(entry).every(
-              (key) => !key.startsWith('@') || key.startsWith('@@'),
-            ),
+            entry !== null &&
+            (!record(entry) ||
+              expression(entry) ||
+              Object.keys(entry).every(
+                (key) => !key.startsWith('@') || key.startsWith('@@'),
+              )),
         ))) &&
     (!('userMessage' in event) ||
       typeof event.userMessage === 'string' ||

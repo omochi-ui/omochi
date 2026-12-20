@@ -503,6 +503,13 @@ export function validateClient(
 }
 
 export function basic(component: string, props: JsonObject): void {
+  // Web Core rejects null expressions. A missing input resolves to null.
+  if (component === 'Button') {
+    const action = props.action as JsonObject | undefined;
+    const event = action?.event as JsonObject | undefined;
+    const context = event?.context as JsonObject | undefined;
+    if (context?.input === null) delete context.input;
+  }
   function extension(key: string, value: JsonValue) {
     const metadata = (props['@metadata'] ??= {}) as JsonObject;
     const extensions = (metadata.extensions ??= {}) as JsonObject;
