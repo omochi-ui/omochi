@@ -275,6 +275,7 @@ class WireTests(unittest.TestCase):
         case = fixture("snapshot")
         for message in case["messages"]:
             snapshot.apply(message)
+        snapshot.apply(case["contextMap"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
         invalid = fixture("invalid")
