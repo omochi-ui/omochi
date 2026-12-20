@@ -401,7 +401,7 @@ test(
               {
                 type: 'array',
                 items: {
-                  anyOf: [reference(name), { enum: ['DynamicString'] }],
+                  anyOf: [reference(name), { enum: [null] }],
                 },
               },
             ]),
