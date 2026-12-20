@@ -52,8 +52,15 @@ fn slider_edit(props: &Value, value: Value) -> Option<Value> {
         return Some(value);
     }
     let position = slider_position(min, max, selected);
-    let fraction = (position * steps).round() / steps;
-    Some(Value::from(slider_value(min, max, fraction)))
+    let tick = (position * steps).round();
+    let span = max - min;
+    let step = span / steps;
+    // Use the tick number when the interval is exact. A round trip through
+    // 29 / 100 * 100, for example, falls just below an inclusive minimum.
+    if tick > 0. && tick < steps && step.is_finite() && step.mul_add(steps, -span) == 0. {
+        return Some(Value::from(step.mul_add(tick, min).clamp(min, max)));
+    }
+    Some(Value::from(slider_value(min, max, tick / steps)))
 }
 
 /// Convert a finite value to a position along a slider with ordered bounds.

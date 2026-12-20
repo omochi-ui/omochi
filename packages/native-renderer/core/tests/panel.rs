@@ -218,7 +218,7 @@ fn text_binding_survives_components_arriving_before_the_model_change() {
             ]}}),
         )
         .unwrap();
-    assert!(matches!(&panel.items("main")[0], Item::Text {text} if text.is_empty()));
+    assert!(matches!(&panel.items("main")[0], Item::Text {text} if text == "12"));
     panel.apply(&update(json!("Done"))).unwrap();
     assert!(matches!(&panel.items("main")[0], Item::Text {text} if text == "Done"));
 }

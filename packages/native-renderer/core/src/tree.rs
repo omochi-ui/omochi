@@ -1,5 +1,6 @@
 use super::{Item, Settings};
-use crate::expressions::{Context, absolute, resolve_url};
+use crate::expressions::{Context, absolute, boolean, resolve_url};
+use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -15,6 +16,46 @@ pub struct Node {
     pub children: Vec<Node>,
     pub enabled: bool,
     pub errors: Vec<String>,
+}
+
+// Only fields declared as DynamicString or DynamicBoolean accept these
+// conversions. In particular, slider values and action data stay typed.
+fn coerce_property(kind: &str, field: &str, value: &mut Value) {
+    fn string(value: &mut Value) {
+        if let Some(std::borrow::Cow::Owned(text)) = dynamic_string(value) {
+            *value = Value::String(text);
+        }
+    }
+    match (kind, field) {
+        (_, "text" | "label" | "placeholder" | "description" | "url" | "posterUrl")
+        | ("TextField", "value")
+        | ("DateTimeInput", "value" | "min" | "max") => string(value),
+        ("CheckBox", "value") => *value = Value::Bool(boolean(value)),
+        (_, "accessibility") => {
+            for key in ["label", "description"] {
+                if let Some(text) = value.get_mut(key) {
+                    string(text);
+                }
+            }
+            if let Some(hidden) = value.get_mut("hidden") {
+                *hidden = Value::Bool(boolean(hidden));
+            }
+        }
+        ("Icon", "name") => {
+            if let Some(path) = value.get_mut("svgPath") {
+                string(path);
+            }
+        }
+        ("Tabs", "tabs") | ("ChoicePicker", "options") => {
+            let key = if field == "tabs" { "title" } else { "label" };
+            if let Some(items) = value.as_array_mut() {
+                for item in items {
+                    string(&mut item[key]);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Node {
@@ -232,7 +273,9 @@ impl Builder<'_> {
             ) {
                 continue;
             }
-            node.props[field] = ctx.property(expr);
+            let mut resolved = ctx.property(expr);
+            coerce_property(&node.kind, field, &mut resolved);
+            node.props[field] = resolved;
         }
         if let Some((_, v)) = self.local.get(&key) {
             node.props["value"] = v.clone();
@@ -247,14 +290,11 @@ impl Builder<'_> {
                 .map(Value::String)
                 .unwrap_or_default();
         }
-        if node.kind == "CheckBox" {
-            node.props["value"] = json!(crate::expressions::boolean(&node.props["value"]));
-        }
         if let Some(checks) = wire["checks"].as_array() {
             for check in checks {
                 let condition = &check["condition"];
                 let result = ctx.eval(condition).unwrap_or_default();
-                if !crate::expressions::boolean(&result).unwrap_or(false) {
+                if !boolean(&result) {
                     let explicit = check["message"].as_str();
                     let returned = result["message"].as_str();
                     let message = if condition.get("path").is_some() {
@@ -337,9 +377,9 @@ impl Builder<'_> {
                         .get("context")
                         .map_or_else(|| Some(json!({})), |v| ctx.fields(v))
                         .map(|context| Interaction::Event {
-                            user_message: event
-                                .get("userMessage")
-                                .and_then(|expr| ctx.eval(expr)?.as_str().map(str::to_owned)),
+                            user_message: event.get("userMessage").and_then(|expr| {
+                                dynamic_string(&ctx.eval(expr)?).map(std::borrow::Cow::into_owned)
+                            }),
                             id: id.into(),
                             name: event["name"].as_str().unwrap().into(),
                             context,

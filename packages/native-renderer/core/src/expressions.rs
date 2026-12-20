@@ -57,19 +57,14 @@ pub(super) fn matches_pattern(pattern: &str, value: &str) -> bool {
         .is_some_and(|re| re.is_match(value).unwrap_or(false))
 }
 
-// Basic validation calls return a structured value even when an enclosing
-// check or logical expression consumes only its boolean member.
-pub(super) fn boolean(value: &Value) -> Option<bool> {
-    value.as_bool().or_else(|| value["valid"].as_bool())
-}
-
-// Match the Web renderer's 1.0 logical operators. Resolve all arguments
-// first so a missing binding still fails the expression, even inside "or".
-fn logical_truth(value: &Value) -> bool {
+// Apply DynamicBoolean coercion only after resolving expressions, so a
+// missing binding still fails the expression, even inside "or".
+pub(super) fn boolean(value: &Value) -> bool {
     match value {
+        Value::Bool(flag) => *flag,
         Value::String(text) => text.eq_ignore_ascii_case("true"),
         Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        _ => boolean(value).unwrap_or(false),
+        _ => value["valid"].as_bool().unwrap_or(false),
     }
 }
 
@@ -209,13 +204,13 @@ impl Context<'_> {
                         "message":"Please enter a valid email address (e.g. user@example.com)."})
                 })
             }
-            "not" => Some(json!(!logical_truth(v))),
+            "not" => Some(json!(!boolean(v))),
             "and" | "or" => {
                 let values = a["values"].as_array()?;
                 Some(json!(if name == "and" {
-                    values.iter().all(logical_truth)
+                    values.iter().all(boolean)
                 } else {
-                    values.iter().any(logical_truth)
+                    values.iter().any(boolean)
                 }))
             }
             "formatString" => self.interpolate(v.as_str()?, depth).map(Value::String),
@@ -262,12 +257,10 @@ impl Context<'_> {
             let mut parser = Parser(&text[i + 2..]);
             let expr = parser.expression(depth + 1)?;
             parser.consume('}')?;
-            if let Some(value) = self.resolve(&expr, depth + 1) {
-                match value {
-                    Value::String(s) => result += &s,
-                    Value::Null => {}
-                    other => result += &other.to_string(),
-                }
+            if let Some(value) = self.resolve(&expr, depth + 1)
+                && let Some(text) = crate::text::dynamic_string(&value)
+            {
+                result += &text;
             }
             if result.len() > 1024 * 1024 {
                 return None;

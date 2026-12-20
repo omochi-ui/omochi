@@ -191,6 +191,106 @@ fn slider_edits_snap_to_the_current_divisions_on_local_and_bound_values() {
 }
 
 #[test]
+fn integer_slider_ticks_pass_inclusive_bounds_and_send_the_exact_value() {
+    let mut panel = Panel::default();
+    let amount = json!({"@path":"/amount"});
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Column","children":["slider","send"]},
+                {"id":"slider","component":"Slider","max":100,"steps":100,"value":amount},
+                {"id":"send","component":"Button","child":"label",
+                    "@checks":[{"condition":{"@call":"numeric","args":{"value":amount,"min":29}}}],
+                    "action":{"event":{"name":"save","context":{"amount":amount}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]),
+            json!({"amount":0}),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "send"));
+    panel.edit("main", "slider", json!(29)).unwrap();
+    assert!(panel.can_activate("main", "send"));
+    assert_eq!(
+        panel.action("main", "send").unwrap()["action"]["context"]["amount"].as_f64(),
+        Some(29.)
+    );
+}
+
+#[test]
+fn checkbox_checks_and_logical_calls_use_the_same_dynamic_boolean() {
+    let flag = json!({"@path":"/flag"});
+    for (value, expected) in [
+        (json!("TRUE"), true),
+        (json!(1), true),
+        (json!(-0.25), true),
+        (json!("false"), false),
+        (json!(0), false),
+        (json!({"valid":false}), false),
+        (json!(null), false),
+    ] {
+        let mut panel = Panel::default();
+        panel
+            .apply(&create(
+                json!([
+                    {"id":"root","component":"Column","children":["direct","logical"]},
+                    {"id":"direct","component":"CheckBox","label":"Value","value":flag,
+                        "@accessibility":{"hidden":flag},
+                        "@checks":[{"condition":flag,"message":"Invalid"}]},
+                    {"id":"logical","component":"CheckBox","label":"Computed",
+                        "value":{"@call":"and","args":{"values":[true,flag]}}}
+                ]),
+                json!({"flag":value}),
+            ))
+            .unwrap();
+        let tree = panel.tree("main").unwrap();
+        assert_eq!(tree.children[0].props["value"], expected, "{value}");
+        assert_eq!(tree.children[0].props["accessibility"]["hidden"], expected);
+        assert_eq!(tree.children[1].props["value"], expected, "{value}");
+        assert_eq!(tree.children[0].errors.is_empty(), expected, "{value}");
+    }
+}
+
+#[test]
+fn dynamic_strings_format_display_text_and_messages_but_keep_context_typed() {
+    let binding = json!({"@path":"/item"});
+    for (value, expected) in [
+        (json!(42), Some("42")),
+        (json!(false), Some("false")),
+        (json!(true), Some("true")),
+        (json!(null), None),
+        (json!({"a":[true,42]}), Some(r#"{"a":[true,42]}"#)),
+        (json!(1e-6), Some("0.000001")),
+        (json!(1e-7), Some("1e-7")),
+        (json!(1e21), Some("1e+21")),
+        (json!(-0.0), Some("0")),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&create(json!([
+            {"id":"root","component":"Button","child":"label",
+                "action":{"event":{"name":"run","userMessage":binding,"context":{"item":binding}}}},
+            {"id":"label","component":"Text","text":binding,
+                "@accessibility":{"label":binding}}
+        ]), json!({"item":value}))).unwrap();
+        let props = &panel.tree("main").unwrap().children[0].props;
+        assert_eq!(props["text"], json!(expected), "{value}");
+        assert_eq!(props["accessibility"]["label"], json!(expected));
+        assert_eq!(
+            component_text_runs(props)
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>(),
+            expected.unwrap_or_default()
+        );
+        let message = panel.action("main", "root").unwrap();
+        assert_eq!(
+            message["action"].get("userMessage"),
+            expected.map(Value::from).as_ref()
+        );
+        assert_eq!(message["action"]["context"]["item"], value);
+    }
+}
+
+#[test]
 fn logical_operators_coerce_resolved_values_but_reject_missing_bindings() {
     let mut panel = Panel::default();
     let blocked = json!({"@path":"/blocked"});
