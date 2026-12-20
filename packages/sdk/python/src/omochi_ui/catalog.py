@@ -94,7 +94,7 @@ class DividerProps(CommonProps, total=False):
 class ButtonProps(CommonProps, total=False):
     child: Required[str]
     variant: Literal["default", "primary", "borderless"]
-    action: dict[str, Any]
+    action: Required[dict[str, Any]]
     checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
