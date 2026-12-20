@@ -762,7 +762,9 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
             custom_names: properties
                 .keys()
                 .filter(|key| match key.as_str() {
-                    "metadata" | "catalogId" => !declares_property(schema, "id"),
+                    "metadata" | "catalogId" => {
+                        catalog["protocolVersion"] == "1.0" || !declares_property(schema, "id")
+                    }
                     "accessibility" | "checks" => declares_property(schema, key),
                     _ => false,
                 })
@@ -833,8 +835,7 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
     }
     symbols
 }
-// Only an unconditional reference gives a field a wire role. The shape of
-// arbitrary JSON (including annotations and conditional branches) is opaque.
+// Only symbolic references assign a wire role. Annotations and arbitrary JSON are opaque.
 fn wire_role(schema: &Value) -> Option<&'static str> {
     match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
         Some("ChildList") => Some("children"),
@@ -843,7 +844,7 @@ fn wire_role(schema: &Value) -> Option<&'static str> {
             "DynamicValue" | "DynamicString" | "DynamicNumber" | "DynamicBoolean"
             | "DynamicStringList" | "FunctionCall" | "DataBinding",
         ) => Some("expression"),
-        _ => schema["allOf"].as_array()?.iter().find_map(wire_role),
+        _ => None,
     }
 }
 
@@ -861,72 +862,128 @@ fn site_segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
-fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static str>) -> Result<()> {
-    if let Some(role) = wire_role(schema) {
-        out.insert(path.into(), role);
-        return Ok(());
+type Sites = BTreeMap<String, &'static str>;
+
+fn add_site(out: &mut Sites, path: String, role: &'static str) -> Result<()> {
+    let previous = out.entry(path.clone()).or_insert(role);
+    if *previous == "literal" {
+        *previous = role;
+    } else if role != "literal" && *previous != role {
+        bail!("{path}: conflicting wire roles {previous} and {role}");
     }
-    match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
-        Some("Action") => {
-            out.insert(format!("{path}.functionCall"), "expression");
-            out.insert(format!("{path}.event.userMessage"), "expression");
-            out.insert(format!("{path}.event.context"), "fields");
+    Ok(())
+}
+
+fn collect_layers<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
+    layers.push(schema);
+    if let Some(parts) = schema["allOf"].as_array() {
+        for part in parts {
+            collect_layers(part, layers);
         }
-        Some("CheckRule") => {
-            out.insert(format!("{path}.condition"), "expression");
+    }
+}
+
+fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
+    let mut layers = Vec::new();
+    collect_layers(schema, &mut layers);
+    layer_sites(&layers, path, out)
+}
+
+// A generated binding has one fixed set of conversions, regardless of which
+// alternative matched. Null passes unchanged through every conversion.
+fn union_sites(branches: &[Value], path: &str, keyword: &str, out: &mut Sites) -> Result<()> {
+    let mut common = None;
+    for branch in branches {
+        if branch["type"] == "null" || branch["enum"] == json!([null]) {
+            continue;
         }
-        Some("AccessibilityAttributes") => {
-            for field in ["label", "description", "hidden"] {
-                out.insert(format!("{path}.{field}"), "expression");
+        let mut sites = Sites::new();
+        wire_sites(branch, path, &mut sites)?;
+        if common.as_ref().is_some_and(|prior| prior != &sites) {
+            bail!("{path}: ambiguous {keyword} wire roles");
+        }
+        common = Some(sites);
+    }
+    for (field, role) in common.unwrap_or_default() {
+        add_site(out, field, role)?;
+    }
+    Ok(())
+}
+
+fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
+    let mut properties = BTreeSet::new();
+    let mut items = Vec::new();
+    let mut extras = Vec::new();
+    for schema in layers {
+        if let Some(role) = wire_role(schema) {
+            add_site(out, path.into(), role)?;
+        }
+        match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+            Some("Action") => {
+                add_site(out, format!("{path}.functionCall"), "expression")?;
+                add_site(out, format!("{path}.event.userMessage"), "expression")?;
+                add_site(out, format!("{path}.event.context"), "fields")?;
+            }
+            Some("CheckRule") => add_site(out, format!("{path}.condition"), "expression")?,
+            Some("AccessibilityAttributes") => {
+                for field in ["label", "description", "hidden"] {
+                    add_site(out, format!("{path}.{field}"), "expression")?;
+                }
+            }
+            _ => {}
+        }
+        for keyword in ["anyOf", "oneOf"] {
+            if let Some(branches) = schema[keyword].as_array() {
+                union_sites(branches, path, keyword, out)?;
             }
         }
-        _ => {}
-    }
-    // ~3 cannot occur in an escaped key. It matches only dictionary entries
-    // without an explicit property schema, including nested object values.
-    if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
-        let wildcard = format!("{path}.~3");
-        // Only this layer's fallback excludes its pattern-matched keys.
-        let mut fallback = BTreeMap::new();
-        wire_sites(extra, &wildcard, &mut fallback)?;
-        // The site format has no pattern matcher. Never silently rewrite a
-        // pattern-matched literal using the fallback dictionary role.
-        if schema["patternProperties"]
-            .as_object()
-            .is_some_and(|p| !p.is_empty())
-            && fallback.values().any(|role| *role != "literal")
-        {
-            bail!(
-                "{path}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
-            );
-        }
-        fallback.entry(wildcard).or_insert("literal");
-        for (field, role) in fallback {
-            if role == "literal" {
-                out.entry(field).or_insert(role);
-            } else {
-                out.insert(field, role);
+        if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
+            if schema["patternProperties"]
+                .as_object()
+                .is_some_and(|p| !p.is_empty())
+            {
+                let mut fallback = Sites::new();
+                wire_sites(extra, path, &mut fallback)?;
+                if fallback.values().any(|role| *role != "literal") {
+                    bail!(
+                        "{path}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
+                    );
+                }
             }
+            collect_layers(extra, &mut extras);
         }
         if let Some(props) = schema["properties"].as_object() {
-            for name in props.keys() {
-                out.entry(format!("{path}.{}", site_segment(name)))
-                    .or_insert("literal");
+            properties.extend(props.keys());
+        }
+        if let Some(item) = schema.get("items") {
+            collect_layers(item, &mut items);
+        }
+    }
+    if !items.is_empty() {
+        layer_sites(&items, &format!("{path}.*"), out)?;
+    }
+    // ~3 matches dictionary entries without an exact site. Each allOf layer
+    // excludes only its own declared properties from its fallback.
+    if !extras.is_empty() {
+        let wildcard = format!("{path}.~3");
+        add_site(out, wildcard.clone(), "literal")?;
+        layer_sites(&extras, &wildcard, out)?;
+    }
+    for key in properties {
+        let field = format!("{path}.{}", site_segment(key));
+        let mut constraints = Vec::new();
+        for layer in layers {
+            if let Some(child) = layer["properties"]
+                .get(key)
+                .or_else(|| layer.get("additionalProperties").filter(|v| v.is_object()))
+            {
+                collect_layers(child, &mut constraints);
             }
         }
-    }
-    if let Some(props) = schema["properties"].as_object() {
-        for (name, child) in props {
-            wire_sites(child, &format!("{path}.{}", site_segment(name)), out)?;
+        if !extras.is_empty() {
+            add_site(out, field.clone(), "literal")?;
         }
-    }
-    if let Some(items) = schema.get("items") {
-        wire_sites(items, &format!("{path}.*"), out)?;
-    }
-    if let Some(layers) = schema["allOf"].as_array() {
-        for layer in layers {
-            wire_sites(layer, path, out)?;
-        }
+        layer_sites(&constraints, &field, out)?;
     }
     Ok(())
 }
@@ -1245,14 +1302,51 @@ pub fn generate(options: Options) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn nullable_wire_roles_and_explicit_v1_data_survive_generation() {
+        let catalog = model(
+            json!({"protocolVersion":"1.0","components":{"Badge":{"properties":{
+                "id":{"type":"string"}, "component":{"type":"string"},
+                "metadata":{"type":"string"}, "catalogId":{"type":"string"},
+                "target":{"oneOf":[{"$ref":"#/$defs/ComponentId"},{"enum":[null]}]},
+                "caption":{"anyOf":[{"enum":[null]},{"$ref":"#/$defs/DynamicString"}]}
+            }}}}),
+            None,
+            String::new(),
+        )
+        .unwrap();
+        for lang in [Language::Ts, Language::Rs, Language::Py] {
+            let code = render(&catalog, lang).unwrap();
+            for (name, role) in [
+                ("target", "child"),
+                ("caption", "expression"),
+                ("metadata", "literal"),
+                ("catalogId", "literal"),
+            ] {
+                assert!(code.contains(&format!(r#""{name}", "{role}""#)), "{code}");
+            }
+        }
+        for keyword in ["anyOf", "oneOf"] {
+            let schema = json!({keyword:[{"$ref":"#/$defs/ComponentId"},{"type":"string"}]});
+            let error = wire_sites(&schema, "target", &mut Sites::new())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("target") && error.contains(keyword),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn dictionary_sites_respect_aliases_constraints_and_patterns() {
         let child = json!({"type":"object","additionalProperties":{"$ref":"#/$defs/Child"}});
-        let strings = json!({"type":"object","additionalProperties":{"type":"string"},
+        let strings = json!({"type":"object","properties":{"selected":{"type":"string"}},"additionalProperties":{"type":"string"},
             "patternProperties":{"^label_":{"type":"string"}}});
         for layers in [json!([child, strings]), json!([strings, child])] {
             let mut sites = BTreeMap::new();
             wire_sites(&json!({"allOf":layers}), "byName", &mut sites).unwrap();
             assert_eq!(sites["byName.~3"], "child");
+            assert_eq!(sites["byName.selected"], "child");
         }
         let mut patterned = child;
         patterned["patternProperties"] = json!({"^label_":{"type":"string"}});

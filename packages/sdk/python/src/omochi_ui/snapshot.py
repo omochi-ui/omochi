@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ._xid import IDENTIFIER
 from .v1 import BASIC_V1, valid_metadata
 
 
@@ -16,37 +17,135 @@ def _clone(value: Any, depth: int = 0) -> Any:
     return value
 
 
-_BASIC_ARGUMENTS = {
-    "required": ["value"],
-    "regex": ["value", "pattern"],
-    "length": ["value"],
-    "numeric": ["value"],
-    "email": ["value"],
-    "formatString": ["value"],
-    "formatNumber": ["value"],
-    "formatCurrency": ["currency", "value"],
-    "formatDate": ["format", "value"],
-    "pluralize": ["value", "other"],
-    "openUrl": ["url"],
-    "and": ["values"],
-    "or": ["values"],
-    "not": ["value"],
-}
+def _string(v: Any) -> bool:
+    return isinstance(v, str) or _expression(v)
+
+
+def _number(v: Any) -> bool:
+    return type(v) in (int, float) or _expression(v)
+
+
+def _boolean(v: Any) -> bool:
+    return isinstance(v, bool) or _expression(v)
+
+
+def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
+    value = args.get("value")
+    match name:
+        case "required":
+            return "value" in args
+        case "regex":
+            return _string(value) and isinstance(args.get("pattern"), str)
+        case "length":
+            return (_string(value) or isinstance(value, (list, tuple))) and all(
+                k not in args
+                or (type(args[k]) in (int, float) and args[k] >= 0 and args[k] % 1 == 0)
+                for k in ("min", "max")
+            )
+        case "numeric":
+            return _number(value) and all(
+                k not in args or type(args[k]) in (int, float) for k in ("min", "max")
+            )
+        case "email" | "formatString":
+            return _string(value)
+        case "formatNumber" | "formatCurrency":
+            return (
+                _number(value)
+                and (name != "formatCurrency" or _string(args.get("currency")))
+                and ("decimals" not in args or _number(args["decimals"]))
+                and ("grouping" not in args or _boolean(args["grouping"]))
+            )
+        case "formatDate":
+            return value is not None and _string(args.get("format"))
+        case "pluralize":
+            return (
+                _number(value)
+                and _string(args.get("other"))
+                and all(
+                    k not in args or _string(args[k])
+                    for k in ("zero", "one", "two", "few", "many")
+                )
+            )
+        case "openUrl":
+            return _string(args.get("url"))
+        case "and" | "or":
+            values = args.get("values")
+            return (
+                isinstance(values, (list, tuple))
+                and len(values) >= 2
+                and all(_boolean(v) for v in values)
+            )
+        case "not":
+            return _boolean(value)
+        case _:
+            return True
+
+
+def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
+    if any(
+        k in node and not _string(node[k])
+        for k in ("text", "label", "placeholder", "url", "posterUrl", "description")
+    ):
+        return False
+    value = node.get("value")
+    match kind:
+        case "TextField":
+            return _string(value)
+        case "DateTimeInput":
+            return _string(value) and all(
+                k not in node or _string(node[k]) for k in ("min", "max")
+            )
+        case "CheckBox":
+            return _boolean(value)
+        case "Slider":
+            return (
+                _number(value)
+                and type(node.get("max")) in (int, float)
+                and type(node.get("min", 0)) in (int, float)
+            )
+        case "Tabs":
+            return isinstance(node.get("tabs"), (list, tuple)) and all(
+                isinstance(tab, dict) and _string(tab.get("title"))
+                for tab in node["tabs"]
+            )
+        case "ChoicePicker":
+            return (
+                (
+                    _expression(value)
+                    or (
+                        isinstance(value, (list, tuple))
+                        and all(isinstance(x, str) for x in value)
+                    )
+                )
+                and isinstance(node.get("options"), (list, tuple))
+                and all(
+                    isinstance(option, dict)
+                    and _string(option.get("label"))
+                    and isinstance(option.get("value"), str)
+                    for option in node["options"]
+                )
+            )
+        case "Icon":
+            icon = node.get("name")
+            return _string(icon) or (
+                isinstance(icon, dict) and _string(icon.get("svgPath"))
+            )
+        case _:
+            return True
 
 
 def _calls(value: Any, catalog: str) -> None:
     if isinstance(value, dict):
-        if value.get("@call") == "@index" and not _expression(value):
-            raise ValueError("invalid @index arguments")
+        if ("@path" in value or "@call" in value) and not _expression(value):
+            raise ValueError("invalid expression")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise ValueError("wrong function catalog")
-        name = value.get("@call")
-        if catalog == BASIC_V1 and isinstance(name, str) and name in _BASIC_ARGUMENTS:
-            args = value.get("args")
-            if not isinstance(args, dict) or any(
-                k not in args for k in _BASIC_ARGUMENTS[name]
-            ):
-                raise ValueError("missing Basic function argument")
+        if (
+            catalog == BASIC_V1
+            and "@call" in value
+            and not _valid_basic_arguments(value["@call"], value.get("args", {}))
+        ):
+            raise ValueError("invalid Basic function argument")
         # Argument names, like context keys, are not expression markers.
         if "@call" in value and isinstance(value.get("args"), dict):
             value = value["args"]
@@ -288,9 +387,9 @@ def _common(node: dict[str, Any], catalog: str) -> None:
     checks = node.get("@checks", [])
     if (
         not isinstance(node.get("id"), str)
-        or not node["id"].isidentifier()
+        or not IDENTIFIER.fullmatch(node["id"])
         or not isinstance(node.get("component"), str)
-        or not node["component"].isidentifier()
+        or not IDENTIFIER.fullmatch(node["component"])
         or node["component"] == "Surface"
         or node.get("@catalogId", catalog) != catalog
         or not valid_metadata(node.get("@metadata", {}))
@@ -331,6 +430,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
                 "Slider",
                 "DateTimeInput",
             ]
+            or not _valid_basic_properties(kind, node)
             or kind == "Button"
             and not _valid_action(action)
         ):

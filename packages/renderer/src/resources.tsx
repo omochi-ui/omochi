@@ -5,6 +5,7 @@ import { sanitizeMediaUrl } from '@a2ui/web_core';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
 import {
+  assertResolvedInput,
   objectFromEntriesFunction,
   legacyBooleans,
   modernBooleans,
@@ -40,9 +41,11 @@ import {
 function BasicView({
   implementation,
   context,
+  captureChange,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
+  captureChange?: (event: Event) => void;
 }) {
   if (
     typeof customElements !== 'undefined' &&
@@ -52,7 +55,12 @@ function BasicView({
   }
   return createElement(implementation.tagName, {
     ref: (element: (HTMLElement & { context: ComponentContext }) | null) => {
-      if (element) element.context = context;
+      if (!element) return;
+      element.context = context;
+      if (captureChange) {
+        element.addEventListener('change', captureChange, true);
+        return () => element.removeEventListener('change', captureChange, true);
+      }
     },
   });
 }
@@ -354,6 +362,14 @@ function displayText(value: unknown): string {
     : '';
 }
 
+function weightStyle(weight?: number): CSSProperties {
+  return {
+    minWidth: 0,
+    flexGrow: weight,
+    flexBasis: weight !== undefined ? 0 : undefined,
+  };
+}
+
 export function createV1Catalog(policy: ImagePolicy) {
   const catalog = v1.basicCatalog;
   const views = new Map<string, ReactCatalogComponent>();
@@ -374,10 +390,8 @@ export function createV1Catalog(policy: ImagePolicy) {
         tag,
         {
           style: {
-            minWidth: 0,
+            ...weightStyle(props.weight),
             whiteSpace: 'pre-wrap',
-            flexGrow: props.weight,
-            flexBasis: props.weight !== undefined ? 0 : undefined,
           },
           className: props.variant ?? 'body',
           ...accessible(props.accessibility),
@@ -441,52 +455,105 @@ export function createV1Catalog(policy: ImagePolicy) {
       );
     }),
   );
+  views.set(
+    'DateTimeInput',
+    createComponentImplementation(
+      v1.A2uiDateTimeInput,
+      ({ props, context }) => {
+        // The upstream combined editor rebuilds the time without the UTC
+        // offset. Intercept just that change before its light-DOM listener,
+        // keeping the original controls, validation, and date editing behavior.
+        const zoned =
+          props.enableDate &&
+          props.enableTime &&
+          typeof props.value === 'string'
+            ? /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.exec(
+                props.value,
+              )
+            : null;
+        function editTime(event: Event) {
+          const field = event.target;
+          if (
+            !zoned ||
+            !(field instanceof HTMLInputElement) ||
+            field.type !== 'time' ||
+            !field.value
+          )
+            return;
+          event.stopPropagation();
+          const time =
+            field.value.length === 5 ? field.value + ':00' : field.value;
+          props.setValue?.(zoned[1] + 'T' + time + zoned[2]);
+        }
+        return (
+          <BasicView
+            implementation={v1.A2uiDateTimeInput}
+            context={context}
+            captureChange={zoned ? editTime : undefined}
+          />
+        );
+      },
+    ),
+  );
   for (const api of [v1.A2uiRow, v1.A2uiColumn, v1.A2uiList] as const) {
     views.set(
       api.name,
-      createComponentImplementation(api, ({ props, context, buildChild }) => {
-        const extensions = useSignalValue(
-          context.componentModel.metadataSignal,
-        )?.extensions;
-        const list =
-          api.name === 'List' ? extensions?.omochiListStyle : undefined;
-        const tag =
-          list === 'ordered' ? 'ol' : list === 'unordered' ? 'ul' : 'div';
-        const direction =
-          api.name === 'Row' ||
-          ('direction' in props && props.direction === 'horizontal')
-            ? 'row'
-            : 'column';
-        const occurrences = new Map<string, number>();
-        return createElement(
-          tag,
-          {
-            role:
-              tag === 'div' && props.accessibility?.label ? 'group' : undefined,
-            ...accessible(props.accessibility),
-            style: layoutStyle(props, direction),
-          },
-          Array.isArray(props.children) &&
-            props.children.map((child) => {
-              const content =
-                typeof child === 'string'
-                  ? buildChild(child)
-                  : buildChild(child.id, child.basePath);
-              const identity =
-                typeof child === 'string'
-                  ? child
-                  : JSON.stringify([child.id, child.basePath]);
-              const occurrence = occurrences.get(identity) ?? 0;
-              occurrences.set(identity, occurrence + 1);
-              const key = JSON.stringify([identity, occurrence]);
-              return tag === 'div' ? (
-                <Fragment key={key}>{content}</Fragment>
-              ) : (
-                <li key={key}>{content}</li>
-              );
-            }),
-        );
-      }),
+      createComponentImplementation(
+        api,
+        ({ props, context, buildChild, accessibilityRef }) => {
+          const extensions = useSignalValue(
+            context.componentModel.metadataSignal,
+          )?.extensions;
+          const isList = api.name === 'List';
+          const list = isList ? extensions?.omochiListStyle : undefined;
+          const tag =
+            list === 'ordered' ? 'ol' : list === 'unordered' ? 'ul' : 'div';
+          const direction =
+            api.name === 'Row' ||
+            ('direction' in props && props.direction === 'horizontal')
+              ? 'row'
+              : 'column';
+          const occurrences = new Map<string, number>();
+          return createElement(
+            tag,
+            {
+              ref: isList ? accessibilityRef : undefined,
+              role:
+                tag !== 'div'
+                  ? undefined
+                  : isList
+                    ? 'list'
+                    : props.accessibility?.label
+                      ? 'group'
+                      : undefined,
+              ...accessible(props.accessibility),
+              style: layoutStyle(props, direction),
+            },
+            Array.isArray(props.children) &&
+              props.children.map((child) => {
+                const content =
+                  typeof child === 'string'
+                    ? buildChild(child)
+                    : buildChild(child.id, child.basePath);
+                const identity =
+                  typeof child === 'string'
+                    ? child
+                    : JSON.stringify([child.id, child.basePath]);
+                const occurrence = occurrences.get(identity) ?? 0;
+                occurrences.set(identity, occurrence + 1);
+                const key = JSON.stringify([identity, occurrence]);
+                if (!isList) return <Fragment key={key}>{content}</Fragment>;
+                return tag === 'div' ? (
+                  <div role="listitem" key={key}>
+                    {content}
+                  </div>
+                ) : (
+                  <li key={key}>{content}</li>
+                );
+              }),
+          );
+        },
+      ),
     );
   }
   views.set(
@@ -495,7 +562,11 @@ export function createV1Catalog(policy: ImagePolicy) {
       const images = useContext(ResourceContext);
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
-        return <span role="status">Video unavailable</span>;
+        return (
+          <span role="status" style={weightStyle(props.weight)}>
+            Video unavailable
+          </span>
+        );
       // A native poster attribute cannot enforce image scoping.
       const poster =
         !images.scopedImages && !images.imageScope
@@ -504,7 +575,7 @@ export function createV1Catalog(policy: ImagePolicy) {
       return (
         <video
           {...accessible(props.accessibility)}
-          style={{ maxWidth: '100%' }}
+          style={{ maxWidth: '100%', ...weightStyle(props.weight) }}
           controls
           src={resolveMedia(images.resolve, props.url)}
           poster={poster}
@@ -517,13 +588,18 @@ export function createV1Catalog(policy: ImagePolicy) {
     createComponentImplementation(v1.A2uiAudioPlayer, ({ props }) => {
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
-        return <span role="status">Audio unavailable</span>;
+        return (
+          <span role="status" style={weightStyle(props.weight)}>
+            Audio unavailable
+          </span>
+        );
       const description = displayText(props.description);
       return (
         <NativeResource uri={props.url}>
           {(src) => (
-            <div>
+            <div style={weightStyle(props.weight)}>
               <audio
+                style={{ maxWidth: '100%' }}
                 controls
                 {...accessible(props.accessibility)}
                 aria-label={
@@ -540,7 +616,7 @@ export function createV1Catalog(policy: ImagePolicy) {
       );
     }),
   );
-  return new Catalog<ReactCatalogComponent>(
+  const result = new Catalog<ReactCatalogComponent>(
     catalog.id,
     catalog.protocolVersion,
     [...catalog.components].map(
@@ -558,6 +634,14 @@ export function createV1Catalog(policy: ImagePolicy) {
     ],
     catalog.themeSchema,
   );
+  // Web Core has resolved arguments against the clicked template row here.
+  // Check before the catalog coerces missing values (e.g. formatNumber → '').
+  const invoke = result.invoker;
+  const invoker: typeof invoke = (name, args, context, signal) => {
+    if (context.isActionExecution) assertResolvedInput(args);
+    return invoke(name, args, context, signal);
+  };
+  return Object.assign(result, { invoker });
 }
 
 function accessible(value?: {

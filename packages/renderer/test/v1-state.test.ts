@@ -7,7 +7,12 @@ import {
   GenericBinder,
   NodeResolver,
 } from '@a2ui/web_core';
-import { ActionSchema, DynamicStringSchema } from '@a2ui/web_core/v1_0';
+import {
+  ActionSchema,
+  ComponentCommonSchema,
+  ComponentIdSchema,
+  DynamicStringSchema,
+} from '@a2ui/web_core/v1_0';
 import { createComponentImplementation } from '@a2ui/react';
 import { z } from 'zod';
 import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
@@ -383,6 +388,105 @@ test('custom components stay in their surface catalog while declared data remain
   expect(surface.componentsModel.get('root')!.type).toBe('Badge');
 });
 
+test('mounted batches can reverse child references in either wire order without a transient cycle', (t) => {
+  const root = {
+    id: 'root',
+    component: 'Column',
+    children: ['a', 'b', 'label'],
+  };
+  const card = (id: string, child: string) => ({
+    id,
+    component: 'Card',
+    child,
+  });
+  const initial = [card('a', 'label'), card('b', 'a')];
+  const a = card('a', 'b'),
+    b = card('b', 'label');
+  for (const updates of [
+    [a, b],
+    [b, a],
+  ]) {
+    const renderer = setup();
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version,
+        createSurface: { ...main, components: [root, ...initial, text] },
+      },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const resolver = new NodeResolver(surface);
+    t.after(() => resolver.dispose());
+    const update = (components: typeof updates) =>
+      renderer.apply([
+        { version, updateComponents: { surfaceId: 'main', components } },
+      ]);
+    const input = structuredClone(updates);
+    const seen: number[] = [];
+    for (const id of ['a', 'b']) {
+      const sub = surface.componentsModel.get(id)!.onUpdated.subscribe(() => {
+        seen.push(validateExpansion(surface));
+      });
+      t.after(() => sub.unsubscribe());
+    }
+    update(updates);
+    expect(updates).toEqual(input);
+    expect(surface.componentsModel.get('a')!.properties.child).toBe('b');
+    expect(surface.componentsModel.get('b')!.properties.child).toBe('label');
+    expect(seen).toEqual([6, 7]);
+    expect(resolver.activeNodeCount).toBe(7);
+    expect(() => update([card('b', 'a')])).toThrow();
+    expect(seen).toEqual([6, 7]);
+  }
+});
+
+test('a component envelope id is not a child, but direct and nested child ids are checked', (t) => {
+  const badge = createComponentImplementation(
+    {
+      name: 'Badge',
+      schema: ComponentCommonSchema.partial().extend({
+        label: z.string(),
+        child: ComponentIdSchema.optional(),
+        entries: z.array(z.object({ id: ComponentIdSchema })).optional(),
+      }),
+    },
+    () => null,
+  );
+  const custom = new Catalog('urn:badge', '1.0', [badge], []);
+  const root = { id: 'root', component: 'Badge', label: 'Hello' };
+  for (const inline of [true, false]) {
+    const renderer = createA2uiRenderer({ catalogs: [custom], onMessage() {} });
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          ...main,
+          catalogId: custom.id,
+          ...(inline ? { components: [root] } : {}),
+        },
+      },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const update = (extra: object) =>
+      renderer.apply([
+        {
+          version,
+          updateComponents: {
+            surfaceId: 'main',
+            components: [{ ...root, ...extra }],
+          },
+        },
+      ]);
+    if (!inline) update({});
+    expect(validateExpansion(surface)).toBe(1);
+    expect(surface.componentsModel.get('root')!.properties.label).toBe('Hello');
+    expect(() => update({ child: 'root' })).toThrow();
+    expect(() => update({ entries: [{ id: 'root' }] })).toThrow();
+    expect(validateExpansion(surface)).toBe(1);
+  }
+});
+
 test('layout-only row edits require one expansion traversal', (t) => {
   const renderer = setup();
   t.after(() => renderer.close());
@@ -591,6 +695,95 @@ test('action context names are literal and only their values are expressions', a
       JSON.stringify({ ...context('updated'), amount: '42' }),
     );
   }
+});
+
+test('functions cannot turn missing action references in a clicked row into empty values', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const format = (path: string, currency: boolean) => ({
+    '@call': currency ? 'formatCurrency' : 'formatNumber',
+    args: {
+      value: { '@path': path },
+      ...(currency ? { currency: 'USD' } : {}),
+    },
+  });
+  const button = (id: string, path: string, currency: boolean) => ({
+    id,
+    component: 'Button',
+    child: 'label',
+    action: {
+      event: {
+        name: id,
+        context: {
+          input: {
+            '@call': 'omochiMergeObjects',
+            args: { objects: [{ price: format(path, currency) }] },
+          },
+        },
+      },
+    },
+  });
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        dataModel: { amount: 200, rows: [{ amount: 200 }, { amount: 400 }] },
+        components: [
+          { id: 'root', component: 'Column', children: ['currency', 'list'] },
+          button('currency', '/amount', true),
+          {
+            id: 'list',
+            component: 'List',
+            children: { path: '/rows', componentId: 'number' },
+          },
+          button('number', 'amount', false),
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const failures: string[] = [];
+  surface.onError.subscribe((e) => {
+    failures.push(e.message);
+  });
+  const bind = (id: string, base = '/') => {
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, id, base),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    return binder.snapshot.action;
+  };
+  const currency = bind('currency'),
+    first = bind('number', '/rows/0'),
+    second = bind('number', '/rows/1');
+  for (const amount of [200, null, 300]) {
+    for (const path of ['/amount', '/rows/0/amount']) {
+      renderer.apply([
+        {
+          version,
+          updateDataModel: { surfaceId: 'main', path, value: amount },
+        },
+      ]);
+    }
+    await currency();
+    await first();
+    await second();
+  }
+  expect(
+    sent.map(
+      (m) =>
+        (m as { action: { context: { input: { price: string } } } }).action
+          .context.input.price,
+    ),
+  ).toEqual(['$200.00', '200', '400', '400', '$300.00', '300', '400']);
+  expect(failures).toHaveLength(2);
 });
 
 test('1.0 expression depth follows the invoked action even with identical event names', async (t) => {
