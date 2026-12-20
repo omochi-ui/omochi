@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
+import { UI, BASIC_CATALOG } from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
@@ -95,6 +96,36 @@ test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
   assert.equal(missing.value, undefined);
+});
+
+test('1.0 treats undefined optional properties as omitted without accepting null', () => {
+  const build = (explicit: boolean) => {
+    const ui = new UI('main', BASIC_CATALOG);
+    ui.choicePicker('size', {
+      options: [{ label: 'S', value: 's' }],
+      ...(explicit ? { filterable: undefined } : {}),
+      checks: [
+        {
+          condition: { path: '/allowed' },
+          ...(explicit ? { message: undefined } : {}),
+        },
+      ],
+    });
+    return ui.build();
+  };
+  const reconciler = new Reconciler([], '1.0');
+  assert.deepEqual(
+    reconciler.render(build(true)),
+    new Reconciler([], '1.0').render(build(false)),
+  );
+  assert.deepEqual(reconciler.render(build(false)), []);
+  const bad = build(false);
+  const props = bad.root.slots![0]!.nodes[0]!.props;
+  props.filterable = null;
+  assert.throws(() => reconciler.render(bad), /invalid boolean/);
+  delete props.filterable;
+  props.checks = [{ condition: { path: '/allowed' }, message: null }];
+  assert.throws(() => reconciler.render(bad), /invalid check/);
 });
 
 test('previous templates cannot supply undeclared static children', () => {

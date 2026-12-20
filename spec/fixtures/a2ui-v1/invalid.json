@@ -97,6 +97,55 @@
     {
       "component": "TextField",
       "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\{[a-z]+}$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": false
+      }
+    },
+    {
+      "component": "CheckBox",
+      "props": {
+        "label": "OK",
+        "value": "false"
+      }
+    },
+    {
+      "component": "DateTimeInput",
+      "props": {
+        "value": 0
+      }
+    },
+    {
+      "component": "ChoicePicker",
+      "props": {
+        "options": [
+          {
+            "label": "S",
+            "value": "s"
+          }
+        ],
+        "value": [false]
+      }
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "max": 10,
+        "value": false
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
         "label": "Input",
         "value": {
           "path": "/input"
