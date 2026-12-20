@@ -90,10 +90,13 @@ a stream when its deleted-ID history exceeds 1,024 entries or 64 KiB.
 An action from a previous subscription is never replayed.
 
 The snapshot retains one component definition per ID in first-insertion order.
-Replacements apply in wire order, including repeated IDs in a single batch.
-A replacement that omits `component` inherits the preceding type for that ID.
-Its other properties come from the replacement alone. A reconnecting client
-therefore receives the effective type with the latest properties.
+In A2UI v0.9 only, replacements apply in wire order even for repeated IDs in
+one batch. A replacement that omits `component` inherits the preceding type
+for that ID. Its other properties come from the replacement alone.
+
+In A2UI 1.0, component IDs must be unique within each batch. Every definition
+must include `component`, including replacements of known IDs. An invalid batch
+leaves the previous definitions available for replay.
 
 A resource stream carries one existing `resources/1` request and response. It is
 separate from snapshot state. The browser boundary preserves resource GET/HEAD,

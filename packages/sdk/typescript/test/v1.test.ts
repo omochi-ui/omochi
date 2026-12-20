@@ -140,6 +140,30 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
+test('invalid Basic calls preserve sibling data for a corrected retry', () => {
+  const { declaration } = fixture('basic');
+  const { invalidInputs, retryInput } = fixture('snapshot');
+  const r = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  declaration.locals = {};
+  declaration.data.counter = 0;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  declaration.data.counter = 1;
+  const context =
+    declaration.root.slots[0].nodes.at(-1).props.action.event.context;
+  for (const input of invalidInputs) {
+    context.input = input;
+    assert.throws(() => r.render(declaration));
+  }
+  context.input = retryInput;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages().at(-1)?.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: { ...declaration.data, $local: {} },
+  });
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap } = fixture('snapshot');
   const snapshot = new A2uiSnapshot();
