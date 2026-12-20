@@ -173,7 +173,9 @@ Reconciliation has the following observable behavior:
 - Initial publication is `createSurface`, `updateComponents`, then a root
   `updateDataModel` containing declared data and local initial values.
 - Subsequent renders emit changed component definitions and model path patches.
-  Model deletion is a path update without `value`; arrays are replaced as values.
+  To delete an object field, send a non-root update with `value: null`.
+  Replace an array to remove an element. For a fixed-length array containing
+  live inputs, the SDK patches individual fields to preserve unrelated edits.
   Removed children are disconnected through their parent's updated references.
 - Changing catalogs deletes and recreates the Surface. Closing a known Surface
   emits `deleteSurface`.
@@ -183,11 +185,11 @@ Reconciliation has the following observable behavior:
   explicitly declares support; it is not automatically negotiated.
 
 Action expressions are evaluated recursively by the renderer at invocation
-time. Only resolved JSON reaches a handler. `context.input` takes precedence,
-including explicit `null`; only its absence falls back to the legacy action-level
-`input`. Invalid schema input is rejected before calling the handler and is
-recoverable at the receive loop. Renderer error reports do not invoke actions;
-handler failures are not treated as input-validation failures.
+time. The handler receives the resolved `context.input` value. Both an omitted
+input and an explicit JSON `null` yield null. A2UI 1.0 rejects action-level
+`input`. The receive loop rejects invalid schema input before calling the
+handler and continues processing messages. Renderer error reports do not
+invoke actions. Handler failures are distinct from input-validation failures.
 
 Object composition uses `omochiMergeObjects` and capability
 `omochi.mergeObjects/1`. It rejects non-object operands and duplicate keys rather
