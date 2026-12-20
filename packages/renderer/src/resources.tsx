@@ -638,7 +638,10 @@ export function createV1Catalog(policy: ImagePolicy) {
   // Check before the catalog coerces missing values (e.g. formatNumber → '').
   const invoke = result.invoker;
   const invoker: typeof invoke = (name, args, context, signal) => {
-    if (context.isActionExecution) assertResolvedInput(args, name);
+    // mergeObjects already validates every operand before merging, including
+    // missing references, and reports which inputs must be JSON objects.
+    if (context.isActionExecution && name !== mergeObjectsFunction.name)
+      assertResolvedInput(args, name);
     return invoke(name, args, context, signal);
   };
   return Object.assign(result, { invoker });
