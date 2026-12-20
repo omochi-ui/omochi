@@ -13,7 +13,7 @@ import 'support/renderer_fixture.dart';
 void main() {
   for (final board in [true, false]) {
     testWidgets(
-      'read-only ${board ? "board" : "app"} allows local playback but blocks form edits and actions',
+      'read-only ${board ? "board" : "app"} allows playback in tabs but blocks form edits and actions',
       (tester) async {
         final transport = Transport()..supportsMedia = true;
         final hub = HubSession(
@@ -61,6 +61,15 @@ void main() {
                     'components': [
                       {
                         'id': 'root',
+                        'component': 'Tabs',
+                        'tabs': [
+                          {'title': 'Preview', 'child': 'panel'},
+                          {'title': 'Details', 'child': 'details'},
+                        ],
+                      },
+                      textComponent('details', 'Clip information'),
+                      {
+                        'id': 'panel',
                         'component': 'Column',
                         'children': ['video', 'input', 'submit'],
                       },
@@ -128,6 +137,13 @@ void main() {
         expect(transport.resources, isEmpty);
         final play = find.byTooltip('Play');
         expect(play.hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Details'));
+        await tester.pumpAndSettle();
+        expect(find.text('Clip information'), findsOneWidget);
+        await tester.tap(find.text('Preview'));
+        await tester.pumpAndSettle();
+        expect(input.hitTestable(), findsNothing);
+        expect(submit.hitTestable(), findsNothing);
         expect(
           Focus.of(tester.element(find.byIcon(Icons.play_arrow)))
               .canRequestFocus,
