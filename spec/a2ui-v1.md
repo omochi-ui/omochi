@@ -61,7 +61,31 @@ Use the existing child ID, child list, template and event structures.
 Do not accept reverse RPC, partial messages or cross-catalog dispatch as
 part of this profile.
 
+### Rust button migration
+
+The Rust `ButtonProps` struct is an exception to the public API compatibility
+goal in [#13](https://github.com/omochi-ui/omochi/issues/13). This change applies
+to both wire versions during the transition. The child and action are required,
+so replace `action: Some(...)` and `..Default::default()` with the constructor.
+Set optional properties on the returned button.
+
+```rust
+use omochi_ui::ButtonProps;
+use serde_json::json;
+
+let mut button = ButtonProps::new("label", json!({"event":{"name":"ok"}}));
+button.variant = Some("primary".into());
+button.weight = Some(1.0);
+```
+
 ### Declarations
+
+A2UI 1.0 component IDs, component names and metadata extension names use
+Unicode 18.0 XID_Start (or underscore) followed by XID_Continue characters.
+The Python and TypeScript alphabets are generated from the Rust SDK's pinned
+`unicode-ident` data. To update them together after changing that pin, run
+`UPDATE_A2UI_XID=1 cargo test --manifest-path packages/sdk/rust/Cargo.toml --test xid`.
+See the [Unicode data license](UNICODE-LICENSE.txt).
 
 Keep IR v2 keys. The wire ID for root is `root`. For every other key use
 `x` followed by lowercase hex of the UTF-8 bytes without normalization.

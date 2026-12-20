@@ -47,6 +47,9 @@ class ActionInputFunction {
     return _fields(value, depth);
   }
 
+  /// The context is a collection of named expressions, never a binding or call.
+  Future<Map<String, dynamic>> resolveFields(Map values) => _fields(values, 0);
+
   Future<Map<String, dynamic>> _fields(Map values, int depth) async => {
     for (final entry in values.entries)
       _key(entry.key as String): await resolve(entry.value, depth + 1),

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ._xid import IDENTIFIER
 from .errors import DeclarationError, ProtocolError
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -138,7 +139,7 @@ def _valid_pattern(pattern: Any) -> bool:
     for match in re.finditer(tokens, syntax, re.DOTALL):
         token, minimum, bounds = match[0], match[1], match[2]
         repeat = token[0] in "*+?{"
-        if token == "(?":
+        if token in ("(?", "}"):
             return False
         if token.startswith("("):
             groups.append(False)
@@ -443,7 +444,7 @@ def valid_metadata(value: Any) -> bool:
         isinstance(value, dict)
         and value.keys() <= {"extensions"}
         and isinstance(value.get("extensions", {}), dict)
-        and all(key.isidentifier() for key in value.get("extensions", {}))
+        and all(IDENTIFIER.fullmatch(key) for key in value.get("extensions", {}))
     )
 
 
@@ -536,6 +537,23 @@ def basic(component: str, props: dict[str, Any]) -> None:
         extension("omochiHeading", props.pop("variant"))
     if component == "List" and "listStyle" in props:
         extension("omochiListStyle", props.pop("listStyle"))
+    if (
+        "value" in props
+        and not dynamic(value := props["value"])
+        and (
+            (component in ("TextField", "DateTimeInput") and not isinstance(value, str))
+            or (component == "CheckBox" and not isinstance(value, bool))
+            or (component == "Slider" and type(value) not in (int, float))
+            or (
+                component == "ChoicePicker"
+                and not (
+                    isinstance(value, list)
+                    and all(isinstance(item, str) for item in value)
+                )
+            )
+        )
+    ):
+        raise DeclarationError(f"invalid {component} value")
     if component == "TextField":
         if props.get("value") is None:
             raise DeclarationError("TextField requires value")

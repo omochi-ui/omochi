@@ -30,8 +30,101 @@ class _Sibling extends TestScope {
   String get surfaceId => noteId;
 }
 
+class _ActionTransport extends Transport {
+  final actions = <Json>[];
+
+  @override
+  Future<Json> rpc(Json value) async {
+    if (value['op'] == 'action') actions.add(value['message']['action']);
+    return super.rpc(value);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('remote event context keys stay literal on receipt and tap', (
+    tester,
+  ) async {
+    final transport = _ActionTransport();
+    final hub = HubSession(
+      gatewayClientFactory:
+          ({
+            required store,
+            required onMessage,
+            required onRetract,
+            required onEvent,
+          }) => RemoteClient(
+            store,
+            source,
+            onMessage,
+            onRetract,
+            onEvent,
+            repository: Repository(transport),
+          ),
+    );
+    await hub.startNative();
+    const context = {
+      '@call': 'formatString',
+      'catalogId': 'private',
+      '@path': 'literal',
+      '@@id': 'tag',
+    };
+    Json button(String id, Json fields) => {
+      'id': id,
+      'component': 'Button',
+      'child': 'label',
+      'action': {
+        'event': {'name': id, 'context': fields},
+      },
+    };
+    transport.pending
+        .removeAt(0)
+        .complete(
+          RemoteFrame.fromJson({
+            'kind': 'message',
+            'sequence': '1',
+            'lease': 'main',
+            'message': _create(
+              counterId,
+              [
+                {
+                  'component': 'Column',
+                  'id': 'root',
+                  'children': ['many', 'one'],
+                },
+                button('many', {
+                  ...context,
+                  'amount': {'@path': '/n'},
+                }),
+                button('one', {'@path': 'literal'}),
+                {'component': 'Text', 'id': 'label', 'text': 'Send'},
+              ],
+              data: {'n': 42},
+            ),
+          }),
+        );
+    await tester.pumpAndSettle();
+    expect(transport.acks, [null, '1']);
+    final model = hub.contextForSurface(counterId);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: model)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final tap in [find.text('Send').first, find.text('Send').last]) {
+      await tester.tap(tap);
+      await tester.pumpAndSettle();
+    }
+    expect(transport.actions.map((a) => a['context']), [
+      {...context, 'amount': 42},
+      {'@path': 'literal'},
+    ]);
+    expect(hub.surfaceErrors, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await hub.stopNative();
+    hub.dispose();
+  });
   test(
     'index offsets are data and asynchronous signals are sampled once',
     () async {

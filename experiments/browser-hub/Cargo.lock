@@ -2236,6 +2236,7 @@ dependencies = [
  "omochi-local",
  "omochi-ui-macros",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

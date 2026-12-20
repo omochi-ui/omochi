@@ -231,6 +231,7 @@ dependencies = [
  "jiff",
  "omochi-ui-macros",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "thiserror",

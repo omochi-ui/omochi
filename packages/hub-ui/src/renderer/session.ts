@@ -136,7 +136,8 @@ export function createA2uiSession(source: LiveSession): RendererSession {
     const selected = message.version === '1.0' ? modern : catalog;
     if (
       'createSurface' in message &&
-      message.version === '1.0' &&
+      (message.version === '1.0' ||
+        (source.imagePolicy === 'native' && images)) &&
       message.createSurface.catalogId !== selected.id
     )
       throw new SessionFault('ProtocolError');
@@ -186,7 +187,11 @@ export function createA2uiSession(source: LiveSession): RendererSession {
             existing.protocolVersion !== message.version)
         )
           return { ok: false, code: 'ProtocolError' };
-        if (message.version === '1.0') {
+        // Scoped Hub delivery can reject just this handle in either version.
+        const isolated =
+          message.version === '1.0' ||
+          (source.imagePolicy === 'native' && images !== null);
+        if (isolated) {
           try {
             renderer.apply([message], event.budget);
           } catch (e) {
@@ -202,7 +207,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
           images?.update(id, null);
           leases.delete(id);
         } else if (event.lease) bind(event.lease);
-        if (message.version !== '1.0') {
+        if (!isolated) {
           if (
             source.imagePolicy === 'sdk-png' &&
             event.budget &&
