@@ -90,6 +90,12 @@ test('1.0 Basic Catalog maps headings, template references and checks', () => {
   }
 });
 
+test('direct Button declarations require an action', () => {
+  // @ts-expect-error A child does not specify what activating the button does.
+  const missing: import('../src/catalog.js').ButtonProps = { child: 'label' };
+  assert.equal(missing.action, undefined);
+});
+
 test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };

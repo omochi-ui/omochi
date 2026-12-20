@@ -196,6 +196,19 @@ def main() -> None:
             negative = positive
             if components:
                 positive += POSITIVE
+                basic = """from omochi_ui import BASIC_CATALOG, UI as BasicUI
+basic = BasicUI("main", BASIC_CATALOG, lambda *args: "unused")
+basic.text("hello", key="label")
+"""
+                positive += (
+                    basic
+                    + 'basic.component("Button", key="btn", child="label", action={"event": {"name": "ok"}})\n'
+                )
+                negative += (
+                    basic
+                    + 'basic.component("Button", key="btn", child="label")  # error: missing action\n'
+                )
+
                 negative += NEGATIVE
             else:
                 positive += "assert ui.build().root.slots[0].nodes == []\n"
