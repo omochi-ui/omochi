@@ -95,6 +95,36 @@
   ],
   "declarations": [
     {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "props": {
         "catalogId": "wrong"
       }

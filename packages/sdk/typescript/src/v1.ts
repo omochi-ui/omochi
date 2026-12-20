@@ -99,11 +99,18 @@ const common = new Set([
 export interface IndexScope {
   usesIndex: boolean;
   children: string[];
+  templates: string[];
 }
 
 // A node in a template slot can also be referenced by an ordinary child ID.
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
+  for (const scope of scopes.values()) {
+    for (const id of [...scope.children, ...scope.templates]) {
+      if (!scopes.has(id))
+        throw new DeclarationError('undefined child reference ' + id);
+    }
+  }
   const pending = ['root'];
   const visited = new Set<string>();
   while (pending.length) {
@@ -147,10 +154,10 @@ export function properties(
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
   }
-  function child(value: JsonValue): JsonValue {
+  function child(value: JsonValue, template = false): JsonValue {
     if (typeof value !== 'string') return value;
     const id = componentId(value);
-    scope.children.push(id);
+    (template ? scope.templates : scope.children).push(id);
     return id;
   }
   function segment(key: string) {
@@ -185,17 +192,18 @@ export function properties(
       (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
       typeof value === 'string'
     )
-      return path === 'children.componentId'
-        ? componentId(value)
-        : child(value);
+      return child(
+        value,
+        catalog === BASIC_V1 && path === 'children.componentId',
+      );
     if (kind === 'children') {
-      if (Array.isArray(value)) return value.map(child);
+      if (Array.isArray(value)) return value.map((item) => child(item));
       if (
         value &&
         typeof value === 'object' &&
         typeof value.componentId === 'string'
       )
-        return { ...value, componentId: componentId(value.componentId) };
+        return { ...value, componentId: child(value.componentId, true) };
     }
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));
