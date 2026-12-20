@@ -41,7 +41,7 @@ struct Property {
     required: bool,
 }
 struct Component {
-    inline_common: bool,
+    custom_names: BTreeSet<String>,
     name: String,
     properties: Vec<Property>,
 }
@@ -478,7 +478,7 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
     if let Some(reference) = schema["$ref"].as_str() {
         let name = reference.rsplit('/').next().unwrap();
         let mapped = match name {
-            "ComponentId" => ["string", "str", "String"],
+            "ComponentId" | "Child" => ["string", "str", "String"],
             "ChildList" => [
                 "string[] | { componentId: string; path: string }",
                 "list[str] | dict[str, str]",
@@ -759,7 +759,15 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
             }
         }
         components.push(Component {
-            inline_common: has_inline_id(schema),
+            custom_names: properties
+                .keys()
+                .filter(|key| match key.as_str() {
+                    "metadata" | "catalogId" => !declares_property(schema, "id"),
+                    "accessibility" | "checks" => declares_property(schema, key),
+                    _ => false,
+                })
+                .cloned()
+                .collect(),
             name: component.clone(),
             properties: properties
                 .into_iter()
@@ -830,7 +838,7 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
 fn wire_role(schema: &Value) -> Option<&'static str> {
     match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
         Some("ChildList") => Some("children"),
-        Some("ComponentId") => Some("child"),
+        Some("ComponentId" | "Child") => Some("child"),
         Some(
             "DynamicValue" | "DynamicString" | "DynamicNumber" | "DynamicBoolean"
             | "DynamicStringList" | "FunctionCall" | "DataBinding",
@@ -839,11 +847,13 @@ fn wire_role(schema: &Value) -> Option<&'static str> {
     }
 }
 
-fn has_inline_id(schema: &Value) -> bool {
-    schema["properties"].get("id").is_some()
+// A name supplied only by ComponentCommon or Checkable is an envelope
+// attribute. Preserve names declared by the component itself as data.
+fn declares_property(schema: &Value, key: &str) -> bool {
+    schema["properties"].get(key).is_some()
         || schema["allOf"]
             .as_array()
-            .is_some_and(|layers| layers.iter().any(has_inline_id))
+            .is_some_and(|layers| layers.iter().any(|s| declares_property(s, key)))
 }
 
 // '*' denotes an array element. Keep dotted and wildcard property names literal.
@@ -851,10 +861,10 @@ fn site_segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
-fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static str>) {
+fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static str>) -> Result<()> {
     if let Some(role) = wire_role(schema) {
         out.insert(path.into(), role);
-        return;
+        return Ok(());
     }
     match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
         Some("Action") => {
@@ -876,8 +886,22 @@ fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static st
     // without an explicit property schema, including nested object values.
     if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
         let wildcard = format!("{path}.~3");
-        out.insert(wildcard.clone(), "literal");
-        wire_sites(extra, &wildcard, out);
+        out.entry(wildcard.clone()).or_insert("literal");
+        wire_sites(extra, &wildcard, out)?;
+        // The site format has no pattern matcher. Never silently rewrite a
+        // pattern-matched literal using the fallback dictionary role.
+        if schema["patternProperties"]
+            .as_object()
+            .is_some_and(|p| !p.is_empty())
+            && (out[&wildcard] != "literal"
+                || out
+                    .keys()
+                    .any(|key| key.starts_with(&format!("{wildcard}."))))
+        {
+            bail!(
+                "{path}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
+            );
+        }
         if let Some(props) = schema["properties"].as_object() {
             for name in props.keys() {
                 out.entry(format!("{path}.{}", site_segment(name)))
@@ -887,17 +911,18 @@ fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static st
     }
     if let Some(props) = schema["properties"].as_object() {
         for (name, child) in props {
-            wire_sites(child, &format!("{path}.{}", site_segment(name)), out);
+            wire_sites(child, &format!("{path}.{}", site_segment(name)), out)?;
         }
     }
     if let Some(items) = schema.get("items") {
-        wire_sites(items, &format!("{path}.*"), out);
+        wire_sites(items, &format!("{path}.*"), out)?;
     }
     if let Some(layers) = schema["allOf"].as_array() {
         for layer in layers {
-            wire_sites(layer, path, out);
+            wire_sites(layer, path, out)?;
         }
     }
+    Ok(())
 }
 
 fn render(m: &Model, lang: Language) -> Result<String> {
@@ -1071,10 +1096,11 @@ fn render(m: &Model, lang: Language) -> Result<String> {
         for p in &c.properties {
             let mut roles = BTreeMap::new();
             let path = site_segment(&p.name);
-            if !c.inline_common && matches!(p.name.as_str(), "metadata" | "catalogId") {
+            if c.custom_names.contains(&p.name) {
                 roles.insert(path.clone(), "literal");
             }
-            wire_sites(&p.schema, &path, &mut roles);
+            wire_sites(&p.schema, &path, &mut roles)
+                .with_context(|| format!("component {:?}", c.name))?;
             for (field, kind) in roles {
                 let entry = format!("{}, {}, {}", quote(&c.name), quote(&field), quote(kind));
                 match lang {
@@ -1213,11 +1239,40 @@ pub fn generate(options: Options) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn dictionary_sites_respect_aliases_constraints_and_patterns() {
+        let child = json!({"type":"object","additionalProperties":{"$ref":"#/$defs/Child"}});
+        let strings = json!({"type":"object","additionalProperties":{"type":"string"}});
+        for layers in [json!([child, strings]), json!([strings, child])] {
+            let mut sites = BTreeMap::new();
+            wire_sites(&json!({"allOf":layers}), "byName", &mut sites).unwrap();
+            assert_eq!(sites["byName.~3"], "child");
+        }
+        let mut patterned = child;
+        patterned["patternProperties"] = json!({"^label_":{"type":"string"}});
+        let model = model(
+            json!({"components":{"Badge":{"properties":{"byName":patterned}}}}),
+            None,
+            String::new(),
+        )
+        .unwrap();
+        for lang in [Language::Ts, Language::Py, Language::Rs] {
+            let error = format!("{:#}", render(&model, lang).unwrap_err());
+            assert!(
+                error.contains("Badge")
+                    && error.contains("byName")
+                    && error.contains("patternProperties"),
+                "{error}"
+            );
+        }
+    }
+    #[test]
     fn generated_sites_distinguish_nested_roles_from_inline_envelopes() {
         let catalog = model(
             json!({"components": {
                 "Badge": {"properties": {
                     "metadata": {"type":"string"},
+                    "accessibility": {"type":"string"},
+                    "checks": {"type":"string"},
                     "panels": {"type":"array","items":{"type":"object","properties":{
                         "child":{"$ref":"#/$defs/ComponentId"},
                         "title":{"$ref":"#/$defs/DynamicString"}
@@ -1250,7 +1305,9 @@ mod tests {
             ] {
                 assert!(code.contains(path), "{code}");
             }
-            assert!(code.contains(r#""metadata", "literal""#));
+            for name in ["metadata", "accessibility", "checks"] {
+                assert!(code.contains(&format!(r#""{name}", "literal""#)), "{code}");
+            }
             assert!(!code.contains(r#""catalogId", "literal""#));
         }
     }
