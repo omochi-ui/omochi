@@ -98,6 +98,7 @@ const common = new Set([
   'accessibility.description',
   'accessibility.hidden',
   'checks.*.condition',
+  '@checks.*.condition',
 ]);
 export interface IndexScope {
   usesIndex: boolean;
@@ -250,8 +251,11 @@ export function properties(
   }
   return Object.fromEntries(
     Object.entries(props).map(([name, value]) => {
-      if (name === '@checks' && !Object.hasOwn(props, 'checks'))
-        name = 'checks';
+      if (
+        name === '@checks' &&
+        (custom.has('checks') || !Object.hasOwn(props, 'checks'))
+      )
+        return [name, encode(name, value)];
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (custom.has(name)) return [name, encode(segment(name), value)];

@@ -169,10 +169,15 @@ def main() -> None:
                 {
                     "Badge": BADGE,
                     "Empty": {
+                        "allOf": [
+                            {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Checkable"
+                            }
+                        ],
                         "properties": {
                             "checks": {"type": "string"},
                             "accessibility": {"type": "string"},
-                        }
+                        },
                     },
                 },
                 "TestCatalog",
@@ -247,7 +252,7 @@ basic.text("hello", key="label")
                 positive += 'other.component("Empty", key="empty")\n'
                 positive += """from omochi_ui.reconcile import Reconciler
 other.component("Empty", key="a", accessibility="private", checks="private")
-other.component("Empty", key="x61")
+other.component("Empty", key="x61", **{"@checks": [{"condition": {"path": "/ok"}}]})
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
     byChild={"selected": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
 declaration = other.build()
@@ -255,6 +260,8 @@ assert declaration.root.slots[0].nodes[0].props == {}
 messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
 empty = messages[1]["updateComponents"]["components"][1]
 assert empty["checks"] == empty["accessibility"] == "private"
+checked = messages[1]["updateComponents"]["components"][2]
+assert "checks" not in checked and checked["@checks"] == [{"condition": {"@path": "/ok"}}]
 badge = messages[1]["updateComponents"]["components"][3]
 assert badge["byChild"] == {"selected": "x783631"}
 assert badge["rule"]["condition"] == {"@path": "/valid"}

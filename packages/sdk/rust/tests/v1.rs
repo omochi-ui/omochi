@@ -12,6 +12,7 @@ fn catalog_sites() {
             ("accessibility", "literal"),
             ("accessibility.label", "child"),
             ("checks", "literal"),
+            ("@checks.*.condition", "expression"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),

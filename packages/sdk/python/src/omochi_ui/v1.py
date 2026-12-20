@@ -89,6 +89,7 @@ _COMMON = {
     "accessibility.description",
     "accessibility.hidden",
     "checks.*.condition",
+    "@checks.*.condition",
 }
 
 
@@ -416,8 +417,9 @@ def properties(
 
     result = {}
     for name, value in props.items():
-        if name == "@checks" and "checks" not in props:
-            name = "checks"
+        if name == "@checks" and ("checks" in custom or "checks" not in props):
+            result[name] = encode(name, value)
+            continue
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
         if name in custom:

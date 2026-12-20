@@ -157,6 +157,7 @@ fn encode(
                 | "accessibility.description"
                 | "accessibility.hidden"
                 | "checks.*.condition"
+                | "@checks.*.condition"
         ) && !roles
             .iter()
             .any(|(field, _)| Some(*field) == path.split('.').next())
@@ -264,22 +265,22 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
+    let roles = if catalog == BASIC_V1 {
+        &[][..]
+    } else {
+        sites.get(component).copied().unwrap_or_default()
+    };
+    let custom_field = |name: &str| roles.iter().any(|(field, _)| *field == name);
     props
         .iter()
         .map(|(name, v)| {
-            let name = match name.as_str() {
-                "@checks" if !props.contains_key("checks") => "checks",
-                other => other,
-            };
-            if matches!(name, "id" | "component") || name.starts_with('@') {
+            let name = name.as_str();
+            let common_checks =
+                name == "@checks" && (custom_field("checks") || !props.contains_key("checks"));
+            if matches!(name, "id" | "component") || (name.starts_with('@') && !common_checks) {
                 return Err(Error::Declaration("reserved component property".into()));
             }
-            let roles = if catalog == BASIC_V1 {
-                &[][..]
-            } else {
-                sites.get(component).copied().unwrap_or_default()
-            };
-            let custom = roles.iter().any(|(field, _)| *field == name);
+            let custom = custom_field(name);
             if name == "catalogId" && !custom && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }

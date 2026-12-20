@@ -55,6 +55,7 @@ class WireTests(unittest.TestCase):
                 ("Badge", "accessibility", "literal"),
                 ("Badge", "accessibility.label", "child"),
                 ("Badge", "checks", "literal"),
+                ("Badge", "@checks.*.condition", "expression"),
                 ("Badge", "panels.*.child", "child"),
                 ("Badge", "panels.*.title", "expression"),
                 ("Badge", "action.event.context", "fields"),

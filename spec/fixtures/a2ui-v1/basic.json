@@ -388,6 +388,13 @@
             "path": "literal"
           }
         }
+      ],
+      "@checks": [
+        {
+          "condition": {
+            "path": "/ok"
+          }
+        }
       ]
     },
     "expected": {
@@ -430,6 +437,13 @@
         {
           "condition": {
             "path": "literal"
+          }
+        }
+      ],
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/ok"
           }
         }
       ]

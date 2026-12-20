@@ -38,6 +38,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     ['Badge', 'accessibility', 'literal'],
     ['Badge', 'accessibility.label', 'child'],
     ['Badge', 'checks', 'literal'],
+    ['Badge', '@checks.*.condition', 'expression'],
     ['Badge', 'panels.*.child', 'child'],
     ['Badge', 'panels.*.title', 'expression'],
     ['Badge', 'action.event.context', 'fields'],
