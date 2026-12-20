@@ -784,6 +784,12 @@ test('functions cannot turn missing action references in a clicked row into empt
     ),
   ).toEqual(['$200.00', '200', '400', '400', '$300.00', '300', '400']);
   expect(failures).toHaveLength(2);
+  expect(failures[0]).toContain(
+    "Validation failed for function 'formatCurrency'",
+  );
+  expect(failures[1]).toContain(
+    "Validation failed for function 'formatNumber'",
+  );
 });
 
 test('1.0 expression depth follows the invoked action even with identical event names', async (t) => {
