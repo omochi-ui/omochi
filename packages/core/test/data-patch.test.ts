@@ -86,3 +86,16 @@ test('materialization detaches input and normalizes undefined without losing dra
   assert.equal(output.rows[0], null);
   assert.equal(plan.byteSize, jsonBytes(plan.materialize()));
 });
+
+test('standalone literal keys do not bypass direct patch checks on cached models', () => {
+  const vehicle = Object.freeze({ constructor: 'Acme' });
+  const root = Object.freeze({ vehicle });
+  const plan = planDataPatch(root, '/item', true, vehicle, true, 'literal');
+  assert.deepEqual(plan.materialize(), { vehicle, item: vehicle });
+  assert.throws(() => planDataPatch(root, '/count', true, 1, true), {
+    code: 'ProtocolError',
+  });
+  assert.throws(() => planDataPatch({}, '/', true, root, true), {
+    code: 'ProtocolError',
+  });
+});

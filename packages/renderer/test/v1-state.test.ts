@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
+import { A2uiSnapshot } from '@omochi-ui/core/browser';
 import {
   Catalog,
   ComponentContext,
@@ -58,6 +59,42 @@ test('a rejected inline create leaves no surface or notifications and can be ret
   expect(
     renderer.processor.model.getSurface('main')!.dataModel.get('/'),
   ).toEqual({ hello: null });
+});
+
+test('standalone updates and snapshot replay retain literal model keys but reject them in paths', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const vehicle = {
+    constructor: 'Acme',
+    prototype: 'v1',
+    ['__proto__']: { make: 'Acme' },
+  };
+  const dataModel = { vehicle, draft: 'init' };
+  const create = { version, createSurface: { ...main, dataModel } } as const;
+  const patch = (path: string) =>
+    ({
+      version,
+      updateDataModel: { surfaceId: main.surfaceId, path, value: 1 },
+    }) as const;
+  renderer.apply([create]);
+  const live = renderer.processor.model.getSurface(main.surfaceId)!.dataModel;
+  live.set('/draft', 'edited');
+  renderer.apply([patch('/count')]);
+  for (const key of ['constructor', 'prototype', '__proto__'])
+    expect(() => renderer.apply([patch('/vehicle/' + key)])).toThrow();
+  expect(live.get('/')).toEqual({ vehicle, draft: 'edited', count: 1 });
+
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply(create);
+  snapshot.apply(patch('/count'));
+  renderer.reset();
+  const budget = { reserve: () => () => {} };
+  expect(() => renderer.apply(snapshot.messages(), budget)).toThrow();
+  renderer.reset();
+  renderer.apply(snapshot.messages());
+  const replay = renderer.processor.model.getSurface(main.surfaceId)!.dataModel;
+  expect(replay.get('/')).toEqual({ vehicle, draft: 'init', count: 1 });
+  expect(Object.getPrototypeOf(replay.get('/vehicle')!)).toBe(Object.prototype);
 });
 
 test('expanded child references count siblings separately and reject oversized batches before commit', (t) => {

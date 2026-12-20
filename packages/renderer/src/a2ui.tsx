@@ -207,7 +207,14 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               if ('deleteSurface' in message) continue;
               throw new Error('unknown surface');
             } else if ('updateDataModel' in message) {
-              applyDirectDataPatch(processor, message, budget);
+              applyDirectDataPatch(
+                processor,
+                message,
+                budget,
+                budget || options.dataModelUpdates === 'processor'
+                  ? 'restricted'
+                  : 'literal',
+              );
             } else {
               if ('updateComponents' in message) {
                 validateExpansion(surface, message.updateComponents.components);
