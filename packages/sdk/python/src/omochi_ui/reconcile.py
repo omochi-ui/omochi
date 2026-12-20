@@ -76,6 +76,10 @@ def _bindings(
     data: dict[str, Any],
 ) -> set[str]:
     paths: set[str] = set()
+    # A picker can populate an empty collection. Discover its templates in
+    # either order, including when both are relative to another template row.
+    selections: set[str] = set()
+    waiting: dict[str, list[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
@@ -87,7 +91,13 @@ def _bindings(
         component = components[key]
         bound = component.get("value")
         if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
-            paths.add(_resolve(base, bound["@path"]))
+            binding = _resolve(base, bound["@path"])
+            paths.add(binding)
+            if component["component"] == "ChoicePicker":
+                selections.add(binding)
+                pending.extend(
+                    (target, "/$local") for target in waiting.pop(binding, [])
+                )
         if key not in scopes:
             continue
         scope = scopes[key]
@@ -100,8 +110,18 @@ def _bindings(
                 pending.append((target, "/$local"))
                 continue
             rows = _lookup(data, prefix)
-            if isinstance(rows, (list, tuple)):
+            if isinstance(rows, (list, tuple)) and rows:
                 pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
+            elif isinstance(rows, dict):
+                for name in rows:
+                    if not name:
+                        continue
+                    segment = name.replace("~", "~0").replace("/", "~1")
+                    pending.append((target, f"{prefix}/{segment}"))
+            elif prefix in selections:
+                pending.append((target, "/$local"))
+            else:
+                waiting.setdefault(prefix, []).append(target)
     return paths
 
 

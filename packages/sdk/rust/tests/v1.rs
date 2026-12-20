@@ -194,7 +194,12 @@ fn v1_data() {
             for message in &initial {
                 client.apply(message).unwrap();
             }
-            client.apply(edit).unwrap();
+            for message in edit
+                .as_array()
+                .map_or(std::slice::from_ref(edit), Vec::as_slice)
+            {
+                client.apply(message).unwrap();
+            }
             let mut bad = declaration.clone();
             bad.data = case["rejected"].as_object().unwrap().clone();
             if let Some(empty) = case.get("beforeSync") {
@@ -217,11 +222,13 @@ fn v1_data() {
             for message in &changes {
                 client.apply(message).unwrap();
             }
-            assert_eq!(
-                client.messages()[2]["updateDataModel"]["value"]
-                    [case["expectedKey"].as_str().unwrap_or("inputs")],
-                case["expectedInputs"]
-            );
+            let model = &client.messages()[2]["updateDataModel"]["value"];
+            let actual = match case.get("expectedKey") {
+                None => &model["inputs"],
+                Some(Value::Null) => model,
+                Some(key) => &model[key.as_str().unwrap()],
+            };
+            assert_eq!(actual, &case["expectedInputs"]);
         }
         assert_eq!(Value::Array(changes), case["messages"]);
     }

@@ -339,7 +339,9 @@ class WireTests(unittest.TestCase):
             if "edit" in case:
                 for message in initial:
                     client.apply(message)
-                client.apply(case["edit"])
+                edit = case["edit"]
+                for message in edit if isinstance(edit, list) else [edit]:
+                    client.apply(message)
                 if "beforeSync" in case:
                     synced = Reconciler(version="1.0")
                     declaration.data = case["beforeSync"]
@@ -361,11 +363,10 @@ class WireTests(unittest.TestCase):
             if "edit" in case:
                 for message in changes:
                     client.apply(message)
+                model = client.messages()[2]["updateDataModel"]["value"]
+                key = case.get("expectedKey", "inputs")
                 self.assertEqual(
-                    client.messages()[2]["updateDataModel"]["value"][
-                        case.get("expectedKey", "inputs")
-                    ],
-                    case["expectedInputs"],
+                    model if key is None else model[key], case["expectedInputs"]
                 )
 
     def test_independent_model_rows(self) -> None:

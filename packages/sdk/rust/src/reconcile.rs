@@ -265,6 +265,10 @@ fn input_paths(
     data: &Value,
 ) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
+    // A picker can populate an empty collection. Discover its templates in
+    // either order, including when both are relative to another template row.
+    let mut selections = BTreeSet::new();
+    let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
     let mut pending = vec![("root", String::new())];
@@ -276,7 +280,14 @@ fn input_paths(
             continue;
         }
         if let Some(path) = node.get("value").and_then(|v| v["@path"].as_str()) {
-            paths.insert(resolve(&base, path));
+            let binding = resolve(&base, path);
+            if node["component"] == "ChoicePicker" {
+                selections.insert(binding.clone());
+                if let Some(targets) = waiting.remove(&binding) {
+                    pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
+                }
+            }
+            paths.insert(binding);
         }
         let Some(scope) = scopes.get(id) else {
             continue;
@@ -293,8 +304,24 @@ fn input_paths(
             // absolute bindings remain reachable without assuming a count.
             if prefix == "/$local" || prefix.starts_with("/$local/") {
                 pending.push((target.as_str(), "/$local".to_owned()));
-            } else if let Some(rows) = data.pointer(&prefix).and_then(Value::as_array) {
-                pending.extend((0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))));
+                continue;
+            }
+            match data.pointer(&prefix) {
+                Some(Value::Array(rows)) if !rows.is_empty() => {
+                    pending.extend(
+                        (0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))),
+                    );
+                }
+                Some(Value::Object(rows)) => {
+                    for name in rows.keys().filter(|key| !key.is_empty()) {
+                        let segment = name.replace('~', "~0").replace('/', "~1");
+                        pending.push((target.as_str(), format!("{prefix}/{segment}")));
+                    }
+                }
+                _ if selections.contains(&prefix) => {
+                    pending.push((target.as_str(), "/$local".to_owned()))
+                }
+                _ => waiting.entry(prefix).or_default().push(target),
             }
         }
     }

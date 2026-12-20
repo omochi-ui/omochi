@@ -90,6 +90,10 @@ function inputPaths(
   data: JsonObject,
 ) {
   const paths = new Set<string>();
+  // A picker can populate an empty collection. Discover its templates in
+  // either order, including when both are relative to another template row.
+  const selections = new Set<string>();
+  const waiting = new Map<string, string[]>();
   // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
@@ -101,8 +105,16 @@ function inputPaths(
     if (seen.has(base)) continue;
     seen.add(base);
     visited.set(id, seen);
-    if (object(node.value) && typeof node.value['@path'] === 'string')
-      paths.add(resolve(base, node.value['@path']));
+    if (object(node.value) && typeof node.value['@path'] === 'string') {
+      const bound = resolve(base, node.value['@path']);
+      paths.add(bound);
+      if (node.component === 'ChoicePicker') {
+        selections.add(bound);
+        for (const target of waiting.get(bound) ?? [])
+          pending.push([target, '/$local']);
+        waiting.delete(bound);
+      }
+    }
     const scope = scopes.get(id);
     if (!scope) continue;
     for (const child of scope.children) pending.push([child, base]);
@@ -115,9 +127,21 @@ function inputPaths(
         continue;
       }
       const rows = lookup(data, prefix);
-      if (Array.isArray(rows)) {
+      if (Array.isArray(rows) && rows.length) {
         for (let i = 0; i < rows.length; i++)
           pending.push([target, prefix + '/' + i]);
+      } else if (object(rows)) {
+        for (const key of Object.keys(rows)) {
+          if (!key) continue;
+          const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+          pending.push([target, prefix + '/' + segment]);
+        }
+      } else if (selections.has(prefix)) {
+        pending.push([target, '/$local']);
+      } else {
+        const targets = waiting.get(prefix) ?? [];
+        targets.push(target);
+        waiting.set(prefix, targets);
       }
     }
   }

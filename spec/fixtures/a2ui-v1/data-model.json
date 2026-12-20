@@ -808,5 +808,336 @@
         }
       }
     ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "beforeSync": {
+      "items": {}
+    },
+    "before": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "b": {
+          "name": "Water"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/b/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "b": {
+          "name": "Water",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "items": {
+        "b": {
+          "name": "Water"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/items/a",
+          "value": null
+        }
+      }
+    ],
+    "expectedKey": "items",
+    "expectedInputs": {
+      "b": {
+        "name": "Edited"
+      }
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "beforeSync": {
+      "items": {}
+    },
+    "before": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "a/b~c": {
+          "name": "Water"
+        }
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/items/a~1b~0c/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "items": {
+        "a": {
+          "name": "Milk"
+        },
+        "a/b~c": {
+          "name": "Water",
+          "optional": null
+        }
+      }
+    },
+    "after": {
+      "items": {
+        "a/b~c": {
+          "name": "Water"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/items/a",
+          "value": null
+        }
+      }
+    ],
+    "expectedKey": "items",
+    "expectedInputs": {
+      "a/b~c": {
+        "name": "Edited"
+      }
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "picker",
+              "component": "ChoicePicker",
+              "props": {
+                "variant": "multipleSelection",
+                "options": [
+                  {
+                    "label": "A",
+                    "value": "a"
+                  }
+                ],
+                "value": {
+                  "path": "/picks"
+                }
+              }
+            },
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/picks",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "/profile/name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "picks": [],
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "locals": {},
+    "edit": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/picks",
+          "value": [
+            "a"
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/name",
+          "value": "Edited"
+        }
+      }
+    ],
+    "rejected": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": null,
+    "expectedInputs": {
+      "picks": [
+        "a"
+      ],
+      "profile": {
+        "name": "Edited",
+        "optional": "Added"
+      },
+      "$local": {}
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/picks",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/profile/name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "picks": [],
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "after": {
+      "picks": [],
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile",
+          "value": {
+            "name": "Initial",
+            "optional": null
+          }
+        }
+      }
+    ]
   }
 ]

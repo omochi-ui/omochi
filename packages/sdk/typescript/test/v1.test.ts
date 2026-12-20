@@ -159,7 +159,8 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     const client = new A2uiSnapshot();
     if (edit) {
       for (const message of initial) client.apply(message);
-      client.apply(edit);
+      for (const message of Array.isArray(edit) ? edit : [edit])
+        client.apply(message);
       if (beforeSync) {
         const synced = new Reconciler([], '1.0');
         synced.render({ ...declaration, data: beforeSync });
@@ -177,7 +178,10 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
       const update = client.messages()[2]!.updateDataModel as {
         value: Record<string, JsonValue>;
       };
-      assert.deepEqual(update.value[expectedKey], expectedInputs);
+      assert.deepEqual(
+        expectedKey === null ? update.value : update.value[expectedKey],
+        expectedInputs,
+      );
     }
   }
 });
