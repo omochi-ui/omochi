@@ -358,6 +358,17 @@ fn draft_parents(
             candidates.insert(path);
         }
     }
+    // Reading one selected item still depends on the entire edited selection.
+    let submitted_parents: BTreeSet<_> = current
+        .submitted
+        .iter()
+        .flat_map(|field| {
+            field
+                .match_indices('/')
+                .skip(1)
+                .map(move |(i, _)| &field[..i])
+        })
+        .collect();
     let mut parents = BTreeSet::new();
     for path in candidates {
         // Missing in both declarations still permits a local edit.
@@ -367,6 +378,7 @@ fn draft_parents(
             // value or a containing object. Read-only fields never create drafts.
             if old.contains(&path) && !current.paths.contains(&path) {
                 if !current.submitted.contains(&path)
+                    && !submitted_parents.contains(path.as_str())
                     && !current.submitted.contains("")
                     && !ancestors
                         .clone()
@@ -391,6 +403,20 @@ fn data_diff(
 ) -> Vec<Change> {
     if json_equal(before, after) {
         return vec![];
+    }
+    // Keep array positions stable when patching siblings of a live input.
+    if protected.contains(path)
+        && let (Some(left), Some(right)) = (before.as_array(), after.as_array())
+        && left.len() == right.len()
+    {
+        return left
+            .iter()
+            .zip(right)
+            .enumerate()
+            .flat_map(|(index, (a, b))| {
+                data_diff(a, b, &format!("{path}/{index}"), protected, modern)
+            })
+            .collect();
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
         if modern

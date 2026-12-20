@@ -128,6 +128,10 @@ def _bindings(
     return paths, submitted
 
 
+def _ancestors(path: str) -> set[str]:
+    return {path[:i] for i, c in enumerate(path) if c == "/" and i}
+
+
 def _draft_parents(
     previous: SurfaceSnapshot,
     current: tuple[set[str], set[str]],
@@ -144,17 +148,20 @@ def _draft_parents(
         candidates.update(
             "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs
         )
+    # Reading one selected item still depends on the entire edited selection.
+    submitted_parents = {parent for field in submitted for parent in _ancestors(field)}
     parents: set[str] = set()
     for path in candidates:
         # Absent in both declarations is also unchanged: a client may already
         # have created the leaf locally.
         if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
-            ancestors = {path[:i] for i, c in enumerate(path) if c == "/" and i}
+            ancestors = _ancestors(path)
             # A confirmation screen may remove an editor but still submit its
             # value or a containing object. Read-only fields never create drafts.
             if path in old and path not in fields:
                 if (
                     path not in submitted
+                    and path not in submitted_parents
                     and "" not in submitted
                     and submitted.isdisjoint(ancestors)
                 ):
@@ -169,6 +176,18 @@ def _data_diff(
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
+    # Keep array positions stable when patching siblings of a live input.
+    if (
+        path in protected
+        and isinstance(before, (list, tuple))
+        and isinstance(after, (list, tuple))
+        and len(before) == len(after)
+    ):
+        return [
+            change
+            for index, (left, right) in enumerate(zip(before, after))
+            for change in _data_diff(left, right, protected, modern, f"{path}/{index}")
+        ]
     if isinstance(before, dict) and isinstance(after, dict):
         if (
             modern

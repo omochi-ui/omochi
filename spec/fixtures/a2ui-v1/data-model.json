@@ -1560,5 +1560,316 @@
         }
       }
     ]
+  },
+  {
+    "name": "confirm selected item",
+    "root": {
+      "key": "root",
+      "component": "ChoicePicker",
+      "props": {
+        "variant": "multipleSelection",
+        "options": [
+          {
+            "label": "A",
+            "value": "a"
+          },
+          {
+            "label": "B",
+            "value": "b"
+          }
+        ],
+        "value": {
+          "path": "/profile/choice"
+        }
+      }
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "event": {
+            "name": "save",
+            "context": {
+              "input": {
+                "path": "/profile/choice/0"
+              }
+            }
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Save"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "choice": [
+          "a"
+        ]
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/choice",
+        "value": [
+          "b"
+        ]
+      }
+    },
+    "rejected": {
+      "profile": {
+        "choice": [
+          "a"
+        ],
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "choice": [
+          "a"
+        ],
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "x6f6b",
+              "component": "Text",
+              "text": "Save"
+            },
+            {
+              "id": "root",
+              "component": "Button",
+              "child": "x6f6b",
+              "action": {
+                "event": {
+                  "name": "save",
+                  "context": {
+                    "input": {
+                      "@path": "/profile/choice/0"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "choice": [
+        "b"
+      ],
+      "optional": "Added"
+    }
+  },
+  {
+    "name": "confirm userMessage",
+    "binding": "/profile/name",
+    "afterRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "event": {
+            "name": "save",
+            "userMessage": {
+              "path": "/profile/name"
+            }
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Save"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "name": "Alice"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Bob"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Alice",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Alice",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "x6f6b",
+              "component": "Text",
+              "text": "Save"
+            },
+            {
+              "id": "root",
+              "component": "Button",
+              "child": "x6f6b",
+              "action": {
+                "event": {
+                  "name": "save",
+                  "userMessage": {
+                    "@path": "/profile/name"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Bob",
+      "optional": "Added"
+    }
+  },
+  {
+    "name": "edit a sibling column",
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/rows/",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "rows": [
+        {
+          "name": "Alice",
+          "score": 1
+        }
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "name": "Alice",
+          "score": 1
+        },
+        {
+          "name": "Bob",
+          "score": 2
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {
+          "name": "Alice",
+          "score": 2
+        }
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/rows/0/score",
+          "value": 2
+        }
+      }
+    ],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "name": "Edited",
+        "score": 2
+      }
+    ]
   }
 ]

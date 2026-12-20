@@ -193,7 +193,8 @@ fn encode(
     {
         *value = expression(
             value,
-            (site == "Button.action.event.context.*").then_some(&mut scope.submitted),
+            (site == "Button.action.event.context.*" || path.ends_with(".event.userMessage"))
+                .then_some(&mut scope.submitted),
         );
         return validate_calls(value, catalog, scope);
     }

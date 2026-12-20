@@ -208,7 +208,10 @@ export function properties(
     ) {
       const result = expression(
         value,
-        site === 'Button.action.event.context.*' ? scope.submitted : undefined,
+        site === 'Button.action.event.context.*' ||
+          path.endsWith('.event.userMessage')
+          ? scope.submitted
+          : undefined,
       );
       validateCalls(result, catalog, scope);
       return result;
