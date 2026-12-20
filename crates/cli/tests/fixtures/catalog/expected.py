@@ -30,4 +30,4 @@ class TestCatalogUI(_UIBase):
     def component(self, /, component: str, *, key: str, **props: Any) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         self._append(component, props, key)
 
-TESTCATALOG = Catalog(id="urn:test:catalog", name="TestCatalog", ui_type=TestCatalogUI, wire_sites=(("Badge", "children", "children"), ("Badge", "dynamic", "expression"),))
+TESTCATALOG = Catalog(id="urn:test:catalog", name="TestCatalog", ui_type=TestCatalogUI, wire_sites=(("Badge", "accessibility.description", "expression"), ("Badge", "accessibility.hidden", "expression"), ("Badge", "accessibility.label", "expression"), ("Badge", "@checks.*.condition", "expression"), ("Badge", "children", "children"), ("Badge", "dynamic", "expression"),))
