@@ -374,6 +374,14 @@ where
                 validate_service_message_frame(&value)?;
                 let mut candidate=state.snapshot.clone();
                 candidate.apply(&value)?;
+                // A valid 1.0 delete of an absent ID is a no-op. Broadcasting it
+                // would retire the ID on streams that have never seen it.
+                if value["version"] == "1.0"
+                    && value.pointer("/deleteSurface/surfaceId").and_then(Value::as_str)
+                        .is_some_and(|id| state.snapshot.version(id).is_none())
+                {
+                    continue;
+                }
                 let replay = candidate.messages();
                 if serde_json::to_vec(&replay)?.len() > MAX_SNAPSHOT_BYTES { bail!("snapshot exceeds limit") }
                 // Small patches can merge into a replay message larger than a wire frame.
@@ -790,6 +798,90 @@ mod tests {
         assert!(response.await.is_err());
         task.abort();
         let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn deleting_an_absent_surface_does_not_retire_its_first_create() {
+        use omochi_protocol::{OpenStream, read_frame, session::ServiceFrame, write_frame};
+
+        let scenario = async {
+            let gateway = Gateway::new();
+            let (input, receiver) = omochi_protocol::queue::channel(8, 8192, 1024);
+            let (events, _) = omochi_protocol::fanout::channel(8, 65536);
+            let running = Arc::new(Running {
+                service: Service {
+                    id: "app".into(),
+                    name: "App".into(),
+                    generation: 1,
+                    icon: None,
+                },
+                input,
+                state: Mutex::new(StreamState {
+                    snapshot: A2uiSnapshot::new(),
+                    events,
+                    resources: false,
+                }),
+            });
+            gateway
+                .services
+                .lock()
+                .await
+                .insert("app".into(), running.clone());
+            let (server, sdk) = tokio::io::duplex(1024);
+            let sdk_task = tokio::spawn(serve_sdk(server, running, receiver));
+            let mut sdk = Framed::new(sdk, LinesCodec::new());
+            let (stream, mut hub) = tokio::io::duplex(1024);
+            let (read, write) = tokio::io::split(stream);
+            let wire =
+                tokio::spawn(async move { gateway.serve_stream(read, write, "node", "hub").await });
+            write_frame(
+                &mut hub,
+                &OpenStream::Service {
+                    service: "app".into(),
+                    generation: 1,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                read_frame(&mut hub).await.unwrap(),
+                Some(ServiceFrame::SnapshotStart)
+            ));
+            assert!(matches!(
+                read_frame(&mut hub).await.unwrap(),
+                Some(ServiceFrame::SnapshotEnd)
+            ));
+
+            let create = |id| json!({"version":"1.0","createSurface":{"surfaceId":id,"catalogId":"test","components":[{"id":"go","component":"Button"}]}});
+            let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}});
+            for message in [create("b"), delete, create("a")] {
+                sdk.send(message.to_string()).await.unwrap();
+            }
+            for expected in [create("b"), create("a")] {
+                assert!(matches!(read_frame(&mut hub).await.unwrap(),
+                    Some(ServiceFrame::Message { message }) if message == expected));
+            }
+            let click = json!({"version":"1.0","action":{"surfaceId":"b","name":"alive","timestamp":"2026-12-17T03:00:00Z","sourceComponentId":"go","context":{}}});
+            write_frame(&mut hub, &click).await.unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&sdk.next().await.unwrap().unwrap()).unwrap(),
+                click
+            );
+
+            // Invalid deletes must still fail validation, even for missing IDs.
+            sdk.send(
+                json!({"version":"1.0","deleteSurface":{"surfaceId":"missing","extra":true}})
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+            assert!(sdk_task.await.unwrap().is_err());
+            drop(hub);
+            wire.await.unwrap().unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), scenario)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
