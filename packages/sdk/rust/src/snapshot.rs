@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
+pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+
 /// Materializes one shared A2UI stream so a renderer can join without replaying history.
 ///
 /// Mirrors `packages/sdk/typescript/src/node/snapshot.ts` and
@@ -268,7 +270,7 @@ fn has_basic_arguments(value: &Value, name: &str) -> bool {
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
         Value::Object(o) => {
-            (catalog != crate::v1::BASIC_V1
+            (catalog != BASIC_V1
                 || value["@call"]
                     .as_str()
                     .is_none_or(|name| has_basic_arguments(value, name)))
@@ -423,7 +425,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
     {
         return false;
     }
-    let basic = catalog == "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+    let basic = catalog == BASIC_V1;
     (!basic || valid_basic(node))
         && node
             .as_object()
