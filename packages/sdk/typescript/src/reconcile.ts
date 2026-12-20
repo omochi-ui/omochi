@@ -3,6 +3,7 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
+import type { IndexScope } from './v1.js';
 import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
@@ -16,6 +17,7 @@ import type {
 interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
+  bindings: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -82,19 +84,13 @@ function resolve(base: string, path: string): string {
   );
 }
 
-function inputPaths(components: Map<string, JsonObject>, data: JsonObject) {
-  // Absolute paths are independent of child placement, even for custom
-  // catalog slots or templates backed by client-owned local data.
+function inputPaths(
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
+  data: JsonObject,
+) {
   const paths = new Set<string>();
-  let relative = false;
-  for (const node of components.values()) {
-    const ref = object(node.value) && node.value['@path'];
-    if (typeof ref !== 'string') continue;
-    if (ref.startsWith('/')) paths.add(resolve('', ref));
-    else relative = true;
-  }
-  if (!relative) return paths;
-  // A component may be referenced at the root and at multiple template rows.
+  // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
   while (pending.length) {
@@ -107,38 +103,33 @@ function inputPaths(components: Map<string, JsonObject>, data: JsonObject) {
     visited.set(id, seen);
     if (object(node.value) && typeof node.value['@path'] === 'string')
       paths.add(resolve(base, node.value['@path']));
-    const child = (ref: JsonValue | undefined) => {
-      if (typeof ref === 'string') pending.push([ref, base]);
-    };
-    const list = node.children;
-    if (
-      object(list) &&
-      typeof list.componentId === 'string' &&
-      typeof list.path === 'string'
-    ) {
-      const prefix = resolve(base, list.path);
+    const scope = scopes.get(id);
+    if (!scope) continue;
+    for (const child of scope.children) pending.push([child, base]);
+    for (const [target, path] of scope.templates) {
+      const prefix = resolve(base, path);
+      // Local rows are client-owned. A single representative preserves
+      // absolute bindings without guessing their current count.
+      if (prefix === '/$local' || prefix.startsWith('/$local/')) {
+        pending.push([target, '/$local']);
+        continue;
+      }
       const rows = lookup(data, prefix);
       if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++)
-          pending.push([list.componentId, prefix + '/' + i]);
+          pending.push([target, prefix + '/' + i]);
       }
-    } else if (Array.isArray(list)) list.forEach(child);
-    child(node.child);
-    child(node.trigger);
-    child(node.content);
-    if (Array.isArray(node.tabs))
-      for (const tab of node.tabs) if (object(tab)) child(tab.child);
+    }
   }
   return paths;
 }
 
 function draftParents(
   previous: SurfaceSnapshot,
-  components: Map<string, JsonObject>,
+  current: Set<string>,
   data: JsonObject,
 ) {
-  const old = inputPaths(previous.components, previous.data);
-  const current = inputPaths(components, data);
+  const old = previous.bindings;
   const surviving = new Set([...old].filter((path) => current.has(path)));
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs)) {
@@ -240,12 +231,13 @@ export class Reconciler {
         clone(local.initial),
       ]),
     );
-    const components = flatten(
+    const { components, scopes } = flatten(
       this.version,
       declaration.root,
       declaration.catalogId,
       sites,
     );
+    const bindings = inputPaths(components, scopes, declaration.data);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -271,7 +263,7 @@ export class Reconciler {
       if (changed.length) messages.push(wire.components(changed));
       const protectedParents =
         this.version === '1.0'
-          ? draftParents(previous, components, declaration.data)
+          ? draftParents(previous, bindings, declaration.data)
           : new Set<string>();
       for (const change of dataDiff(
         previous.data,
@@ -306,6 +298,7 @@ export class Reconciler {
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
+      bindings,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });

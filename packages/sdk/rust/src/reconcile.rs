@@ -10,6 +10,7 @@ use crate::wire::{SurfaceWire, WireVersion, flatten};
 struct Snapshot {
     catalog_id: String,
     components: BTreeMap<String, JsonObject>,
+    bindings: BTreeSet<String>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
 }
@@ -60,12 +61,14 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        if self.version == WireVersion::V1 {
+        let scopes = if self.version == WireVersion::V1 {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
-            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
-        }
+            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?
+        } else {
+            BTreeMap::new()
+        };
         let (component_values, components) = flatten(&declaration.root);
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
@@ -81,6 +84,8 @@ impl Reconciler {
                 }
             }
         }
+        let after = Value::Object(declaration.data.clone());
+        let bindings = input_paths(&components, &scopes, &after);
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous
@@ -105,9 +110,8 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             let before = Value::Object(previous.data);
-            let after = Value::Object(declaration.data.clone());
             let protected = if self.version == WireVersion::V1 {
-                draft_parents(&previous.components, &components, &before, &after)
+                draft_parents(&previous.bindings, &bindings, &before, &after)
             } else {
                 BTreeSet::new()
             };
@@ -170,6 +174,7 @@ impl Reconciler {
             Snapshot {
                 catalog_id: declaration.catalog_id,
                 components,
+                bindings,
                 data: declaration.data,
                 locals: declaration.locals,
             },
@@ -250,25 +255,13 @@ fn resolve(base: &str, path: &str) -> String {
     resolved
 }
 
-fn input_paths(components: &BTreeMap<String, JsonObject>, data: &Value) -> BTreeSet<String> {
-    // Absolute paths are independent of child placement, even for custom
-    // catalog slots or templates backed by client-owned local data.
+fn input_paths(
+    components: &BTreeMap<String, JsonObject>,
+    scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    data: &Value,
+) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
-    let mut relative = false;
-    for path in components
-        .values()
-        .filter_map(|node| node.get("value")?.get("@path")?.as_str())
-    {
-        if path.starts_with('/') {
-            paths.insert(resolve("", path));
-        } else {
-            relative = true;
-        }
-    }
-    if !relative {
-        return paths;
-    }
-    // A component may be referenced at the root and at multiple template rows.
+    // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
     let mut pending = vec![("root", String::new())];
     while let Some((id, base)) = pending.pop() {
@@ -281,30 +274,23 @@ fn input_paths(components: &BTreeMap<String, JsonObject>, data: &Value) -> BTree
         if let Some(path) = node.get("value").and_then(|v| v["@path"].as_str()) {
             paths.insert(resolve(&base, path));
         }
-        if let Some(children) = node.get("children") {
-            if let (Some(target), Some(path)) =
-                (children["componentId"].as_str(), children["path"].as_str())
-            {
-                let prefix = resolve(&base, path);
-                if let Some(rows) = data.pointer(&prefix).and_then(Value::as_array) {
-                    pending.extend((0..rows.len()).map(|i| (target, format!("{prefix}/{i}"))));
-                }
-            } else if let Some(ids) = children.as_array() {
-                pending.extend(
-                    ids.iter()
-                        .filter_map(Value::as_str)
-                        .map(|id| (id, base.clone())),
-                );
-            }
-        }
-        for field in ["child", "trigger", "content"] {
-            if let Some(child) = node.get(field).and_then(Value::as_str) {
-                pending.push((child, base.clone()));
-            }
-        }
-        if let Some(tabs) = node.get("tabs").and_then(Value::as_array) {
-            for child in tabs.iter().filter_map(|tab| tab["child"].as_str()) {
-                pending.push((child, base.clone()));
+        let Some(scope) = scopes.get(id) else {
+            continue;
+        };
+        pending.extend(
+            scope
+                .children
+                .iter()
+                .map(|key| (key.as_str(), base.clone())),
+        );
+        for (target, path) in &scope.templates {
+            let prefix = resolve(&base, path);
+            // Local rows can be client-created. Use one representative so
+            // absolute bindings remain reachable without assuming a count.
+            if prefix == "/$local" || prefix.starts_with("/$local/") {
+                pending.push((target.as_str(), "/$local".to_owned()));
+            } else if let Some(rows) = data.pointer(&prefix).and_then(Value::as_array) {
+                pending.extend((0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))));
             }
         }
     }
@@ -312,14 +298,12 @@ fn input_paths(components: &BTreeMap<String, JsonObject>, data: &Value) -> BTree
 }
 
 fn draft_parents(
-    previous: &BTreeMap<String, JsonObject>,
-    components: &BTreeMap<String, JsonObject>,
+    old: &BTreeSet<String>,
+    current: &BTreeSet<String>,
     before: &Value,
     after: &Value,
 ) -> BTreeSet<String> {
-    let old = input_paths(previous, before);
-    let current = input_paths(components, after);
-    let mut surviving: BTreeSet<_> = old.intersection(&current).cloned().collect();
+    let mut surviving: BTreeSet<_> = old.intersection(current).cloned().collect();
     // Builder inputs can also be consumed directly by action contexts.
     if let Some(inputs) = before["inputs"].as_object() {
         for key in inputs.keys() {

@@ -77,7 +77,7 @@ export function flatten(
   root: NodeIR,
   catalogId: string,
   sites?: WireSites,
-): Map<string, JsonObject> {
+) {
   const modern = version === '1.0';
   if (modern && root.key !== 'root')
     throw new DeclarationError('expected root component');
@@ -156,6 +156,7 @@ export function flatten(
           throw new Error(
             `template slot ${slot.path} requires one node and dataPath`,
           );
+        scope.templates.push([ids[0]!, slot.dataPath]);
         setPointer(value, slot.path, {
           componentId: ids[0]!,
           path: slot.dataPath,
@@ -183,5 +184,5 @@ export function flatten(
   };
   visit(root);
   if (modern) v1.validateIndexScopes(scopes);
-  return result;
+  return { components: result, scopes };
 }

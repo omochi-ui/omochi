@@ -61,10 +61,10 @@ fn expression(value: &Value) -> Value {
 }
 
 #[derive(Default)]
-struct IndexScope {
+pub(crate) struct IndexScope {
     uses_index: bool,
-    children: Vec<String>,
-    templates: Vec<String>,
+    pub(crate) children: Vec<String>,
+    pub(crate) templates: Vec<(String, String)>,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -99,14 +99,14 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
 pub(crate) type CatalogSites =
     std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
 
-fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
+fn child(value: &mut Value, scope: &mut IndexScope, template: Option<String>) -> Result<()> {
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
         }
         let encoded = component_id(id);
-        if template {
-            scope.templates.push(encoded.clone());
+        if let Some(path) = template {
+            scope.templates.push((encoded.clone(), path));
         } else {
             scope.children.push(encoded.clone());
         }
@@ -183,13 +183,24 @@ fn encode(
         *value = expression(value);
         return validate_calls(value, catalog, scope);
     }
-    if kind == Some("children") {
+    if kind == Some("children")
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Row.children" | "Column.children" | "List.children"
+            )
+    {
+        let row_path = value
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if let Some(items) = value.as_array_mut() {
             for item in items {
-                child(item, scope, false)?;
+                child(item, scope, None)?;
             }
         } else if let Some(id) = value.get_mut("componentId") {
-            child(id, scope, true)?;
+            child(id, scope, Some(row_path))?;
         }
         return Ok(());
     }
@@ -197,24 +208,14 @@ fn encode(
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
-                "Row.children.*"
-                    | "Column.children.*"
-                    | "List.children.*"
-                    | "Row.children.componentId"
-                    | "Column.children.componentId"
-                    | "List.children.componentId"
-                    | "Card.child"
+                "Card.child"
                     | "Tabs.tabs.*.child"
                     | "Modal.trigger"
                     | "Modal.content"
                     | "Button.child"
             )
     {
-        return child(
-            value,
-            scope,
-            catalog == BASIC_V1 && path == "children.componentId",
-        );
+        return child(value, scope, None);
     }
     match value {
         Value::Object(o) => {
@@ -621,11 +622,19 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
     Ok(())
 }
 
-pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
+pub(crate) fn encode_tree(
+    node: &mut Node,
+    catalog: &str,
+    sites: &CatalogSites,
+) -> Result<BTreeMap<String, IndexScope>> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
     for scope in scopes.values() {
-        for id in scope.children.iter().chain(&scope.templates) {
+        for id in scope
+            .children
+            .iter()
+            .chain(scope.templates.iter().map(|(id, _)| id))
+        {
             if !scopes.contains_key(id) {
                 return Err(Error::Declaration(format!(
                     "undefined child reference {id}"
@@ -640,15 +649,15 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     while let Some(id) = pending.pop() {
         if visited.insert(id.clone()) {
             let scope = scopes
-                .remove(&id)
+                .get(&id)
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }
-            pending.extend(scope.children);
+            pending.extend(scope.children.iter().cloned());
         }
     }
-    Ok(())
+    Ok(scopes)
 }
 
 fn visit(
@@ -690,7 +699,12 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind != "template" {
+            if slot.kind == "template" {
+                scope.templates.push((
+                    child.key.clone(),
+                    slot.data_path.clone().unwrap_or_default(),
+                ));
+            } else {
                 scope.children.push(child.key.clone());
             }
         }

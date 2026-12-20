@@ -736,5 +736,74 @@
         ]
       }
     }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/editors",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/rows/0/name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "editors": [
+        {}
+      ],
+      "rows": [
+        {
+          "name": "Alice"
+        },
+        {
+          "name": "Bob"
+        }
+      ]
+    },
+    "after": {
+      "editors": [],
+      "rows": [
+        {
+          "name": "Alice"
+        }
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/editors",
+          "value": []
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/rows",
+          "value": [
+            {
+              "name": "Alice"
+            }
+          ]
+        }
+      }
+    ]
   }
 ]

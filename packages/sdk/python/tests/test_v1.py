@@ -296,6 +296,27 @@ class WireTests(unittest.TestCase):
         declaration.data = {"rows": [original]}
         self.assertEqual(reconciler.render(declaration), [])
 
+    def test_custom_nested_slot_preserves_relative_draft(self) -> None:
+        field = Node(
+            "field", "TextField", {"label": "Name", "value": {"path": "profile/name"}}
+        )
+        root = Node(
+            "root",
+            "Badge",
+            {"panels": [{}]},
+            [Slot("/panels/0/child", "single", [field])],
+        )
+        declaration = Declaration("main", "urn:test:catalog", root, {"profile": {}})
+        sites = (
+            ("Badge", "panels.*.child", "child"),
+            ("TextField", "value", "expression"),
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration, sites)
+        declaration.data = {"profile": {"optional": None}}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration, sites)
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]

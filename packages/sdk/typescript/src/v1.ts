@@ -78,12 +78,6 @@ const dynamic = new Set([
   'DateTimeInput.max',
 ]);
 const children = new Set([
-  'Row.children.*',
-  'Column.children.*',
-  'List.children.*',
-  'Row.children.componentId',
-  'Column.children.componentId',
-  'List.children.componentId',
   'Card.child',
   'Tabs.tabs.*.child',
   'Modal.trigger',
@@ -99,14 +93,17 @@ const common = new Set([
 export interface IndexScope {
   usesIndex: boolean;
   children: string[];
-  templates: string[];
+  templates: [string, string][];
 }
 
 // A node in a template slot can also be referenced by an ordinary child ID.
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
   for (const scope of scopes.values()) {
-    for (const id of [...scope.children, ...scope.templates]) {
+    for (const id of [
+      ...scope.children,
+      ...scope.templates.map(([key]) => key),
+    ]) {
       if (!scopes.has(id))
         throw new DeclarationError('undefined child reference ' + id);
     }
@@ -161,10 +158,11 @@ export function properties(
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
   }
-  function child(value: JsonValue, template = false): JsonValue {
+  function child(value: JsonValue, template?: string): JsonValue {
     if (typeof value !== 'string') return value;
     const id = componentId(value);
-    (template ? scope.templates : scope.children).push(id);
+    if (template === undefined) scope.children.push(id);
+    else scope.templates.push([id, template]);
     return id;
   }
   function segment(key: string) {
@@ -206,18 +204,25 @@ export function properties(
       (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
       typeof value === 'string'
     )
-      return child(
-        value,
-        catalog === BASIC_V1 && path === 'children.componentId',
-      );
-    if (kind === 'children') {
+      return child(value);
+    if (
+      kind === 'children' ||
+      (catalog === BASIC_V1 &&
+        ['Row.children', 'Column.children', 'List.children'].includes(site))
+    ) {
       if (Array.isArray(value)) return value.map((item) => child(item));
       if (
         value &&
         typeof value === 'object' &&
         typeof value.componentId === 'string'
       )
-        return { ...value, componentId: child(value.componentId, true) };
+        return {
+          ...value,
+          componentId: child(
+            value.componentId,
+            typeof value.path === 'string' ? value.path : '',
+          ),
+        };
     }
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));

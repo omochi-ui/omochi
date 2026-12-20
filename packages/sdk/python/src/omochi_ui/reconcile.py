@@ -6,6 +6,7 @@ from typing import Any
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
+from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -21,6 +22,7 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 class SurfaceSnapshot:
     catalog_id: str
     components: dict[str, dict[str, Any]]
+    bindings: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -68,21 +70,13 @@ def _resolve(base: str, path: str) -> str:
     return prefix + "".join("/" + part for part in path.split("/") if part)
 
 
-def _bindings(components: dict[str, dict[str, Any]], data: dict[str, Any]) -> set[str]:
-    # Absolute paths are independent of child placement, even for custom
-    # catalog slots or templates backed by client-owned local data.
+def _bindings(
+    components: dict[str, dict[str, Any]],
+    scopes: dict[str, IndexScope],
+    data: dict[str, Any],
+) -> set[str]:
     paths: set[str] = set()
-    relative = False
-    for component in components.values():
-        bound = component.get("value")
-        if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
-            if bound["@path"].startswith("/"):
-                paths.add(_resolve("", bound["@path"]))
-            else:
-                relative = True
-    if not relative:
-        return paths
-    # A component may be referenced at the root and at multiple template rows.
+    # The encoder records ordinary and template edges, including custom slots.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
     while pending:
@@ -94,36 +88,28 @@ def _bindings(components: dict[str, dict[str, Any]], data: dict[str, Any]) -> se
         bound = component.get("value")
         if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
             paths.add(_resolve(base, bound["@path"]))
-        children = component.get("children")
-        if isinstance(children, dict):
-            target, path = children.get("componentId"), children.get("path")
-            if isinstance(target, str) and isinstance(path, str):
-                prefix = _resolve(base, path)
-                rows = _lookup(data, prefix)
-                if isinstance(rows, (list, tuple)):
-                    pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
-        elif isinstance(children, list):
-            pending.extend(
-                (child, base) for child in children if isinstance(child, str)
-            )
-        for field in ("child", "trigger", "content"):
-            if isinstance(component.get(field), str):
-                pending.append((component[field], base))
-        tabs = component.get("tabs")
-        if isinstance(tabs, list):
-            for tab in tabs:
-                if isinstance(tab, dict) and isinstance(tab.get("child"), str):
-                    pending.append((tab["child"], base))
+        if key not in scopes:
+            continue
+        scope = scopes[key]
+        pending.extend((child, base) for child in scope.children)
+        for target, path in scope.templates:
+            prefix = _resolve(base, path)
+            # A local template can have client-created rows. Keep absolute
+            # bindings reachable without guessing the current row count.
+            if prefix == "/$local" or prefix.startswith("/$local/"):
+                pending.append((target, "/$local"))
+                continue
+            rows = _lookup(data, prefix)
+            if isinstance(rows, (list, tuple)):
+                pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
     return paths
 
 
 def _draft_parents(
-    previous: SurfaceSnapshot,
-    components: dict[str, dict[str, Any]],
-    data: dict[str, Any],
+    previous: SurfaceSnapshot, current: set[str], data: dict[str, Any]
 ) -> set[str]:
-    old = _bindings(previous.components, previous.data)
-    surviving = old & _bindings(components, data)
+    old = previous.bindings
+    surviving = old & current
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")
     if isinstance(inputs, dict):
@@ -198,9 +184,10 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components = flatten(
+        components, scopes = flatten(
             self._version, declaration.root, declaration.catalog_id, sites
         )
+        bindings = _bindings(components, scopes, declaration.data)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -234,7 +221,7 @@ class Reconciler:
             if changed:
                 messages.append(wire.components(changed))
             protected = (
-                _draft_parents(previous, components, declaration.data)
+                _draft_parents(previous, bindings, declaration.data)
                 if self._version == "1.0"
                 else set()
             )
@@ -260,6 +247,7 @@ class Reconciler:
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
+            bindings=bindings,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )
