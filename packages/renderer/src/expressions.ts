@@ -140,12 +140,20 @@ export const objectFromEntriesFunction = createFunctionImplementation(
   ({ entries }) => Object.fromEntries(entries),
 );
 
-export function assertResolvedInput(value: unknown): void {
+export function assertResolvedInput(
+  value: unknown,
+  functionName?: string,
+): void {
   if (value === depthError) throw new Error(depthError.description);
-  if (value === undefined)
-    throw new Error('action input could not be resolved');
+  if (value === undefined) {
+    const prefix = functionName
+      ? `Validation failed for function '${functionName}': `
+      : '';
+    throw new Error(prefix + 'action input could not be resolved');
+  }
   if (value && typeof value === 'object')
-    for (const item of Object.values(value)) assertResolvedInput(item);
+    for (const item of Object.values(value))
+      assertResolvedInput(item, functionName);
 }
 
 /** A2UI 0.15 DynamicValue excludes null literals; Omochi void actions use null. */
