@@ -289,8 +289,14 @@ fn properties(
 fn web_pattern(token: &str) -> std::borrow::Cow<'_, str> {
     use regex::Regex;
     use std::sync::LazyLock;
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]").unwrap());
+    let mut in_class = false;
     ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
+        "[" | "]" => {
+            in_class = &m[0] == "[";
+            m[0].to_owned()
+        }
+        r"\b" if in_class => r"\x08".to_owned(),
         r"\w" => "[A-Za-z0-9_]".to_owned(),
         r"\W" => "[^A-Za-z0-9_]".to_owned(),
         r"\d" => "[0-9]".to_owned(),
@@ -362,7 +368,7 @@ fn valid_pattern(pattern: &str) -> bool {
         let token = &captures[0];
         let repeat = token.starts_with(['*', '+', '?', '{']);
         match token {
-            "(?" | "{" => return false,
+            "(?" | "{" | "}" => return false,
             ")" => {
                 if groups.len() == 1 {
                     return false;
@@ -409,14 +415,15 @@ fn valid_pattern(pattern: &str) -> bool {
     if groups.len() != 1 {
         return false;
     }
-    // Validate only, never match user data. Rust has no lookahead operator.
-    regex::RegexBuilder::new(
-        &web_pattern(pattern)
-            .replace("(?=", "(?:")
-            .replace("(?!", "(?:"),
-    )
-    .build()
-    .is_ok()
+    // Parse the syntax without expanding counted repeats into a matcher.
+    // Rust has no lookahead operator. Only individual atoms are compiled below.
+    regex_syntax::Parser::new()
+        .parse(
+            &web_pattern(pattern)
+                .replace("(?=", "(?:")
+                .replace("(?!", "(?:"),
+        )
+        .is_ok()
         && safe_repeats(pattern)
 }
 // As in the other SDKs, use interval boundaries as representatives. Only
@@ -586,6 +593,20 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
             .ok_or_else(|| Error::Declaration("invalid metadata".into()))?;
         if extensions.insert(key.into(), value).is_some() {
             return Err(Error::Declaration(format!("duplicate extension {key}")));
+        }
+    }
+    if let Some(value) = props.get("value").filter(|value| !dynamic(value)) {
+        let valid = match component {
+            "TextField" | "DateTimeInput" => value.is_string(),
+            "CheckBox" => value.is_boolean(),
+            "Slider" => value.is_number(),
+            "ChoicePicker" => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string)),
+            _ => true,
+        };
+        if !valid {
+            return Err(Error::Declaration(format!("invalid {component} value")));
         }
     }
     if component == "TextField" {
