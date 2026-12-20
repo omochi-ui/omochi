@@ -63,6 +63,16 @@ pub(super) fn boolean(value: &Value) -> Option<bool> {
     value.as_bool().or_else(|| value["valid"].as_bool())
 }
 
+// Match the Web renderer's 1.0 logical operators. Resolve all arguments
+// first so a missing binding still fails the expression, even inside "or".
+fn logical_truth(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.eq_ignore_ascii_case("true"),
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        _ => boolean(value).unwrap_or(false),
+    }
+}
+
 fn validation(valid: bool, message: &str) -> Value {
     if valid {
         json!({"valid": true})
@@ -199,14 +209,13 @@ impl Context<'_> {
                         "message":"Please enter a valid email address (e.g. user@example.com)."})
                 })
             }
-            "not" => Some(json!(!boolean(v)?)),
+            "not" => Some(json!(!logical_truth(v))),
             "and" | "or" => {
                 let values = a["values"].as_array()?;
-                let values = values.iter().map(boolean).collect::<Option<Vec<_>>>()?;
                 Some(json!(if name == "and" {
-                    values.iter().all(|v| *v)
+                    values.iter().all(logical_truth)
                 } else {
-                    values.iter().any(|v| *v)
+                    values.iter().any(logical_truth)
                 }))
             }
             "formatString" => self.interpolate(v.as_str()?, depth).map(Value::String),

@@ -135,6 +135,65 @@ fn array_length_and_logical_checks_consume_structured_validation_results() {
 }
 
 #[test]
+fn logical_operators_coerce_resolved_values_but_reject_missing_bindings() {
+    let mut panel = Panel::default();
+    let blocked = json!({"@path":"/blocked"});
+    let condition = json!({"@call":"not","args":{"value":blocked}});
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Button","child":"label",
+                    "@checks":[{"condition":condition}],
+                    "action":{"event":{"name":"submit","context":{}}}},
+                {"id":"label","component":"Text","text":"Submit"}
+            ]),
+            json!({}),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "root"));
+    for (value, allowed) in [
+        (json!("false"), true),
+        (json!(0), true),
+        (json!(false), true),
+        (json!({"valid":false}), true),
+        (json!({"valid":"true"}), true),
+        (json!([]), true),
+        (json!("yes"), true),
+        (json!("TrUe"), false),
+        (json!(-0.1), false),
+        (json!(true), false),
+        (json!({"valid":true}), false),
+    ] {
+        panel
+            .apply(&json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"main","path":"/blocked","value":value
+            }}))
+            .unwrap();
+        assert_eq!(panel.can_activate("main", "root"), allowed, "{value}");
+    }
+    panel
+        .apply(&update(json!([{
+            "id":"root","component":"Button","child":"label",
+            "action":{"event":{"name":"submit","context":{
+                "all":{"@call":"and","args":{"values":[true,blocked]}},
+                "any":{"@call":"or","args":{"values":[false,blocked]}}
+            }}}
+        }])))
+        .unwrap();
+    for (value, truth) in [(json!("true"), true), (json!(0), false)] {
+        panel
+            .apply(&json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"main","path":"/blocked","value":value
+            }}))
+            .unwrap();
+        assert_eq!(
+            panel.action("main", "root").unwrap()["action"]["context"],
+            json!({"all":truth,"any":truth})
+        );
+    }
+}
+
+#[test]
 fn dynamic_open_url_and_svg_paths_resolve_without_relaxing_url_checks() {
     let mut panel = Panel::default();
     let button = |url: Value| {
