@@ -282,12 +282,36 @@
       "args": {
         "value": false
       }
+    },
+    {
+      "call": "length",
+      "args": { "value": "abc" }
+    },
+    {
+      "call": "numeric",
+      "args": { "value": 42 }
+    },
+    {
+      "call": "formatString",
+      "args": { "value": "ok", "extra": false }
+    },
+    {
+      "call": "formatNumber",
+      "args": { "value": 42, "currency": "USD" }
     }
   ],
   "retryInput": {
-    "call": "formatString",
-    "args": {
-      "value": "ok"
+    "text": { "call": "formatString", "args": { "value": "ok" } },
+    "size": { "call": "length", "args": { "value": "abc", "min": 0 } },
+    "range": { "call": "numeric", "args": { "value": 42, "max": 42 } },
+    "price": {
+      "call": "formatCurrency",
+      "args": {
+        "value": 42,
+        "currency": "USD",
+        "decimals": 2,
+        "grouping": false
+      }
     }
   }
 }
