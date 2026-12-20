@@ -102,31 +102,24 @@ impl Reconciler {
             if !changed.is_empty() {
                 messages.push(wire.components(changed));
             }
-            let bindings = previous
-                .components
-                .values()
-                .filter_map(|node| node.get("value")?.get("@path")?.as_str())
-                .collect();
             let before = Value::Object(previous.data);
+            let after = Value::Object(declaration.data.clone());
+            let protected = if self.version == WireVersion::V1 {
+                draft_parents(&previous.components, &components, &before, &after)
+            } else {
+                BTreeSet::new()
+            };
             for change in data_diff(
                 &before,
-                &Value::Object(declaration.data.clone()),
+                &after,
                 "",
-                &bindings,
+                &protected,
                 self.version == WireVersion::V1,
             ) {
-                if self.version == WireVersion::V1 && !bindings.contains(change.path.as_str()) {
-                    if let (Some(left), Some(right)) = (before.pointer(&change.path), &change.value)
-                    {
-                        if left.is_array()
-                            && right.is_array()
-                            && protects_draft(left, right, &change.path, &bindings)
-                        {
-                            return Err(Error::Declaration(
-                                "array replacement would reset an input".into(),
-                            ));
-                        }
-                    }
+                if protected.contains(&change.path) {
+                    return Err(Error::Declaration(
+                        "replacement would reset an input".into(),
+                    ));
                 }
                 messages.push(wire.data(&change.path, change.value)?);
             }
@@ -239,39 +232,94 @@ fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-fn protects_draft(a: &Value, b: &Value, path: &str, bindings: &BTreeSet<&str>) -> bool {
-    if (path.starts_with("/inputs/") || bindings.contains(path) || bindings.contains("")
-        // Relative bindings may start at any template row.
-        || path.match_indices('/').any(|(i, _)| bindings.contains(&path[i+1..])))
-        && json_equal(a, b)
-    {
-        return true;
+fn resolve(base: &str, path: &str) -> String {
+    match path {
+        "" | "." => base.to_owned(),
+        p if p.starts_with('/') => p.to_owned(),
+        _ => format!("{base}/{path}"),
     }
-    match (a, b) {
-        (Value::Object(x), Value::Object(y)) => x.iter().any(|(k, v)| {
-            y.get(k).is_some_and(|w| {
-                protects_draft(
-                    v,
-                    w,
-                    &format!("{path}/{}", k.replace('~', "~0").replace('/', "~1")),
-                    bindings,
-                )
-            })
-        }),
-        (Value::Array(x), Value::Array(y)) => x
-            .iter()
-            .zip(y)
-            .enumerate()
-            .any(|(i, (v, w))| protects_draft(v, w, &format!("{path}/{i}"), bindings)),
-        _ => false,
+}
+
+// A component may be referenced at the root and at multiple template rows.
+fn input_paths(components: &BTreeMap<String, JsonObject>, data: &Value) -> BTreeSet<String> {
+    let mut paths = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![("root", String::new())];
+    while let Some((id, base)) = pending.pop() {
+        let Some(node) = components.get(id) else {
+            continue;
+        };
+        if !seen.insert((id, base.clone())) {
+            continue;
+        }
+        if let Some(path) = node.get("value").and_then(|v| v["@path"].as_str()) {
+            paths.insert(resolve(&base, path));
+        }
+        if let Some(children) = node.get("children") {
+            if let (Some(target), Some(path)) =
+                (children["componentId"].as_str(), children["path"].as_str())
+            {
+                let prefix = resolve(&base, path);
+                if let Some(rows) = data.pointer(&prefix).and_then(Value::as_array) {
+                    pending.extend((0..rows.len()).map(|i| (target, format!("{prefix}/{i}"))));
+                }
+            } else if let Some(ids) = children.as_array() {
+                pending.extend(
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(|id| (id, base.clone())),
+                );
+            }
+        }
+        for field in ["child", "trigger", "content"] {
+            if let Some(child) = node.get(field).and_then(Value::as_str) {
+                pending.push((child, base.clone()));
+            }
+        }
+        if let Some(tabs) = node.get("tabs").and_then(Value::as_array) {
+            for child in tabs.iter().filter_map(|tab| tab["child"].as_str()) {
+                pending.push((child, base.clone()));
+            }
+        }
     }
+    paths
+}
+
+fn draft_parents(
+    previous: &BTreeMap<String, JsonObject>,
+    components: &BTreeMap<String, JsonObject>,
+    before: &Value,
+    after: &Value,
+) -> BTreeSet<String> {
+    let old = input_paths(previous, before);
+    let current = input_paths(components, after);
+    let mut surviving: BTreeSet<_> = old.intersection(&current).cloned().collect();
+    // Builder inputs can also be consumed directly by action contexts.
+    if let Some(inputs) = before["inputs"].as_object() {
+        for key in inputs.keys() {
+            let path = format!("/inputs/{}", key.replace('~', "~0").replace('/', "~1"));
+            if !old.contains(&path) {
+                surviving.insert(path);
+            }
+        }
+    }
+    let mut parents = BTreeSet::new();
+    for path in surviving {
+        // Missing in both declarations still permits a local edit.
+        if optional_equal(before.pointer(&path), after.pointer(&path)) {
+            for (index, _) in path.match_indices('/').skip(1) {
+                parents.insert(path[..index].to_owned());
+            }
+        }
+    }
+    parents
 }
 
 fn data_diff(
     before: &Value,
     after: &Value,
     path: &str,
-    bindings: &BTreeSet<&str>,
+    protected: &BTreeSet<String>,
     modern: bool,
 ) -> Vec<Change> {
     if json_equal(before, after) {
@@ -285,7 +333,7 @@ fn data_diff(
             && (!optional_equal(left.get(""),right.get(""))
                 || right
                     .iter()
-                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protects_draft(before,after,path,bindings)
+                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protected.contains(path)
         {
             return vec![Change {
                 path: path.into(),
@@ -306,7 +354,7 @@ fn data_diff(
                         path: child_path,
                         value: Some(value.clone()),
                     }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path, bindings, modern),
+                    (Some(a), Some(b)) => data_diff(a, b, &child_path, protected, modern),
                 }
             })
             .collect();

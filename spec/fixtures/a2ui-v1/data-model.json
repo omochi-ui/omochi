@@ -446,5 +446,238 @@
     "expectedInputs": {
       "name": "Edited"
     }
+  },
+  {
+    "binding": "/profile/name",
+    "before": {
+      "profile": {}
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {}
+    },
+    "messages": [],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited"
+    }
+  },
+  {
+    "binding": "/rows/0/name",
+    "before": {
+      "rows": [
+        {}
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "optional": null
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {}
+      ]
+    },
+    "messages": [],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "name": "Edited"
+      }
+    ]
+  },
+  {
+    "binding": "name",
+    "before": {
+      "name": "A",
+      "logs": [
+        {
+          "name": "ignored"
+        }
+      ]
+    },
+    "after": {
+      "name": "A",
+      "logs": [
+        {
+          "name": "ignored"
+        },
+        {
+          "name": "new"
+        }
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/logs",
+          "value": [
+            {
+              "name": "ignored"
+            },
+            {
+              "name": "new"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "rows": [
+        {}
+      ],
+      "logs": [
+        {
+          "name": "ignored"
+        }
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "optional": null
+        }
+      ],
+      "logs": [
+        {
+          "name": "ignored"
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {}
+      ],
+      "logs": []
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/logs",
+          "value": []
+        }
+      }
+    ],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "name": "Edited"
+      }
+    ]
+  },
+  {
+    "binding": "/rows/0/name",
+    "afterRoot": {
+      "key": "root",
+      "component": "Text",
+      "props": {
+        "text": "Closed"
+      }
+    },
+    "before": {
+      "rows": [
+        {
+          "name": "Alice"
+        },
+        {
+          "name": "Bob"
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {
+          "name": "Alice"
+        }
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "root",
+              "component": "Text",
+              "text": "Closed"
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/rows",
+          "value": [
+            {
+              "name": "Alice"
+            }
+          ]
+        }
+      }
+    ]
   }
 ]

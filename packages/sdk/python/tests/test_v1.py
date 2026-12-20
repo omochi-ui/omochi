@@ -280,6 +280,8 @@ class WireTests(unittest.TestCase):
                     "TextField",
                     {"label": "Input", "value": {"path": case["binding"]}},
                 )
+            if "root" in case:
+                declaration.root = node(case["root"])
             initial = reconciler.render(declaration)
             client = A2uiSnapshot()
             if "edit" in case:
@@ -291,6 +293,8 @@ class WireTests(unittest.TestCase):
                     reconciler.render(declaration)
                 declaration.data = case["before"]
                 self.assertEqual(reconciler.render(declaration), [])
+            if "afterRoot" in case:
+                declaration.root = node(case["afterRoot"])
             declaration.data = case["after"]
             changes = reconciler.render(declaration)
             self.assertEqual(changes, case["messages"])

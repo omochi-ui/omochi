@@ -181,6 +181,9 @@ fn v1_data() {
         if let Some(path) = case.get("binding") {
             declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();
         }
+        if let Some(root) = case.get("root") {
+            declaration.root = serde_json::from_value(root.clone()).unwrap();
+        }
         declaration.data = case["before"].as_object().unwrap().clone();
         let initial = r.render(declaration.clone()).unwrap();
         let mut client = omochi_ui::A2uiSnapshot::new();
@@ -193,6 +196,9 @@ fn v1_data() {
             bad.data = case["rejected"].as_object().unwrap().clone();
             assert!(r.render(bad).is_err());
             assert!(r.render(declaration.clone()).unwrap().is_empty());
+        }
+        if let Some(root) = case.get("afterRoot") {
+            declaration.root = serde_json::from_value(root.clone()).unwrap();
         }
         declaration.data = case["after"].as_object().unwrap().clone();
         let changes = r.render(declaration).unwrap();

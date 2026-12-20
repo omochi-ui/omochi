@@ -41,38 +41,95 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
-def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> bool:
-    if (
-        (
-            path.startswith("/inputs/")
-            or path in bindings
-            or "" in bindings
-            # A relative binding may start at any template row.
-            or any(path[i + 1 :] in bindings for i, ch in enumerate(path) if ch == "/")
-        )
-        and _json_equal(before, after)
-    ):
-        return True
-    if isinstance(before, dict) and isinstance(after, dict):
-        return any(
-            _protects_draft(
-                before[k],
-                after[k],
-                path + "/" + k.replace("~", "~0").replace("/", "~1"),
-                bindings,
+def _lookup(data: dict[str, Any], path: str) -> Any:
+    value: Any = data
+    for segment in path.split("/")[1:]:
+        key = segment.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        elif (
+            isinstance(value, (list, tuple))
+            and key.isascii()
+            and key.isdigit()
+            and (key == "0" or not key.startswith("0"))
+            and len(key) <= 16
+            and int(key) < len(value)
+        ):
+            value = value[int(key)]
+        else:
+            return ...
+    return value
+
+
+def _resolve(base: str, path: str) -> str:
+    if path.startswith("/"):
+        return path
+    if path in ("", "."):
+        return base
+    return base + "/" + path
+
+
+def _bindings(components: dict[str, dict[str, Any]], data: dict[str, Any]) -> set[str]:
+    # A component may be referenced at the root and at multiple template rows.
+    paths: set[str] = set()
+    pending = [("root", "")]
+    visited: set[tuple[str, str]] = set()
+    while pending:
+        key, base = pending.pop()
+        if (key, base) in visited or key not in components:
+            continue
+        visited.add((key, base))
+        component = components[key]
+        bound = component.get("value")
+        if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
+            paths.add(_resolve(base, bound["@path"]))
+        children = component.get("children")
+        if isinstance(children, dict):
+            target, path = children.get("componentId"), children.get("path")
+            if isinstance(target, str) and isinstance(path, str):
+                prefix = _resolve(base, path)
+                rows = _lookup(data, prefix)
+                if isinstance(rows, (list, tuple)):
+                    pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
+        elif isinstance(children, list):
+            pending.extend(
+                (child, base) for child in children if isinstance(child, str)
             )
-            for k in before.keys() & after.keys()
+        for field in ("child", "trigger", "content"):
+            if isinstance(component.get(field), str):
+                pending.append((component[field], base))
+        tabs = component.get("tabs")
+        if isinstance(tabs, list):
+            for tab in tabs:
+                if isinstance(tab, dict) and isinstance(tab.get("child"), str):
+                    pending.append((tab["child"], base))
+    return paths
+
+
+def _draft_parents(
+    previous: SurfaceSnapshot,
+    components: dict[str, dict[str, Any]],
+    data: dict[str, Any],
+) -> set[str]:
+    old = _bindings(previous.components, previous.data)
+    surviving = old & _bindings(components, data)
+    # Builder inputs can also be consumed directly by action contexts.
+    inputs = previous.data.get("inputs")
+    if isinstance(inputs, dict):
+        surviving.update(
+            {"/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs} - old
         )
-    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
-        return any(
-            _protects_draft(x, y, f"{path}/{i}", bindings)
-            for i, (x, y) in enumerate(zip(before, after))
-        )
-    return False
+    parents: set[str] = set()
+    for path in surviving:
+        # Absent in both declarations is also unchanged: a client may already
+        # have created the leaf locally.
+        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+            parents.update(path[:i] for i, c in enumerate(path) if c == "/" and i)
+    return parents
 
 
 def _data_diff(
-    before: Any, after: Any, bindings: set[str], modern: bool, path: str = ""
+    before: Any, after: Any, protected: set[str], modern: bool, path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
@@ -89,7 +146,7 @@ def _data_diff(
                     for key, value in after.items()
                 )
             )
-            and not _protects_draft(before, after, path, bindings)
+            and path not in protected
         ):
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
@@ -102,17 +159,9 @@ def _data_diff(
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
                 changes.extend(
-                    _data_diff(before[key], after[key], bindings, modern, child_path)
+                    _data_diff(before[key], after[key], protected, modern, child_path)
                 )
         return changes
-    if (
-        modern
-        and isinstance(before, (list, tuple))
-        and isinstance(after, (list, tuple))
-        and path not in bindings
-        and _protects_draft(before, after, path, bindings)
-    ):
-        raise DeclarationError("array replacement would reset an input")
     return [(path or "/", True, deepcopy(after))]
 
 
@@ -173,15 +222,16 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            bindings: set[str] = set()
-            for component in previous.components.values():
-                bound = component.get("value")
-                if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
-                    ref = bound["@path"]
-                    bindings.add(ref)
+            protected = (
+                _draft_parents(previous, components, declaration.data)
+                if self._version == "1.0"
+                else set()
+            )
             for path, has_value, value in _data_diff(
-                previous.data, declaration.data, bindings, self._version == "1.0"
+                previous.data, declaration.data, protected, self._version == "1.0"
             ):
+                if path in protected:
+                    raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)

@@ -133,6 +133,8 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     messages,
     expectedInputs,
     binding,
+    root,
+    afterRoot,
     expectedKey = 'inputs',
   } of fixture('data-model')) {
     const { declaration } = fixture('basic');
@@ -143,6 +145,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
         component: 'TextField',
         props: { label: 'Input', value: { path: binding } },
       };
+    if (root) declaration.root = root;
     const initial = r.render({ ...declaration, data: before });
     const client = new A2uiSnapshot();
     if (edit) {
@@ -151,6 +154,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
       assert.throws(() => r.render({ ...declaration, data: rejected }));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
     }
+    if (afterRoot) declaration.root = afterRoot;
     const changes = r.render({ ...declaration, data: after });
     assert.deepEqual(changes, messages);
     if (edit) {
