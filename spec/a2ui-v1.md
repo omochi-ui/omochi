@@ -43,9 +43,10 @@ versions. A 1.0 delete for an absent surface has no effect. Do not translate
 between versions in Gateway v4 or change resources/1. Route client events
 only to the owning service and generation under its existing lease.
 
-Local SDK JSONL connections have no generation acknowledgement. On reuse of a
-deleted ID, each SDK's `LocalServerTransport` closes connections that held the
-previous generation. Clients reconnect for a fresh snapshot. A connection also
+Local JSONL connections have no generation acknowledgement. On reuse of a
+deleted ID, the SDKs' `LocalServerTransport` and the MCP utility's
+`LocalTransport` close connections that held the previous generation. Clients
+reconnect for a fresh snapshot. A connection also
 closes when its deleted-ID history exceeds 1,024 entries or 64 KiB of UTF-8 IDs.
 An absent 1.0 delete never contributes to this history.
 
