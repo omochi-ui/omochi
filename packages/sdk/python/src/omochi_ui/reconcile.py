@@ -6,6 +6,7 @@ from typing import Any
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
+from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -21,6 +22,7 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 class SurfaceSnapshot:
     catalog_id: str
     components: dict[str, dict[str, Any]]
+    bindings: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -41,38 +43,90 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
-def _protects_draft(before: Any, after: Any, path: str, bindings: set[str]) -> bool:
-    if (
-        (
-            path.startswith("/inputs/")
-            or path in bindings
-            or "" in bindings
-            # A relative binding may start at any template row.
-            or any(path[i + 1 :] in bindings for i, ch in enumerate(path) if ch == "/")
+def _lookup(data: dict[str, Any], path: str) -> Any:
+    value: Any = data
+    for segment in path.split("/")[1:]:
+        key = segment.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        elif (
+            isinstance(value, (list, tuple))
+            and key.isascii()
+            and key.isdigit()
+            and (key == "0" or not key.startswith("0"))
+            and len(key) <= 16
+            and int(key) < len(value)
+        ):
+            value = value[int(key)]
+        else:
+            return ...
+    return value
+
+
+def _resolve(base: str, path: str) -> str:
+    if path in ("", "."):
+        return base
+    prefix = "" if path.startswith("/") else base
+    return prefix + "".join("/" + part for part in path.split("/") if part)
+
+
+def _bindings(
+    components: dict[str, dict[str, Any]],
+    scopes: dict[str, IndexScope],
+    data: dict[str, Any],
+) -> set[str]:
+    paths: set[str] = set()
+    # The encoder records ordinary and template edges, including custom slots.
+    pending = [("root", "")]
+    visited: set[tuple[str, str]] = set()
+    while pending:
+        key, base = pending.pop()
+        if (key, base) in visited or key not in components:
+            continue
+        visited.add((key, base))
+        component = components[key]
+        bound = component.get("value")
+        if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
+            paths.add(_resolve(base, bound["@path"]))
+        if key not in scopes:
+            continue
+        scope = scopes[key]
+        pending.extend((child, base) for child in scope.children)
+        for target, path in scope.templates:
+            prefix = _resolve(base, path)
+            # A local template can have client-created rows. Keep absolute
+            # bindings reachable without guessing the current row count.
+            if prefix == "/$local" or prefix.startswith("/$local/"):
+                pending.append((target, "/$local"))
+                continue
+            rows = _lookup(data, prefix)
+            if isinstance(rows, (list, tuple)):
+                pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
+    return paths
+
+
+def _draft_parents(
+    previous: SurfaceSnapshot, current: set[str], data: dict[str, Any]
+) -> set[str]:
+    old = previous.bindings
+    surviving = old & current
+    # Builder inputs can also be consumed directly by action contexts.
+    inputs = previous.data.get("inputs")
+    if isinstance(inputs, dict):
+        surviving.update(
+            {"/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs} - old
         )
-        and _json_equal(before, after)
-    ):
-        return True
-    if isinstance(before, dict) and isinstance(after, dict):
-        return any(
-            _protects_draft(
-                before[k],
-                after[k],
-                path + "/" + k.replace("~", "~0").replace("/", "~1"),
-                bindings,
-            )
-            for k in before.keys() & after.keys()
-        )
-    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
-        return any(
-            _protects_draft(x, y, f"{path}/{i}", bindings)
-            for i, (x, y) in enumerate(zip(before, after))
-        )
-    return False
+    parents: set[str] = set()
+    for path in surviving:
+        # Absent in both declarations is also unchanged: a client may already
+        # have created the leaf locally.
+        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+            parents.update(path[:i] for i, c in enumerate(path) if c == "/" and i)
+    return parents
 
 
 def _data_diff(
-    before: Any, after: Any, bindings: set[str], path: str = ""
+    before: Any, after: Any, protected: set[str], path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
@@ -88,7 +142,7 @@ def _data_diff(
                     for key, value in after.items()
                 )
             )
-            and not _protects_draft(before, after, path, bindings)
+            and path not in protected
         ):
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
@@ -101,16 +155,9 @@ def _data_diff(
                 changes.append((child_path, True, deepcopy(after[key])))
             else:
                 changes.extend(
-                    _data_diff(before[key], after[key], bindings, child_path)
+                    _data_diff(before[key], after[key], protected, child_path)
                 )
         return changes
-    if (
-        isinstance(before, (list, tuple))
-        and isinstance(after, (list, tuple))
-        and path not in bindings
-        and _protects_draft(before, after, path, bindings)
-    ):
-        raise DeclarationError("array replacement would reset an input")
     return [(path or "/", True, deepcopy(after))]
 
 
@@ -136,7 +183,8 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components = flatten(declaration.root, declaration.catalog_id, sites)
+        components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
+        bindings = _bindings(components, scopes, declaration.data)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -169,15 +217,12 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            bindings: set[str] = set()
-            for component in previous.components.values():
-                bound = component.get("value")
-                if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
-                    ref = bound["@path"]
-                    bindings.add(ref)
+            protected = _draft_parents(previous, bindings, declaration.data)
             for path, has_value, value in _data_diff(
-                previous.data, declaration.data, bindings
+                previous.data, declaration.data, protected
             ):
+                if path in protected:
+                    raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)
@@ -195,6 +240,7 @@ class Reconciler:
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
+            bindings=bindings,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )

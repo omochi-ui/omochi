@@ -35,6 +35,17 @@ interface PendingReceive {
   reject(error: unknown): void;
 }
 
+class LocalWriter extends OutboundWriter {
+  readonly retired = new Set<string>();
+  private retiredBytes = 0;
+
+  retire(surfaceId: string): boolean {
+    this.retired.add(surfaceId);
+    this.retiredBytes += Buffer.byteLength(surfaceId);
+    return this.retired.size <= 1024 && this.retiredBytes <= 64 * 1024;
+  }
+}
+
 /**
  * Publishes one application through user-private local IPC for discovery.
  *
@@ -58,7 +69,7 @@ export class LocalServerTransport implements Transport {
   private resolvedEndpoint: LocalEndpoint | null = null;
   private accepting: Promise<void> | null = null;
   private readonly clients = new Set<NativeDuplex>();
-  private readonly outbound = new WeakMap<NativeDuplex, OutboundWriter>();
+  private readonly outbound = new WeakMap<NativeDuplex, LocalWriter>();
   private readonly snapshot = new A2uiSnapshot();
   private readonly received = new ReceiveQueue<JsonObject>();
   private readonly waiting: PendingReceive[] = [];
@@ -96,12 +107,33 @@ export class LocalServerTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
+    let deleted: string | undefined;
+    let created: string | undefined;
     if (!isResourceFrame(message)) {
-      this.snapshot.apply(message, this.received);
+      const epoch = this.snapshot.deletionEpoch;
+      const applied = this.snapshot.apply(message, this.received);
+      if ('deleteSurface' in applied) {
+        if (epoch !== this.snapshot.deletionEpoch)
+          deleted = applied.deleteSurface.surfaceId;
+        else if (applied.version === '1.0') return;
+      }
+      if ('createSurface' in applied) created = applied.createSurface.surfaceId;
     }
     const encoded = `${JSON.stringify(message)}\n`;
-    for (const client of this.clients) {
-      this.outbound.get(client)?.send(encoded);
+    for (const socket of this.clients) {
+      const writer = this.outbound.get(socket)!;
+      // No JSONL acknowledgement can distinguish an unread old click from
+      // the same action on a replacement. Reconnect with a fresh snapshot.
+      if (
+        (created !== undefined && writer.retired.has(created)) ||
+        (deleted !== undefined && !writer.retire(deleted))
+      ) {
+        this.clients.delete(socket);
+        writer.close();
+        socket.destroy();
+        continue;
+      }
+      writer.send(encoded);
     }
   }
 
@@ -191,7 +223,7 @@ export class LocalServerTransport implements Transport {
     };
     socket.on('error', disconnect);
     socket.on('close', disconnect);
-    const outbound = new OutboundWriter((text, complete) => {
+    const outbound = new LocalWriter((text, complete) => {
       socket.write(text, complete);
     }, disconnect);
     this.outbound.set(socket, outbound);
@@ -207,7 +239,13 @@ export class LocalServerTransport implements Transport {
         }
         if (!this.snapshot.checkClient(value)) return true;
         const message = value as JsonObject;
-        if ('error' in message) return true;
+        if (
+          'error' in message ||
+          outbound.retired.has(
+            (message.action as JsonObject).surfaceId as string,
+          )
+        )
+          return true;
         // Never dispatch legacy commands from client extensions.
         delete message.type;
         this.enqueue(message);

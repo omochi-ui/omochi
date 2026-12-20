@@ -243,9 +243,19 @@ for (const kind of ['websocket', 'unix'] as const) {
     await create('b');
     let write: (value: unknown) => void;
     let responded = barrier();
-    const disconnected = barrier();
+    let disconnected = barrier();
     const inspect = (line: string) => {
       if (JSON.parse(line).id === stat.id) responded.resolve();
+    };
+    const connectLocal = async (server: LocalServerTransport) => {
+      const client = createConnection(socketPath(server));
+      t.after(() => client.destroy());
+      client.on('close', disconnected.resolve);
+      createInterface({ input: client }).on('line', inspect);
+      await once(client, 'connect');
+      return (value: unknown) => {
+        client.write(JSON.stringify(value) + '\n');
+      };
     };
     if (transport instanceof WebSocketServerTransport) {
       const client = new WebSocket(transport.url!);
@@ -255,14 +265,7 @@ for (const kind of ['websocket', 'unix'] as const) {
       await once(client, 'open');
       write = (value) => client.send(JSON.stringify(value));
     } else {
-      const client = createConnection(socketPath(transport));
-      t.after(() => client.destroy());
-      client.on('close', disconnected.resolve);
-      createInterface({ input: client }).on('line', inspect);
-      await once(client, 'connect');
-      write = (value) => {
-        client.write(JSON.stringify(value) + '\n');
-      };
+      write = await connectLocal(transport);
     }
     const frame = (surfaceId: string, name: string, payload = '') => ({
       version: '1.0',
@@ -314,6 +317,11 @@ for (const kind of ['websocket', 'unix'] as const) {
       );
       assert.equal((await actions.next()).value.action.name, 'sibling');
       await create('a');
+      if (transport instanceof LocalServerTransport) {
+        await disconnected.promise;
+        disconnected = barrier();
+        write = await connectLocal(transport);
+      }
       write(frame('a', 'fresh'));
       assert.equal((await actions.next()).value.action.name, 'fresh');
       responded = barrier();

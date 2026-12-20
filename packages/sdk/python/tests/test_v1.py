@@ -222,6 +222,35 @@ class WireTests(unittest.TestCase):
             snapshot.messages()[1]["updateComponents"]["components"], components
         )
 
+    def test_component_depth_rejection_does_not_advance_data(self) -> None:
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+
+        def render(depth: int, z: int) -> list[dict[str, Any]]:
+            detail: Any = "hi"
+            for _ in range(depth):
+                detail = [detail]
+            props = {"text": "label", "metadata": {"extensions": {"detail": detail}}}
+            return reconciler.render(
+                Declaration(
+                    "main",
+                    fixture("basic")["declaration"]["catalogId"],
+                    Node("root", "Text", props),
+                    {"z": z},
+                )
+            )
+
+        for message in render(0, 0):
+            snapshot.apply(message)
+        with self.assertRaisesRegex(DeclarationError, "replay depth"):
+            render(121, 1)
+        retry = render(0, 1)
+        self.assertEqual(len(retry), 1)
+        self.assertEqual(retry[0]["updateDataModel"]["value"], 1)
+        for message in retry + render(120, 2):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 2)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
@@ -267,6 +296,27 @@ class WireTests(unittest.TestCase):
         declaration.data = {"rows": [original]}
         self.assertEqual(reconciler.render(declaration), [])
 
+    def test_custom_nested_slot_preserves_relative_draft(self) -> None:
+        field = Node(
+            "field", "TextField", {"label": "Name", "value": {"path": "profile/name"}}
+        )
+        root = Node(
+            "root",
+            "Badge",
+            {"panels": [{}]},
+            [Slot("/panels/0/child", "single", [field])],
+        )
+        declaration = Declaration("main", "urn:test:catalog", root, {"profile": {}})
+        sites = (
+            ("Badge", "panels.*.child", "child"),
+            ("TextField", "value", "expression"),
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration, sites)
+        declaration.data = {"profile": {"optional": None}}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration, sites)
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
@@ -280,6 +330,10 @@ class WireTests(unittest.TestCase):
                     "TextField",
                     {"label": "Input", "value": {"path": case["binding"]}},
                 )
+            if "locals" in case:
+                declaration.locals = case["locals"]
+            if "root" in case:
+                declaration.root = node(case["root"])
             initial = reconciler.render(declaration)
             client = A2uiSnapshot()
             if "edit" in case:
@@ -291,6 +345,8 @@ class WireTests(unittest.TestCase):
                     reconciler.render(declaration)
                 declaration.data = case["before"]
                 self.assertEqual(reconciler.render(declaration), [])
+            if "afterRoot" in case:
+                declaration.root = node(case["afterRoot"])
             declaration.data = case["after"]
             changes = reconciler.render(declaration)
             self.assertEqual(changes, case["messages"])

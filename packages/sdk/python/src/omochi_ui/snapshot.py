@@ -205,6 +205,31 @@ def _expression(value: Any) -> bool:
     )
 
 
+def _valid_action(action: Any) -> bool:
+    if not isinstance(action, dict) or len(action) != 1:
+        return False
+    if "functionCall" in action:
+        call = action["functionCall"]
+        return _expression(call) and "@call" in call
+    event = action.get("event")
+    return (
+        isinstance(event, dict)
+        and isinstance(event.get("name"), str)
+        and event.keys() <= {"name", "context", "userMessage"}
+        and isinstance(event.get("context", {}), dict)
+        and all(
+            not isinstance(entry, dict)
+            or _expression(entry)
+            or all(not key.startswith("@") or key.startswith("@@") for key in entry)
+            for entry in event.get("context", {}).values()
+        )
+        and (
+            isinstance(event.get("userMessage", ""), str)
+            or _expression(event["userMessage"])
+        )
+    )
+
+
 _BASIC_REQUIRED = {
     "Text": ["text"],
     "Image": ["url"],
@@ -270,12 +295,8 @@ def _common(node: dict[str, Any], catalog: str) -> None:
                 "Slider",
                 "DateTimeInput",
             ]
-            or isinstance(action, dict)
-            and "functionCall" in action
-            and (
-                not _expression(action["functionCall"])
-                or "@call" not in action["functionCall"]
-            )
+            or kind == "Button"
+            and not _valid_action(action)
         ):
             raise ValueError("invalid Basic component")
         for key in (

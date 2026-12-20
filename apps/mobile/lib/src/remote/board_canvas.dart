@@ -8,6 +8,7 @@ import 'package:sliver_dashboard/sliver_dashboard.dart' as grid;
 import '../hub_session.dart';
 import '../input_review.dart';
 import '../messages.dart';
+import '../native/surface_interaction.dart';
 import 'board_models.dart';
 import 'board_layout.dart';
 import 'board_surface.dart';
@@ -571,14 +572,11 @@ class _BoardCanvasState extends State<BoardCanvas> with WidgetsBindingObserver {
                             final surface = widget.session.contextForSurface(
                               p.reference.id,
                             );
-                            return ExcludeFocus(
-                              excluding: !widget.interact,
-                              child: IgnorePointer(
-                                ignoring: !widget.interact,
-                                child: A2uiSurface(
-                                  key: ValueKey(surface.id),
-                                  surface: surface,
-                                ),
+                            return SurfaceInteraction(
+                              interact: widget.interact,
+                              child: A2uiSurface(
+                                key: ValueKey(surface.id),
+                                surface: surface,
                               ),
                             );
                           },

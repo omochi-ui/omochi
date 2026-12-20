@@ -24,6 +24,7 @@ import 'map_template.dart';
 import 'modal.dart';
 import 'platform_media.dart';
 import 'row.dart';
+import 'surface_interaction.dart';
 
 List<CatalogImplementation> nativeCatalogs(
   GatewayImageRequest Function(String, String) read, {
@@ -213,10 +214,13 @@ List<CatalogImplementation> nativeCatalogs(
                       maxHeight: 240,
                       maxWidth: 360,
                     ),
-                    child: _ResourceImage(
-                      key: ValueKey((surface, uri)),
-                      load: () => read(surface.id, uri),
-                      fit: BoxFit.contain,
+                    child: SurfaceInteraction.guard(
+                      context,
+                      _ResourceImage(
+                        key: ValueKey((surface, uri)),
+                        load: () => read(surface.id, uri),
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   );
                 }
@@ -274,7 +278,19 @@ List<CatalogImplementation> nativeCatalogs(
                         ),
                       ),
                     );
-              return KeyedSubtree(key: ValueKey(node.componentId), child: body);
+              // Guard each child of a layout independently so a player can
+              // receive input without enabling adjacent forms or actions.
+              final layout = const {
+                'Column',
+                'Row',
+                'List',
+                'Card',
+                'Tabs',
+              }.contains(component.name);
+              return KeyedSubtree(
+                key: ValueKey(node.componentId),
+                child: layout ? body : SurfaceInteraction.guard(context, body),
+              );
             },
           ),
       ],

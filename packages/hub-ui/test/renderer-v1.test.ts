@@ -187,7 +187,7 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
       handle,
       message: { version: '1.0', ...body },
     });
-  for (const surfaceId of ['a', 'b']) {
+  const create = (surfaceId: string) =>
     deliver(surfaceId, {
       createSurface: {
         surfaceId,
@@ -202,10 +202,35 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
         ],
       },
     });
-  }
+  sent.length = 0;
+  create('b');
   const views = state.processor!.model;
   const liveSibling = views.getSurface('b')!;
   liveSibling.dataModel.set('/unsent', 'draft');
+  deliver('unsupported', {
+    createSurface: {
+      surfaceId: 'unsupported',
+      catalogId: 'https://example.org/unsupported',
+      components: [{ id: 'root', component: 'Badge' }],
+    },
+  });
+  deliver('b', {
+    updateDataModel: { surfaceId: 'b', path: '/hello', value: 'world' },
+  });
+  assert.deepEqual(
+    sent.map((frame) => JSON.parse(frame)),
+    [
+      { omochi: 'images/1', kind: 'ack', sequence: 1 },
+      { omochi: 'images/1', kind: 'reject', sequence: 2 },
+      { omochi: 'images/1', kind: 'ack', sequence: 3 },
+    ],
+  );
+  assert.equal(views.getSurface('unsupported'), undefined);
+  assert.equal(views.getSurface('b'), liveSibling);
+  assert.equal(liveSibling.dataModel.get('/unsent'), 'draft');
+  assert.equal(liveSibling.dataModel.get('/hello'), 'world');
+
+  create('a');
   sent.length = 0;
   deliver('a', {
     updateDataModel: {
@@ -220,8 +245,8 @@ test('renderer dispatches a 1.0 form and replays inline data without losing sibl
   assert.deepEqual(
     sent.map((frame) => JSON.parse(frame)),
     [
-      { omochi: 'images/1', kind: 'reject', sequence: 3 },
-      { omochi: 'images/1', kind: 'ack', sequence: 4 },
+      { omochi: 'images/1', kind: 'reject', sequence: 5 },
+      { omochi: 'images/1', kind: 'ack', sequence: 6 },
     ],
   );
   assert.equal(views.getSurface('a'), undefined);

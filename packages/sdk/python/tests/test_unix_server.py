@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import suppress
 from pathlib import Path
 
 from omochi_ui import (
@@ -46,6 +47,73 @@ async def read_messages(reader: asyncio.StreamReader, count: int) -> list[dict]:
 
 
 class LocalServerTransportTests(unittest.TestCase):
+    def test_unread_action_cannot_target_a_recreated_surface(self) -> None:
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as root:
+                transport = LocalServerTransport("demo", runtime_dir=root)
+                create = {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "main",
+                        "catalogId": "test",
+                        "components": [{"id": "go", "component": "Button"}],
+                    },
+                }
+                delete = {"version": "1.0", "deleteSurface": {"surfaceId": "main"}}
+
+                def click(name: str) -> bytes:
+                    message = {
+                        "version": "1.0",
+                        "action": {
+                            "name": name,
+                            "surfaceId": "main",
+                            "sourceComponentId": "go",
+                            "timestamp": "2026-12-17T00:00:00Z",
+                            "context": {},
+                        },
+                    }
+                    return (json.dumps(message) + "\n").encode()
+
+                sibling = {
+                    "version": "1.0",
+                    "createSurface": {"surfaceId": "other", "catalogId": "test"},
+                }
+                await transport.send(sibling)
+                path = str(transport.endpoint["path"])
+                old, writer = await asyncio.open_unix_connection(path)
+                try:
+                    self.assertEqual(await read_messages(old, 1), [sibling])
+                    # No owner yet. Keep this subscription.
+                    await transport.send(delete)
+                    await transport.send(create)
+                    self.assertEqual(await read_messages(old, 1), [create])
+                    # Do not let the reader task run between the click and reuse.
+                    writer.write(click("old"))
+                    await transport.send(delete)
+                    await transport.send(create)
+                    fresh, peer = await asyncio.open_unix_connection(path)
+                    try:
+                        replay = await read_messages(fresh, 3)
+                        self.assertEqual(
+                            replay[1]["createSurface"]["surfaceId"], "main"
+                        )
+                        peer.write(click("fresh"))
+                        message = await asyncio.wait_for(anext(transport.receive()), 5)
+                        self.assertEqual(message["action"]["name"], "fresh")
+                        # Closing with unread bytes may reset the socket.
+                        with suppress(ConnectionResetError):
+                            await asyncio.wait_for(old.read(), 5)
+                    finally:
+                        peer.close()
+                        await peer.wait_closed()
+                finally:
+                    writer.close()
+                    with suppress(ConnectionResetError):
+                        await writer.wait_closed()
+                    await transport.close()
+
+        asyncio.run(scenario())
+
     def test_late_action_does_not_disconnect_another_surface(self) -> None:
         async def scenario() -> None:
             with tempfile.TemporaryDirectory() as root:

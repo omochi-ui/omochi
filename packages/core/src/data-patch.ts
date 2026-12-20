@@ -5,6 +5,7 @@ import {
   jsonStringBytes,
   materializeJson,
   measureJson,
+  type JsonKeyPolicy,
   type JsonMeasure,
 } from './json-size.js';
 
@@ -16,14 +17,6 @@ interface VirtualNode extends DataPatchPlan {
   missing: boolean;
 }
 
-function original(value: unknown): VirtualNode {
-  return {
-    ...measureJson(value),
-    missing: value === undefined,
-    materialize: () => materializeJson(value),
-  };
-}
-
 /** Plan one pointer edit without cloning a model or expanding sparse arrays. */
 export function planDataPatch(
   root: unknown,
@@ -31,7 +24,16 @@ export function planDataPatch(
   present: boolean,
   value?: unknown,
   modern = true,
+  keys: JsonKeyPolicy = 'restricted',
 ): DataPatchPlan {
+  function original(value: unknown): VirtualNode {
+    return {
+      ...measureJson(value, keys),
+      missing: value === undefined,
+      materialize: () => materializeJson(value, keys),
+    };
+  }
+
   const parts = dataPath(
     modern ? path.replace(/\/+/g, '/').replace(/\/$/, '') : path,
     modern,
@@ -52,7 +54,7 @@ export function planDataPatch(
     root ??= {};
   }
   // Validate even overwritten input before traversing/retaining it. No getter runs.
-  measureJson(root);
+  measureJson(root, keys);
   const replacement = original(present ? value : undefined);
   const missing = original(undefined);
 
@@ -74,7 +76,7 @@ export function planDataPatch(
       if (index > 10000 || remainingGaps < 0)
         throw new SessionFault('ProtocolError');
     }
-    const entries = jsonEntries(container);
+    const entries = jsonEntries(container, keys);
     const oldChild = entries.find(([entry]) => entry === key)?.[1];
     if (
       modern &&
@@ -120,7 +122,7 @@ export function planDataPatch(
         found = true;
         if (!remove) include(entry, child, false);
       } else {
-        include(entry, measureJson(current), current === undefined);
+        include(entry, measureJson(current, keys), current === undefined);
       }
     }
     if (!found && !remove) include(key, child, false);
@@ -158,7 +160,7 @@ export function planDataPatch(
           if (entry === key) {
             if (!remove) put(entry, child.materialize());
           } else if (current !== undefined)
-            put(entry, materializeJson(current));
+            put(entry, materializeJson(current, keys));
         }
         if (!found && !remove) put(key, child.materialize());
         return result;

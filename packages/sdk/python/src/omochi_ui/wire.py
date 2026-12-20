@@ -73,7 +73,7 @@ def flatten(
     root: Node,
     catalog_id: str,
     sites: tuple[tuple[str, str, str], ...] = (),
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, v1.IndexScope]]:
     if root.key != "root":
         raise DeclarationError("expected root component")
     result: dict[str, dict[str, Any]] = {}
@@ -136,6 +136,7 @@ def flatten(
                     raise ValueError(
                         f"template slot {slot.path} requires one node and data_path"
                     )
+                scope.templates.append((ids[0], slot.data_path))
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids
@@ -143,6 +144,7 @@ def flatten(
         if node_id in result:
             raise DeclarationError(f"duplicate component key {node.key}")
         try:
+            value = _clone(value, 4)
             _common(value, catalog_id)
         except ValueError as error:
             raise DeclarationError(str(error)) from error
@@ -152,4 +154,4 @@ def flatten(
 
     visit(root)
     v1.validate_index_scopes(scopes)
-    return result
+    return result, scopes

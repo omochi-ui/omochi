@@ -75,12 +75,6 @@ _DYNAMIC = {
     "DateTimeInput.max",
 }
 _CHILDREN = {
-    "Row.children.*",
-    "Column.children.*",
-    "List.children.*",
-    "Row.children.componentId",
-    "Column.children.componentId",
-    "List.children.componentId",
     "Card.child",
     "Tabs.tabs.*.child",
     "Modal.trigger",
@@ -107,6 +101,8 @@ def _valid_pattern(pattern: Any) -> bool:
     escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]"
     for match in re.finditer(escapes, pattern, re.DOTALL):
         if match[0] == "[":
+            if in_class:
+                return False
             in_class = True
         elif match[0] == "]":
             in_class = False
@@ -152,9 +148,50 @@ def _valid_pattern(pattern: Any) -> bool:
     return len(groups) == 1 and _safe_repeats(pattern)
 
 
+# Use ECMAScript whitespace for both standalone and bracketed escapes.
+# Python's ASCII mode otherwise drops the non-ASCII part of \s.
+_SPACE = r"\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff"
+_NON_SPACE = (
+    r"\x00-\x08\x0e-\x1f\x21-\x9f\xa1-\u167f\u1681-\u1fff\u200b-\u2027"
+    r"\u202a-\u202e\u2030-\u205e\u2060-\u2fff\u3001-\ufefe\uff00-\U0010ffff"
+)
+
+
+def _web_atom(token: str) -> str:
+    if token == ".":
+        return r"[^\n\r\u2028\u2029]"
+    if token in (r"\s", r"\S"):
+        return "[" + (_SPACE if token == r"\s" else _NON_SPACE) + "]"
+    return re.sub(
+        r"\\.",
+        lambda m: {r"\s": _SPACE, r"\S": _NON_SPACE}.get(m[0], m[0]),
+        token,
+    )
+
+
 def _safe_repeats(pattern: str) -> bool:
     # Same bounded interval samples and group summaries as the other SDKs.
     points = set(range(129))
+    points.update(
+        (
+            0xA0,
+            0xA1,
+            0x1680,
+            0x1681,
+            0x2000,
+            0x200B,
+            0x2028,
+            0x202A,
+            0x202F,
+            0x2030,
+            0x205F,
+            0x2060,
+            0x3000,
+            0x3001,
+            0xFEFF,
+            0xFF00,
+        )
+    )
     for ch in re.sub(
         r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
         lambda m: chr(int(m[1] or m[2], 16)),
@@ -193,7 +230,7 @@ def _safe_repeats(pattern: str) -> bool:
                 else:
                     if token in ("^", "$", r"\b", r"\B"):
                         continue
-                    atom = re.compile(token, re.ASCII)
+                    atom = re.compile(_web_atom(token), re.ASCII)
                     starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
                     repeated = blank = alternatives = False
                 q = ""
@@ -242,11 +279,16 @@ def _safe_repeats(pattern: str) -> bool:
 class IndexScope:
     uses_index: bool = False
     children: list[str] = field(default_factory=list)
+    templates: list[tuple[str, str]] = field(default_factory=list)
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     # An ordinary child ID can alias a template node. Follow all paths
     # from root that never cross a template edge, visiting each ID once.
+    for scope in scopes.values():
+        for ref in (*scope.children, *(key for key, _ in scope.templates)):
+            if ref not in scopes:
+                raise DeclarationError("undefined child reference " + ref)
     pending = ["root"]
     visited: set[str] = set()
     while pending:
@@ -292,15 +334,25 @@ def properties(
         if name == component and catalog != BASIC_V1
     }
 
-    def child(value: Any) -> Any:
+    def child(value: Any, *, template: str | None = None) -> Any:
         if not isinstance(value, str):
             return value
         key = component_id(value)
-        scope.children.append(key)
+        if template is None:
+            scope.children.append(key)
+        else:
+            scope.templates.append((key, template))
         return key
 
     def segment(key: str) -> str:
         return key.replace("~", "~0").replace(".", "~1").replace("*", "~2")
+
+    def field_path(path: str, key: str) -> str:
+        if catalog == BASIC_V1 and path == "action.event.context":
+            return path + ".*"
+        exact = path + "." + segment(key)
+        extra = path + ".~3"
+        return extra if extra in custom and exact not in custom else exact
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
@@ -317,33 +369,30 @@ def properties(
             encoded = expression(value)
             _validate_calls(encoded, catalog, scope)
             return encoded
-        if kind == "children":
+        if kind == "children" or (
+            catalog == BASIC_V1
+            and site in {"Row.children", "Column.children", "List.children"}
+        ):
             if isinstance(value, list):
                 return [child(v) for v in value]
             if isinstance(value, dict) and isinstance(value.get("componentId"), str):
-                return {**value, "componentId": component_id(value["componentId"])}
+                return {
+                    **value,
+                    "componentId": child(
+                        value["componentId"],
+                        template=value["path"]
+                        if isinstance(value.get("path"), str)
+                        else "",
+                    ),
+                }
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
-            return (
-                component_id(value) if path == "children.componentId" else child(value)
-            )
+            return child(value)
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):
-            return {
-                k: encode(
-                    path
-                    + "."
-                    + (
-                        "*"
-                        if catalog == BASIC_V1 and path == "action.event.context"
-                        else segment(k)
-                    ),
-                    v,
-                )
-                for k, v in value.items()
-            }
+            return {k: encode(field_path(path, k), v) for k, v in value.items()}
         return value
 
     result = {}

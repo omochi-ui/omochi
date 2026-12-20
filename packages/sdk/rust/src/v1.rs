@@ -61,9 +61,10 @@ fn expression(value: &Value) -> Value {
 }
 
 #[derive(Default)]
-struct IndexScope {
+pub(crate) struct IndexScope {
     uses_index: bool,
-    children: Vec<String>,
+    pub(crate) children: Vec<String>,
+    pub(crate) templates: Vec<(String, String)>,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -98,13 +99,15 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
 pub(crate) type CatalogSites =
     std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
 
-fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
+fn child(value: &mut Value, scope: &mut IndexScope, template: Option<String>) -> Result<()> {
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
         }
         let encoded = component_id(id);
-        if !template {
+        if let Some(path) = template {
+            scope.templates.push((encoded.clone(), path));
+        } else {
             scope.children.push(encoded.clone());
         }
         *value = encoded.into();
@@ -180,13 +183,24 @@ fn encode(
         *value = expression(value);
         return validate_calls(value, catalog, scope);
     }
-    if kind == Some("children") {
+    if kind == Some("children")
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Row.children" | "Column.children" | "List.children"
+            )
+    {
+        let row_path = value
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if let Some(items) = value.as_array_mut() {
             for item in items {
-                child(item, scope, false)?;
+                child(item, scope, None)?;
             }
         } else if let Some(id) = value.get_mut("componentId") {
-            child(id, scope, true)?;
+            child(id, scope, Some(row_path))?;
         }
         return Ok(());
     }
@@ -194,37 +208,30 @@ fn encode(
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
-                "Row.children.*"
-                    | "Column.children.*"
-                    | "List.children.*"
-                    | "Row.children.componentId"
-                    | "Column.children.componentId"
-                    | "List.children.componentId"
-                    | "Card.child"
+                "Card.child"
                     | "Tabs.tabs.*.child"
                     | "Modal.trigger"
                     | "Modal.content"
                     | "Button.child"
             )
     {
-        return child(value, scope, path == "children.componentId");
+        return child(value, scope, None);
     }
     match value {
         Value::Object(o) => {
             for (k, v) in o {
-                let key = if catalog == BASIC_V1 && path == "action.event.context" {
-                    "*"
-                } else {
-                    &segment(k)
-                };
-                encode(
-                    &format!("{path}.{key}"),
-                    v,
-                    component,
-                    catalog,
-                    roles,
-                    scope,
-                )?
+                let mut field = format!("{path}.{}", segment(k));
+                if catalog == BASIC_V1 && path == "action.event.context" {
+                    field = format!("{path}.*");
+                } else if !roles.is_empty() {
+                    let extra = format!("{path}.~3");
+                    if roles.iter().any(|(site, _)| *site == extra)
+                        && !roles.iter().any(|(site, _)| *site == field)
+                    {
+                        field = extra;
+                    }
+                }
+                encode(&field, v, component, catalog, roles, scope)?
             }
         }
         Value::Array(a) => {
@@ -297,6 +304,7 @@ fn valid_pattern(pattern: &str) -> bool {
     let mut in_class = false;
     for token in ESCAPES.captures_iter(pattern) {
         match &token[0] {
+            "[" if in_class => return false,
             "[" => in_class = true,
             "]" => in_class = false,
             _ => {
@@ -381,7 +389,34 @@ fn safe_repeats(pattern: &str) -> bool {
     });
     static HEX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})").unwrap());
-    let mut points: BTreeSet<char> = (0..=128).filter_map(char::from_u32).collect();
+    // Non-ASCII boundaries of ECMAScript whitespace, including U+FEFF.
+    let mut points: BTreeSet<char> = (0..=128)
+        .chain([
+            0xa0, 0xa1, 0x1680, 0x1681, 0x2000, 0x200b, 0x2028, 0x202a, 0x202f, 0x2030, 0x205f,
+            0x2060, 0x3000, 0x3001, 0xfeff, 0xff00,
+        ])
+        .filter_map(char::from_u32)
+        .collect();
+    // Preserve Unicode literals and ranges. Restrict only the shorthand
+    // escapes to their Web Core definitions, including inside a class.
+    fn web_atom(token: &str) -> Option<Regex> {
+        static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
+        if token == "." {
+            return Regex::new(r"[^\n\r\u2028\u2029]").ok();
+        }
+        let atom = ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
+            r"\w" => "[A-Za-z0-9_]".to_owned(),
+            r"\W" => "[^A-Za-z0-9_]".to_owned(),
+            r"\d" => "[0-9]".to_owned(),
+            r"\D" => "[^0-9]".to_owned(),
+            r"\s" => r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]"
+                .to_owned(),
+            r"\S" => r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]"
+                .to_owned(),
+            escape => escape.to_owned(),
+        });
+        Regex::new(&atom).ok()
+    }
     for n in pattern.chars().map(u32::from).chain(
         HEX.find_iter(pattern)
             .filter_map(|m| u32::from_str_radix(&m.as_str()[2..], 16).ok()),
@@ -425,7 +460,7 @@ fn safe_repeats(pattern: &str) -> bool {
                     if matches!(t, "^" | "$" | r"\b" | r"\B") {
                         continue;
                     }
-                    let re = Regex::new(t).ok()?;
+                    let re = web_atom(t)?;
                     let chars: BTreeSet<_> = points
                         .iter()
                         .copied()
@@ -598,9 +633,26 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
     Ok(())
 }
 
-pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
+pub(crate) fn encode_tree(
+    node: &mut Node,
+    catalog: &str,
+    sites: &CatalogSites,
+) -> Result<BTreeMap<String, IndexScope>> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
+    for scope in scopes.values() {
+        for id in scope
+            .children
+            .iter()
+            .chain(scope.templates.iter().map(|(id, _)| id))
+        {
+            if !scopes.contains_key(id) {
+                return Err(Error::Declaration(format!(
+                    "undefined child reference {id}"
+                )));
+            }
+        }
+    }
     // Ordinary child IDs can alias template nodes. Follow only paths
     // that never cross a template edge, visiting each ID once.
     let mut pending = vec![node.key.clone()];
@@ -608,15 +660,15 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     while let Some(id) = pending.pop() {
         if visited.insert(id.clone()) {
             let scope = scopes
-                .remove(&id)
+                .get(&id)
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }
-            pending.extend(scope.children);
+            pending.extend(scope.children.iter().cloned());
         }
     }
-    Ok(())
+    Ok(scopes)
 }
 
 fn visit(
@@ -658,7 +710,12 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind != "template" {
+            if slot.kind == "template" {
+                scope.templates.push((
+                    child.key.clone(),
+                    slot.data_path.clone().unwrap_or_default(),
+                ));
+            } else {
                 scope.children.push(child.key.clone());
             }
         }

@@ -67,11 +67,7 @@ export class SurfaceWire {
   }
 }
 
-export function flatten(
-  root: NodeIR,
-  catalogId: string,
-  sites?: WireSites,
-): Map<string, JsonObject> {
+export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
   if (root.key !== 'root')
     throw new DeclarationError('expected root component');
   const result = new Map<string, JsonObject>();
@@ -112,7 +108,11 @@ export function flatten(
   };
   const scopes = new Map<string, v1.IndexScope>();
   const visit = (node: NodeIR): string => {
-    const scope: v1.IndexScope = { usesIndex: false, children: [] };
+    const scope: v1.IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+    };
     const id = v1.componentId(node.key);
     const value: JsonObject = {
       id,
@@ -136,6 +136,7 @@ export function flatten(
           throw new Error(
             `template slot ${slot.path} requires one node and dataPath`,
           );
+        scope.templates.push([ids[0]!, slot.dataPath]);
         setPointer(value, slot.path, {
           componentId: ids[0]!,
           path: slot.dataPath,
@@ -147,6 +148,7 @@ export function flatten(
     if (result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
     try {
+      validateReplayDepth(value, 4);
       validateCatalog(value, catalogId);
     } catch (cause) {
       throw new DeclarationError(String(cause));
@@ -157,5 +159,5 @@ export function flatten(
   };
   visit(root);
   v1.validateIndexScopes(scopes);
-  return result;
+  return { components: result, scopes };
 }

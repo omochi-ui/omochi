@@ -291,6 +291,37 @@ fn expression(value: &Value) -> bool {
             .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
 }
 
+fn valid_action(action: &Value) -> bool {
+    let Some(obj) = action.as_object().filter(|o| o.len() == 1) else {
+        return false;
+    };
+    if let Some(call) = obj.get("functionCall") {
+        return call.get("@call").is_some() && expression(call);
+    }
+    let Some(event) = obj.get("event").and_then(Value::as_object) else {
+        return false;
+    };
+    event.get("name").is_some_and(Value::is_string)
+        && event
+            .keys()
+            .all(|k| matches!(k.as_str(), "name" | "context" | "userMessage"))
+        && event.get("context").is_none_or(|context| {
+            context.as_object().is_some_and(|fields| {
+                fields.values().all(|entry| {
+                    entry.as_object().is_none_or(|obj| {
+                        expression(entry)
+                            || obj
+                                .keys()
+                                .all(|key| !key.starts_with('@') || key.starts_with("@@"))
+                    })
+                })
+            })
+        })
+        && event
+            .get("userMessage")
+            .is_none_or(|v| v.is_string() || expression(v))
+}
+
 fn valid_basic(node: &Value) -> bool {
     let kind = node["component"].as_str().unwrap_or_default();
     let required: &[&str] = match kind {
@@ -323,9 +354,7 @@ fn valid_basic(node: &Value) -> bool {
                 kind,
                 "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
             ))
-        && node["action"]
-            .get("functionCall")
-            .is_none_or(|v| v.get("@call").is_some() && expression(v))
+        && (kind != "Button" || valid_action(&node["action"]))
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {

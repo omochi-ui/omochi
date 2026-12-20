@@ -91,6 +91,12 @@ test('1.0 Basic Catalog maps headings, template references and checks', () => {
   }
 });
 
+test('direct Button declarations require an action', () => {
+  // @ts-expect-error A child does not specify what activating the button does.
+  const missing: import('../src/catalog.js').ButtonProps = { child: 'label' };
+  assert.equal(missing.action, undefined);
+});
+
 test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
@@ -133,6 +139,9 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     messages,
     expectedInputs,
     binding,
+    root,
+    afterRoot,
+    locals,
     expectedKey = 'inputs',
   } of fixture('data-model')) {
     const { declaration } = fixture('basic');
@@ -143,6 +152,8 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
         component: 'TextField',
         props: { label: 'Input', value: { path: binding } },
       };
+    if (locals) declaration.locals = locals;
+    if (root) declaration.root = root;
     const initial = r.render({ ...declaration, data: before });
     const client = new A2uiSnapshot();
     if (edit) {
@@ -151,6 +162,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
       assert.throws(() => r.render({ ...declaration, data: rejected }));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
     }
+    if (afterRoot) declaration.root = afterRoot;
     const changes = r.render({ ...declaration, data: after });
     assert.deepEqual(changes, messages);
     if (edit) {

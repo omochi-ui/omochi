@@ -6,14 +6,30 @@ import {
 } from '@a2ui/web_core';
 import { z } from 'zod';
 
+function checkExpressionDepth(depth: number): void {
+  if (depth > 100)
+    throw new Error('action input exceeds maximum expression depth');
+}
+
+/** The 1.0 binder has already resolved the action by dispatch time. Walk only
+ * its declared input syntax, counting a call's arguments as its children. */
+export function assertInputExpressionDepth(value: unknown, depth = 0): void {
+  checkExpressionDepth(depth);
+  if (!value || typeof value !== 'object' || '@path' in value) return;
+  const children =
+    '@call' in value ? ('args' in value ? value.args : undefined) : value;
+  if (children && typeof children === 'object')
+    for (const item of Object.values(children))
+      assertInputExpressionDepth(item, depth + 1);
+}
+
 /** Resolve expression syntax once; values obtained from the model are already data. */
 export function resolveInput(
   value: unknown,
   context: DataContext,
   depth = 0,
 ): unknown {
-  if (depth > 100)
-    throw new Error('action input exceeds maximum expression depth');
+  checkExpressionDepth(depth);
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value))
     return value.map((item) => resolveInput(item, context, depth + 1));

@@ -1,5 +1,6 @@
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
+import { A2uiSnapshot } from '@omochi-ui/core/browser';
 import {
   Catalog,
   ComponentContext,
@@ -58,6 +59,42 @@ test('a rejected inline create leaves no surface or notifications and can be ret
   expect(
     renderer.processor.model.getSurface('main')!.dataModel.get('/'),
   ).toEqual({ hello: null });
+});
+
+test('standalone updates and snapshot replay retain literal model keys but reject them in paths', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const vehicle = {
+    constructor: 'Acme',
+    prototype: 'v1',
+    ['__proto__']: { make: 'Acme' },
+  };
+  const dataModel = { vehicle, draft: 'init' };
+  const create = { version, createSurface: { ...main, dataModel } } as const;
+  const patch = (path: string) =>
+    ({
+      version,
+      updateDataModel: { surfaceId: main.surfaceId, path, value: 1 },
+    }) as const;
+  renderer.apply([create]);
+  const live = renderer.processor.model.getSurface(main.surfaceId)!.dataModel;
+  live.set('/draft', 'edited');
+  renderer.apply([patch('/count')]);
+  for (const key of ['constructor', 'prototype', '__proto__'])
+    expect(() => renderer.apply([patch('/vehicle/' + key)])).toThrow();
+  expect(live.get('/')).toEqual({ vehicle, draft: 'edited', count: 1 });
+
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply(create);
+  snapshot.apply(patch('/count'));
+  renderer.reset();
+  const budget = { reserve: () => () => {} };
+  expect(() => renderer.apply(snapshot.messages(), budget)).toThrow();
+  renderer.reset();
+  renderer.apply(snapshot.messages());
+  const replay = renderer.processor.model.getSurface(main.surfaceId)!.dataModel;
+  expect(replay.get('/')).toEqual({ vehicle, draft: 'init', count: 1 });
+  expect(Object.getPrototypeOf(replay.get('/vehicle')!)).toBe(Object.prototype);
 });
 
 test('expanded child references count siblings separately and reject oversized batches before commit', (t) => {
@@ -306,6 +343,40 @@ test('custom components stay in their surface catalog while declared data remain
   }
   update({ ...badge, entries: [{ label: { ...call, catalogId: a.id } }] });
   expect(surface.componentsModel.get('root')!.type).toBe('Badge');
+});
+
+test('layout-only row edits require one expansion traversal', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const rows = Array.from({ length: 32 }, (_, index) => ({
+    id: 'row' + index,
+    component: 'Row',
+    children: ['label'],
+    justify: 'start',
+  }));
+  const root = {
+    id: 'root',
+    component: 'Column',
+    children: rows.map((row) => row.id),
+  };
+  renderer.apply([
+    { version, createSurface: { ...main, components: [root, ...rows, text] } },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const model = surface.componentsModel;
+  const get = model.get.bind(model);
+  let roots = 0;
+  model.get = (id) => {
+    if (id === surface.rootId) roots++;
+    return get(id);
+  };
+  const updates = rows.map((row) => ({
+    ...row,
+    children: ['label'],
+    justify: 'center',
+  }));
+  expect(validateExpansion(surface, updates)).toBe(rows.length * 2 + 1);
+  expect(roots).toBe(1);
 });
 
 test('a mounted resolver never expands an oversized intermediate batch', (t) => {

@@ -1,6 +1,10 @@
 import { SessionFault } from './browser-session.js';
 import { MAX_JSON_DEPTH, PROHIBITED_KEYS, isArrayIndex } from './data-path.js';
 
+// Standalone models can store these keys as own JSON data. Direct browser
+// sessions must reject them even when a caller has already measured a value.
+export type JsonKeyPolicy = 'restricted' | 'literal';
+
 export interface JsonMeasure {
   readonly byteSize: number;
   readonly maxDepth: number;
@@ -44,7 +48,10 @@ export function jsonStringBytes(value: string): number {
 }
 
 /** Validates own data properties, never invoking application getters or toJSON. */
-export function jsonEntries(value: object): [string, unknown][] {
+export function jsonEntries(
+  value: object,
+  keys: JsonKeyPolicy = 'restricted',
+): [string, unknown][] {
   const array = Array.isArray(value);
   if (
     !array &&
@@ -54,7 +61,11 @@ export function jsonEntries(value: object): [string, unknown][] {
     invalid();
   const entries: [string, unknown][] = [];
   for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== 'string' || PROHIBITED_KEYS.has(key)) return invalid();
+    if (
+      typeof key !== 'string' ||
+      (keys !== 'literal' && PROHIBITED_KEYS.has(key))
+    )
+      return invalid();
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if (!('value' in descriptor)) invalid();
     if (array && key === 'length') continue;
@@ -69,7 +80,10 @@ export function jsonEntries(value: object): [string, unknown][] {
   return entries;
 }
 
-export function measureJson(value: unknown): JsonMeasure {
+export function measureJson(
+  value: unknown,
+  keys: JsonKeyPolicy = 'restricted',
+): JsonMeasure {
   const active = new Set<object>();
   function visit(node: unknown, depth: number): Measured {
     let byteSize: number;
@@ -89,7 +103,7 @@ export function measureJson(value: unknown): JsonMeasure {
       if (depth >= MAX_JSON_DEPTH) invalid();
       active.add(node);
       const array = Array.isArray(node);
-      const entries = jsonEntries(node);
+      const entries = jsonEntries(node, keys);
       let size = array ? 2 + (node.length ? node.length * 5 - 1 : 0) : 2;
       let count = 0;
       let maxDepth = 1;
@@ -107,7 +121,7 @@ export function measureJson(value: unknown): JsonMeasure {
       active.delete(node);
       const result = { byteSize: size, maxDepth, immutable };
       // Only fully immutable trees can safely outlive this traversal in the cache.
-      if (immutable) immutableSizes.set(node, result);
+      if (immutable && keys === 'restricted') immutableSizes.set(node, result);
       return result;
     } else return invalid();
     return { byteSize, maxDepth: 0, immutable: true };
@@ -120,19 +134,23 @@ export function jsonBytes(value: unknown): number {
 }
 
 /** Detached JSON wire normalization, used only after the caller admits its size. */
-export function materializeJson(value: unknown): unknown {
+export function materializeJson(
+  value: unknown,
+  keys: JsonKeyPolicy = 'restricted',
+): unknown {
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const result: unknown[] = Array.from({ length: value.length }, () => null);
-    for (const [key, child] of jsonEntries(value))
-      result[Number(key)] = child === undefined ? null : materializeJson(child);
+    for (const [key, child] of jsonEntries(value, keys))
+      result[Number(key)] =
+        child === undefined ? null : materializeJson(child, keys);
     return result;
   }
   const result: Record<string, unknown> = {};
-  for (const [key, child] of jsonEntries(value)) {
+  for (const [key, child] of jsonEntries(value, keys)) {
     if (child !== undefined)
       Object.defineProperty(result, key, {
-        value: materializeJson(child),
+        value: materializeJson(child, keys),
         enumerable: true,
         writable: true,
         configurable: true,

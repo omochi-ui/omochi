@@ -637,6 +637,182 @@
           }
         ]
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve"
+              },
+              "functionCall": {
+                "@call": "formatString",
+                "args": {
+                  "value": "x"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "context": []
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "unexpected": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "userMessage": 42
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "@index",
+              "returnType": "number"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "@index",
+              "@path": "/index"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@path": 42
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@call": "formatString",
+                    "returnType": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "inbound": [
@@ -782,9 +958,7 @@
     {
       "props": {
         "accessibility": {
-          "live": [
-            "polite"
-          ]
+          "live": ["polite"]
         }
       }
     },
@@ -1312,6 +1486,66 @@
         "accessibility": {
           "role": "button"
         }
+      }
+    },
+    {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^\\x00-\\x7F]+\\s+[a-zA-Z]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^<>[\\]]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[\\u3000]+[\\s]+$"
       }
     }
   ],

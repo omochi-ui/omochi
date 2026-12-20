@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
 import type { ImagePolicy } from '@omochi-ui/core/browser';
+import { sanitizeMediaUrl } from '@a2ui/web_core';
 import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
 import { useSignalValue } from '@a2ui/react';
 import {
@@ -50,9 +51,14 @@ export const ResourceContext = createContext({
   scopedImages: false,
   imageScope: undefined as BrowserImageScope | undefined,
 });
+// Host-specific URIs may need translation before Web Core can check the URL.
+function resolveMedia(resolve: (uri: string) => string, value: unknown) {
+  return typeof value === 'string' && value
+    ? sanitizeMediaUrl(resolve(value))
+    : undefined;
+}
 function useResource(value: unknown) {
-  const context = useContext(ResourceContext);
-  return typeof value === 'string' && value ? context.resolve(value) : '';
+  return resolveMedia(useContext(ResourceContext).resolve, value) ?? '';
 }
 function imageStyle(props: {
   variant?: string;
@@ -194,7 +200,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             text={text}
             resolveImage={
               policy === 'native' && !images.scopedImages && !images.imageScope
-                ? images.resolve
+                ? (uri) => resolveMedia(images.resolve, uri) ?? ''
                 : undefined
             }
           />
@@ -298,21 +304,18 @@ export function createV1Catalog(policy: ImagePolicy) {
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return <span role="status">Video unavailable</span>;
-      // A poster is an image. Never load it outside a scoped image resolver.
+      // A native poster attribute cannot enforce image scoping.
       const poster =
-        !images.scopedImages &&
-        !images.imageScope &&
-        typeof props.posterUrl === 'string' &&
-        props.posterUrl
-          ? images.resolve(props.posterUrl)
+        !images.scopedImages && !images.imageScope
+          ? resolveMedia(images.resolve, props.posterUrl)
           : undefined;
       return (
         <video
           {...accessible(props.accessibility)}
           style={{ maxWidth: '100%' }}
           controls
-          src={images.resolve(props.url) || undefined}
-          poster={poster || undefined}
+          src={resolveMedia(images.resolve, props.url)}
+          poster={poster}
         />
       );
     }),

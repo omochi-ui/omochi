@@ -27,8 +27,12 @@ fn object<T: Serialize>(value: T) -> JsonObject {
 }
 
 macro_rules! component {
-    ($name:ident, $wire:literal, { $($field:ident : $ty:ty),* $(,)? }) => {
-        #[derive(Clone, Debug, Default, Serialize)]
+    ($name:ident, $wire:literal, $props:tt) => {
+        component!(#[derive(Default)] $name, $wire, $props);
+    };
+    ($(#[$attr:meta])+ $name:ident, $wire:literal, { $($field:ident : $ty:ty),* $(,)? }) => {
+        $(#[$attr])+
+        #[derive(Clone, Debug, Serialize)]
         #[serde(rename_all = "camelCase")]
         pub struct $name {
             $(pub $field: $ty,)*
@@ -56,7 +60,14 @@ component!(CardProps, "Card", { child: String });
 component!(TabsProps, "Tabs", { tabs: Vec<Value> });
 component!(ModalProps, "Modal", { trigger: String, content: String });
 component!(DividerProps, "Divider", { axis: Option<String> });
-component!(ButtonProps, "Button", { child: String, variant: Option<String>, action: Option<Value> });
+component!(
+    /// Basic buttons require an action even when the remaining fields are optional.
+    /// ```compile_fail
+    /// use omochi_ui::ButtonProps;
+    /// let _ = ButtonProps { child: "label".into(), ..Default::default() };
+    /// ```
+    ButtonProps, "Button", { child: String, variant: Option<String>, action: Value }
+);
 component!(TextFieldProps, "TextField", { label: Value, value: Option<Value>, variant: Option<String>, validation_regexp: Option<String> });
 component!(CheckBoxProps, "CheckBox", { label: Value, value: Value });
 component!(ChoicePickerProps, "ChoicePicker", { label: Option<Value>, variant: Option<String>, options: Vec<Value>, value: Value, display_style: Option<String>, filterable: Option<bool> });

@@ -3,6 +3,7 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
+import type { IndexScope } from './v1.js';
 import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
@@ -16,6 +17,7 @@ import type {
 interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
+  bindings: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -53,50 +55,104 @@ function equal(
 
 type DataChange = { path: string; value?: JsonValue };
 
-// Relative bindings can be rooted at any template row. Match whole segments.
-function mayBind(path: string, bindings: Set<string>): boolean {
-  if (bindings.has(path) || bindings.has('')) return true;
-  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
-    if (bindings.has(path.slice(i + 1))) return true;
-  }
-  return false;
+function object(value: JsonValue | undefined): value is JsonObject {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-// A renderer can edit a bound value without changing the declaration.
-function protectsDraft(
-  before: JsonValue,
-  after: JsonValue,
-  path: string,
-  bindings: Set<string>,
-): boolean {
-  if (
-    (path.startsWith('/inputs/') || mayBind(path, bindings)) &&
-    equal(before, after)
-  )
-    return true;
-  if (
-    !before ||
-    !after ||
-    typeof before !== 'object' ||
-    typeof after !== 'object'
-  )
-    return false;
-  return Object.keys(before).some(
-    (k) =>
-      Object.hasOwn(after, k) &&
-      protectsDraft(
-        (before as JsonObject)[k]!,
-        (after as JsonObject)[k]!,
-        path + '/' + k.replaceAll('~', '~0').replaceAll('/', '~1'),
-        bindings,
-      ),
+function lookup(data: JsonObject, path: string): JsonValue | undefined {
+  let value: JsonValue | undefined = data;
+  for (const segment of path.split('/').slice(1)) {
+    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(key))
+      value = value[Number(key)];
+    else if (object(value) && Object.hasOwn(value, key)) value = value[key];
+    else return undefined;
+  }
+  return value;
+}
+
+function resolve(base: string, path: string): string {
+  if (!path || path === '.') return base;
+  const prefix = path.startsWith('/') ? '' : base;
+  return (
+    prefix +
+    path
+      .split('/')
+      .filter(Boolean)
+      .map((part) => '/' + part)
+      .join('')
   );
+}
+
+function inputPaths(
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
+  data: JsonObject,
+) {
+  const paths = new Set<string>();
+  // The encoder records ordinary and template edges, including custom slots.
+  const visited = new Map<string, Set<string>>();
+  const pending: [string, string][] = [['root', '']];
+  while (pending.length) {
+    const [id, base] = pending.pop()!;
+    const node = components.get(id);
+    if (!node) continue;
+    const seen = visited.get(id) ?? new Set<string>();
+    if (seen.has(base)) continue;
+    seen.add(base);
+    visited.set(id, seen);
+    if (object(node.value) && typeof node.value['@path'] === 'string')
+      paths.add(resolve(base, node.value['@path']));
+    const scope = scopes.get(id);
+    if (!scope) continue;
+    for (const child of scope.children) pending.push([child, base]);
+    for (const [target, path] of scope.templates) {
+      const prefix = resolve(base, path);
+      // Local rows are client-owned. A single representative preserves
+      // absolute bindings without guessing their current count.
+      if (prefix === '/$local' || prefix.startsWith('/$local/')) {
+        pending.push([target, '/$local']);
+        continue;
+      }
+      const rows = lookup(data, prefix);
+      if (Array.isArray(rows)) {
+        for (let i = 0; i < rows.length; i++)
+          pending.push([target, prefix + '/' + i]);
+      }
+    }
+  }
+  return paths;
+}
+
+function draftParents(
+  previous: SurfaceSnapshot,
+  current: Set<string>,
+  data: JsonObject,
+) {
+  const old = previous.bindings;
+  const surviving = new Set([...old].filter((path) => current.has(path)));
+  // Builder inputs can also be consumed directly by action contexts.
+  if (object(previous.data.inputs)) {
+    for (const key of Object.keys(previous.data.inputs)) {
+      const path = '/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
+      if (!old.has(path)) surviving.add(path);
+    }
+  }
+  const parents = new Set<string>();
+  for (const path of surviving) {
+    // Missing in both declarations still permits a local edit.
+    if (equal(lookup(previous.data, path), lookup(data, path))) {
+      for (let i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1))
+        parents.add(path.slice(0, i));
+    }
+  }
+  return parents;
 }
 
 function dataDiff(
   before: JsonValue,
   after: JsonValue,
-  bindings: Set<string>,
+  protectedParents: Set<string>,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
@@ -117,7 +173,7 @@ function dataDiff(
         Object.keys(right).some(
           (key) => right[key] === null && left[key] !== null,
         )) &&
-      !protectsDraft(left, right, path, bindings)
+      !protectedParents.has(path)
     )
       return [{ path, value: clone(right) }];
     const keys = [
@@ -129,16 +185,9 @@ function dataDiff(
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
       if (!Object.hasOwn(left, key))
         return [{ path: childPath, value: clone(right[key]!) }];
-      return dataDiff(left[key]!, right[key]!, bindings, childPath);
+      return dataDiff(left[key]!, right[key]!, protectedParents, childPath);
     });
   }
-  if (
-    Array.isArray(before) &&
-    Array.isArray(after) &&
-    !bindings.has(path) &&
-    protectsDraft(before, after, path, bindings)
-  )
-    throw new DeclarationError('array replacement would reset an input');
   return [{ path: path || '/', value: clone(after) }];
 }
 
@@ -173,7 +222,12 @@ export class Reconciler {
         clone(local.initial),
       ]),
     );
-    const components = flatten(declaration.root, declaration.catalogId, sites);
+    const { components, scopes } = flatten(
+      declaration.root,
+      declaration.catalogId,
+      sites,
+    );
+    const bindings = inputPaths(components, scopes, declaration.data);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -197,24 +251,18 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      const bindings = new Set<string>();
-      for (const node of previous.components.values()) {
-        const v = node.value;
-        if (
-          v &&
-          typeof v === 'object' &&
-          !Array.isArray(v) &&
-          typeof v['@path'] === 'string'
-        ) {
-          const path = v['@path'];
-          bindings.add(path);
-        }
-      }
+      const protectedParents = draftParents(
+        previous,
+        bindings,
+        declaration.data,
+      );
       for (const change of dataDiff(
         previous.data,
         declaration.data,
-        bindings,
+        protectedParents,
       )) {
+        if (protectedParents.has(change.path))
+          throw new DeclarationError('replacement would reset an input');
         messages.push(wire.data(change.path, change.value));
       }
       const localKeys = [
@@ -240,6 +288,7 @@ export class Reconciler {
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
+      bindings,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });

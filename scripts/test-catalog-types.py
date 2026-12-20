@@ -25,6 +25,19 @@ BADGE = {
     "properties": {
         "label": {"type": "string"},
         "tone": {"enum": ["info", "warning"]},
+        "rule": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule"
+        },
+        "caption": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"
+        },
+        "byName": {
+            "type": "object",
+            "properties": {"fixed": {"type": "string"}},
+            "additionalProperties": {
+                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+            },
+        },
         "self": {"type": "string"},
         "data-label": {"type": "string"},
         "details": {"type": "object", "properties": {"key": {"type": "string"}}},
@@ -189,6 +202,19 @@ def main() -> None:
             negative = positive
             if components:
                 positive += POSITIVE
+                basic = """from omochi_ui import BASIC_CATALOG, UI as BasicUI
+basic = BasicUI("main", BASIC_CATALOG, lambda *args: "unused")
+basic.text("hello", key="label")
+"""
+                positive += (
+                    basic
+                    + 'basic.component("Button", key="btn", child="label", action={"event": {"name": "ok"}})\n'
+                )
+                negative += (
+                    basic
+                    + 'basic.component("Button", key="btn", child="label")  # error: missing action\n'
+                )
+
                 negative += NEGATIVE
             else:
                 positive += "assert ui.build().root.slots[0].nodes == []\n"
@@ -199,7 +225,19 @@ def main() -> None:
             if name == "multiple":
                 positive += 'other = TestCatalogUI("other", TESTCATALOG, lambda *args: "unused")\n'
                 positive += 'other.component("Empty", key="empty")\n'
-                positive += "assert other.build().root.slots[0].nodes[0].props == {}\n"
+                positive += """from omochi_ui.reconcile import Reconciler
+other.component("Empty", key="a")
+other.component("Empty", key="x61")
+other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
+    caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
+declaration = other.build()
+assert declaration.root.slots[0].nodes[0].props == {}
+messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
+badge = messages[1]["updateComponents"]["components"][3]
+assert badge["rule"]["condition"] == {"@path": "/valid"}
+assert badge["caption"]["label"] == {"@path": "/title"}
+assert badge["byName"] == {"selected": "x783631", "fixed": "x61", "~3": "x61"}
+"""
                 negative += 'ui.component("Empty", key="extra", label="hello")  # error: wrong overload props\n'
             (directory / "positive.py").write_text(positive)
             (directory / "negative.py").write_text(negative)

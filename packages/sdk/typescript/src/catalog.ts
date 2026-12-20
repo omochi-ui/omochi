@@ -162,7 +162,7 @@ export interface DividerProps extends CommonProps {
 export interface ButtonProps extends CommonProps, Checkable {
   child: string;
   variant?: 'default' | 'primary' | 'borderless';
-  action?: WireAction;
+  action: WireAction;
 }
 export interface TextFieldProps extends CommonProps, Checkable {
   label: DynamicString;
