@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omochi_mobile/src/native/client_api.dart';
 import 'package:omochi_mobile/src/native/image_budget.dart';
 import 'package:omochi_mobile/src/native/platform_media.dart';
+import 'package:omochi_mobile/src/remote/board_canvas.dart';
+import 'package:omochi_mobile/src/remote/board_models.dart';
 
 import 'mobile_rendering_test.dart' show session;
 import 'scoped_renderer_test.dart' show TestClient, TestScope;
@@ -94,6 +96,76 @@ void main() {
     expect(clipExtension('#EXTM3U\nhttps://example.org'.codeUnits), isNull);
     expect(clipExtension([]), isNull);
   });
+
+  testWidgets(
+    'a 12 by 4 panel reserves room for play below a large poster',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final scope = _Player()
+        ..imageFuture = Future.value(
+          File('web/icons/Icon-192.png').readAsBytesSync(),
+        );
+      client.scope = scope;
+      client.onMessage({
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': counterId,
+          'catalogId':
+              'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Video',
+              'url': 'https://example.com/clip',
+              'posterUrl': 'https://example.com/poster',
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BoardCanvas(
+              session: hub,
+              interact: true,
+              panels: [
+                BoardPanel(
+                  id: 'clip',
+                  title: 'Clip',
+                  reference: SurfaceReference.fromSurfaceId(counterId),
+                  x: 0,
+                  y: 0,
+                  w: 12,
+                  h: 4,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final poster = find.byType(RawImage);
+      await _wait(tester, () => poster.evaluate().isNotEmpty);
+      final play = find.byTooltip('Play');
+      expect(tester.getSize(poster).height, inExclusiveRange(0, 192));
+      expect(
+        tester.getRect(play).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(Card)).bottom),
+      );
+      expect(play.hitTestable(), findsOneWidget);
+      await tester.tap(play);
+      await tester.pumpAndSettle();
+      expect(scope.clips, ['https://example.com/clip']);
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+    variant: TargetPlatformVariant(const {
+      TargetPlatform.linux,
+      TargetPlatform.android,
+    }),
+  );
 
   for (final video in [false, true]) {
     testWidgets(

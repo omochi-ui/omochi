@@ -314,7 +314,7 @@ function socketPath(transport: LocalServerTransport): string {
   return endpoint.path;
 }
 
-test('queued actions expire at surface recreation', async (t) => {
+test('queued and unread actions expire at surface recreation', async (t) => {
   const transport = new LocalServerTransport({
     serviceId: 'app',
     runtimeDir: await runtimeDir(t),
@@ -345,20 +345,46 @@ test('queued actions expire at surface recreation', async (t) => {
       context: {},
     },
   });
+  const sibling = {
+    version: '1.0' as const,
+    createSurface: { surfaceId: 'other', catalogId: 'test' },
+  };
+  const deletion = {
+    version: '1.0' as const,
+    deleteSurface: { surfaceId: 'main' },
+  };
+  await transport.send(sibling);
+  assert.deepEqual(await next(), sibling);
+  await transport.send(deletion); // The first create must not require a reconnect.
   await transport.send(create);
-  await next();
+  assert.deepEqual(await next(), create);
   const iterator = transport[Symbol.asyncIterator]();
   send('first');
   send('expired');
   while (transport['received'].length < 2) await Bun.sleep(1);
   assert.deepEqual((await iterator.next()).value, action('first'));
-  await transport.send({
-    version: '1.0',
-    deleteSurface: { surfaceId: 'main' },
+  const closed = new Promise<void>((resolve) =>
+    socket.once('close', () => resolve()),
+  );
+  // Closing with unread bytes may reset the socket instead of returning EOF.
+  socket.once('error', (error: NodeJS.ErrnoException) => {
+    assert.equal(error.code, 'ECONNRESET');
   });
+  send('unread');
+  await transport.send(deletion);
   await transport.send(create);
-  await next();
-  await next();
-  send('fresh');
+  await closed;
+
+  const fresh = connectClient(socketPath(transport));
+  t.after(() => {
+    fresh.socket.destroy();
+  });
+  assert.deepEqual(await fresh.next(), sibling);
+  assert.deepEqual((await fresh.next()).createSurface, {
+    surfaceId: 'main',
+    catalogId: 'test',
+  });
+  await fresh.next();
+  fresh.socket.write(JSON.stringify(action('fresh')) + '\n');
   assert.deepEqual((await iterator.next()).value, action('fresh'));
 });

@@ -74,7 +74,9 @@ impl Reconciler {
                 &declaration.catalog_id
             });
             for (_, node) in &component_values {
-                if !crate::snapshot::valid_common(&Value::Object(node.clone()), &catalog) {
+                let node = Value::Object(node.clone());
+                crate::snapshot::depth(&node, 4).map_err(|e| Error::Declaration(e.to_string()))?;
+                if !crate::snapshot::valid_common(&node, &catalog) {
                     return Err(Error::Declaration("invalid component".into()));
                 }
             }

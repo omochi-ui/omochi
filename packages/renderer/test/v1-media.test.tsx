@@ -12,6 +12,7 @@ function renderMedia(
   scopedImages = false,
   imageScope?: BrowserImageScope,
   clip = 'asset:clip',
+  mediaBase = 'https://media.example/',
 ) {
   const catalog = createV1Catalog(policy);
   const renderer = createA2uiRenderer({ catalogs: [catalog], onMessage() {} });
@@ -20,7 +21,7 @@ function renderMedia(
   const requests: string[] = [];
   const resolveResource = (uri: string) => {
     requests.push(uri);
-    return uri.replace('asset:', 'https://media.example/');
+    return uri.replace('asset:', mediaBase);
   };
   const text = '![label](https://media.example/markdown.png)';
   const log = '![log](report.png) **failed**';
@@ -119,6 +120,23 @@ test('native 1.0 uses host media URLs and honors a plain text override', (t) => 
   expect(view.container.textContent).toContain('Description');
   expect(view.container.textContent).toContain(view.log);
   expect(view.requests).not.toContain('report.png');
+});
+
+test('protocol-relative URLs never reach native media attributes after host resolution', (t) => {
+  const view = renderMedia(
+    'native',
+    false,
+    undefined,
+    '//media.example/clip.mp4',
+    '//media.example/',
+  );
+  t.after(view.dispose);
+  const video = view.container.querySelector('video')!;
+  const audio = view.container.querySelector('audio')!;
+  expect(video.hasAttribute('src')).toBe(false);
+  expect(video.hasAttribute('poster')).toBe(false);
+  expect(audio.hasAttribute('src')).toBe(false);
+  expect(view.container.querySelector('img')?.hasAttribute('src')).toBe(false);
 });
 
 test('scoped Markdown never falls back to URL fetching when scopes are missing or expired', (t) => {
