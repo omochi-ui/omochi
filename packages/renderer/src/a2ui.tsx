@@ -1,4 +1,5 @@
 import {
+  jsonBytes,
   parseSurfaceMessage,
   validateReplayDepth,
   type ClientMessage,
@@ -204,7 +205,15 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
           if (message.version === '1.0') {
             parseSurfaceMessage(message);
             if ('createSurface' in message) {
-              validateReplayDepth(message.createSurface.dataModel);
+              const { dataModel } = message.createSurface;
+              validateReplayDepth(dataModel);
+              // With a budget, applyDirectCreate validates the whole message.
+              if (
+                options.restrictDataKeys &&
+                !budget &&
+                dataModel !== undefined
+              )
+                jsonBytes(dataModel);
               applyDirectCreate(processor, message, budget);
             } else if (!surface) {
               if ('deleteSurface' in message) continue;

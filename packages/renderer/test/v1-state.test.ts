@@ -61,6 +61,37 @@ test('a rejected inline create leaves no surface or notifications and can be ret
   ).toEqual({ hello: null });
 });
 
+test('unbudgeted inline models use the same key policy as subsequent patches', (t) => {
+  const create = (vehicle: Record<string, string>) =>
+    ({
+      version,
+      createSurface: { ...main, dataModel: { vehicle } },
+    }) as const;
+  const count = {
+    version,
+    updateDataModel: { surfaceId: main.surfaceId, path: '/count', value: 1 },
+  } as const;
+  const literal = { constructor: 'Acme' };
+  for (const restrictDataKeys of [true, false]) {
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      restrictDataKeys,
+      onMessage() {},
+    });
+    t.after(() => renderer.close());
+    if (restrictDataKeys) {
+      expect(() => renderer.apply([create(literal)])).toThrow();
+      expect(
+        renderer.processor.model.getSurface(main.surfaceId),
+      ).toBeUndefined();
+    }
+    const vehicle = restrictDataKeys ? { make: 'Acme' } : literal;
+    renderer.apply([create(vehicle), count]);
+    const surface = renderer.processor.model.getSurface(main.surfaceId)!;
+    expect(surface.dataModel.get('/')).toEqual({ vehicle, count: 1 });
+  }
+});
+
 test('standalone updates and snapshot replay retain literal model keys but reject them in paths', (t) => {
   const renderer = setup();
   t.after(() => renderer.close());
