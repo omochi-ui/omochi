@@ -56,6 +56,8 @@ function validateBasicMessage(message) {
     assert.equal(message.createSurface.catalogId, catalog.$id);
   for (const node of (message.createSurface ?? message.updateComponents)
     ?.components ?? []) {
+    for (const key of ['metadata', 'checks', 'accessibility', 'catalogId'])
+      assert(!Object.hasOwn(node, key), `legacy Basic attribute ${key}`);
     if (Object.hasOwn(node, '@catalogId'))
       assert.equal(node['@catalogId'], catalog.$id);
     const validate = ajv.getSchema(
@@ -65,9 +67,29 @@ function validateBasicMessage(message) {
     validateComponentCalls(node);
   }
 }
-for (const action of fixture('actions')) {
-  assert(inbound(action), ajv.errorsText(inbound.errors));
+function validateBasicAction(message) {
+  assert(inbound(message), ajv.errorsText(inbound.errors));
+  assert(message.action, 'expected a Basic action');
+  if (Object.hasOwn(message.action, 'catalogId'))
+    assert.equal(message.action.catalogId, catalog.$id);
 }
+const actions = fixture('actions');
+for (const message of actions) validateBasicAction(message);
+const sample = structuredClone(actions[0]);
+sample.action.catalogId = catalog.$id;
+validateBasicAction(sample);
+sample.action.catalogId = 'other';
+assert.throws(() => validateBasicAction(sample));
+const rpc = {
+  version: '1.0',
+  callAgentFunction: {
+    surfaceId: 'main',
+    functionCallId: 'test',
+    callFunction: { '@call': 'example', catalogId: catalog.$id, args: {} },
+  },
+};
+assert(inbound(rpc), ajv.errorsText(inbound.errors));
+assert.throws(() => validateBasicAction(rpc), /expected a Basic action/);
 const invalid = fixture('invalid');
 for (const message of invalid.schema) assert(!outbound(message));
 for (const message of invalid.inbound) assert(!inbound(message));
@@ -104,7 +126,10 @@ function validateCalls(value) {
     for (const argument of Object.values(value.args ?? {}))
       validateCalls(argument);
   } else {
-    for (const item of Object.values(value)) validateCalls(item);
+    for (const [key, item] of Object.entries(value)) {
+      assert(!/^@(?!@)/.test(key), `unescaped literal key ${key}`);
+      validateCalls(item);
+    }
   }
 }
 // Visit only Basic expression sites. Metadata and static properties are data.
@@ -136,6 +161,11 @@ delete create.createSurface.catalogId;
 assert.throws(() => validateBasicMessage(create));
 const update = structuredClone(basic.initialMessages[1]);
 const text = update.updateComponents.components[0];
+for (const key of ['metadata', 'checks', 'accessibility', 'catalogId']) {
+  text[key] = {};
+  assert.throws(() => validateBasicMessage(update), /legacy Basic attribute/);
+  delete text[key];
+}
 text['@catalogId'] = 'other';
 assert.throws(() => validateBasicMessage(update));
 text['@catalogId'] = catalog.$id;
@@ -145,7 +175,10 @@ const context = update.updateComponents.components.find(
 ).action.event.context;
 context.input = { temperature: { '@path': 123 } };
 assert.throws(() => validateBasicMessage(update));
-context.input = { temperature: { '@@path': 123 } };
+context.input = { temperature: { '@type': 'hot' } };
+assert.throws(() => validateBasicMessage(update), /unescaped literal key/);
+context['@type'] = 'context field';
+context.input = { temperature: { '@@path': 123, '@@type': 'hot' } };
 validateBasicMessage(update);
 create.createSurface.catalogId = catalog.$id;
 create.createSurface.dataModel = { temperature: { '@path': 123 } };
