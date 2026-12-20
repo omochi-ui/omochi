@@ -212,6 +212,35 @@ class WireTests(unittest.TestCase):
             snapshot.messages()[1]["updateComponents"]["components"], components
         )
 
+    def test_component_depth_rejection_does_not_advance_data(self) -> None:
+        reconciler = Reconciler(version="1.0")
+        snapshot = A2uiSnapshot()
+
+        def render(depth: int, z: int) -> list[dict[str, Any]]:
+            detail: Any = "hi"
+            for _ in range(depth):
+                detail = [detail]
+            props = {"text": "label", "metadata": {"extensions": {"detail": detail}}}
+            return reconciler.render(
+                Declaration(
+                    "main",
+                    fixture("basic")["declaration"]["catalogId"],
+                    Node("root", "Text", props),
+                    {"z": z},
+                )
+            )
+
+        for message in render(0, 0):
+            snapshot.apply(message)
+        with self.assertRaisesRegex(DeclarationError, "replay depth"):
+            render(121, 1)
+        retry = render(0, 1)
+        self.assertEqual(len(retry), 1)
+        self.assertEqual(retry[0]["updateDataModel"]["value"], 1)
+        for message in retry + render(120, 2):
+            snapshot.apply(message)
+        self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 2)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
