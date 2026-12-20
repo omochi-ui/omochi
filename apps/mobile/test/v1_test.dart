@@ -135,6 +135,23 @@ void main() {
           ),
           findsWidgets,
         );
+      } else if (root['component'] == 'CheckBox') {
+        expect(find.text('OK'), findsOneWidget);
+        final box = tester.widget<modern.Checkbox>(
+          find.byType(modern.Checkbox),
+        );
+        expect(box.value, isFalse);
+      } else if (root['component'] == 'ChoicePicker') {
+        expect(find.text('S'), findsOneWidget);
+        final group = tester.widget<modern.RadioGroup<String>>(
+          find.byType(modern.RadioGroup<String>),
+        );
+        expect(group.groupValue, 's');
+      } else if (root['value'] is Map && root['value']['@call'] != null) {
+        final input = tester.widget<modern.TextField>(
+          find.byType(modern.TextField),
+        );
+        expect(input.controller?.text, 'OK');
       } else {
         final input = find.byType(modern.TextField);
         final path = root['value']['@path'] as String;
@@ -145,6 +162,8 @@ void main() {
         // matcher. An optional unanchored group can match every input.
         final samples = [
           'valid',
+          '{abc}',
+          '\t',
           'BAD',
           '1234567890',
           r'\Ab',

@@ -11,10 +11,19 @@ void _validate(Object? value, String? catalog, int depth) {
   if (depth >= 127) _invalid();
   if (value is Map) {
     if (catalog != null &&
-        value.containsKey('@call') &&
-        value.containsKey('catalogId') &&
-        value['catalogId'] != catalog) {
-      _invalid();
+        (value.containsKey('@path') || value.containsKey('@call'))) {
+      if (!_expression(value) ||
+          value.containsKey('catalogId') && value['catalogId'] != catalog) {
+        _invalid();
+      }
+      // Argument names, like event context keys, are fields. Validate
+      // their values as expressions without interpreting the map itself.
+      if (value['args'] case final Map args) {
+        for (final arg in args.values) {
+          _validate(arg, catalog, depth + 2);
+        }
+      }
+      return;
     }
     for (final child in value.values) {
       _validate(child, catalog, depth + 1);
