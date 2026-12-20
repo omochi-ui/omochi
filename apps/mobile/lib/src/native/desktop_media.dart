@@ -150,11 +150,13 @@ class _DesktopMediaState extends State<DesktopMedia>
         Text(widget.video ? l.mediaVideo : l.mediaAudio),
         if (widget.description case final String label) Text(label),
         if (_player == null && _request == null && widget.poster != null)
-          widget.poster!,
+          Flexible(child: widget.poster!),
         if (_image case final ui.Image image)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 360, maxWidth: 640),
-            child: RawImage(image: image, fit: BoxFit.contain),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360, maxWidth: 640),
+              child: RawImage(image: image, fit: BoxFit.contain),
+            ),
           ),
         if (_failure case final failure?)
           Text(switch (failure) {

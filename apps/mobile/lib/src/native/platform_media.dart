@@ -159,7 +159,7 @@ class _PlatformMediaState extends State<PlatformMedia>
         children: [
           Text(widget.video ? l.mediaVideo : l.mediaAudio),
           Text(widget.description),
-          _controls(context),
+          Flexible(child: _controls(context)),
         ],
       ),
     );
@@ -175,7 +175,7 @@ class _PlatformMediaState extends State<PlatformMedia>
           if (_request != null)
             const CircularProgressIndicator()
           else ...[
-            if (widget.poster != null) widget.poster!,
+            if (widget.poster != null) Flexible(child: widget.poster!),
             if (widget.load == null) Text(l.mediaConnectionUnsupported),
             if (_failed) Text(l.mediaFailed),
             IconButton(
@@ -195,9 +195,11 @@ class _PlatformMediaState extends State<PlatformMedia>
           if (value.hasError)
             Text(l.mediaUnsupported)
           else if (widget.video)
-            AspectRatio(
-              aspectRatio: value.aspectRatio,
-              child: VideoPlayer(player),
+            Flexible(
+              child: AspectRatio(
+                aspectRatio: value.aspectRatio,
+                child: VideoPlayer(player),
+              ),
             ),
           Row(
             children: [
