@@ -372,7 +372,7 @@ def properties(
         site = component + "." + path
         if (
             kind == "expression"
-            or path in _COMMON
+            or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             encoded = expression(value)

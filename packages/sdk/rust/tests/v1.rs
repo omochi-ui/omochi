@@ -8,6 +8,9 @@ fn catalog_sites() {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("metadata", "literal"),
+            ("accessibility", "literal"),
+            ("accessibility.label", "child"),
+            ("checks", "literal"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),
