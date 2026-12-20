@@ -36,6 +36,8 @@ class _OutboundPeer:
         # when empty, so releasing a frame never leaves uncharged buffered bytes.
         writer.transport.set_write_buffer_limits(high=0, low=0)
         self.pending_bytes = 0
+        self.retired: set[str] = set()
+        self._retired_bytes = 0
         self.closed = False
         self._frames: deque[bytes] = deque()
         self._ready = asyncio.Event()
@@ -54,6 +56,14 @@ class _OutboundPeer:
         if self._reserve(frame):
             self._frames.append(frame)
             self._ready.set()
+
+    def retire(self, surface_id: str) -> None:
+        if self.closed or surface_id in self.retired:
+            return
+        self.retired.add(surface_id)
+        self._retired_bytes += len(surface_id.encode())
+        if len(self.retired) > 1024 or self._retired_bytes > 64 * 1024:
+            self.abort()
 
     def abort(self) -> None:
         if self.closed:
@@ -250,9 +260,27 @@ class LocalServerTransport(Transport):
     async def send(self, message: dict[str, Any]) -> None:
         await self.start()
         if not is_resource(message):
+            delete = message.get("deleteSurface")
+            target = delete.get("surfaceId") if isinstance(delete, dict) else None
+            existed = (
+                isinstance(target, str) and self._snapshot.version(target) is not None
+            )
             self._snapshot.apply(message)
             if "deleteSurface" in message:
-                self._queue.discard_surface(message["deleteSurface"]["surfaceId"])
+                if not existed and message["version"] == "1.0":
+                    return
+                surface_id = message["deleteSurface"]["surfaceId"]
+                self._queue.discard_surface(surface_id)
+                if existed:
+                    for client in self._clients:
+                        client.retire(surface_id)
+            elif "createSurface" in message:
+                # JSONL has no acknowledgement. An old click may still be in
+                # the socket even after the replacement has been written.
+                surface_id = message["createSurface"]["surfaceId"]
+                for client in self._clients:
+                    if surface_id in client.retired:
+                        client.abort()
         frame = _encode_frame(message)
         for client in list(self._clients):
             client.enqueue(frame)
@@ -359,7 +387,7 @@ class LocalServerTransport(Transport):
                 elif not _is_client_message(message):
                     break
                 # Valid client error reports carry no action; keep the connection open.
-                if "error" in message:
+                if "error" in message or surface_id in client.retired:
                     continue
                 # A2UI extensions must not select the Runtime's legacy command API.
                 message.pop("type", None)

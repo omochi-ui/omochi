@@ -5,6 +5,7 @@ import {
   jsonBytes,
   planDataPatch,
   MAX_JSON_DEPTH,
+  type JsonKeyPolicy,
   type V1Message,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
@@ -15,7 +16,8 @@ import { MessageProcessor, type ComponentApi } from '@a2ui/web_core';
 export function applyDirectDataPatch<T extends ComponentApi>(
   processor: MessageProcessor<T>,
   message: V1Message,
-  budget?: RenderBudget,
+  budget: RenderBudget | undefined,
+  keys: JsonKeyPolicy,
 ): void {
   if (!('updateDataModel' in message)) throw new SessionFault('RenderError');
   const update = message.updateDataModel;
@@ -28,6 +30,7 @@ export function applyDirectDataPatch<T extends ComponentApi>(
     update.value !== null,
     update.value,
     true,
+    keys,
   );
   if (plan.maxDepth + 2 > MAX_JSON_DEPTH)
     throw new SessionFault('ProtocolError');

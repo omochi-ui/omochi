@@ -119,7 +119,11 @@ export function flatten(
   };
   const scopes = new Map<string, v1.IndexScope>();
   const visit = (node: NodeIR): string => {
-    const scope: v1.IndexScope = { usesIndex: false, children: [] };
+    const scope: v1.IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+    };
     const id = modern ? v1.componentId(node.key) : node.key;
     const value: JsonObject = {
       id,
@@ -164,6 +168,7 @@ export function flatten(
       throw new DeclarationError('duplicate component key ' + node.key);
     if (modern) {
       try {
+        validateReplayDepth(value, 4);
         validateCatalog(
           value,
           catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,

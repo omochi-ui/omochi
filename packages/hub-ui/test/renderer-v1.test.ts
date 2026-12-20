@@ -188,7 +188,7 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
       handle,
       message: { version: '1.0', ...body },
     });
-  for (const surfaceId of ['a', 'b']) {
+  const create = (surfaceId: string) =>
     deliver(surfaceId, {
       createSurface: {
         surfaceId,
@@ -203,10 +203,35 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
         ],
       },
     });
-  }
+  sent.length = 0;
+  create('b');
   const views = state.processor!.model;
   const sibling = views.getSurface('b')!;
   sibling.dataModel.set('/unsent', 'draft');
+  deliver('unsupported', {
+    createSurface: {
+      surfaceId: 'unsupported',
+      catalogId: 'https://example.org/unsupported',
+      components: [{ id: 'root', component: 'Badge' }],
+    },
+  });
+  deliver('b', {
+    updateDataModel: { surfaceId: 'b', path: '/hello', value: 'world' },
+  });
+  assert.deepEqual(
+    sent.map((frame) => JSON.parse(frame)),
+    [
+      { omochi: 'images/1', kind: 'ack', sequence: 1 },
+      { omochi: 'images/1', kind: 'reject', sequence: 2 },
+      { omochi: 'images/1', kind: 'ack', sequence: 3 },
+    ],
+  );
+  assert.equal(views.getSurface('unsupported'), undefined);
+  assert.equal(views.getSurface('b'), sibling);
+  assert.equal(sibling.dataModel.get('/unsent'), 'draft');
+  assert.equal(sibling.dataModel.get('/hello'), 'world');
+
+  create('a');
   sent.length = 0;
   deliver('a', {
     updateDataModel: {
@@ -221,8 +246,8 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   assert.deepEqual(
     sent.map((frame) => JSON.parse(frame)),
     [
-      { omochi: 'images/1', kind: 'reject', sequence: 3 },
-      { omochi: 'images/1', kind: 'ack', sequence: 4 },
+      { omochi: 'images/1', kind: 'reject', sequence: 5 },
+      { omochi: 'images/1', kind: 'ack', sequence: 6 },
     ],
   );
   assert.equal(views.getSurface('a'), undefined);

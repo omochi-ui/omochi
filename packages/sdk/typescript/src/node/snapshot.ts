@@ -20,7 +20,10 @@ export class A2uiSnapshot {
       this.pending.get(message) === this.generations.get(id)
     );
   }
-  apply(message: A2UIMessage, received?: ReceiveQueue<JsonObject>): void {
+  apply(
+    message: A2UIMessage,
+    received?: ReceiveQueue<JsonObject>,
+  ): ReturnType<SharedSnapshot['apply']> {
     const applied = this.snapshot.apply(message);
     if ('createSurface' in applied)
       this.generations.set(applied.createSurface.surfaceId, this.epoch);
@@ -29,6 +32,7 @@ export class A2uiSnapshot {
         this.epoch++;
       received?.retain((item) => this.isCurrent(item));
     }
+    return applied;
   }
   messages(): A2UIMessage[] {
     return this.snapshot.messages() as A2UIMessage[];
