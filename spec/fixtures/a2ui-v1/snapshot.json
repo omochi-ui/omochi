@@ -252,8 +252,42 @@
               }
             }
           }
+        },
+        {
+          "id": "東京・大阪",
+          "component": "Text",
+          "text": "ok",
+          "@metadata": {
+            "extensions": {
+              "東京・大阪": {
+                "@path": 123
+              }
+            }
+          }
         }
       ]
+    }
+  },
+  "invalidInputs": [
+    {
+      "temperature": {
+        "call": "formatNumber",
+        "args": {
+          "value": true
+        }
+      }
+    },
+    {
+      "call": "formatString",
+      "args": {
+        "value": false
+      }
+    }
+  ],
+  "retryInput": {
+    "call": "formatString",
+    "args": {
+      "value": "ok"
     }
   }
 }

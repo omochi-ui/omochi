@@ -1,3 +1,4 @@
+import { validMetadata } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';

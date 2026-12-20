@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ._xid import IDENTIFIER
 from .errors import DeclarationError, ProtocolError
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -430,7 +431,7 @@ def valid_metadata(value: Any) -> bool:
         isinstance(value, dict)
         and value.keys() <= {"extensions"}
         and isinstance(value.get("extensions", {}), dict)
-        and all(key.isidentifier() for key in value.get("extensions", {}))
+        and all(IDENTIFIER.fullmatch(key) for key in value.get("extensions", {}))
     )
 
 
