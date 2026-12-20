@@ -45,6 +45,7 @@ for (const message of [
   ...basic.initialMessages,
   ...basic.afterActionMessages,
   ...snapshot.messages,
+  snapshot.contextMap,
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
   ...fixture('data-model').flatMap((test) => test.messages),

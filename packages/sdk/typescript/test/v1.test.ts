@@ -139,9 +139,10 @@ test('direct TextField declarations require a value', () => {
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
-  const { messages, expectedData } = fixture('snapshot');
+  const { messages, expectedData, contextMap } = fixture('snapshot');
   const snapshot = new A2uiSnapshot();
   for (const message of messages) snapshot.apply(message);
+  snapshot.apply(contextMap);
   const replay = snapshot.messages();
   assert.deepEqual(replay[2]!.updateDataModel, {
     surfaceId: 'main',
