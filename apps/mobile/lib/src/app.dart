@@ -13,6 +13,7 @@ import 'local_boards.dart';
 import 'messages.dart';
 import 'models.dart';
 import 'native/protocol.dart';
+import 'native/surface_interaction.dart';
 import 'remote_connections.dart';
 import 'remote_boards.dart';
 import 'remote/navigation_controller.dart';
@@ -524,10 +525,9 @@ class _MobileHomeState extends State<MobileHome> with WidgetsBindingObserver {
                                     Expanded(child: InputReview(hub, surface))
                                   else
                                     Expanded(
-                                      child: IgnorePointer(
-                                        ignoring:
-                                            hub.remoteClient != null &&
-                                            !hub.remoteClient!.interact,
+                                      child: SurfaceInteraction(
+                                        interact:
+                                            hub.remoteClient?.interact ?? true,
                                         child: A2uiSurface(
                                           key: ValueKey(
                                             '${hub.rendererVersion}/${surfaceContext!.id}',
