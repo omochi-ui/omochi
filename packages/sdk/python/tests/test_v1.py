@@ -340,6 +340,14 @@ class WireTests(unittest.TestCase):
                 for message in initial:
                     client.apply(message)
                 client.apply(case["edit"])
+                if "beforeSync" in case:
+                    synced = Reconciler(version="1.0")
+                    declaration.data = case["beforeSync"]
+                    synced.render(declaration)
+                    synced.sync_data("main", case["before"])
+                    declaration.data = case["rejected"]
+                    with self.assertRaises(DeclarationError):
+                        synced.render(declaration)
                 declaration.data = case["rejected"]
                 with self.assertRaises(DeclarationError):
                     reconciler.render(declaration)

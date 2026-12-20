@@ -22,7 +22,7 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 class SurfaceSnapshot:
     catalog_id: str
     components: dict[str, dict[str, Any]]
-    bindings: set[str]
+    scopes: dict[str, IndexScope]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -108,7 +108,7 @@ def _bindings(
 def _draft_parents(
     previous: SurfaceSnapshot, current: set[str], data: dict[str, Any]
 ) -> set[str]:
-    old = previous.bindings
+    old = _bindings(previous.components, previous.scopes, previous.data)
     surviving = old & current
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")
@@ -184,7 +184,6 @@ class Reconciler:
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
         components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
-        bindings = _bindings(components, scopes, declaration.data)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
 
@@ -217,7 +216,11 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            protected = _draft_parents(previous, bindings, declaration.data)
+            protected = _draft_parents(
+                previous,
+                _bindings(components, scopes, declaration.data),
+                declaration.data,
+            )
             for path, has_value, value in _data_diff(
                 previous.data, declaration.data, protected
             ):
@@ -240,7 +243,7 @@ class Reconciler:
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
-            bindings=bindings,
+            scopes=scopes,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )

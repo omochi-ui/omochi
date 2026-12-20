@@ -60,7 +60,7 @@ fn expression(value: &Value) -> Value {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     uses_index: bool,
     pub(crate) children: Vec<String>,

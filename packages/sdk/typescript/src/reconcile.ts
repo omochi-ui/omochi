@@ -17,7 +17,7 @@ import type {
 interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
-  bindings: Set<string>;
+  scopes: Map<string, IndexScope>;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -129,7 +129,7 @@ function draftParents(
   current: Set<string>,
   data: JsonObject,
 ) {
-  const old = previous.bindings;
+  const old = inputPaths(previous.components, previous.scopes, previous.data);
   const surviving = new Set([...old].filter((path) => current.has(path)));
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs)) {
@@ -227,7 +227,6 @@ export class Reconciler {
       declaration.catalogId,
       sites,
     );
-    const bindings = inputPaths(components, scopes, declaration.data);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     if (previous && previous.catalogId !== declaration.catalogId) {
@@ -253,7 +252,7 @@ export class Reconciler {
       if (changed.length) messages.push(wire.components(changed));
       const protectedParents = draftParents(
         previous,
-        bindings,
+        inputPaths(components, scopes, declaration.data),
         declaration.data,
       );
       for (const change of dataDiff(
@@ -288,7 +287,7 @@ export class Reconciler {
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
-      bindings,
+      scopes,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });

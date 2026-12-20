@@ -911,7 +911,7 @@ mod tests {
         let surface = lifetime.child_token();
         let tab = CancellationToken::new();
         let action = |name: &str, subscription: &CancellationToken| OutboundAction {
-            message: json!({"version":"v0.9","action":{"surfaceId":"main","name":name}}),
+            message: json!({"version":"1.0","action":{"surfaceId":"main","name":name,"sourceComponentId":"root","timestamp":"2026-01-01T00:00:00Z","context":{}}}),
             scope: Some((surface.clone(), subscription.clone())),
         };
         let first = action("admitted", &tab);

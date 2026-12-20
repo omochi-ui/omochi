@@ -573,6 +573,9 @@
         }
       ]
     },
+    "beforeSync": {
+      "rows": []
+    },
     "before": {
       "rows": [
         {}

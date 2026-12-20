@@ -10,7 +10,7 @@ use crate::wire::{SurfaceWire, WireVersion, flatten};
 struct Snapshot {
     catalog_id: String,
     components: BTreeMap<String, JsonObject>,
-    bindings: BTreeSet<String>,
+    scopes: BTreeMap<String, crate::v1::IndexScope>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
 }
@@ -83,7 +83,6 @@ impl Reconciler {
             }
         }
         let after = Value::Object(declaration.data.clone());
-        let bindings = input_paths(&components, &scopes, &after);
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         if previous
@@ -108,7 +107,12 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             let before = Value::Object(previous.data);
-            let protected = draft_parents(&previous.bindings, &bindings, &before, &after);
+            let protected = draft_parents(
+                &input_paths(&previous.components, &previous.scopes, &before),
+                &input_paths(&components, &scopes, &after),
+                &before,
+                &after,
+            );
             for change in data_diff(&before, &after, "", &protected) {
                 if protected.contains(&change.path) {
                     return Err(Error::Declaration(
@@ -162,7 +166,7 @@ impl Reconciler {
             Snapshot {
                 catalog_id: declaration.catalog_id,
                 components,
-                bindings,
+                scopes,
                 data: declaration.data,
                 locals: declaration.locals,
             },
