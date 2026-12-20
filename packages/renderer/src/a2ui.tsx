@@ -8,7 +8,11 @@ import {
 import type { ServerMessage } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 import { installCatalogValidation } from './catalog.js';
-import { guardTemplateData, validateExpansion } from './expansion.js';
+import {
+  guardTemplateData,
+  orderComponentUpdates,
+  validateExpansion,
+} from './expansion.js';
 import {
   createActionMessage,
   messageSurfaceId,
@@ -225,12 +229,16 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
                 budget,
                 budget || options.restrictDataKeys ? 'restricted' : 'literal',
               );
-            } else {
-              if ('updateComponents' in message) {
-                validateExpansion(surface, message.updateComponents.components);
-              }
-              processor.processMessages([message]);
-            }
+            } else if ('updateComponents' in message) {
+              const update = message.updateComponents;
+              const components = orderComponentUpdates(
+                surface,
+                update.components,
+              );
+              processor.processMessages([
+                { ...message, updateComponents: { ...update, components } },
+              ]);
+            } else processor.processMessages([message]);
           } else if (
             'updateDataModel' in message &&
             options.dataModelUpdates !== 'processor'

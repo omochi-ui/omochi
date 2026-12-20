@@ -25,6 +25,9 @@ function forEachChild(
   child: (value: unknown) => void,
 ) {
   for (const [key, ref] of fields) {
+    // ComponentCommon describes the envelope id with the same schema as a
+    // child reference. Nested ids below this level may still be real edges.
+    if (key === 'id') continue;
     const value: unknown = props[key];
     if (!Array.isArray(value)) {
       child(value);
@@ -66,6 +69,37 @@ function sameChildren(
   return same && index === previous.length;
 }
 
+class ExpansionCycle extends SessionFault {}
+
+/** Preserve wire order unless a prefix is cyclic. In that case inspect the
+ * completed graph first, then install its children before their parents.
+ * Check all prefixes again in the actual installation order before publishing. */
+export function orderComponentUpdates<
+  T extends ComponentApi,
+  U extends Definition,
+>(surface: SurfaceModel<T>, updates: U[]): U[] {
+  try {
+    validateExpansion(surface, updates);
+    return updates;
+  } catch (error) {
+    if (!(error instanceof ExpansionCycle) || updates.length < 2) throw error;
+  }
+  const order = new Set<string>();
+  validateExpansion(surface, updates, undefined, order);
+  const pending = new Map(updates.map((node) => [node.id, node]));
+  const sorted: U[] = [];
+  for (const id of order) {
+    const update = pending.get(id);
+    if (update) {
+      sorted.push(update);
+      pending.delete(id);
+    }
+  }
+  for (const node of pending.values()) sorted.push(node);
+  validateExpansion(surface, sorted);
+  return sorted;
+}
+
 /**
  * Web Core caps each template separately. Count the edges from the root
  * before the resolver instantiates them, including repeats and placeholders.
@@ -75,6 +109,7 @@ export function validateExpansion<T extends ComponentApi>(
   surface: SurfaceModel<T>,
   updates: readonly Definition[] = [],
   candidate: () => DataModel = () => surface.dataModel,
+  finalOrder?: Set<string>,
 ): number {
   const legacy = surface.protocolVersion === 'v0.9';
   const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
@@ -85,11 +120,8 @@ export function validateExpansion<T extends ComponentApi>(
   function visit(id: string, path: string) {
     // Reject this message before mutation. This is not a session-wide
     // allocation failure: other surfaces and their drafts remain usable.
-    if (
-      ++instances > maxSurfaceInstances ||
-      ancestors.size > MAX_GLOBAL_DEPTH ||
-      ancestors.has(id)
-    )
+    if (ancestors.has(id)) throw new ExpansionCycle('ProtocolError');
+    if (++instances > maxSurfaceInstances || ancestors.size > MAX_GLOBAL_DEPTH)
       throw new SessionFault('ProtocolError');
 
     const change = changes.get(id);
@@ -124,6 +156,7 @@ export function validateExpansion<T extends ComponentApi>(
     }
     forEachChild(props, extractRefFields(api.schema, options), child);
     ancestors.delete(id);
+    finalOrder?.add(id);
   }
   // Core notifies mounted resolvers as each definition is installed, even
   // inside batchWrite. Check the prefix before any change that can remove
@@ -149,7 +182,7 @@ export function validateExpansion<T extends ComponentApi>(
       sameChildren(fields, old.properties, update)
     )
       continue;
-    if (repeated || (changes.size && fields?.size)) {
+    if (!finalOrder && (repeated || (changes.size && fields?.size))) {
       visit(surface.rootId, '/');
       instances = 0;
     }
