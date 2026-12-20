@@ -235,16 +235,40 @@ fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
 }
 
 fn resolve(base: &str, path: &str) -> String {
-    match path {
-        "" | "." => base.to_owned(),
-        p if p.starts_with('/') => p.to_owned(),
-        _ => format!("{base}/{path}"),
+    if matches!(path, "" | ".") {
+        return base.to_owned();
     }
+    let mut resolved = if path.starts_with('/') {
+        String::new()
+    } else {
+        base.to_owned()
+    };
+    for segment in path.split('/').filter(|s| !s.is_empty()) {
+        resolved.push('/');
+        resolved.push_str(segment);
+    }
+    resolved
 }
 
-// A component may be referenced at the root and at multiple template rows.
 fn input_paths(components: &BTreeMap<String, JsonObject>, data: &Value) -> BTreeSet<String> {
+    // Absolute paths are independent of child placement, even for custom
+    // catalog slots or templates backed by client-owned local data.
     let mut paths = BTreeSet::new();
+    let mut relative = false;
+    for path in components
+        .values()
+        .filter_map(|node| node.get("value")?.get("@path")?.as_str())
+    {
+        if path.starts_with('/') {
+            paths.insert(resolve("", path));
+        } else {
+            relative = true;
+        }
+    }
+    if !relative {
+        return paths;
+    }
+    // A component may be referenced at the root and at multiple template rows.
     let mut seen = BTreeSet::new();
     let mut pending = vec![("root", String::new())];
     while let Some((id, base)) = pending.pop() {

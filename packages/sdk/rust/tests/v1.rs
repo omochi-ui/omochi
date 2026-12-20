@@ -181,6 +181,9 @@ fn v1_data() {
         if let Some(path) = case.get("binding") {
             declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();
         }
+        if let Some(locals) = case.get("locals") {
+            declaration.locals = serde_json::from_value(locals.clone()).unwrap();
+        }
         if let Some(root) = case.get("root") {
             declaration.root = serde_json::from_value(root.clone()).unwrap();
         }

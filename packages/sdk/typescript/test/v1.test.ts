@@ -141,6 +141,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     binding,
     root,
     afterRoot,
+    locals,
     expectedKey = 'inputs',
   } of fixture('data-model')) {
     const { declaration } = fixture('basic');
@@ -151,6 +152,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
         component: 'TextField',
         props: { label: 'Input', value: { path: binding } },
       };
+    if (locals) declaration.locals = locals;
     if (root) declaration.root = root;
     const initial = r.render({ ...declaration, data: before });
     const client = new A2uiSnapshot();

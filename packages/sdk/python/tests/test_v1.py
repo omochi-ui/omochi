@@ -309,6 +309,8 @@ class WireTests(unittest.TestCase):
                     "TextField",
                     {"label": "Input", "value": {"path": case["binding"]}},
                 )
+            if "locals" in case:
+                declaration.locals = case["locals"]
             if "root" in case:
                 declaration.root = node(case["root"])
             initial = reconciler.render(declaration)

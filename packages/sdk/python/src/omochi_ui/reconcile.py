@@ -62,16 +62,27 @@ def _lookup(data: dict[str, Any], path: str) -> Any:
 
 
 def _resolve(base: str, path: str) -> str:
-    if path.startswith("/"):
-        return path
     if path in ("", "."):
         return base
-    return base + "/" + path
+    prefix = "" if path.startswith("/") else base
+    return prefix + "".join("/" + part for part in path.split("/") if part)
 
 
 def _bindings(components: dict[str, dict[str, Any]], data: dict[str, Any]) -> set[str]:
-    # A component may be referenced at the root and at multiple template rows.
+    # Absolute paths are independent of child placement, even for custom
+    # catalog slots or templates backed by client-owned local data.
     paths: set[str] = set()
+    relative = False
+    for component in components.values():
+        bound = component.get("value")
+        if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
+            if bound["@path"].startswith("/"):
+                paths.add(_resolve("", bound["@path"]))
+            else:
+                relative = True
+    if not relative:
+        return paths
+    # A component may be referenced at the root and at multiple template rows.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
     while pending:

@@ -70,13 +70,31 @@ function lookup(data: JsonObject, path: string): JsonValue | undefined {
 }
 
 function resolve(base: string, path: string): string {
-  if (path.startsWith('/')) return path;
-  return !path || path === '.' ? base : base + '/' + path;
+  if (!path || path === '.') return base;
+  const prefix = path.startsWith('/') ? '' : base;
+  return (
+    prefix +
+    path
+      .split('/')
+      .filter(Boolean)
+      .map((part) => '/' + part)
+      .join('')
+  );
 }
 
-// A component may be referenced at the root and at multiple template rows.
 function inputPaths(components: Map<string, JsonObject>, data: JsonObject) {
+  // Absolute paths are independent of child placement, even for custom
+  // catalog slots or templates backed by client-owned local data.
   const paths = new Set<string>();
+  let relative = false;
+  for (const node of components.values()) {
+    const ref = object(node.value) && node.value['@path'];
+    if (typeof ref !== 'string') continue;
+    if (ref.startsWith('/')) paths.add(resolve('', ref));
+    else relative = true;
+  }
+  if (!relative) return paths;
+  // A component may be referenced at the root and at multiple template rows.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
   while (pending.length) {

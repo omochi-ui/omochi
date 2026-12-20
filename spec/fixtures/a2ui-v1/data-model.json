@@ -557,7 +557,7 @@
         {
           "kind": "template",
           "path": "/children",
-          "dataPath": "/rows",
+          "dataPath": "/rows/",
           "nodes": [
             {
               "key": "editor",
@@ -679,5 +679,62 @@
         }
       }
     ]
+  },
+  {
+    "before": {
+      "profile": {}
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {}
+    },
+    "messages": [],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited"
+    },
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/$local/rows",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/profile/name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "locals": {
+      "rows": {
+        "initial": [
+          {}
+        ]
+      }
+    }
   }
 ]
