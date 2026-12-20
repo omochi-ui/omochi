@@ -133,6 +133,7 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
 test('1.0 data updates include explicit deletion and replace arrays', () => {
   for (const {
     before,
+    beforeSync,
     edit,
     rejected,
     after,
@@ -159,6 +160,12 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     if (edit) {
       for (const message of initial) client.apply(message);
       client.apply(edit);
+      if (beforeSync) {
+        const synced = new Reconciler([], '1.0');
+        synced.render({ ...declaration, data: beforeSync });
+        synced.syncData('main', before);
+        assert.throws(() => synced.render({ ...declaration, data: rejected }));
+      }
       assert.throws(() => r.render({ ...declaration, data: rejected }));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
     }

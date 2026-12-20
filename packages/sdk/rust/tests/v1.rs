@@ -197,6 +197,14 @@ fn v1_data() {
             client.apply(edit).unwrap();
             let mut bad = declaration.clone();
             bad.data = case["rejected"].as_object().unwrap().clone();
+            if let Some(empty) = case.get("beforeSync") {
+                let mut synced = Reconciler::with_version([], WireVersion::V1);
+                let mut initial = declaration.clone();
+                initial.data = empty.as_object().unwrap().clone();
+                synced.render(initial).unwrap();
+                synced.sync_data("main", declaration.data.clone());
+                assert!(synced.render(bad.clone()).is_err());
+            }
             assert!(r.render(bad).is_err());
             assert!(r.render(declaration.clone()).unwrap().is_empty());
         }
