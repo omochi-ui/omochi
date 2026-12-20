@@ -9,6 +9,9 @@ fn catalog_sites() {
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("catalogId", "literal"),
             ("metadata", "literal"),
+            ("accessibility", "literal"),
+            ("accessibility.label", "child"),
+            ("checks", "literal"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),

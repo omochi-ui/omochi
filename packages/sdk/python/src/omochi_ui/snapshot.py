@@ -47,6 +47,9 @@ def _calls(value: Any, catalog: str) -> None:
                 k not in args for k in _BASIC_ARGUMENTS[name]
             ):
                 raise ValueError("missing Basic function argument")
+        # Argument names, like context keys, are not expression markers.
+        if "@call" in value and isinstance(value.get("args"), dict):
+            value = value["args"]
         for v in value.values():
             _calls(v, catalog)
     elif isinstance(value, (list, tuple)):
@@ -332,6 +335,15 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             and not _valid_action(action)
         ):
             raise ValueError("invalid Basic component")
+        if isinstance(action, dict):
+            _calls(action.get("functionCall"), catalog)
+            event = action.get("event")
+            if isinstance(event, dict):
+                _calls(event.get("userMessage"), catalog)
+                context = event.get("context")
+                if isinstance(context, dict):
+                    for entry in context.values():
+                        _calls(entry, catalog)
         for key in (
             "text",
             "url",
@@ -339,7 +351,6 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             "name",
             "posterUrl",
             "tabs",
-            "action",
             "label",
             "value",
             "placeholder",

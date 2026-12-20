@@ -211,7 +211,9 @@ export function validateCatalog(
         )
           throw new Error('missing Basic function argument');
       }
-      Object.values(v).forEach(calls);
+      // Argument names and event context keys are data, even when named @call.
+      if ('@call' in v && record(v.args)) Object.values(v.args).forEach(calls);
+      else Object.values(v).forEach(calls);
     }
   }
   calls(node['@accessibility']);
@@ -236,6 +238,14 @@ export function validateCatalog(
     (kind === 'Button' && !validAction(node.action))
   )
     throw new Error('invalid Basic component');
+  if (record(node.action)) {
+    calls(node.action.functionCall);
+    const event = node.action.event;
+    if (record(event)) {
+      calls(event.userMessage);
+      if (record(event.context)) Object.values(event.context).forEach(calls);
+    }
+  }
   for (const k of [
     'text',
     'url',
@@ -243,7 +253,6 @@ export function validateCatalog(
     'name',
     'posterUrl',
     'tabs',
-    'action',
     'label',
     'value',
     'placeholder',
