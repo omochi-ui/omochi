@@ -522,6 +522,77 @@ test('Basic event context keeps bare path and call keys as data beside real 1.0 
   });
 });
 
+test('action context names are literal and only their values are expressions', async (t) => {
+  const component = createComponentImplementation(
+    { name: 'Form', schema: z.object({ action: ActionSchema }) },
+    () => null,
+  );
+  const custom = new Catalog(
+    'urn:forms',
+    '1.0',
+    [component],
+    [...catalog.functions.values()],
+  );
+  for (const target of [catalog, custom]) {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [target],
+      onMessage: (m) => sent.push(m),
+    });
+    t.after(() => renderer.close());
+    const context = (value: unknown) => ({
+      '@call': 'formatString',
+      amount: { '@call': 'formatNumber', args: { value: 42 } },
+      '@path': 'literal',
+      catalogId: 'private',
+      '@custom': { value },
+    });
+    const create = (value: unknown) => {
+      const action = { event: { name: 'save', context: context(value) } };
+      const components =
+        target === catalog
+          ? [{ id: 'root', component: 'Button', child: 'label', action }, text]
+          : [{ id: 'root', component: 'Form', action }];
+      renderer.apply([
+        {
+          version,
+          createSurface: {
+            ...main,
+            catalogId: target.id,
+            components,
+            dataModel: { draft: 'updated' },
+          },
+        },
+      ]);
+    };
+    for (const bad of [
+      { '@path': 42 },
+      { '@call': 42 },
+      { '@call': 'formatString', args: { value: false } },
+      { '@call': 'formatNumber', args: { value: { '@path': 42 } } },
+    ])
+      expect(() => create(bad)).toThrow();
+    const path = { '@path': '/draft' };
+    create(path);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const model = surface.componentsModel.get('root')!;
+    expect(JSON.stringify(model.properties.action.event.context)).toBe(
+      JSON.stringify(context(path)),
+    );
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      target === catalog ? ButtonApi.schema : component.schema,
+    );
+    t.after(() => binder.dispose());
+    await binder.snapshot.action();
+    expect(sent).toHaveLength(1);
+    const actual = (sent[0] as { action: { context: unknown } }).action.context;
+    expect(JSON.stringify(actual)).toBe(
+      JSON.stringify({ ...context('updated'), amount: '42' }),
+    );
+  }
+});
+
 test('1.0 expression depth follows the invoked action even with identical event names', async (t) => {
   const component = createComponentImplementation(
     {
