@@ -26,6 +26,7 @@ const common = schemas.get('common_types.json');
 ajv.addSchema(common, new URL('common_types.json', catalog.$id).href);
 const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
 const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
+const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 const dir = 'spec/fixtures/a2ui-v1';
 const remaining = new Set(readdirSync(dir));
 function fixture(name) {
@@ -73,7 +74,6 @@ const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
-const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 function validateCalls(value) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@call')) {
