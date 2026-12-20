@@ -53,18 +53,24 @@ fn slider_edit(props: &Value, value: Value) -> Option<Value> {
     }
     let position = slider_position(min, max, selected);
     let tick = (position * steps).round();
-    // For decimal grids, interpolate in exact integer units and only round
-    // once, when converting the tick back to a number. Even an exact span
-    // divided by steps can otherwise miss an inclusive bound (0.1 + 0.2).
+    // A tick can be an exact decimal even when the spacing repeats, e.g.
+    // halfway across 0.1..0.5 in six steps. Divide only after multiplying
+    // by the tick, then round once when converting back to a number.
+    const MAX_EXACT: f64 = 9_007_199_254_740_991.;
     let mut scale = 1.;
     for _ in 0..=15 {
         let lo = (min * scale).round();
         let hi = (max * scale).round();
-        if lo.abs() + hi.abs() > 9_007_199_254_740_991. {
+        if steps > MAX_EXACT || lo.abs() + hi.abs() > MAX_EXACT {
             break;
         }
-        if lo / scale == min && hi / scale == max && (hi - lo) % steps == 0. {
-            return Some(Value::from((lo + tick * ((hi - lo) / steps)) / scale));
+        if lo / scale == min && hi / scale == max {
+            // Each factor uses at most 53 bits, so their product fits i128.
+            let numerator = (hi - lo) as i128 * tick as i128;
+            let divisor = steps as i128;
+            if numerator % divisor == 0 {
+                return Some(Value::from((lo + (numerator / divisor) as f64) / scale));
+            }
         }
         scale *= 10.;
     }
