@@ -6,6 +6,7 @@ import {
   V10_CHILD_REF_OPTIONS,
   V09_CHILD_REF_OPTIONS,
   type ComponentApi,
+  type RefFields,
   type SurfaceModel,
 } from '@a2ui/web_core';
 import { SessionFault } from '@omochi-ui/core/browser';
@@ -16,6 +17,53 @@ type Definition = Record<string, unknown>;
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function forEachChild(
+  props: Definition,
+  fields: RefFields,
+  child: (value: unknown) => void,
+) {
+  for (const [key, ref] of fields) {
+    const value: unknown = props[key];
+    if (!Array.isArray(value)) {
+      child(value);
+      continue;
+    }
+    for (const entry of value) {
+      if (ref.kind === 'nested' && record(entry)) {
+        for (const key of ref.keys) {
+          const nested = entry[key];
+          if (Array.isArray(nested)) nested.forEach(child);
+          else child(nested);
+        }
+      } else child(entry);
+    }
+  }
+}
+
+function sameChildren(
+  fields: RefFields,
+  before: Definition,
+  after: Definition,
+) {
+  if (!fields.size) return true;
+  const previous: unknown[] = [];
+  forEachChild(before, fields, (value) => previous.push(value));
+  let index = 0;
+  let same = true;
+  forEachChild(after, fields, (value) => {
+    const old = previous[index++];
+    if (value === old) return;
+    if (
+      !record(value) ||
+      !record(old) ||
+      value.componentId !== old.componentId ||
+      value.path !== old.path
+    )
+      same = false;
+  });
+  return same && index === previous.length;
 }
 
 /**
@@ -74,37 +122,34 @@ export function validateExpansion<T extends ComponentApi>(
         }
       }
     }
-    for (const [key, ref] of extractRefFields(api.schema, options)) {
-      const value: unknown = props[key];
-      if (!Array.isArray(value)) {
-        child(value);
-        continue;
-      }
-      for (const entry of value) {
-        if (ref.kind === 'nested' && record(entry)) {
-          for (const key of ref.keys) {
-            const nested = entry[key];
-            if (Array.isArray(nested)) nested.forEach(child);
-            else child(nested);
-          }
-        } else child(entry);
-      }
-    }
+    forEachChild(props, extractRefFields(api.schema, options), child);
     ancestors.delete(id);
   }
   // Core notifies mounted resolvers as each definition is installed, even
   // inside batchWrite. Check the prefix before any change that can remove
   // edges. Between such changes expansion can only grow, so a batch of new
-  // definitions or leaf edits needs just one traversal.
+  // definitions or edits with unchanged child references needs one traversal.
   for (const update of updates) {
     if (typeof update.id !== 'string') throw new SessionFault('ProtocolError');
     const old = surface.componentsModel.get(update.id);
-    if (
-      changes.size &&
+    const fields =
       old &&
-      extractRefFields(old.catalog.components.get(old.type)?.schema, options)
-        .size
-    ) {
+      extractRefFields(old.catalog.components.get(old.type)?.schema, options);
+    // Legacy batches can replace an ID twice. In that case the original
+    // definition no longer describes the currently staged edges.
+    const repeated = changes.has(update.id);
+    if (
+      !repeated &&
+      old &&
+      fields &&
+      (update.component ?? old.type) === old.type &&
+      (!legacy ||
+        typeof update.catalogId !== 'string' ||
+        update.catalogId === old.catalog.id) &&
+      sameChildren(fields, old.properties, update)
+    )
+      continue;
+    if (repeated || (changes.size && fields?.size)) {
       visit(surface.rootId, '/');
       instances = 0;
     }

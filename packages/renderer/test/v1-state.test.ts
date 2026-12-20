@@ -345,6 +345,40 @@ test('custom components stay in their surface catalog while declared data remain
   expect(surface.componentsModel.get('root')!.type).toBe('Badge');
 });
 
+test('layout-only row edits require one expansion traversal', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const rows = Array.from({ length: 32 }, (_, index) => ({
+    id: 'row' + index,
+    component: 'Row',
+    children: ['label'],
+    justify: 'start',
+  }));
+  const root = {
+    id: 'root',
+    component: 'Column',
+    children: rows.map((row) => row.id),
+  };
+  renderer.apply([
+    { version, createSurface: { ...main, components: [root, ...rows, text] } },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const model = surface.componentsModel;
+  const get = model.get.bind(model);
+  let roots = 0;
+  model.get = (id) => {
+    if (id === surface.rootId) roots++;
+    return get(id);
+  };
+  const updates = rows.map((row) => ({
+    ...row,
+    children: ['label'],
+    justify: 'center',
+  }));
+  expect(validateExpansion(surface, updates)).toBe(rows.length * 2 + 1);
+  expect(roots).toBe(1);
+});
+
 test('a mounted resolver never expands an oversized intermediate batch', (t) => {
   const renderer = setup();
   t.after(() => renderer.close());
