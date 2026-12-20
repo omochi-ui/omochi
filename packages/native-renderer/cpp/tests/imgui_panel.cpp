@@ -15,6 +15,35 @@ static ImGuiID button_id(omochi::Panel &panel, std::string surface,
   return ImGui::GetItemID();
 }
 
+static bool slider_preserves_small_steps() {
+  omochi::Panel panel;
+  panel.apply(
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Slider","max":0.0004,"value":0,"steps":4}]}})");
+  auto &io = ImGui::GetIO();
+  ImVec2 center;
+  auto frame = [&] {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("Slider steps");
+    omochi::draw(panel, "main");
+    const auto min = ImGui::GetItemRectMin();
+    const auto max = ImGui::GetItemRectMax();
+    center = {(min.x + max.x) / 2, (min.y + max.y) / 2};
+    ImGui::End();
+    ImGui::Render();
+  };
+  frame();
+  io.AddMousePosEvent(center.x, center.y);
+  frame();
+  io.AddMouseButtonEvent(0, true);
+  frame();
+  io.AddMouseButtonEvent(0, false);
+  frame();
+  return omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+             .asDouble() == 0.0002;
+}
+
 static bool clicks_reach_their_mount() {
   omochi::Panel panel;
   for (const char *message : fixture::initial)
@@ -113,12 +142,17 @@ int main(int argc, char **argv) {
     panel.apply(
         R"({"version":"1.0","createSurface":{"surfaceId":")" + surface +
         R"(","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}})");
-  auto first = button_id(panel, "a###main", "approve###decision");
-  auto second = button_id(panel, "a###main", "reject###decision");
-  auto third = button_id(panel, "b###main", "approve###decision");
+  // Surface IDs can contain ImGui hash delimiters. Component IDs must be
+  // identifiers in A2UI 1.0.
+  auto first = button_id(panel, "a###main", "approveDecision");
+  auto second = button_id(panel, "a###main", "rejectDecision");
+  auto third = button_id(panel, "b###main", "approveDecision");
   ImGui::End();
   ImGui::Render();
   const bool routed = clicks_reach_their_mount();
+  const bool stepped = slider_preserves_small_steps();
   ImGui::DestroyContext();
-  return first != 0 && first != second && first != third && routed ? 0 : 1;
+  return first != 0 && first != second && first != third && routed && stepped
+             ? 0
+             : 1;
 }
