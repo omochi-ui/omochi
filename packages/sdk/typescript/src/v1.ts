@@ -1,3 +1,4 @@
+import { validMetadata } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -251,17 +252,6 @@ export function properties(
 
 function record(v: JsonValue | undefined): v is JsonObject {
   return !!v && typeof v === 'object' && !Array.isArray(v);
-}
-function validMetadata(v: JsonValue | undefined) {
-  return (
-    record(v) &&
-    Object.keys(v).every((k) => k === 'extensions') &&
-    (!('extensions' in v) ||
-      (record(v.extensions) &&
-        Object.keys(v.extensions).every((k) =>
-          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
-        )))
-  );
 }
 function dynamicValue(v: JsonValue | undefined) {
   return (

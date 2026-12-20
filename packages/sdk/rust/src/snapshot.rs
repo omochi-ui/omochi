@@ -250,20 +250,104 @@ pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     }
     Ok(())
 }
-fn has_basic_arguments(value: &Value, name: &str) -> bool {
-    let required: &[&str] = match name {
-        "required" | "length" | "numeric" | "email" | "formatString" | "formatNumber" | "not" => {
-            &["value"]
+fn string_value(value: &Value) -> bool {
+    value.is_string() || expression(value)
+}
+fn number_value(value: &Value) -> bool {
+    value.is_number() || expression(value)
+}
+fn boolean_value(value: &Value) -> bool {
+    value.is_boolean() || expression(value)
+}
+
+fn valid_basic_arguments(args: &Value, name: &str) -> bool {
+    let value = &args["value"];
+    match name {
+        "required" => args.get("value").is_some(),
+        "regex" => string_value(value) && args["pattern"].is_string(),
+        "length" => {
+            (string_value(value) || value.is_array())
+                && ["min", "max"].iter().all(|key| {
+                    args.get(*key)
+                        .is_none_or(|v| v.as_f64().is_some_and(|n| n >= 0. && n.fract() == 0.))
+                })
         }
-        "regex" => &["value", "pattern"],
-        "formatCurrency" => &["currency", "value"],
-        "formatDate" => &["format", "value"],
-        "pluralize" => &["value", "other"],
-        "openUrl" => &["url"],
-        "and" | "or" => &["values"],
-        _ => return true,
-    };
-    required.iter().all(|key| value["args"].get(*key).is_some())
+        "numeric" => {
+            number_value(value)
+                && ["min", "max"]
+                    .iter()
+                    .all(|key| args.get(*key).is_none_or(Value::is_number))
+        }
+        "email" | "formatString" => string_value(value),
+        "formatNumber" | "formatCurrency" => {
+            number_value(value)
+                && (name != "formatCurrency" || string_value(&args["currency"]))
+                && args.get("decimals").is_none_or(number_value)
+                && args.get("grouping").is_none_or(boolean_value)
+        }
+        "formatDate" => !value.is_null() && string_value(&args["format"]),
+        "pluralize" => {
+            number_value(value)
+                && string_value(&args["other"])
+                && ["zero", "one", "two", "few", "many"]
+                    .iter()
+                    .all(|k| args.get(*k).is_none_or(string_value))
+        }
+        "openUrl" => string_value(&args["url"]),
+        "and" | "or" => args["values"]
+            .as_array()
+            .is_some_and(|items| items.len() >= 2 && items.iter().all(boolean_value)),
+        "not" => boolean_value(value),
+        _ => true,
+    }
+}
+
+fn valid_basic_properties(kind: &str, node: &Value) -> bool {
+    if ![
+        "text",
+        "label",
+        "placeholder",
+        "url",
+        "posterUrl",
+        "description",
+    ]
+    .iter()
+    .all(|k| node.get(*k).is_none_or(string_value))
+    {
+        return false;
+    }
+    let value = &node["value"];
+    match kind {
+        "TextField" => string_value(value),
+        "DateTimeInput" => {
+            string_value(value)
+                && ["min", "max"]
+                    .iter()
+                    .all(|k| node.get(*k).is_none_or(string_value))
+        }
+        "CheckBox" => boolean_value(value),
+        "Slider" => {
+            number_value(value)
+                && node["max"].is_number()
+                && node.get("min").is_none_or(Value::is_number)
+        }
+        "Tabs" => node["tabs"]
+            .as_array()
+            .is_some_and(|tabs| tabs.iter().all(|tab| string_value(&tab["title"]))),
+        "ChoicePicker" => {
+            (expression(value)
+                || value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)))
+                && node["options"].as_array().is_some_and(|options| {
+                    options
+                        .iter()
+                        .all(|opt| string_value(&opt["label"]) && opt["value"].is_string())
+                })
+        }
+        "Icon" => string_value(&node["name"]) || string_value(&node["name"]["svgPath"]),
+        _ => true,
+    }
 }
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
@@ -271,8 +355,8 @@ fn calls(value: &Value, catalog: &Value) -> bool {
             (catalog != BASIC_V1
                 || value["@call"]
                     .as_str()
-                    .is_none_or(|name| has_basic_arguments(value, name)))
-                && (value["@call"] != "@index" || expression(value))
+                    .is_none_or(|name| valid_basic_arguments(&value["args"], name)))
+                && (!(o.contains_key("@call") || o.contains_key("@path")) || expression(value))
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && (if o.contains_key("@call") {
                     value["args"].as_object().unwrap_or(o)
@@ -380,6 +464,7 @@ fn valid_basic(node: &Value) -> bool {
                 kind,
                 "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
             ))
+        && valid_basic_properties(kind, node)
         && (kind != "Button" || valid_action(&node["action"]))
 }
 
