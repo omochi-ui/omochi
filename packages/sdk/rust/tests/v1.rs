@@ -115,6 +115,44 @@ fn v1_catalog() {
 }
 
 #[test]
+fn invalid_call_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let mut declaration = basic["declaration"].clone();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut render = |d: &Value| reconciler.render(serde_json::from_value(d.clone()).unwrap());
+    declaration["data"]["counter"] = json!(0);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration["data"]["counter"] = json!(1);
+    let set_input = |d: &mut Value, input: &Value| {
+        d["root"]["slots"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["props"]["action"]["event"]["context"]["input"] = input.clone();
+    };
+    for value in case["invalidInputs"].as_array().unwrap() {
+        set_input(&mut declaration, value);
+        assert!(render(&declaration).is_err());
+    }
+    set_input(&mut declaration, &case["retryInput"]);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    assert_eq!(
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"]["counter"],
+        1
+    );
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(
