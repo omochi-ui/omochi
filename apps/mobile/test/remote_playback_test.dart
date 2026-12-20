@@ -11,9 +11,14 @@ import 'remote_client_test.dart' show Repository, Transport;
 import 'support/renderer_fixture.dart';
 
 void main() {
-  for (final board in [true, false]) {
+  for (final (board, modal) in [
+    (true, true),
+    (true, false),
+    (false, true),
+    (false, false),
+  ]) {
     testWidgets(
-      'read-only ${board ? "board" : "app"} allows playback in tabs but blocks form edits and actions',
+      'read-only ${board ? "board" : "app"} allows playback in ${modal ? "a modal" : "tabs"} but blocks form edits and actions',
       (tester) async {
         final transport = Transport()..supportsMedia = true;
         final hub = HubSession(
@@ -59,14 +64,22 @@ void main() {
                     'surfaceId': counterId,
                     'catalogId': 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
                     'components': [
-                      {
-                        'id': 'root',
-                        'component': 'Tabs',
-                        'tabs': [
-                          {'title': 'Preview', 'child': 'panel'},
-                          {'title': 'Details', 'child': 'details'},
-                        ],
-                      },
+                      if (modal)
+                        {
+                          'id': 'root',
+                          'component': 'Modal',
+                          'trigger': 'details',
+                          'content': 'panel',
+                        }
+                      else
+                        {
+                          'id': 'root',
+                          'component': 'Tabs',
+                          'tabs': [
+                            {'title': 'Preview', 'child': 'panel'},
+                            {'title': 'Details', 'child': 'details'},
+                          ],
+                        },
                       textComponent('details', 'Clip information'),
                       {
                         'id': 'panel',
@@ -120,6 +133,16 @@ void main() {
         }
         await tester.pumpAndSettle();
 
+        if (modal) {
+          expect(find.byTooltip('Play'), findsNothing);
+          final trigger = find.widgetWithText(
+            ElevatedButton,
+            'Clip information',
+          );
+          expect(trigger.hitTestable(), findsOneWidget);
+          await tester.tap(trigger);
+          await tester.pumpAndSettle();
+        }
         final input = find.byType(EditableText);
         expect(
           tester.widget<EditableText>(input).focusNode.canRequestFocus,
@@ -137,11 +160,13 @@ void main() {
         expect(transport.resources, isEmpty);
         final play = find.byTooltip('Play');
         expect(play.hitTestable(), findsOneWidget);
-        await tester.tap(find.text('Details'));
-        await tester.pumpAndSettle();
-        expect(find.text('Clip information'), findsOneWidget);
-        await tester.tap(find.text('Preview'));
-        await tester.pumpAndSettle();
+        if (!modal) {
+          await tester.tap(find.text('Details'));
+          await tester.pumpAndSettle();
+          expect(find.text('Clip information'), findsOneWidget);
+          await tester.tap(find.text('Preview'));
+          await tester.pumpAndSettle();
+        }
         expect(input.hitTestable(), findsNothing);
         expect(submit.hitTestable(), findsNothing);
         expect(
@@ -157,6 +182,12 @@ void main() {
           'Original',
         );
         expect(hub.log.where((e) => e.direction == 'OUT'), isEmpty);
+        if (modal) {
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('Play'), findsNothing);
+          expect(find.text('Clip information'), findsOneWidget);
+        }
         await tester.pumpWidget(const SizedBox());
         if (board) {
           await hub.stopNative();
