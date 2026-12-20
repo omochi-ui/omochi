@@ -37,7 +37,7 @@ export class A2uiSnapshot {
   messages(): A2UIMessage[] {
     return this.snapshot.messages() as A2UIMessage[];
   }
-  checkClient(value: unknown, acknowledged = this.epoch): boolean {
+  checkClient(value: unknown): boolean {
     if (!value || typeof value !== 'object')
       throw new Error('invalid client frame');
     const frame = value as Record<string, unknown>;
@@ -46,12 +46,6 @@ export class A2uiSnapshot {
     const id = payload?.surfaceId;
     if (typeof id !== 'string') throw new Error('missing surface ID');
     const generation = this.generations.get(id);
-    const stale = generation !== undefined && generation > acknowledged;
-    if (stale && frame.version === '1.0') {
-      // Validate stale frames without consulting the replacement catalog.
-      if (!isV1Client(value)) throw new Error('invalid client frame');
-      return false;
-    }
     const version = this.snapshot.version(id);
     if (version && version !== frame.version)
       throw new Error('invalid client frame');
@@ -68,7 +62,6 @@ export class A2uiSnapshot {
       )
         throw new Error('unknown action source');
     }
-    if (stale) return false;
     this.pending.set(value, generation);
     return true;
   }

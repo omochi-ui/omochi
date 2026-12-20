@@ -32,6 +32,70 @@
   "state": [
     {
       "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "@call": "formatString",
+                    "args": {}
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "args": {
+                "value": {
+                  "@call": "formatCurrency",
+                  "args": {
+                    "value": 4
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "another",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "args": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
       "updateDataModel": {
         "surfaceId": "main",
         "path": "/items/1\n",
@@ -854,6 +918,38 @@
   ],
   "declarations": [
     {
+      "component": "Button",
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "label",
+              "component": "Text",
+              "props": {
+                "text": "Run"
+              }
+            }
+          ]
+        }
+      ],
+      "props": {
+        "action": {
+          "event": {
+            "name": "run",
+            "context": {
+              "input": {
+                "call": "formatString",
+                "args": {},
+                "returnType": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "component": "Text",
       "slots": [],
       "props": {
@@ -1542,6 +1638,46 @@
           "path": "/input"
         },
         "validationRegexp": "^[\\u3000]+[\\s]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[^&&<>]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[^\\uD83D\\uDE00]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\[[A-Z]+]$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[a--b]+$"
       }
     }
   ],

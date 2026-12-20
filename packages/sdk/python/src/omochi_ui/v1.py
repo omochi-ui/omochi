@@ -98,26 +98,38 @@ _COMMON = {
 def _valid_pattern(pattern: Any) -> bool:
     if not isinstance(pattern, str) or len(pattern) > 256:
         return False
+    # Ignore escaped literals and character classes when checking quantifiers.
+    class_start = -1
+    in_class = False
+    escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?"
+    for match in re.finditer(escapes, pattern, re.DOTALL):
+        if match[0].startswith("["):
+            if in_class:
+                return False
+            in_class = True
+            class_start = match.end()
+        elif match[0] == "]":
+            if not in_class:
+                return False
+            in_class = False
+        elif (
+            in_class
+            and (
+                match[0] in ("&&", "---")
+                or (match[0] == "--" and match.start() != class_start)
+            )
+            or re.match(r"\\u[dD][89a-fA-F]", match[0])
+            or (
+                match[1]
+                and match[1] not in r"bBdDfnrsStvwW^$\.*+?()[]{}|/"
+                and not (match[1] == "-" and in_class)
+            )
+        ):
+            return False
     try:
         re.compile(pattern)
     except (re.error, OverflowError):
         return False
-    # Ignore escaped literals and character classes when checking quantifiers.
-    in_class = False
-    escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]"
-    for match in re.finditer(escapes, pattern, re.DOTALL):
-        if match[0] == "[":
-            if in_class:
-                return False
-            in_class = True
-        elif match[0] == "]":
-            in_class = False
-        elif (
-            match[1]
-            and match[1] not in r"bBdDfnrsStvwW^$\.*+?()[]{}|/"
-            and not (match[1] == "-" and in_class)
-        ):
-            return False
     atoms = r"\\.|\[(?:\\.|[^\]\\])*\]"
     if any(atom in ("[]", "[^]") for atom in re.findall(atoms, pattern)):
         return False
@@ -366,7 +378,7 @@ def properties(
         site = component + "." + path
         if (
             kind == "expression"
-            or path in _COMMON
+            or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
             encoded = expression(value)

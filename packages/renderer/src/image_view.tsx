@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type AriaAttributes,
+  type CSSProperties,
+} from 'react';
 import { type BrowserImageScope, type BrowserImage } from './images.js';
 
 /** Decode one raster frame; retain no URL cache or animated decoder. */
@@ -6,11 +12,13 @@ export function ScopedImage({
   scope,
   uri,
   description,
+  aria,
   style,
 }: {
   scope?: BrowserImageScope;
   uri: string;
   description: string;
+  aria?: AriaAttributes;
   style: CSSProperties;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -76,15 +84,16 @@ export function ScopedImage({
       <canvas
         ref={canvas}
         role="img"
+        {...aria}
         aria-label={description || 'Image'}
         style={{ ...style, display: current?.ready ? 'block' : 'none' }}
       />
       {!current?.ready && (
         <span>
-          <span role="img" aria-label={description || 'Image'}>
+          <span role="img" {...aria} aria-label={description || 'Image'}>
             {current?.error ? 'Image unavailable' : 'Loading image…'}
           </span>
-          {current?.error && (
+          {current?.error && !aria?.['aria-hidden'] && (
             <button
               type="button"
               onClick={() => setAttempt((value) => value + 1)}

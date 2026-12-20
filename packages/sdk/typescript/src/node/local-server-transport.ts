@@ -37,17 +37,6 @@ interface PendingReceive {
   reject(error: unknown): void;
 }
 
-class LocalWriter extends OutboundWriter {
-  readonly retired = new Set<string>();
-  private retiredBytes = 0;
-
-  retire(surfaceId: string): boolean {
-    this.retired.add(surfaceId);
-    this.retiredBytes += Buffer.byteLength(surfaceId);
-    return this.retired.size <= 1024 && this.retiredBytes <= 64 * 1024;
-  }
-}
-
 /**
  * Publishes one application through user-private local IPC for discovery.
  *
@@ -71,7 +60,7 @@ export class LocalServerTransport implements Transport {
   private resolvedEndpoint: LocalEndpoint | null = null;
   private accepting: Promise<void> | null = null;
   private readonly clients = new Set<NativeDuplex>();
-  private readonly outbound = new WeakMap<NativeDuplex, LocalWriter>();
+  private readonly outbound = new WeakMap<NativeDuplex, OutboundWriter>();
   private readonly snapshot = new A2uiSnapshot();
   private readonly received = new ReceiveQueue<JsonObject>();
   private readonly waiting: PendingReceive[] = [];
@@ -126,10 +115,7 @@ export class LocalServerTransport implements Transport {
       const writer = this.outbound.get(socket)!;
       // No JSONL acknowledgement can distinguish an unread old click from
       // the same action on a replacement. Reconnect with a fresh snapshot.
-      if (
-        (created !== undefined && writer.retired.has(created)) ||
-        (deleted !== undefined && !writer.retire(deleted))
-      ) {
+      if (!writer.canPublish(created, deleted)) {
         this.clients.delete(socket);
         writer.close();
         socket.destroy();
@@ -225,7 +211,7 @@ export class LocalServerTransport implements Transport {
     };
     socket.on('error', disconnect);
     socket.on('close', disconnect);
-    const outbound = new LocalWriter((text, complete) => {
+    const outbound = new OutboundWriter((text, complete) => {
       socket.write(text, complete);
     }, disconnect);
     this.outbound.set(socket, outbound);

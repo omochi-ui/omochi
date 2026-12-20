@@ -1,4 +1,5 @@
 import {
+  jsonBytes,
   parseSurfaceMessage,
   validateReplayDepth,
   type ClientMessage,
@@ -14,10 +15,7 @@ import {
   prepareSurfaceMessage,
 } from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
-import {
-  assertInputExpressionDepth,
-  assertResolvedInput,
-} from './expressions.js';
+import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -94,6 +92,8 @@ export interface A2uiRendererOptions {
   catalogs: Catalog<ReactCatalogComponent>[];
   /** Delegate data edits unchanged when the connection owns its model semantics. */
   dataModelUpdates?: 'v0.9' | 'processor';
+  /** Apply direct connection key restrictions during snapshot replay, too. */
+  restrictDataKeys?: boolean;
   onMessage(message: ClientMessage): void;
 }
 
@@ -125,12 +125,6 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
       if (closed || applying) return;
       const surface = processor.model.getSurface(action.surfaceId);
       try {
-        if (surface?.protocolVersion === '1.0') {
-          const source = surface.componentsModel.get(action.sourceComponentId);
-          const event = source?.properties.action?.event;
-          if (event?.name === action.name)
-            assertInputExpressionDepth(event.context?.input);
-        }
         assertResolvedInput(action.context);
       } catch (failure) {
         void surface?.dispatchError({
@@ -211,7 +205,15 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
           if (message.version === '1.0') {
             parseSurfaceMessage(message);
             if ('createSurface' in message) {
-              validateReplayDepth(message.createSurface.dataModel);
+              const { dataModel } = message.createSurface;
+              validateReplayDepth(dataModel);
+              // With a budget, applyDirectCreate validates the whole message.
+              if (
+                options.restrictDataKeys &&
+                !budget &&
+                dataModel !== undefined
+              )
+                jsonBytes(dataModel);
               applyDirectCreate(processor, message, budget);
             } else if (!surface) {
               if ('deleteSurface' in message) continue;
@@ -221,9 +223,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
                 processor,
                 message,
                 budget,
-                budget || options.dataModelUpdates === 'processor'
-                  ? 'restricted'
-                  : 'literal',
+                budget || options.restrictDataKeys ? 'restricted' : 'literal',
               );
             } else {
               if ('updateComponents' in message) {

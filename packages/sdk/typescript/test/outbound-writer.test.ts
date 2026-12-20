@@ -93,3 +93,16 @@ test('outbound errors and shutdown discard pending writes and release replay', a
     assert.deepEqual(peer.writes, ['first']);
   }
 });
+
+test('retired IDs require resubscription only on reuse or bounded history overflow', () => {
+  const { writer } = controlled();
+  assert.equal(writer.canPublish(undefined, 'main'), true);
+  assert.equal(writer.canPublish('other'), true);
+  assert.equal(writer.canPublish('main'), false);
+  for (let i = 1; i < 1024; i++)
+    assert.equal(writer.canPublish(undefined, String(i)), true);
+  assert.equal(writer.canPublish(undefined, 'last'), false);
+  const bytes = controlled().writer;
+  assert.equal(bytes.canPublish(undefined, 'é'.repeat(32768)), true);
+  assert.equal(bytes.canPublish(undefined, 'x'), false);
+});
