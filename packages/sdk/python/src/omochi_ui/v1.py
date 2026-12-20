@@ -106,6 +106,8 @@ def _valid_pattern(pattern: Any) -> bool:
     escapes = r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]"
     for match in re.finditer(escapes, pattern, re.DOTALL):
         if match[0] == "[":
+            if in_class:
+                return False
             in_class = True
         elif match[0] == "]":
             in_class = False
@@ -151,9 +153,50 @@ def _valid_pattern(pattern: Any) -> bool:
     return len(groups) == 1 and _safe_repeats(pattern)
 
 
+# Use ECMAScript whitespace for both standalone and bracketed escapes.
+# Python's ASCII mode otherwise drops the non-ASCII part of \s.
+_SPACE = r"\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff"
+_NON_SPACE = (
+    r"\x00-\x08\x0e-\x1f\x21-\x9f\xa1-\u167f\u1681-\u1fff\u200b-\u2027"
+    r"\u202a-\u202e\u2030-\u205e\u2060-\u2fff\u3001-\ufefe\uff00-\U0010ffff"
+)
+
+
+def _web_atom(token: str) -> str:
+    if token == ".":
+        return r"[^\n\r\u2028\u2029]"
+    if token in (r"\s", r"\S"):
+        return "[" + (_SPACE if token == r"\s" else _NON_SPACE) + "]"
+    return re.sub(
+        r"\\.",
+        lambda m: {r"\s": _SPACE, r"\S": _NON_SPACE}.get(m[0], m[0]),
+        token,
+    )
+
+
 def _safe_repeats(pattern: str) -> bool:
     # Same bounded interval samples and group summaries as the other SDKs.
     points = set(range(129))
+    points.update(
+        (
+            0xA0,
+            0xA1,
+            0x1680,
+            0x1681,
+            0x2000,
+            0x200B,
+            0x2028,
+            0x202A,
+            0x202F,
+            0x2030,
+            0x205F,
+            0x2060,
+            0x3000,
+            0x3001,
+            0xFEFF,
+            0xFF00,
+        )
+    )
     for ch in re.sub(
         r"\\(?:u([\da-f]{4})|x([\da-f]{2}))",
         lambda m: chr(int(m[1] or m[2], 16)),
@@ -192,7 +235,7 @@ def _safe_repeats(pattern: str) -> bool:
                 else:
                     if token in ("^", "$", r"\b", r"\B"):
                         continue
-                    atom = re.compile(token, re.ASCII)
+                    atom = re.compile(_web_atom(token), re.ASCII)
                     starts = consumed = {n for n in points if atom.fullmatch(chr(n))}
                     repeated = blank = alternatives = False
                 q = ""

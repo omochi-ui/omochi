@@ -282,8 +282,10 @@ function validPattern(pattern: unknown): boolean {
   let inClass = false;
   const escapes = /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[|\]/gsu;
   for (const [token, escape] of pattern.matchAll(escapes)) {
-    if (token === '[') inClass = true;
-    else if (token === ']') inClass = false;
+    if (token === '[') {
+      if (inClass) return false;
+      inClass = true;
+    } else if (token === ']') inClass = false;
     else if (
       escape &&
       !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
@@ -324,7 +326,27 @@ function validPattern(pattern: unknown): boolean {
 // The input has already passed the bounded syntax check. Test character
 // classes only against single code points at interval boundaries.
 function safeRepeats(pattern: string) {
-  const points = new Set(Array.from({ length: 129 }, (_, n) => n));
+  // Include both sides of every non-ASCII \s interval, even when
+  // neither character appears literally in the declaration.
+  const points = new Set([
+    ...Array.from({ length: 129 }, (_, n) => n),
+    0xa0,
+    0xa1,
+    0x1680,
+    0x1681,
+    0x2000,
+    0x200b,
+    0x2028,
+    0x202a,
+    0x202f,
+    0x2030,
+    0x205f,
+    0x2060,
+    0x3000,
+    0x3001,
+    0xfeff,
+    0xff00,
+  ]);
   for (const ch of pattern.replace(
     /\\(?:u([\da-f]{4})|x([\da-f]{2}))/gi,
     (_, u, x) => String.fromCodePoint(parseInt(u ?? x, 16)),

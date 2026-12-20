@@ -738,6 +738,36 @@
           ]
         }
       ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^\\x00-\\x7F]+\\s+[a-zA-Z]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[^<>[\\]]+$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Input",
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[\\u3000]+[\\s]+$"
+      }
     }
   ]
 }
