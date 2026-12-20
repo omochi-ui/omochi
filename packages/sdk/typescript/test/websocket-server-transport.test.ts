@@ -440,9 +440,18 @@ test('queued actions expire at surface recreation', async (t) => {
     version: '1.0',
     deleteSurface: { surfaceId: 'main' },
   });
+  await next();
+  const closed = new Promise<number>((resolve) => {
+    socket.addEventListener('close', (event) => resolve(event.code));
+  });
+  send('after-delete');
+  const late = new WebSocket(transport.url!);
+  t.after(() => late.close());
+  const lateMessage = messages(late);
+  await opened(late);
   await transport.send(create);
-  await next();
-  await next();
-  send('fresh');
+  assert.equal(await closed, 1012);
+  assert.deepEqual(await lateMessage(), create);
+  late.send(JSON.stringify(action('fresh')));
   assert.deepEqual((await iterator.next()).value, action('fresh'));
 });

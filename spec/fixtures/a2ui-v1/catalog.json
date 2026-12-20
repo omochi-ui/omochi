@@ -457,5 +457,221 @@
         ]
       }
     ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\w{1,512}$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^\\w{1,512}$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[^😀]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[^😀]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\[[A-Z]+\\]$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^\\[[A-Z]+\\]$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[--0]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[--0]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[--]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[--]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^[^--0]+$"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[^--0]+$",
+                "value": {
+                  "@path": "/name"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
   }
 ]

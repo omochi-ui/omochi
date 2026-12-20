@@ -256,4 +256,40 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
   assert.deepEqual(sibling.dataModel.get('/items'), [7]);
   await sibling.dispatchAction({ event: { name: 'stillLive' } }, 'root');
   assert.equal(JSON.parse(sent.at(-1)!).action.name, 'stillLive');
+
+  // A native Hub can replay literal keys that are forbidden as path segments.
+  sent.length = 0;
+  const surfaceId = 'car';
+  const vehicle = { constructor: 'Acme' };
+  const dataModel = { vehicle, draft: 'initial' };
+  deliver(surfaceId, {
+    createSurface: {
+      surfaceId,
+      catalogId: basic.initialMessages[0].createSurface.catalogId,
+      dataModel,
+    },
+  });
+  const car = views.getSurface(surfaceId)!;
+  car.dataModel.set('/draft', 'edited');
+  deliver(surfaceId, {
+    updateDataModel: { surfaceId, path: '/count', value: 1 },
+  });
+  assert.equal(views.getSurface(surfaceId), car);
+  assert.deepEqual(car.dataModel.get('/'), {
+    vehicle,
+    draft: 'edited',
+    count: 1,
+  });
+  deliver(surfaceId, {
+    updateDataModel: { surfaceId, path: '/', value: dataModel },
+  });
+  assert.deepEqual(car.dataModel.get('/'), dataModel);
+  deliver(surfaceId, {
+    updateDataModel: { surfaceId, path: '/vehicle/constructor', value: 'Ford' },
+  });
+  assert.deepEqual(
+    sent.map((frame) => JSON.parse(frame).kind),
+    ['ack', 'ack', 'ack', 'reject'],
+  );
+  assert.equal(views.getSurface(surfaceId), undefined);
 });

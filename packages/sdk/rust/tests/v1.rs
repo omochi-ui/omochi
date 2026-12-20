@@ -9,6 +9,9 @@ fn catalog_sites() {
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("catalogId", "literal"),
             ("metadata", "literal"),
+            ("accessibility", "literal"),
+            ("accessibility.label", "child"),
+            ("checks", "literal"),
             ("panels.*.child", "child"),
             ("panels.*.title", "expression"),
             ("action.event.context", "fields"),
@@ -292,6 +295,29 @@ fn client_frames_follow_the_surface_generation() {
     s.apply(&create).unwrap();
     assert_ne!(s.client_generation(action), Some(before));
     assert!(s.check_client(action, None).is_err());
+}
+
+#[test]
+fn rejected_name_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut ir = basic["declaration"].clone();
+    ir["root"] = json!({"key":"root","component":"Panel","props":{}});
+    ir["data"] = json!({"z":0});
+    ir["catalogId"] = json!("urn:test");
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(ir).unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("z".into(), json!(1));
+    for name in ["Surface", "bad-name"] {
+        d.root.component = name.into();
+        assert!(r.render(d.clone()).is_err());
+    }
+    d.root.component = "Panel".into();
+    let messages = r.render(d).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["updateDataModel"]["path"], "/z");
+    assert_eq!(messages[0]["updateDataModel"]["value"], 1);
 }
 
 #[test]

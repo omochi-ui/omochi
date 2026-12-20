@@ -9,6 +9,7 @@ import {
   type ComponentApi,
 } from '@a2ui/web_core';
 import { validateCatalog } from '@omochi-ui/core/browser';
+import { guardActionInput } from './expressions.js';
 
 /** Follow the same typed expression sites as Web Core's component binder.
  * A static JSON field can contain objects shaped like calls. */
@@ -39,10 +40,11 @@ export function validateComponentCatalog<T extends ComponentApi>(
 
   const expressions: unknown[] = [];
   let hasOpaqueDirectives = false;
-  function visit(value: unknown, behavior: BehaviorNode) {
-    if (!value || typeof value !== 'object') return;
+  function visit(value: unknown, behavior: BehaviorNode): unknown {
+    if (!value || typeof value !== 'object') return value;
     switch (behavior.type) {
-      case 'OBJECT':
+      case 'OBJECT': {
+        let guarded: Record<string, unknown> | undefined;
         for (const [key, item] of Object.entries(value)) {
           const field = Object.hasOwn(behavior.shape, key)
             ? behavior.shape[key]
@@ -50,38 +52,58 @@ export function validateComponentCatalog<T extends ComponentApi>(
           if (value !== node && key.startsWith('@')) hasOpaqueDirectives = true;
           if (value === node && (key === '@metadata' || key === '@catalogId'))
             continue;
-          if (
+          const dynamic =
             value === node &&
             (key === '@checks' ||
               key === '@accessibility' ||
-              (!field && (key === 'accessibility' || key === 'checks')))
-          )
-            visit(item, { type: 'DYNAMIC' });
-          else visit(item, field ?? { type: 'STATIC' });
+              (!field && (key === 'accessibility' || key === 'checks')));
+          const next = visit(
+            item,
+            dynamic ? { type: 'DYNAMIC' } : (field ?? { type: 'STATIC' }),
+          );
+          if (next !== item) {
+            guarded ??= { ...value };
+            guarded[key] = next;
+          }
         }
-        break;
-      case 'ARRAY':
-        if (Array.isArray(value))
-          for (const item of value) visit(item, behavior.element);
-        break;
+        return guarded ?? value;
+      }
+      case 'ARRAY': {
+        if (!Array.isArray(value)) return value;
+        let guarded: unknown[] | undefined;
+        for (const [i, item] of value.entries()) {
+          const next = visit(item, behavior.element);
+          if (next !== item) {
+            guarded ??= [...value];
+            guarded[i] = next;
+          }
+        }
+        return guarded ?? value;
+      }
       case 'DYNAMIC':
       case 'ACTION':
       case 'CHECKABLE':
         expressions.push(value);
-        checkCalls(value);
-        break;
+        checkExpressions(value);
+        return behavior.type === 'ACTION' ? guardActionInput(value) : value;
       case 'STATIC':
         if (containsDirective(value)) hasOpaqueDirectives = true;
     }
+    return value;
   }
-  function checkCalls(value: unknown): void {
+  function checkExpressions(value: unknown): void {
     if (!value || typeof value !== 'object') return;
+    if (
+      '@path' in value &&
+      (typeof value['@path'] !== 'string' || Object.keys(value).length !== 1)
+    )
+      throw new Error('invalid input reference');
     if ('@call' in value && 'catalogId' in value && value.catalogId !== id)
       throw new Error('function catalog mismatch');
-    Object.values(value).forEach(checkCalls);
+    Object.values(value).forEach(checkExpressions);
   }
-  visit(node, root);
-  return { expressions, hasOpaqueDirectives };
+  const guarded = visit(node, root) as Record<string, unknown>;
+  return { expressions, hasOpaqueDirectives, guarded };
 }
 
 function containsDirective(value: unknown): boolean {
@@ -94,31 +116,67 @@ function containsDirective(value: unknown): boolean {
   );
 }
 
+// Web Core 0.18's DynamicValue union accepts arrays but still treats any
+// object with a bare path or call key as a legacy expression. Validate such
+// 1.0 objects inside an array so the nested-call walk still sees every field.
+// The model and its action binder receive the original object.
+function basicValidationPayload(node: Record<string, unknown>) {
+  if (node.component !== 'Button') return node;
+  const action = node.action as {
+    event?: { context?: Record<string, unknown> };
+  };
+  const context = action.event?.context;
+  if (!context) return node;
+  const values = Object.entries(context).map(([key, value]) => {
+    const literal =
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      !('@path' in value) &&
+      !('@call' in value) &&
+      ('path' in value || 'call' in value);
+    return [key, literal ? [value] : value];
+  });
+  return {
+    ...node,
+    action: {
+      ...action,
+      event: { ...action.event, context: Object.fromEntries(values) },
+    },
+  };
+}
+
 // Web Core 0.18 performs a second, untyped nested-call scan, even inside
 // z.unknown() fields. Its processor has no public hook for that pass. Adapt
-// only this processor's validation step, never the wire or published data.
-// The ordinary batch, graph, model and action processing stay in Core.
+// this processor only. Validate the original expressions, then give the
+// binder a guarded copy only for nodes containing an over-deep action.
 export function installCatalogValidation<T extends ComponentApi>(
   processor: MessageProcessor<T>,
 ) {
+  const guardedNodes = new WeakMap<object, Record<string, unknown>>();
+  const apply = processor['applyComponentUpdate'].bind(processor);
+  processor['applyComponentUpdate'] = (
+    node: Record<string, unknown>,
+    surface: SurfaceModel<T>,
+  ) => apply(guardedNodes.get(node) ?? node, surface);
   const validate = processor['validateComponentProperties'].bind(processor);
   processor['validateComponentProperties'] = (
     node: Record<string, unknown>,
     surface: SurfaceModel<T>,
   ) => {
+    guardedNodes.delete(node);
     const catalog = surface.defaultCatalog;
     if (surface.protocolVersion !== '1.0' || !catalog)
       return validate(node, surface);
-    const { expressions, hasOpaqueDirectives } = validateComponentCatalog(
-      node,
-      catalog,
-    );
+    const { expressions, hasOpaqueDirectives, guarded } =
+      validateComponentCatalog(node, catalog);
+    if (guarded !== node) guardedNodes.set(node, guarded);
     if (
-      !hasOpaqueDirectives ||
       catalog.id ===
-        'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
+      'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
     )
-      return validate(node, surface);
+      return validate(basicValidationPayload(node), surface);
+    if (!hasOpaqueDirectives) return validate(node, surface);
 
     // First check all original properties against the real schema. Then run
     // the same validator's recursive call checks over just the binder sites.

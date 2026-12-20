@@ -59,6 +59,7 @@ export function createA2uiSession(source: LiveSession): RendererSession {
   const renderer = createA2uiRenderer({
     catalogs: [catalog, modern],
     dataModelUpdates: 'processor',
+    restrictDataKeys: source.imagePolicy === 'sdk-png',
     onMessage: (message) => {
       if (!('action' in message)) return;
       const action = message.action;

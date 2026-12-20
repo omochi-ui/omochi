@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omochi_mobile/src/action_input.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
+import 'package:omochi_mobile/src/native/client_remote.dart';
+import 'package:omochi_mobile/src/remote/models.dart';
 
 import 'mobile_rendering_test.dart' show session;
+import 'remote_client_test.dart' show Repository, Transport, source;
 import 'scoped_renderer_test.dart' show TestClient, TestScope;
 import 'support/renderer_fixture.dart';
 
@@ -130,6 +133,129 @@ void main() {
       hub.dispose();
     },
   );
+  for (final transientCycle in [true, false]) {
+    testWidgets(
+      'remote batch keeps both surfaces and ACKs after a valid final graph (temporary cycle: $transientCycle)',
+      (tester) async {
+        final transport = Transport();
+        final hub = HubSession(
+          gatewayClientFactory:
+              ({
+                required store,
+                required onMessage,
+                required onRetract,
+                required onEvent,
+              }) => RemoteClient(
+                store,
+                source,
+                onMessage,
+                onRetract,
+                onEvent,
+                repository: Repository(transport),
+              ),
+        );
+        await hub.startNative();
+        Future<void> deliver(
+          String sequence,
+          Json message, {
+          String lease = 'main',
+        }) async {
+          transport.pending
+              .removeAt(0)
+              .complete(
+                RemoteFrame.fromJson({
+                  'kind': 'message',
+                  'sequence': sequence,
+                  'lease': lease,
+                  'message': message,
+                }),
+              );
+          await tester.pumpAndSettle();
+        }
+
+        Json column(String id, String child) => {
+          'id': id,
+          'component': 'Column',
+          'children': [child],
+        };
+        await deliver(
+          '0',
+          _create(noteId, [textComponent('root', 'sibling')]),
+          lease: 'other',
+        );
+        await deliver(
+          '1',
+          _create(counterId, [
+            column('root', 'a'),
+            column('a', 'b'),
+            textComponent('b', 'before'),
+          ]),
+        );
+        expect(transport.acks, [null, '0', '1']);
+        final other = hub.contextForSurface(noteId);
+        other.dataModel.set('/draft', 'Edited');
+        final old = hub.contextForSurface(counterId);
+        old.dataModel.set('/name', 'Edited');
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: hub,
+                builder: (_, _) => Column(
+                  children: [
+                    for (final id in hub.surfaceIds)
+                      Expanded(
+                        child: A2uiSurface(surface: hub.contextForSurface(id)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('before'), findsOneWidget);
+        expect(find.text('sibling'), findsOneWidget);
+        final a = textComponent('a', 'after');
+        final b = column('b', 'a');
+        await deliver('2', {
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': counterId,
+            'components': [
+              column('root', 'b'),
+              if (transientCycle) ...[b, a] else ...[a, b],
+            ],
+          },
+        });
+        expect(hub.remoteClient!.state, RemoteConnectionState.connected);
+        expect(transport.acks, [null, '0', '1', '2']);
+        expect(old.isDisposed, transientCycle);
+        expect(
+          hub.contextForSurface(counterId).dataModel.get('/name'),
+          'Edited',
+        );
+        expect(hub.contextForSurface(noteId), same(other));
+        expect(other.dataModel.get('/draft'), 'Edited');
+        expect(find.text('after'), findsOneWidget);
+        expect(find.text('sibling'), findsOneWidget);
+        expect(hub.error, isNull);
+        await tester.pumpWidget(const SizedBox());
+        await deliver('3', {
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': counterId,
+            'components': [column('a', 'b')],
+          },
+        });
+        expect(hub.remoteClient!.state, RemoteConnectionState.failed);
+        expect(transport.acks, [null, '0', '1', '2']);
+        await hub.stopNative();
+        hub.dispose();
+      },
+    );
+  }
+
   testWidgets(
     'scoped overflow detaches only one resolver and keeps applying to both models',
     (tester) async {

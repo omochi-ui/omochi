@@ -50,6 +50,11 @@ reconnect for a fresh snapshot. A connection also
 closes when its deleted-ID history exceeds 1,024 entries or 64 KiB of UTF-8 IDs.
 An absent 1.0 delete never contributes to this history.
 
+The TypeScript SDK's WebSocket server follows the same policy. An automatic
+Pong does not acknowledge a UI update. On close code 1012, reconnect and
+render the fresh snapshot for all surfaces on that socket. Discard pending
+actions from the old connection, including clicks waiting for a new render.
+
 Use one default catalog per surface. Translate the standard v0.9 catalog ID
 to the pinned Basic Catalog for 1.0. Keep custom catalog IDs distinct.
 Use the existing child ID, child list, template and event structures.
