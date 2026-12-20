@@ -1,4 +1,4 @@
-use super::{View, accessible, string};
+use super::{View, string};
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Id, Response, Ui};
 use omochi_renderer_core::{Node, parse_input_datetime, slider_position, slider_value};
@@ -152,7 +152,6 @@ impl View<'_> {
             }
             _ => return None,
         };
-        accessible(&r, node);
         if let Some(next) = next
             && let Err(error) = self.panel.edit_instance(self.surface, &node.key, next)
         {

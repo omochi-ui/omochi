@@ -12,8 +12,18 @@ fn string<'a>(node: &'a Node, key: &str) -> &'a str {
 }
 
 fn accessible(response: &Response, node: &Node) {
+    use egui::accesskit::Live;
     response.ctx.accesskit_node_builder(response.id, |a| {
         let props = &node.props["accessibility"];
+        if props["hidden"] == true {
+            a.set_hidden();
+        } else if let Some(mode) = props["live"].as_str() {
+            a.set_live(match mode {
+                "polite" => Live::Polite,
+                "assertive" => Live::Assertive,
+                _ => Live::Off,
+            });
+        }
         if let Some(label) = props["label"].as_str().or(node.props["label"].as_str()) {
             a.set_label(label);
         }

@@ -171,7 +171,13 @@ impl Surface {
             remaining: 100_000,
         };
         let root = if defs.contains_key("root") {
-            Some(builder.visit("root", format!("@{generation}/root"), "", None)?)
+            Some(builder.visit(
+                "root",
+                format!("@{generation}/root"),
+                "",
+                None,
+                &Value::Null,
+            )?)
         } else {
             None
         };
@@ -224,6 +230,7 @@ impl Builder<'_> {
         key: String,
         scope: &str,
         index: Option<usize>,
+        parent_accessibility: &Value,
     ) -> Result<Node, String> {
         self.remaining = self
             .remaining
@@ -277,6 +284,16 @@ impl Builder<'_> {
             coerce_property(&node.kind, field, &mut resolved);
             node.props[field] = resolved;
         }
+        // Resolve on each mounted instance. Some hosts render descendants
+        // (notably modal contents) in a separate accessibility tree.
+        if parent_accessibility["hidden"] == true {
+            node.props["accessibility"]["hidden"] = json!(true);
+        }
+        if node.props["accessibility"]["live"].is_null()
+            && let Some(live) = parent_accessibility.get("live")
+        {
+            node.props["accessibility"]["live"] = live.clone();
+        }
         if let Some((_, v)) = self.local.get(&key) {
             node.props["value"] = v.clone();
         }
@@ -320,7 +337,13 @@ impl Builder<'_> {
                 .replace('#', "~2");
             let key = format!("{key}/{escaped}#{}", *count);
             *count += 1;
-            node.children.push(this.visit(child, key, scope, index)?);
+            node.children.push(this.visit(
+                child,
+                key,
+                scope,
+                index,
+                &node.props["accessibility"],
+            )?);
             Ok(())
         };
         match node.kind.as_str() {

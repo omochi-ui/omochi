@@ -22,6 +22,8 @@ Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せ
 
 動画・音声の再生に Qt Widgets は Qt Multimedia を使います。egui、GPUI、Dear ImGui では実行環境のライブラリ検索パスに libmpv ABI 2 が必要です。利用可能なコーデックは各環境のメディアバックエンドに依存します。GPUI 0.2.2 と Dear ImGui はアクセシビリティのラベルと説明をツールチップに表示します。Qt Widgets と egui はコントロールのアクセシビリティ属性にも設定します。
 
+Qt Widgets と egui は `@accessibility.hidden` が有効な要素と子孫を、画面に表示したまま支援技術の読み上げ対象から外します。egui は `live` を AccessKit に渡します。Qt 6.8 以降は、テキスト、ラベル、説明の変更を指定された優先度で通知します。Qt の通知には編集中の入力値を含めません。
+
 ## Linux で example を起動する
 
 Linux x86_64 デスクトップで、リポジトリのルートから次のコマンドを実行します。Rust の example には現行の安定版 Rust、C/C++ のビルド環境、`pkg-config`、ウィンドウシステムとグラフィックスの開発ライブラリが必要です。GPUI 0.2.2 は Vulkan、fontconfig/FreeType、libxkbcommon、Wayland、XCB も使用します。example の依存バージョンはロックファイルに記録しています。
