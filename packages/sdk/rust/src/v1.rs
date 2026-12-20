@@ -16,10 +16,18 @@ fn component_id(key: &str) -> String {
     id
 }
 
-fn expression(value: &Value) -> Value {
+fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
     match value {
-        Value::Array(items) => Value::Array(items.iter().map(expression).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| expression(item, submitted.as_deref_mut()))
+                .collect(),
+        ),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
+            if let Some(paths) = submitted {
+                paths.push(value["path"].as_str().unwrap().to_owned());
+            }
             json!({"@path":value["path"]})
         }
         Value::Object(obj)
@@ -33,7 +41,7 @@ fn expression(value: &Value) -> Value {
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v)))
+                        .map(|(k, v)| (k.clone(), expression(v, submitted.as_deref_mut())))
                         .collect(),
                 );
             }
@@ -51,7 +59,7 @@ fn expression(value: &Value) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v),
+                        expression(v, submitted.as_deref_mut()),
                     )
                 })
                 .collect(),
@@ -63,6 +71,7 @@ fn expression(value: &Value) -> Value {
 #[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     uses_index: bool,
+    pub(crate) submitted: Vec<String>,
     pub(crate) children: Vec<String>,
     pub(crate) templates: Vec<(String, String)>,
 }
@@ -134,7 +143,7 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                *argument = expression(argument);
+                *argument = expression(argument, Some(&mut scope.submitted));
                 validate_calls(argument, catalog, scope)?;
             }
         }
@@ -180,7 +189,10 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        *value = expression(value);
+        *value = expression(
+            value,
+            (site == "Button.action.event.context.*").then_some(&mut scope.submitted),
+        );
         return validate_calls(value, catalog, scope);
     }
     if kind == Some("children")
@@ -746,7 +758,7 @@ mod tests {
         ))
         .unwrap();
         for case in values {
-            assert_eq!(expression(&case["input"]), case["expected"]);
+            assert_eq!(expression(&case["input"], None), case["expected"]);
         }
     }
 }

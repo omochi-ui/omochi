@@ -202,6 +202,9 @@ fn v1_data() {
             }
             let mut bad = declaration.clone();
             bad.data = case["rejected"].as_object().unwrap().clone();
+            if let Some(root) = case.get("afterRoot") {
+                bad.root = serde_json::from_value(root.clone()).unwrap();
+            }
             if let Some(empty) = case.get("beforeSync") {
                 let mut synced = Reconciler::with_version([], WireVersion::V1);
                 let mut initial = declaration.clone();
@@ -217,8 +220,12 @@ fn v1_data() {
             declaration.root = serde_json::from_value(root.clone()).unwrap();
         }
         declaration.data = case["after"].as_object().unwrap().clone();
-        let changes = r.render(declaration).unwrap();
+        let changes = r.render(declaration.clone()).unwrap();
         if case.get("edit").is_some() {
+            if case.get("afterRoot").is_some() {
+                declaration.data = case["rejected"].as_object().unwrap().clone();
+                assert!(r.render(declaration).is_err());
+            }
             for message in &changes {
                 client.apply(message).unwrap();
             }

@@ -18,6 +18,7 @@ interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
   scopes: Map<string, IndexScope>;
+  submittedDrafts: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -90,6 +91,7 @@ function inputPaths(
   data: JsonObject,
 ) {
   const paths = new Set<string>();
+  const submitted = new Set<string>();
   // A picker can populate an empty collection. Discover its templates in
   // either order, including when both are relative to another template row.
   const selections = new Set<string>();
@@ -117,6 +119,7 @@ function inputPaths(
     }
     const scope = scopes.get(id);
     if (!scope) continue;
+    for (const field of scope.submitted) submitted.add(resolve(base, field));
     for (const child of scope.children) pending.push([child, base]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
@@ -145,29 +148,48 @@ function inputPaths(
       }
     }
   }
-  return paths;
+  return { paths, submitted };
 }
 
 function draftParents(
   previous: SurfaceSnapshot,
-  current: Set<string>,
+  current: ReturnType<typeof inputPaths>,
   data: JsonObject,
+  submittedDrafts: Set<string>,
 ) {
-  const old = inputPaths(previous.components, previous.scopes, previous.data);
-  const surviving = new Set([...old].filter((path) => current.has(path)));
+  const { paths: old } = inputPaths(
+    previous.components,
+    previous.scopes,
+    previous.data,
+  );
+  for (const path of previous.submittedDrafts) old.add(path);
+  const candidates = new Set(old);
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs)) {
     for (const key of Object.keys(previous.data.inputs)) {
       const path = '/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
-      if (!old.has(path)) surviving.add(path);
+      candidates.add(path);
     }
   }
   const parents = new Set<string>();
-  for (const path of surviving) {
+  for (const path of candidates) {
     // Missing in both declarations still permits a local edit.
     if (equal(lookup(previous.data, path), lookup(data, path))) {
+      const ancestors: string[] = [];
       for (let i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1))
-        parents.add(path.slice(0, i));
+        ancestors.push(path.slice(0, i));
+      // A confirmation screen may remove an editor but still submit its
+      // value or a containing object. Read-only fields never create drafts.
+      if (old.has(path) && !current.paths.has(path)) {
+        if (
+          !current.submitted.has(path) &&
+          !current.submitted.has('') &&
+          !ancestors.some((parent) => current.submitted.has(parent))
+        )
+          continue;
+        submittedDrafts.add(path);
+      }
+      for (const parent of ancestors) parents.add(parent);
     }
   }
   return parents;
@@ -263,6 +285,7 @@ export class Reconciler {
     );
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
+    const submittedDrafts = new Set<string>();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -290,6 +313,7 @@ export class Reconciler {
               previous,
               inputPaths(components, scopes, declaration.data),
               declaration.data,
+              submittedDrafts,
             )
           : new Set<string>();
       for (const change of dataDiff(
@@ -326,6 +350,7 @@ export class Reconciler {
       catalogId: declaration.catalogId,
       components,
       scopes,
+      submittedDrafts,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });

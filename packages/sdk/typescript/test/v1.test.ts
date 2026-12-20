@@ -161,19 +161,26 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
       for (const message of initial) client.apply(message);
       for (const message of Array.isArray(edit) ? edit : [edit])
         client.apply(message);
+      const invalid = {
+        ...declaration,
+        root: afterRoot ?? declaration.root,
+        data: rejected,
+      };
       if (beforeSync) {
         const synced = new Reconciler([], '1.0');
         synced.render({ ...declaration, data: beforeSync });
         synced.syncData('main', before);
-        assert.throws(() => synced.render({ ...declaration, data: rejected }));
+        assert.throws(() => synced.render(invalid));
       }
-      assert.throws(() => r.render({ ...declaration, data: rejected }));
+      assert.throws(() => r.render(invalid));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
     }
     if (afterRoot) declaration.root = afterRoot;
     const changes = r.render({ ...declaration, data: after });
     assert.deepEqual(changes, messages);
     if (edit) {
+      if (afterRoot)
+        assert.throws(() => r.render({ ...declaration, data: rejected }));
       for (const message of changes) client.apply(message);
       const update = client.messages()[2]!.updateDataModel as {
         value: Record<string, JsonValue>;

@@ -121,6 +121,7 @@ export function flatten(
   const visit = (node: NodeIR): string => {
     const scope: v1.IndexScope = {
       usesIndex: false,
+      submitted: [],
       children: [],
       templates: [],
     };

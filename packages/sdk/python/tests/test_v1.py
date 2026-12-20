@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -342,17 +343,22 @@ class WireTests(unittest.TestCase):
                 edit = case["edit"]
                 for message in edit if isinstance(edit, list) else [edit]:
                     client.apply(message)
+                rejected = replace(
+                    declaration,
+                    root=node(case["afterRoot"])
+                    if "afterRoot" in case
+                    else declaration.root,
+                    data=case["rejected"],
+                )
                 if "beforeSync" in case:
                     synced = Reconciler(version="1.0")
                     declaration.data = case["beforeSync"]
                     synced.render(declaration)
                     synced.sync_data("main", case["before"])
-                    declaration.data = case["rejected"]
                     with self.assertRaises(DeclarationError):
-                        synced.render(declaration)
-                declaration.data = case["rejected"]
+                        synced.render(rejected)
                 with self.assertRaises(DeclarationError):
-                    reconciler.render(declaration)
+                    reconciler.render(rejected)
                 declaration.data = case["before"]
                 self.assertEqual(reconciler.render(declaration), [])
             if "afterRoot" in case:
@@ -361,6 +367,9 @@ class WireTests(unittest.TestCase):
             changes = reconciler.render(declaration)
             self.assertEqual(changes, case["messages"])
             if "edit" in case:
+                if "afterRoot" in case:
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
                 for message in changes:
                     client.apply(message)
                 model = client.messages()[2]["updateDataModel"]["value"]

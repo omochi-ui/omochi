@@ -15,12 +15,18 @@ export function componentId(key: string): string {
   return id;
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
+export function expression(value: JsonValue, submitted?: string[]): JsonValue {
+  if (Array.isArray(value)) return value.map((v) => expression(v, submitted));
   if (!value || typeof value !== 'object') return value;
   const keys = Object.keys(value);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+  if (
+    keys.length === 1 &&
+    keys[0] === 'path' &&
+    typeof value.path === 'string'
+  ) {
+    submitted?.push(value.path);
     return { '@path': value.path };
+  }
   if (
     Object.hasOwn(value, 'call') &&
     typeof value.call === 'string' &&
@@ -31,21 +37,24 @@ export function expression(value: JsonValue): JsonValue {
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
   ) {
     const result: JsonObject = { '@call': value.call };
-    result.args = fields(value.args);
+    result.args = fields(value.args, submitted);
     if (Object.hasOwn(value, 'catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item),
+      expression(item, submitted),
     ]),
   );
 }
 
-function fields(values: JsonObject): JsonObject {
+function fields(values: JsonObject, submitted?: string[]): JsonObject {
   return Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [key, expression(value)]),
+    Object.entries(values).map(([key, value]) => [
+      key,
+      expression(value, submitted),
+    ]),
   );
 }
 
@@ -92,6 +101,7 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  submitted: string[];
   children: string[];
   templates: [string, string][];
 }
@@ -186,7 +196,7 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      const result = fields(value);
+      const result = fields(value, scope.submitted);
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -196,7 +206,10 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      const result = expression(value);
+      const result = expression(
+        value,
+        site === 'Button.action.event.context.*' ? scope.submitted : undefined,
+      );
       validateCalls(result, catalog, scope);
       return result;
     }

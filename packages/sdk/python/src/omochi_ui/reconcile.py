@@ -23,6 +23,7 @@ class SurfaceSnapshot:
     catalog_id: str
     components: dict[str, dict[str, Any]]
     scopes: dict[str, IndexScope]
+    submitted_drafts: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -74,8 +75,9 @@ def _bindings(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
-) -> set[str]:
+) -> tuple[set[str], set[str]]:
     paths: set[str] = set()
+    submitted: set[str] = set()
     # A picker can populate an empty collection. Discover its templates in
     # either order, including when both are relative to another template row.
     selections: set[str] = set()
@@ -101,6 +103,7 @@ def _bindings(
         if key not in scopes:
             continue
         scope = scopes[key]
+        submitted.update(_resolve(base, field) for field in scope.submitted)
         pending.extend((child, base) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
@@ -122,26 +125,42 @@ def _bindings(
                 pending.append((target, "/$local"))
             else:
                 waiting.setdefault(prefix, []).append(target)
-    return paths
+    return paths, submitted
 
 
 def _draft_parents(
-    previous: SurfaceSnapshot, current: set[str], data: dict[str, Any]
+    previous: SurfaceSnapshot,
+    current: tuple[set[str], set[str]],
+    data: dict[str, Any],
+    submitted_drafts: set[str],
 ) -> set[str]:
-    old = _bindings(previous.components, previous.scopes, previous.data)
-    surviving = old & current
+    old, _ = _bindings(previous.components, previous.scopes, previous.data)
+    old.update(previous.submitted_drafts)
+    fields, submitted = current
+    candidates = old.copy()
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")
     if isinstance(inputs, dict):
-        surviving.update(
-            {"/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs} - old
+        candidates.update(
+            "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs
         )
     parents: set[str] = set()
-    for path in surviving:
+    for path in candidates:
         # Absent in both declarations is also unchanged: a client may already
         # have created the leaf locally.
         if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
-            parents.update(path[:i] for i, c in enumerate(path) if c == "/" and i)
+            ancestors = {path[:i] for i, c in enumerate(path) if c == "/" and i}
+            # A confirmation screen may remove an editor but still submit its
+            # value or a containing object. Read-only fields never create drafts.
+            if path in old and path not in fields:
+                if (
+                    path not in submitted
+                    and "" not in submitted
+                    and submitted.isdisjoint(ancestors)
+                ):
+                    continue
+                submitted_drafts.add(path)
+            parents.update(ancestors)
     return parents
 
 
@@ -209,6 +228,7 @@ class Reconciler:
         )
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
+        submitted_drafts: set[str] = set()
 
         if previous is not None and previous.catalog_id != declaration.catalog_id:
             messages.append(wire.delete())
@@ -244,6 +264,7 @@ class Reconciler:
                     previous,
                     _bindings(components, scopes, declaration.data),
                     declaration.data,
+                    submitted_drafts,
                 )
                 if self._version == "1.0"
                 else set()
@@ -271,6 +292,7 @@ class Reconciler:
             catalog_id=declaration.catalog_id,
             components=components,
             scopes=scopes,
+            submitted_drafts=submitted_drafts,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )

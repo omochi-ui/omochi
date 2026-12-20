@@ -18,12 +18,14 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
-def expression(value: Any) -> Any:
+def expression(value: Any, submitted: list[str] | None = None) -> Any:
     if isinstance(value, list):
-        return [expression(item) for item in value]
+        return [expression(item, submitted) for item in value]
     if not isinstance(value, dict):
         return value
     if value.keys() == {"path"} and isinstance(value["path"], str):
+        if submitted is not None:
+            submitted.append(value["path"])
         return {"@path": value["path"]}
     if (
         isinstance(value.get("call"), str)
@@ -37,12 +39,13 @@ def expression(value: Any) -> Any:
         }
     ):
         result: dict[str, Any] = {"@call": value["call"]}
-        result["args"] = {k: expression(v) for k, v in value["args"].items()}
+        result["args"] = {k: expression(v, submitted) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
         return result
     return {
-        ("@" + k if k.startswith("@") else k): expression(v) for k, v in value.items()
+        ("@" + k if k.startswith("@") else k): expression(v, submitted)
+        for k, v in value.items()
     }
 
 
@@ -278,6 +281,7 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    submitted: list[str] = field(default_factory=list)
     children: list[str] = field(default_factory=list)
     templates: list[tuple[str, str]] = field(default_factory=list)
 
@@ -357,7 +361,7 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
-            result = {k: expression(v) for k, v in value.items()}
+            result = {k: expression(v, scope.submitted) for k, v in value.items()}
             _validate_calls(result, catalog, scope)
             return result
         site = component + "." + path
@@ -366,7 +370,10 @@ def properties(
             or path in _COMMON
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
-            encoded = expression(value)
+            encoded = expression(
+                value,
+                scope.submitted if site == "Button.action.event.context.*" else None,
+            )
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children" or (

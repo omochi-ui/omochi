@@ -1139,5 +1139,426 @@
         }
       }
     ]
+  },
+  {
+    "name": "confirm inputs",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/inputs/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "path": "/inputs/name"
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/inputs/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "path": "/inputs/name"
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "inputs": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/inputs/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "inputs": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "inputs": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "component": "Text",
+              "id": "x6e616d65",
+              "text": {
+                "@path": "/inputs/name"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/inputs/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "inputs",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "name": "confirm profile",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Edited"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "component": "Text",
+              "id": "x6e616d65",
+              "text": {
+                "@path": "/profile/name"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Edited",
+      "optional": "Added"
+    }
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "Text",
+              "props": {
+                "text": {
+                  "path": "/profile/name"
+                }
+              }
+            },
+            {
+              "key": "submit",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "save",
+                    "context": {
+                      "input": {
+                        "contact": [
+                          {
+                            "path": "/profile"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Save"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "name": "Initial"
+      }
+    },
+    "after": {
+      "profile": {
+        "name": "Initial",
+        "optional": null
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile",
+          "value": {
+            "name": "Initial",
+            "optional": null
+          }
+        }
+      }
+    ]
   }
 ]
