@@ -221,7 +221,9 @@
                 "event": {
                   "name": "tap",
                   "context": {
-                    "path": "literal"
+                    "path": "literal",
+                    "input": null,
+                    "source": "toolbar"
                   }
                 }
               },
@@ -294,7 +296,8 @@
         "event": {
           "name": "tap",
           "context": {
-            "path": "literal"
+            "path": "literal",
+            "source": "toolbar"
           }
         }
       },

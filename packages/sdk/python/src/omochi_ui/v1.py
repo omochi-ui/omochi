@@ -493,6 +493,14 @@ def dynamic(v: Any) -> bool:
 
 
 def basic(component: str, props: dict[str, Any]) -> None:
+    # Web Core rejects null expressions. A missing input resolves to null.
+    if component == "Button":
+        action = props.get("action")
+        event = action.get("event") if isinstance(action, dict) else None
+        context = event.get("context") if isinstance(event, dict) else None
+        if isinstance(context, dict) and context.get("input") is None:
+            context.pop("input", None)
+
     def extension(key: str, value: Any) -> None:
         extensions = props.setdefault("@metadata", {}).setdefault("extensions", {})
         if key in extensions:
