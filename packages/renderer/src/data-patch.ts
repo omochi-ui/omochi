@@ -4,6 +4,7 @@ import {
   SessionFault,
   jsonBytes,
   planDataPatch,
+  parseSurfaceMessage,
   MAX_JSON_DEPTH,
   type JsonKeyPolicy,
   type V1Message,
@@ -19,10 +20,13 @@ export function applyDirectDataPatch<T extends ComponentApi>(
   budget?: RenderBudget,
   keys: JsonKeyPolicy = 'restricted',
 ): void {
-  if (!('updateDataModel' in message)) throw new SessionFault('RenderError');
-  const update = message.updateDataModel;
+  const parsed = parseSurfaceMessage(message);
+  if (!('updateDataModel' in parsed)) throw new SessionFault('RenderError');
+  const update = parsed.updateDataModel;
   const surface = processor.model.surfacesMap.get(update.surfaceId);
   if (!surface) throw new SessionFault('RenderError');
+  if (surface.protocolVersion !== parsed.version)
+    throw new SessionFault('ProtocolError');
 
   const plan = planDataPatch(
     surface.dataModel.get('/'),

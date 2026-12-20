@@ -1,6 +1,13 @@
 import type { A2uiMessage } from '@omochi-ui/core/browser';
 import assert from 'node:assert/strict';
-import { MessageProcessor, getValue } from '@a2ui/web_core';
+import {
+  Catalog,
+  ComponentContext,
+  GenericBinder,
+  MessageProcessor,
+  getValue,
+} from '@a2ui/web_core';
+import { A2uiTextField } from '@a2ui/web_core/catalogs/basic/v1';
 import { test } from '@omochi-ui/core/testing';
 import {
   BASIC_CATALOG_ID,
@@ -102,6 +109,37 @@ test('installed processor gets missing direct roots and shared pointer semantics
   }
 });
 
+test('the public patch API rejects malformed frames and mismatched surface versions before mutating data', (t) => {
+  const processor = new MessageProcessor([resourceCatalog]);
+  t.after(() => processor.dispose());
+  applyDirectCreate(processor, create);
+  const model = processor.model.getSurface(surfaceId)!.dataModel;
+  model.set('/draft', 'A');
+  const charge = accounting();
+  for (const invalid of [
+    { ...update('/draft'), version: 'v0.9' },
+    { ...update('/draft'), extra: true },
+    { version: '1.0', updateDataModel: { surfaceId, path: '/draft' } },
+  ]) {
+    const frame = JSON.parse(JSON.stringify(invalid));
+    assert.throws(() => applyDirectDataPatch(processor, frame, charge.budget));
+    assert.equal(model.get('/draft'), 'A');
+  }
+  const oldCatalog = new Catalog('urn:legacy', 'v0.9', [], []);
+  const old = new MessageProcessor([oldCatalog]);
+  t.after(() => old.dispose());
+  old.processMessages([
+    { version: 'v0.9', createSurface: { surfaceId, catalogId: oldCatalog.id } },
+  ]);
+  const legacy = old.model.getSurface(surfaceId)!.dataModel;
+  legacy.set('/draft', 'A');
+  assert.throws(() =>
+    applyDirectDataPatch(old, update('/draft'), charge.budget),
+  );
+  assert.equal(legacy.get('/draft'), 'A');
+  assert.equal(charge.peak, 0);
+});
+
 test('partial server patches preserve bound form drafts/signals and action metadata; root replacement clears drafts', (t) => {
   const processor = new MessageProcessor([resourceCatalog]);
   t.after(() => processor.model.dispose());
@@ -121,7 +159,7 @@ test('partial server patches preserve bound form drafts/signals and action metad
           {
             id: 'root',
             component: 'TextField',
-            value: { path: '/draft' },
+            value: { '@path': '/draft' },
             label: 'Name',
           },
         ],
@@ -130,8 +168,16 @@ test('partial server patches preserve bound form drafts/signals and action metad
   ]);
   const surface = processor.model.getSurface(surfaceId)!;
   const signal = surface.dataModel.getSignal('/draft');
-  surface.dataModel.set('/draft', 'typing unfinished');
+  const field = new GenericBinder<{
+    value?: string;
+    setValue(text: string): void;
+  }>(new ComponentContext(surface, 'root'), A2uiTextField.schema);
+  t.after(() => field.dispose());
+  field.subscribe(() => {});
+  assert.equal(field.snapshot.value, 'server');
+  field.snapshot.setValue('typing unfinished');
   applyDirectDataPatch(processor, update('/remote', 1), charge.budget);
+  assert.equal(field.snapshot.value, 'typing unfinished');
   assert.equal(getValue(signal), 'typing unfinished');
   const raw = createActionMessage({
     name: 'save',
