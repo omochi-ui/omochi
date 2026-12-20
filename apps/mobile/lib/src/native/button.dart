@@ -27,7 +27,9 @@ ComponentWidgetBuilder nativeButton(
         catalog.invoke,
         functions: catalog.functions.keys.toSet(),
       );
-      final input = await resolver.resolveFields(event['context'] as Map? ?? {});
+      final input = await resolver.resolveFields(
+        event['context'] as Map? ?? {},
+      );
       final summary = await resolver.resolve(event['userMessage']);
       if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
       await owner.surface.dispatchAction({
