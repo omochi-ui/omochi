@@ -15,10 +15,17 @@ export function componentId(key: string): string {
   return id;
 }
 
+// Public options may explicitly contain undefined. Omit only object
+// properties just as JSON does, before classifying bindings and checks.
+function definedEntries(value: JsonObject) {
+  return Object.entries(value).filter(([, item]) => item !== undefined);
+}
+
 export function expression(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(expression);
   if (!value || typeof value !== 'object') return value;
-  const keys = Object.keys(value);
+  const entries = definedEntries(value);
+  const keys = entries.map(([key]) => key);
   if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
     return { '@path': value.path };
   if (
@@ -32,11 +39,11 @@ export function expression(value: JsonValue): JsonValue {
   ) {
     const result: JsonObject = { '@call': value.call };
     result.args = fields(value.args);
-    if (Object.hasOwn(value, 'catalogId')) result.catalogId = value.catalogId!;
+    if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
+    entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
       expression(item),
     ]),
@@ -45,7 +52,7 @@ export function expression(value: JsonValue): JsonValue {
 
 function fields(values: JsonObject): JsonObject {
   return Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [key, expression(value)]),
+    definedEntries(values).map(([key, value]) => [key, expression(value)]),
   );
 }
 
@@ -223,7 +230,7 @@ export function properties(
       return value.map((item) => encode(path + '.*', item));
     if (value && typeof value === 'object')
       return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
+        definedEntries(value).map(([key, item]) => [
           key,
           encode(fieldPath(path, key), item),
         ]),
@@ -231,9 +238,8 @@ export function properties(
     return value;
   }
   return Object.fromEntries(
-    Object.entries(props).map(([name, value]) => {
-      if (name === '@checks' && !Object.hasOwn(props, 'checks'))
-        name = 'checks';
+    definedEntries(props).map(([name, value]) => {
+      if (name === '@checks' && props.checks === undefined) name = 'checks';
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (custom.has(name)) return [name, encode(segment(name), value)];
@@ -543,11 +549,28 @@ export function basic(component: string, props: JsonObject): void {
     extension('omochiListStyle', props.listStyle);
     delete props.listStyle;
   }
+  const { value } = props;
+  if (
+    value !== undefined &&
+    !dynamicValue(value) &&
+    ((['TextField', 'DateTimeInput'].includes(component) &&
+      typeof value !== 'string') ||
+      (component === 'CheckBox' && typeof value !== 'boolean') ||
+      (component === 'Slider' &&
+        (typeof value !== 'number' || !Number.isFinite(value))) ||
+      (component === 'ChoicePicker' &&
+        !(
+          Array.isArray(value) &&
+          value.every((item) => typeof item === 'string')
+        )))
+  )
+    throw new DeclarationError('invalid ' + component + ' value');
   if (component === 'TextField') {
     if (props.value == null)
       throw new DeclarationError('TextField requires value');
     if (props.validationRegexp !== undefined) {
-      const checks = (props['@checks'] ??= []);
+      if (props['@checks'] === undefined) props['@checks'] = [];
+      const checks = props['@checks'];
       if (
         !record(props.value) ||
         typeof props.value['@path'] !== 'string' ||
