@@ -23,6 +23,8 @@ class _VideoBackend extends VideoPlayerPlatform {
   final events = <StreamController<VideoEvent>>[];
   final disposed = <int>[];
   final played = <int>[];
+  Completer<void>? pendingPause;
+  bool failResume = false;
 
   @override
   Future<void> init() async {}
@@ -54,9 +56,16 @@ class _VideoBackend extends VideoPlayerPlatform {
   Widget buildViewWithOptions(VideoViewOptions options) =>
       const SizedBox.expand();
   @override
-  Future<void> play(int playerId) async => played.add(playerId);
+  Future<void> play(int playerId) async {
+    played.add(playerId);
+    if (failResume && played.length == 2) throw PlatformException(code: 'play');
+  }
+
   @override
-  Future<void> pause(int playerId) async {}
+  Future<void> pause(int playerId) async {
+    if (playerId == 0) await pendingPause?.future;
+  }
+
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
   @override
@@ -77,9 +86,17 @@ Future<void> _waitForIO(WidgetTester tester, bool Function() ready) async {
   expect(ready(), isTrue);
 }
 
+enum _Failure { event, pause, resume, stalePause }
+
 void main() {
+  for (final failure in _Failure.values) {
+    _testPlaybackRecovery(failure);
+  }
+}
+
+void _testPlaybackRecovery(_Failure failure) {
   testWidgets(
-    'a playback error releases the file and controller and permits another fetch',
+    'a playback error ($failure) releases the file and controller and permits another fetch',
     (tester) async {
       final directory = Directory.systemTemp.createTempSync(
         'omochi-media-test-',
@@ -128,15 +145,24 @@ void main() {
         inExclusiveRange(0, 160),
       );
       expect(find.byTooltip('Pause').hitTestable(), findsOneWidget);
+      if (failure == _Failure.pause || failure == _Failure.stalePause) {
+        player.pendingPause = Completer<void>();
+      }
+      player.failResume = failure == _Failure.resume;
       await tester.tap(find.byTooltip('Pause'));
       await tester.pump();
-      await tester.tap(find.byTooltip('Resume'));
-      await tester.pump();
-      expect(player.played, [0, 0]);
-
-      player.events.single.addError(
-        PlatformException(code: 'decode', message: 'Bad frame'),
-      );
+      if (failure == _Failure.pause) {
+        player.pendingPause!.completeError(PlatformException(code: 'pause'));
+      } else if (failure != _Failure.stalePause) {
+        await tester.tap(find.byTooltip('Resume'));
+        await tester.pump();
+        expect(player.played, [0, 0]);
+      }
+      if (failure == _Failure.event || failure == _Failure.stalePause) {
+        player.events.single.addError(
+          PlatformException(code: 'decode', message: 'Bad frame'),
+        );
+      }
       await tester.pump();
       expect(find.byTooltip('Resume'), findsNothing);
       expect(find.byType(VideoProgressIndicator), findsNothing);
@@ -151,6 +177,12 @@ void main() {
         tester,
         () => find.byTooltip('Pause').evaluate().isNotEmpty,
       );
+      if (failure == _Failure.stalePause) {
+        player.pendingPause!.completeError(PlatformException(code: 'pause'));
+        await tester.pump();
+        expect(find.byTooltip('Pause'), findsOneWidget);
+        expect(player.disposed, [0]);
+      }
       expect(player.played.last, 1);
       expect(find.text('This media format is not supported.'), findsNothing);
       expect(player.files.last.path, isNot(player.files.first.path));
