@@ -73,9 +73,13 @@ const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
+const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 function validateCalls(value) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@call')) {
+    assert(functionCall(value), ajv.errorsText(functionCall.errors));
+    if (Object.hasOwn(value, 'catalogId'))
+      assert.equal(value.catalogId, catalog.$id);
     const name = value['@call'];
     const validate =
       name === '@index'
@@ -114,6 +118,19 @@ function validateComponentCalls(node) {
   for (const argument of Object.values(node.action?.event?.context ?? {}))
     validateCalls(argument);
 }
+const call = { '@call': 'formatString', args: { value: 'hi' } };
+const nestedCall = (temperature) => ({
+  action: { event: { context: { input: { temperature } } } },
+});
+for (const invalidCall of [
+  { ...call, returnType: 'string' },
+  { ...call, catalogId: 'others' },
+]) {
+  assert.throws(() => validateComponentCalls(nestedCall(invalidCall)));
+  assert.throws(() => validateComponentCalls({ text: invalidCall }));
+  validateComponentCalls({ '@metadata': invalidCall });
+}
+validateComponentCalls(nestedCall({ ...call, catalogId: catalog.$id }));
 const legacy = { '@call': 'formatString', args: { value: { path: '/title' } } };
 assert.throws(() => validateComponentCalls({ text: legacy }));
 assert.throws(() =>
