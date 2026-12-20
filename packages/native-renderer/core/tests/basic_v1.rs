@@ -310,13 +310,37 @@ fn decimal_slider_ticks_preserve_an_inclusive_maximum() {
         ))
         .unwrap();
     assert!(panel.can_activate("main", "send"));
-    for value in [0.3, 0.31] {
-        panel.edit("main", "slider", json!(value)).unwrap();
-        assert!(panel.can_activate("main", "send"));
-        assert_eq!(
-            panel.action("main", "send").unwrap()["action"]["context"]["amount"],
-            0.3
-        );
+    for steps in [4, 6, 12] {
+        panel
+            .apply(&update(json!([{
+                "id":"slider","component":"Slider","min":0.1,"max":0.5,"steps":steps,"value":amount
+            }])))
+            .unwrap();
+        for value in [0.3, 0.31] {
+            panel.edit("main", "slider", json!(value)).unwrap();
+            assert!(panel.can_activate("main", "send"), "steps={steps}");
+            assert_eq!(
+                panel.action("main", "send").unwrap()["action"]["context"]["amount"],
+                0.3
+            );
+        }
+    }
+}
+
+#[test]
+fn slider_interpolation_handles_large_integer_products_and_overflowing_spans() {
+    for (edge, steps) in [(4e15, 8_000_000_000_000_000_u64), (1e308, 6)] {
+        let mut panel = Panel::default();
+        panel
+            .apply(&create(
+                json!([{
+                    "id":"root","component":"Slider","min":-edge,"max":edge,"steps":steps,"value":0
+                }]),
+                json!({}),
+            ))
+            .unwrap();
+        panel.edit("main", "root", json!(0.)).unwrap();
+        assert_eq!(panel.tree("main").unwrap().props["value"], 0.);
     }
 }
 
