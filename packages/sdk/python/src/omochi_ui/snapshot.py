@@ -218,9 +218,12 @@ def _valid_action(action: Any) -> bool:
         and event.keys() <= {"name", "context", "userMessage"}
         and isinstance(event.get("context", {}), dict)
         and all(
-            not isinstance(entry, dict)
-            or _expression(entry)
-            or all(not key.startswith("@") or key.startswith("@@") for key in entry)
+            entry is not None
+            and (
+                not isinstance(entry, dict)
+                or _expression(entry)
+                or all(not key.startswith("@") or key.startswith("@@") for key in entry)
+            )
             for entry in event.get("context", {}).values()
         )
         and (

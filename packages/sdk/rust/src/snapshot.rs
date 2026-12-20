@@ -308,12 +308,13 @@ fn valid_action(action: &Value) -> bool {
         && event.get("context").is_none_or(|context| {
             context.as_object().is_some_and(|fields| {
                 fields.values().all(|entry| {
-                    entry.as_object().is_none_or(|obj| {
-                        expression(entry)
-                            || obj
-                                .keys()
-                                .all(|key| !key.starts_with('@') || key.starts_with("@@"))
-                    })
+                    !entry.is_null()
+                        && entry.as_object().is_none_or(|obj| {
+                            expression(entry)
+                                || obj
+                                    .keys()
+                                    .all(|key| !key.starts_with('@') || key.starts_with("@@"))
+                        })
                 })
             })
         })
