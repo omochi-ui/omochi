@@ -254,7 +254,12 @@ export class WebSocketServerTransport implements Transport {
       ),
     );
     socket.on('message', (data, isBinary) => {
-      if (this.closed || !this.clients.has(socket)) return;
+      if (
+        this.closed ||
+        socket.readyState !== WebSocket.OPEN ||
+        !this.clients.has(socket)
+      )
+        return;
       if (isBinary) {
         closeSocket(socket, 1003, 'expected a text JSON message');
         return;
