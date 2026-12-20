@@ -292,4 +292,31 @@ test('mixed renderer dispatches a 1.0 form and replays inline data without losin
     ['ack', 'ack', 'ack', 'reject'],
   );
   assert.equal(views.getSurface(surfaceId), undefined);
+
+  sent.length = 0;
+  const legacyId = 'legacyA';
+  const sendLegacy = (handle: string, body: object) =>
+    deliver(handle, { version: 'v0.9', ...body });
+  sendLegacy(legacyId, {
+    createSurface: {
+      surfaceId: legacyId,
+      catalogId:
+        'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+    },
+  });
+  const editor = views.getSurface(legacyId)!;
+  editor.dataModel.set('/draft', 'typing');
+  sendLegacy('legacyB', {
+    createSurface: { surfaceId: 'legacyB', catalogId: 'urn:unsupported' },
+  });
+  sendLegacy(legacyId, {
+    updateDataModel: { surfaceId: legacyId, path: '/count', value: 1 },
+  });
+  assert.deepEqual(
+    sent.map((frame) => JSON.parse(frame).kind),
+    ['ack', 'reject', 'ack'],
+  );
+  assert.equal(views.getSurface(legacyId), editor);
+  assert.deepEqual(editor.dataModel.get('/'), { draft: 'typing', count: 1 });
+  assert.equal(views.getSurface('legacyB'), undefined);
 });
