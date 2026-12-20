@@ -31,35 +31,63 @@ def _boolean(v: Any) -> bool:
 
 def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
     value = args.get("value")
+    keys = args.keys()
     match name:
         case "required":
-            return "value" in args
+            return keys == {"value"}
         case "regex":
-            return _string(value) and isinstance(args.get("pattern"), str)
+            return (
+                keys == {"value", "pattern"}
+                and _string(value)
+                and isinstance(args["pattern"], str)
+            )
         case "length":
-            return (_string(value) or isinstance(value, (list, tuple))) and all(
-                k not in args
-                or (type(args[k]) in (int, float) and args[k] >= 0 and args[k] % 1 == 0)
-                for k in ("min", "max")
+            return (
+                {"value"} < keys <= {"value", "min", "max"}
+                and (_string(value) or isinstance(value, (list, tuple)))
+                and all(
+                    k not in args
+                    or (
+                        type(args[k]) in (int, float)
+                        and args[k] >= 0
+                        and args[k] % 1 == 0
+                    )
+                    for k in ("min", "max")
+                )
             )
         case "numeric":
-            return _number(value) and all(
-                k not in args or type(args[k]) in (int, float) for k in ("min", "max")
+            return (
+                {"value"} < keys <= {"value", "min", "max"}
+                and _number(value)
+                and all(
+                    k not in args or type(args[k]) in (int, float)
+                    for k in ("min", "max")
+                )
             )
         case "email" | "formatString":
-            return _string(value)
+            return keys == {"value"} and _string(value)
         case "formatNumber" | "formatCurrency":
             return (
-                _number(value)
-                and (name != "formatCurrency" or _string(args.get("currency")))
+                keys <= {"value", "currency", "decimals", "grouping"}
+                and _number(value)
+                and (
+                    _string(args.get("currency"))
+                    if name == "formatCurrency"
+                    else "currency" not in args
+                )
                 and ("decimals" not in args or _number(args["decimals"]))
                 and ("grouping" not in args or _boolean(args["grouping"]))
             )
         case "formatDate":
-            return value is not None and _string(args.get("format"))
+            return (
+                keys == {"value", "format"}
+                and value is not None
+                and _string(args["format"])
+            )
         case "pluralize":
             return (
-                _number(value)
+                keys <= {"value", "zero", "one", "two", "few", "many", "other"}
+                and _number(value)
                 and _string(args.get("other"))
                 and all(
                     k not in args or _string(args[k])
@@ -67,16 +95,17 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
                 )
             )
         case "openUrl":
-            return _string(args.get("url"))
+            return keys == {"url"} and _string(args["url"])
         case "and" | "or":
             values = args.get("values")
             return (
-                isinstance(values, (list, tuple))
+                keys == {"values"}
+                and isinstance(values, (list, tuple))
                 and len(values) >= 2
                 and all(_boolean(v) for v in values)
             )
         case "not":
-            return _boolean(value)
+            return keys == {"value"} and _boolean(value)
         case _:
             return True
 

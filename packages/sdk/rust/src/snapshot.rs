@@ -262,42 +262,63 @@ fn boolean_value(value: &Value) -> bool {
 
 fn valid_basic_arguments(args: &Value, name: &str) -> bool {
     let value = &args["value"];
+    let only = |keys: &[&str]| {
+        args.as_object()
+            .is_some_and(|args| args.keys().all(|k| keys.contains(&k.as_str())))
+    };
     match name {
-        "required" => args.get("value").is_some(),
-        "regex" => string_value(value) && args["pattern"].is_string(),
+        "required" => only(&["value"]) && args.get("value").is_some(),
+        "regex" => {
+            only(&["value", "pattern"]) && string_value(value) && args["pattern"].is_string()
+        }
         "length" => {
-            (string_value(value) || value.is_array())
+            only(&["value", "min", "max"])
+                && (args.get("min").is_some() || args.get("max").is_some())
+                && (string_value(value) || value.is_array())
                 && ["min", "max"].iter().all(|key| {
                     args.get(*key)
                         .is_none_or(|v| v.as_f64().is_some_and(|n| n >= 0. && n.fract() == 0.))
                 })
         }
         "numeric" => {
-            number_value(value)
+            only(&["value", "min", "max"])
+                && (args.get("min").is_some() || args.get("max").is_some())
+                && number_value(value)
                 && ["min", "max"]
                     .iter()
                     .all(|key| args.get(*key).is_none_or(Value::is_number))
         }
-        "email" | "formatString" => string_value(value),
+        "email" | "formatString" => only(&["value"]) && string_value(value),
         "formatNumber" | "formatCurrency" => {
-            number_value(value)
-                && (name != "formatCurrency" || string_value(&args["currency"]))
+            only(&["value", "currency", "decimals", "grouping"])
+                && number_value(value)
+                && (if name == "formatCurrency" {
+                    string_value(&args["currency"])
+                } else {
+                    args.get("currency").is_none()
+                })
                 && args.get("decimals").is_none_or(number_value)
                 && args.get("grouping").is_none_or(boolean_value)
         }
-        "formatDate" => !value.is_null() && string_value(&args["format"]),
+        "formatDate" => {
+            only(&["value", "format"]) && !value.is_null() && string_value(&args["format"])
+        }
         "pluralize" => {
-            number_value(value)
+            only(&["value", "zero", "one", "two", "few", "many", "other"])
+                && number_value(value)
                 && string_value(&args["other"])
                 && ["zero", "one", "two", "few", "many"]
                     .iter()
                     .all(|k| args.get(*k).is_none_or(string_value))
         }
-        "openUrl" => string_value(&args["url"]),
-        "and" | "or" => args["values"]
-            .as_array()
-            .is_some_and(|items| items.len() >= 2 && items.iter().all(boolean_value)),
-        "not" => boolean_value(value),
+        "openUrl" => only(&["url"]) && string_value(&args["url"]),
+        "and" | "or" => {
+            only(&["values"])
+                && args["values"]
+                    .as_array()
+                    .is_some_and(|items| items.len() >= 2 && items.iter().all(boolean_value))
+        }
+        "not" => only(&["value"]) && boolean_value(value),
         _ => true,
     }
 }

@@ -179,13 +179,21 @@ const booleanValue = (v: unknown) => typeof v === 'boolean' || expression(v);
 
 function validBasicArguments(name: string, args: Record<string, unknown>) {
   const v = args.value;
+  const only = (...keys: string[]) =>
+    Object.keys(args).every((key) => keys.includes(key));
   switch (name) {
     case 'required':
-      return Object.hasOwn(args, 'value');
+      return only('value') && Object.hasOwn(args, 'value');
     case 'regex':
-      return stringValue(v) && typeof args.pattern === 'string';
+      return (
+        only('value', 'pattern') &&
+        stringValue(v) &&
+        typeof args.pattern === 'string'
+      );
     case 'length':
       return (
+        only('value', 'min', 'max') &&
+        ('min' in args || 'max' in args) &&
         (stringValue(v) || Array.isArray(v)) &&
         ['min', 'max'].every(
           (k) =>
@@ -197,24 +205,30 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
       );
     case 'numeric':
       return (
+        only('value', 'min', 'max') &&
+        ('min' in args || 'max' in args) &&
         numberValue(v) &&
         ['min', 'max'].every((k) => !(k in args) || Number.isFinite(args[k]))
       );
     case 'email':
     case 'formatString':
-      return stringValue(v);
+      return only('value') && stringValue(v);
     case 'formatNumber':
     case 'formatCurrency':
       return (
+        only('value', 'currency', 'decimals', 'grouping') &&
         numberValue(v) &&
-        (name !== 'formatCurrency' || stringValue(args.currency)) &&
+        (name === 'formatCurrency'
+          ? stringValue(args.currency)
+          : !('currency' in args)) &&
         (!('decimals' in args) || numberValue(args.decimals)) &&
         (!('grouping' in args) || booleanValue(args.grouping))
       );
     case 'formatDate':
-      return v != null && stringValue(args.format);
+      return only('value', 'format') && v != null && stringValue(args.format);
     case 'pluralize':
       return (
+        only('value', 'zero', 'one', 'two', 'few', 'many', 'other') &&
         numberValue(v) &&
         stringValue(args.other) &&
         ['zero', 'one', 'two', 'few', 'many'].every(
@@ -222,16 +236,17 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
         )
       );
     case 'openUrl':
-      return stringValue(args.url);
+      return only('url') && stringValue(args.url);
     case 'and':
     case 'or':
       return (
+        only('values') &&
         Array.isArray(args.values) &&
         args.values.length >= 2 &&
         args.values.every(booleanValue)
       );
     case 'not':
-      return booleanValue(v);
+      return only('value') && booleanValue(v);
     default:
       return true;
   }
