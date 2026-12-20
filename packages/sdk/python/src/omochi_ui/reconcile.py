@@ -186,7 +186,7 @@ def _data_diff(
         return [
             change
             for index, (left, right) in enumerate(zip(before, after))
-            for change in _data_diff(left, right, protected, modern, f"{path}/{index}")
+            for change in _data_diff(left, right, protected, f"{path}/{index}")
         ]
     if isinstance(before, dict) and isinstance(after, dict):
         if (

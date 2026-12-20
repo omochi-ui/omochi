@@ -220,13 +220,7 @@ function dataDiff(
     before.length === after.length
   )
     return before.flatMap((item, index) =>
-      dataDiff(
-        item,
-        after[index]!,
-        protectedParents,
-        modern,
-        `${path}/${index}`,
-      ),
+      dataDiff(item, after[index]!, protectedParents, `${path}/${index}`),
     );
   const beforeObject =
     before !== null && typeof before === 'object' && !Array.isArray(before);

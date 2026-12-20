@@ -400,9 +400,7 @@ fn data_diff(
             .iter()
             .zip(right)
             .enumerate()
-            .flat_map(|(index, (a, b))| {
-                data_diff(a, b, &format!("{path}/{index}"), protected, modern)
-            })
+            .flat_map(|(index, (a, b))| data_diff(a, b, &format!("{path}/{index}"), protected))
             .collect();
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
