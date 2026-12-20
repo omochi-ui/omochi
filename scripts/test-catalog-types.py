@@ -252,7 +252,9 @@ basic.text("hello", key="label")
                 positive += 'other.component("Empty", key="empty")\n'
                 positive += """from omochi_ui.reconcile import Reconciler
 other.component("Empty", key="a", accessibility="private", checks="private")
-other.component("Empty", key="x61", **{"@checks": [{"condition": {"path": "/ok"}}]})
+from catalog import EmptyProps
+common_props: EmptyProps = {"@checks": [{"condition": {"path": "/ok"}}]}
+other.component("Empty", key="x61", **common_props)
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
     byChild={"selected": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
 declaration = other.build()
