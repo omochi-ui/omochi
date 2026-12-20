@@ -22,7 +22,11 @@ impl View<'_> {
                 let min = node.props["min"].as_f64().unwrap_or(0.);
                 let max = node.props["max"].as_f64().unwrap_or(100.);
                 let mut number = value.as_f64().unwrap_or(min);
-                let r = ui.add(egui::Slider::new(&mut number, min..=max).text(label));
+                let mut slider = egui::Slider::new(&mut number, min..=max).text(label);
+                if let Some(steps) = node.props["steps"].as_f64() {
+                    slider = slider.step_by((max - min) / steps);
+                }
+                let r = ui.add(slider);
                 if r.changed() {
                     next = Some(json!(number));
                 }

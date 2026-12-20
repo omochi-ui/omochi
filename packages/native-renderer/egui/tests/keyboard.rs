@@ -35,6 +35,46 @@ fn frame(ctx: &Context, panel: &Panel, key: Option<Key>) -> Vec<String> {
 }
 
 #[test]
+fn slider_keyboard_edits_follow_current_divisions() {
+    let ctx = Context::default();
+    let mut panel = Panel::default();
+    let slider = |steps| {
+        json!({
+            "id":"root","component":"Slider","min":1,"max":11,"value":3,"steps":steps
+        })
+    };
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main", "catalogId":omochi_renderer_core::BASIC_CATALOG,
+            "components":[slider(5)]
+        }}))
+        .unwrap();
+    frame(&ctx, &panel, None);
+    for _ in 0..2 {
+        frame(&ctx, &panel, Some(Key::Tab));
+    }
+    frame(&ctx, &panel, None);
+    let focused = ctx.memory(|m| m.focused());
+    frame(&ctx, &panel, Some(Key::ArrowRight));
+    assert_eq!(
+        panel.tree("main").unwrap().props["value"].as_f64(),
+        Some(5.)
+    );
+    panel
+        .apply(&json!({"version":"1.0","updateComponents":{
+            "surfaceId":"main", "components":[slider(10)]
+        }}))
+        .unwrap();
+    frame(&ctx, &panel, None);
+    assert_eq!(focused, ctx.memory(|m| m.focused()));
+    frame(&ctx, &panel, Some(Key::ArrowRight));
+    assert_eq!(
+        panel.tree("main").unwrap().props["value"].as_f64(),
+        Some(4.)
+    );
+}
+
+#[test]
 fn streamed_rows_preserve_focus_across_repeated_buttons_and_panel_mounts() {
     let ctx = Context::default();
     let mut panel = Panel::default();

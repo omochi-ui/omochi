@@ -36,14 +36,45 @@ pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
         .and_hms_opt(0, 0, 0)
 }
 
-pub fn validate(kind: &str, props: &Value, value: &Value) -> Result<(), String> {
+// Apply the same grid to local and bound edits from every host, including
+// direct C ABI calls. A server-supplied value remains intact until edited.
+fn slider_edit(props: &Value, value: Value) -> Option<Value> {
+    let min = props["min"].as_f64().unwrap_or(0.);
+    let max = props["max"].as_f64()?;
+    let selected = value.as_f64()?;
+    if !(min..=max).contains(&selected) {
+        return None;
+    }
+    let Some(steps) = props["steps"].as_f64() else {
+        return Some(value);
+    };
+    if selected == min || selected == max {
+        return Some(value);
+    }
+    let range = max - min;
+    let position = if range.is_finite() {
+        (selected - min) / range
+    } else {
+        // Both endpoints can be finite even when their difference overflows.
+        (selected * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    };
+    let fraction = (position * steps).round() / steps;
+    let snapped = if min < 0. && max > 0. {
+        min * (1. - fraction) + max * fraction
+    } else if fraction == 1. {
+        max
+    } else {
+        min + fraction * range
+    };
+    Some(Value::from(snapped.clamp(min, max)))
+}
+
+pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, String> {
+    let invalid = || format!("value is outside the allowed {kind} input");
     let valid = match kind {
         "TextField" => value.is_string(),
         "CheckBox" => value.is_boolean(),
-        "Slider" => value.as_f64().is_some_and(|n| {
-            n >= props["min"].as_f64().unwrap_or(0.0)
-                && props["max"].as_f64().is_some_and(|max| n <= max)
-        }),
+        "Slider" => return slider_edit(props, value).ok_or_else(invalid),
         "ChoicePicker" => value.as_array().is_some_and(|selected| {
             (props["variant"] == "multipleSelection" || selected.len() <= 1) && {
                 let options: HashSet<_> = props["options"]
@@ -83,9 +114,5 @@ pub fn validate(kind: &str, props: &Value, value: &Value) -> Result<(), String> 
         }),
         _ => false,
     };
-    if valid {
-        Ok(())
-    } else {
-        Err(format!("value is outside the allowed {kind} input"))
-    }
+    valid.then_some(value).ok_or_else(invalid)
 }

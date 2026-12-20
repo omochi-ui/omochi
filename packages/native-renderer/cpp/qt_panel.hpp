@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -294,10 +295,14 @@ class QtPanel : public QWidget {
       double lo = number(p, "min"), hi = number(p, "max", 1);
       slider->setProperty("minimumValue", lo);
       slider->setProperty("maximumValue", hi);
+      slider->setRange(0, static_cast<int>(std::min(
+                              number(p, "steps", 10000),
+                              double(std::numeric_limits<int>::max()))));
       slider->setValue(
           hi > lo
-              ? int(10000 *
-                    std::clamp((number(p, "value") - lo) / (hi - lo), 0., 1.))
+              ? int(std::round(
+                    slider->maximum() *
+                    std::clamp((number(p, "value") - lo) / (hi - lo), 0., 1.)))
               : 0);
       focusable(slider);
     } else if (kind == "ChoicePicker") {
@@ -468,11 +473,10 @@ class QtPanel : public QWidget {
     }
     if (kind == "Slider") {
       auto *slider = new QSlider(Qt::Horizontal, parent);
-      slider->setRange(0, 10000);
       connect(slider, &QSlider::valueChanged, this, [this, key, slider](int x) {
         auto lo = slider->property("minimumValue").toDouble(),
              hi = slider->property("maximumValue").toDouble();
-        edit(key, lo + (hi - lo) * x / 10000.);
+        edit(key, lo + (hi - lo) * (double(x) / slider->maximum()));
       });
       return slider;
     }

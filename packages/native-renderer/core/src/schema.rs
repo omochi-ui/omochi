@@ -49,6 +49,8 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     let text_field = &mut basic["components"]["TextField"]["allOf"][3];
     text_field["required"] = json!(["component", "label", "value"]);
     text_field["properties"]["placeholder"] = string.clone();
+    basic["components"]["Slider"]["allOf"][3]["properties"]["steps"] =
+        json!({"type":"integer","minimum":1});
     basic["components"]["Video"]["allOf"][2]["properties"]["posterUrl"] = string.clone();
     common["$defs"]["Action"]["oneOf"][0]["properties"]["event"]["properties"]["userMessage"] =
         string.clone();

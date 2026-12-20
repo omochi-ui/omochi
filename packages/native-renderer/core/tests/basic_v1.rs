@@ -135,6 +135,62 @@ fn array_length_and_logical_checks_consume_structured_validation_results() {
 }
 
 #[test]
+fn slider_edits_snap_to_the_current_divisions_on_local_and_bound_values() {
+    let mut panel = Panel::default();
+    let initial = json!([{"id":"root","component":"Slider","max":100,"value":20,"steps":5}]);
+    panel
+        .apply(&create(initial, json!({"amount":0.5})))
+        .unwrap();
+    assert_eq!(panel.tree("main").unwrap().props["value"], 20);
+    panel.edit("main", "root", json!(53)).unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().props["value"].as_f64(),
+        Some(60.)
+    );
+    let controls = |steps: Value| {
+        json!([
+            {"id":"root","component":"Column","children":["slider","send"]},
+            {"id":"slider","component":"Slider","min":0.25,"max":1.25,"value":{"@path":"/amount"},"steps":steps},
+            {"id":"send","component":"Button","child":"label","action":{"event":{"name":"send",
+                 "context":{"amount":{"@path":"/amount"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ])
+    };
+    panel.apply(&update(controls(json!(4)))).unwrap();
+    for invalid in [json!(0), json!(-1), json!(1.5), json!("5")] {
+        assert!(panel.apply(&update(controls(invalid))).is_err());
+    }
+    let slider = &panel.tree("main").unwrap().children[0];
+    assert_eq!(slider.props["steps"], 4);
+    assert_eq!(slider.props["value"], 0.5);
+    assert!(
+        panel
+            .edit_instance("main", &slider.key, json!(1.3))
+            .is_err()
+    );
+    for (input, expected) in [(0.26, 0.25), (0.65, 0.75), (1.24, 1.25)] {
+        panel
+            .edit_instance("main", &slider.key, json!(input))
+            .unwrap();
+        assert_eq!(
+            panel.action("main", "send").unwrap()["action"]["context"]["amount"],
+            expected
+        );
+    }
+    panel.apply(&update(controls(json!(1)))).unwrap();
+    panel.edit("main", "slider", json!(0.65)).unwrap();
+    assert_eq!(panel.tree("main").unwrap().children[0].props["value"], 0.25);
+
+    panel
+        .apply(&update(json!([{
+            "id":"root","component":"Slider","min":-1e308,"max":1e308,"value":0,"steps":2
+        }])))
+        .unwrap();
+    panel.edit("main", "root", json!(1e307)).unwrap();
+    assert_eq!(panel.tree("main").unwrap().props["value"], 0.0);
+}
+
+#[test]
 fn logical_operators_coerce_resolved_values_but_reject_missing_bindings() {
     let mut panel = Panel::default();
     let blocked = json!({"@path":"/blocked"});

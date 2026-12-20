@@ -193,33 +193,39 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             }
         }
         "Slider" => {
-            let min = p["min"].as_f64().unwrap_or(0.) as f32;
-            let max = p["max"].as_f64().unwrap_or(100.) as f32;
-            let val = p["value"].as_f64().unwrap_or(min as f64) as f32;
+            let min = p["min"].as_f64().unwrap_or(0.);
+            let max = p["max"].as_f64().unwrap_or(100.);
+            let val = p["value"].as_f64().unwrap_or(min);
+            let steps = p["steps"].as_f64();
             if max > min {
+                // GPUI rounds from zero. Use a unit interval so the first
+                // division always corresponds to the declared minimum.
+                let divisions = steps
+                    .unwrap_or(1000.)
+                    .min(f64::from(1 << f32::MANTISSA_DIGITS));
+                let position = ((val - min) / (max - min)).clamp(0., 1.) as f32;
                 let state = w.use_keyed_state(
-                    SharedString::from(format!("slider/{min}/{max}")),
+                    SharedString::from(format!("slider/{min}/{max}/{divisions}")),
                     cx,
                     |_, _| {
                         SliderState::new()
-                            .min(min)
-                            .max(max)
-                            .step((max - min) / 1000.)
-                            .default_value(val.clamp(min, max))
+                            .min(0.)
+                            .max(1.)
+                            .step((1. / divisions) as f32)
+                            .default_value(position)
                     },
                 );
-                if state.read(cx).value().start() != val.clamp(min, max) {
-                    state.update(cx, |slider, cx| {
-                        slider.set_value(val.clamp(min, max), w, cx)
-                    });
+                if state.read(cx).value().start() != position {
+                    state.update(cx, |slider, cx| slider.set_value(position, w, cx));
                 }
                 w.use_keyed_state(
-                    SharedString::from(format!("listen/{min}/{max}")),
+                    SharedString::from(format!("listen/{min}/{max}/{divisions}")),
                     cx,
                     |w, cx| {
                         cx.subscribe_in(&state, w, move |_, _, event, w, cx| {
                             let SliderEvent::Change(value) = event;
-                            edit(json!(value.start()), w, cx);
+                            let next = min + f64::from(value.start()) * (max - min);
+                            edit(json!(next.clamp(min, max)), w, cx);
                         })
                     },
                 );
@@ -239,7 +245,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                             .track_focus(&focus)
                             .focus(|style| style.border_1().border_color(rgb(0x52749b)))
                             .on_key_down(move |event, w, cx| {
-                                let step = (max - min) / 100.;
+                                let step = (max - min) / steps.unwrap_or(100.);
                                 let next = match event.keystroke.key.as_str() {
                                     "left" | "down" => val - step,
                                     "right" | "up" => val + step,

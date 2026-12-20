@@ -353,7 +353,7 @@ impl PanelHandle {
         else {
             return Err("component is not editable".into());
         };
-        inputs::validate(kind, props, &value)?;
+        let value = inputs::normalize(kind, props, value)?;
         let mut snapshot = s.snapshot.clone();
         let mut local = s.local.clone();
         if let Some(path) = path {
