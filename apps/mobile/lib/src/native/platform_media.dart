@@ -48,12 +48,14 @@ class PlatformMedia extends StatefulWidget {
   State<PlatformMedia> createState() => _PlatformMediaState();
 }
 
+enum _Failure { load, playback }
+
 class _PlatformMediaState extends State<PlatformMedia>
     with WidgetsBindingObserver {
   GatewayImageRequest? _request;
   VideoPlayerController? _player;
   Directory? _folder;
-  bool _failed = false;
+  _Failure? _failure;
 
   @override
   void initState() {
@@ -83,9 +85,18 @@ class _PlatformMediaState extends State<PlatformMedia>
   void _close() {
     _request?.cancel();
     _request = null;
+    _player?.removeListener(_checkPlayback);
     unawaited(_release(_player, _folder));
     _player = null;
     _folder = null;
+  }
+
+  void _checkPlayback() {
+    if (_player?.value.hasError != true) return;
+    setState(() {
+      _close();
+      _failure = _Failure.playback;
+    });
   }
 
   @override
@@ -114,7 +125,7 @@ class _PlatformMediaState extends State<PlatformMedia>
       current = load();
       setState(() {
         _request = current;
-        _failed = false;
+        _failure = null;
       });
       final bytes = await current.bytes;
       if (!active()) return;
@@ -130,6 +141,7 @@ class _PlatformMediaState extends State<PlatformMedia>
       if (!active()) return;
       await player.play().timeout(const Duration(seconds: 15));
       if (!active()) return;
+      player.addListener(_checkPlayback);
       setState(() {
         _player = player;
         _folder = folder;
@@ -137,10 +149,12 @@ class _PlatformMediaState extends State<PlatformMedia>
       });
       folder = null;
       player = null;
+      // An error event can also have arrived while play() was pending.
+      _checkPlayback();
     } catch (_) {
       if (active()) {
         setState(() {
-          _failed = true;
+          _failure = _Failure.load;
           _request = null;
         });
       }
@@ -177,7 +191,10 @@ class _PlatformMediaState extends State<PlatformMedia>
           else ...[
             if (widget.poster != null) Flexible(child: widget.poster!),
             if (widget.load == null) Text(l.mediaConnectionUnsupported),
-            if (_failed) Text(l.mediaFailed),
+            if (_failure case final failure?)
+              Text(
+                failure == _Failure.load ? l.mediaFailed : l.mediaUnsupported,
+              ),
             IconButton(
               tooltip: l.mediaPlay,
               onPressed: widget.load == null ? null : _play,
@@ -192,9 +209,7 @@ class _PlatformMediaState extends State<PlatformMedia>
       builder: (context, value, _) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (value.hasError)
-            Text(l.mediaUnsupported)
-          else if (widget.video)
+          if (widget.video)
             Flexible(
               child: AspectRatio(
                 aspectRatio: value.aspectRatio,
