@@ -204,6 +204,29 @@ fn replay_depth_includes_update_envelope() {
 }
 
 #[test]
+fn rejected_name_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut ir = basic["declaration"].clone();
+    ir["root"] = json!({"key":"root","component":"Panel","props":{}});
+    ir["data"] = json!({"z":0});
+    ir["catalogId"] = json!("urn:test");
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(ir).unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("z".into(), json!(1));
+    for name in ["Surface", "bad-name"] {
+        d.root.component = name.into();
+        assert!(r.render(d.clone()).is_err());
+    }
+    d.root.component = "Panel".into();
+    let messages = r.render(d).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["updateDataModel"]["path"], "/z");
+    assert_eq!(messages[0]["updateDataModel"]["value"], 1);
+}
+
+#[test]
 fn combined_depth_rejection_keeps_sibling_diffs() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();

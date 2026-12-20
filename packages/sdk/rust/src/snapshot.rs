@@ -248,10 +248,29 @@ pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     }
     Ok(())
 }
+fn has_basic_arguments(value: &Value, name: &str) -> bool {
+    let required: &[&str] = match name {
+        "required" | "length" | "numeric" | "email" | "formatString" | "formatNumber" | "not" => {
+            &["value"]
+        }
+        "regex" => &["value", "pattern"],
+        "formatCurrency" => &["currency", "value"],
+        "formatDate" => &["format", "value"],
+        "pluralize" => &["value", "other"],
+        "openUrl" => &["url"],
+        "and" | "or" => &["values"],
+        _ => return true,
+    };
+    required.iter().all(|key| value["args"].get(*key).is_some())
+}
 fn calls(value: &Value, catalog: &Value) -> bool {
     match value {
         Value::Object(o) => {
-            (value["@call"] != "@index" || expression(value))
+            (catalog != crate::v1::BASIC_V1
+                || value["@call"]
+                    .as_str()
+                    .is_none_or(|name| has_basic_arguments(value, name)))
+                && (value["@call"] != "@index" || expression(value))
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && o.values().all(|v| calls(v, catalog))
         }
@@ -357,9 +376,20 @@ fn valid_basic(node: &Value) -> bool {
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
-    if node
-        .get("@metadata")
-        .is_some_and(|m| !crate::valid_metadata(m))
+    let identifier = |v: &str| {
+        let mut chars = v.chars();
+        chars
+            .next()
+            .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+            && chars.all(unicode_ident::is_xid_continue)
+    };
+    if !node["id"].as_str().is_some_and(identifier)
+        || !node["component"].as_str().is_some_and(identifier)
+        || node["component"] == "Surface"
+        || node.get("@catalogId").is_some_and(|id| id != catalog)
+        || node
+            .get("@metadata")
+            .is_some_and(|m| !crate::valid_metadata(m))
         || node.get("@accessibility").is_some_and(|access| {
             !access.as_object().is_some_and(|fields| {
                 fields.iter().all(|(k, v)| match k.as_str() {
@@ -413,20 +443,7 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
         // Account for the service frame, message, body and components array.
         depth(node, 4)?;
         let id = node["id"].as_str().ok_or_else(invalid)?;
-        let identifier = |v: &str| {
-            let mut chars = v.chars();
-            chars
-                .next()
-                .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
-                && chars.all(unicode_ident::is_xid_continue)
-        };
-        if !identifier(id)
-            || !seen.insert(id)
-            || !node["component"].as_str().is_some_and(identifier)
-            || node["component"] == "Surface"
-            || node.get("@catalogId").is_some_and(|id| id != catalog)
-            || !valid_common(node, catalog)
-        {
+        if !seen.insert(id) || !valid_common(node, catalog) {
             return Err(invalid());
         }
     }

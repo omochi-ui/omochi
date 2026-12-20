@@ -108,6 +108,15 @@ function validAction(action: unknown): boolean {
 }
 
 function validCommon(node: Record<string, unknown>) {
+  if (
+    typeof node.id !== 'string' ||
+    !identifier.test(node.id) ||
+    !Object.hasOwn(node, 'component') ||
+    typeof node.component !== 'string' ||
+    node.component === 'Surface' ||
+    !identifier.test(node.component)
+  )
+    return false;
   const access = node['@accessibility'];
   const checks = node['@checks'];
   return (
@@ -159,6 +168,26 @@ const basicRequired = new Map<string, string[]>(
     DateTimeInput: ['value'],
   }),
 );
+const basicCatalog =
+  'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+const basicArguments = new Map<string, string[]>(
+  Object.entries({
+    required: ['value'],
+    regex: ['value', 'pattern'],
+    length: ['value'],
+    numeric: ['value'],
+    email: ['value'],
+    formatString: ['value'],
+    formatNumber: ['value'],
+    formatCurrency: ['currency', 'value'],
+    formatDate: ['format', 'value'],
+    pluralize: ['value', 'other'],
+    openUrl: ['url'],
+    and: ['values'],
+    or: ['values'],
+    not: ['value'],
+  }),
+);
 export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
@@ -173,17 +202,22 @@ export function validateCatalog(
         throw new Error('invalid @index arguments');
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
+      if (catalog === basicCatalog && typeof v['@call'] === 'string') {
+        const required = basicArguments.get(v['@call']);
+        const args = v.args;
+        if (
+          required &&
+          (!record(args) || required.some((k) => !Object.hasOwn(args, k)))
+        )
+          throw new Error('missing Basic function argument');
+      }
       Object.values(v).forEach(calls);
     }
   }
   calls(node['@accessibility']);
   calls(node['@checks']);
   // Custom catalog payloads are opaque here. Their producer validates typed sites.
-  if (
-    catalog !==
-    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
-  )
-    return;
+  if (catalog !== basicCatalog) return;
   const kind = String(node.component);
   if (
     ['checks', 'catalogId', 'accessibility', 'metadata'].some((key) =>
@@ -279,11 +313,7 @@ export function parseSurfaceMessage(value: unknown): Message {
       if (
         !record(node) ||
         typeof node.id !== 'string' ||
-        !/^[_\p{XID_Start}]\p{XID_Continue}*$/u.test(node.id) ||
         ids.has(node.id) ||
-        typeof node.component !== 'string' ||
-        !identifier.test(node.component) ||
-        node.component === 'Surface' ||
         !validCommon(node)
       )
         throw new Error('invalid component');
