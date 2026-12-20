@@ -33,12 +33,19 @@ fn bundled(source: &str, name: &str) -> Value {
 
 static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::new(|| {
     let mut basic = bundled(include_str!("../schema/catalog.json"), "basic");
-    basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"]["format"] =
-        json!("uri-reference");
+    basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"] = json!({
+        "oneOf": [
+            {"type":"string","format":"uri-reference"},
+            {"$ref":"#/$defs/common/$defs/DataBinding"},
+            {"$ref":"#/$defs/common/$defs/FunctionCall"}
+        ]
+    });
     let mut common = bundled(include_str!("../schema/common_types.json"), "common");
     // These 1.0 properties survive conversion to the normalized names used
     // by the offline validators. Display-only extensions are added later.
     let string = json!({"$ref":"#/$defs/common/$defs/DynamicString"});
+    basic["components"]["Icon"]["allOf"][2]["properties"]["name"]["oneOf"][1]["properties"]["svgPath"] =
+        string.clone();
     let text_field = &mut basic["components"]["TextField"]["allOf"][3];
     text_field["required"] = json!(["component", "label", "value"]);
     text_field["properties"]["placeholder"] = string.clone();
@@ -204,6 +211,15 @@ fn normalized_props(mut node: Value) -> Value {
         match value {
             Value::Array(items) => items.iter_mut().for_each(|v| expression(v, in_context)),
             Value::Object(fields) => {
+                // The offline function schemas have no catalogId field. Only
+                // elide an explicit reference to the active Basic catalog.
+                if fields.get("@call").is_some_and(Value::is_string)
+                    && fields
+                        .get("catalogId")
+                        .is_some_and(|id| id == crate::BASIC_CATALOG)
+                {
+                    fields.remove("catalogId");
+                }
                 // Protect literal path/call keys from the legacy view evaluator.
                 // Decode these and doubled @ keys only when producing the result.
                 for (key, mut child) in std::mem::take(fields) {

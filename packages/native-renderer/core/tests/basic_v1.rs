@@ -135,6 +135,93 @@ fn array_length_and_logical_checks_consume_structured_validation_results() {
 }
 
 #[test]
+fn dynamic_open_url_and_svg_paths_resolve_without_relaxing_url_checks() {
+    let mut panel = Panel::default();
+    let button = |url: Value| {
+        json!({
+            "id":"root","component":"Button","child":"icon",
+            "action":{"functionCall":{"@call":"openUrl","args":{"url":url}}}
+        })
+    };
+    let icon = |path: Value| json!({"id":"icon","component":"Icon","name":{"svgPath":path}});
+    let components = json!([
+        button(json!({"@path":"/url"})),
+        icon(json!({"@path":"/svg"}))
+    ]);
+    panel
+        .apply(&create(
+            components,
+            json!({"url":"https://example.org/", "svg":"M1 2"}),
+        ))
+        .unwrap();
+    assert!(panel.can_activate("main", "root"));
+    assert_eq!(
+        panel.tree("main").unwrap().children[0].props["name"]["svgPath"],
+        "M1 2"
+    );
+    panel
+        .apply(&json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/url","value":"file:///private"
+        }}))
+        .unwrap();
+    assert!(!panel.can_activate("main", "root"));
+
+    let format = |value: &str| json!({"@call":"formatString","args":{"value":value}});
+    panel
+        .apply(&update(json!([
+            button(format("https://example.org/page")),
+            icon(format("M3 4"))
+        ])))
+        .unwrap();
+    assert!(panel.can_activate("main", "root"));
+    assert_eq!(
+        panel.tree("main").unwrap().children[0].props["name"]["svgPath"],
+        "M3 4"
+    );
+    for invalid in [
+        button(json!("bad uri")),
+        button(json!({"@path":123})),
+        icon(json!(42)),
+        icon(json!({"@call":"formatString","args":{}})),
+    ] {
+        assert!(panel.apply(&update(json!([invalid]))).is_err());
+    }
+}
+
+#[test]
+fn only_current_catalog_calls_are_normalized_and_literal_catalog_ids_survive() {
+    let mut panel = Panel::default();
+    let button = |catalog: &str| {
+        json!({
+            "id":"root","component":"Button","child":"label",
+            "@checks":[{"condition":{"@call":"required","catalogId":catalog,"args":{"value":"abc"}}}],
+            "action":{"event":{"name":"send","context":{
+                "input":{"catalogId":"literal","caption":{"@call":"formatString","catalogId":BASIC_CATALOG,"args":{"value":"42"}}}
+            }}}
+        })
+    };
+    panel
+        .apply(&create(
+            json!([
+                button(BASIC_CATALOG),
+                {"id":"label","component":"Text","text":"Send"}
+            ]),
+            json!({}),
+        ))
+        .unwrap();
+    assert!(
+        panel
+            .apply(&update(json!([button("https://example.org/other")])))
+            .is_err()
+    );
+    let action = panel.action("main", "root").unwrap();
+    assert_eq!(
+        action["action"]["context"]["input"],
+        json!({"catalogId":"literal","caption":"42"})
+    );
+}
+
+#[test]
 fn user_message_is_resolved_in_the_clicked_row() {
     let mut panel = Panel::default();
     let button = |value: Value| {
