@@ -24,6 +24,16 @@ fn accessible(response: &Response, node: &Node) {
                 _ => Live::Off,
             });
         }
+        // egui uses the painted caption as the button's default label.
+        // Suppress that fallback while retaining an explicit button label.
+        if node.kind == "Button"
+            && node
+                .children
+                .first()
+                .is_some_and(|child| child.props["accessibility"]["hidden"] == true)
+        {
+            a.clear_label();
+        }
         if let Some(label) = props["label"].as_str().or(node.props["label"].as_str()) {
             a.set_label(label);
         }
