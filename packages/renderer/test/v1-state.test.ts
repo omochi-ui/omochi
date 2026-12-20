@@ -7,7 +7,7 @@ import {
   GenericBinder,
   NodeResolver,
 } from '@a2ui/web_core';
-import { DynamicStringSchema } from '@a2ui/web_core/v1_0';
+import { ActionSchema, DynamicStringSchema } from '@a2ui/web_core/v1_0';
 import { createComponentImplementation } from '@a2ui/react';
 import { z } from 'zod';
 import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
@@ -90,6 +90,13 @@ test('standalone updates and snapshot replay retain literal model keys but rejec
   renderer.reset();
   const budget = { reserve: () => () => {} };
   expect(() => renderer.apply(snapshot.messages(), budget)).toThrow();
+  const direct = createA2uiRenderer({
+    catalogs: [catalog],
+    restrictDataKeys: true,
+    onMessage() {},
+  });
+  t.after(() => direct.close());
+  expect(() => direct.apply(snapshot.messages())).toThrow();
   renderer.reset();
   renderer.apply(snapshot.messages());
   const replay = renderer.processor.model.getSurface(main.surfaceId)!.dataModel;
@@ -430,4 +437,136 @@ test('explicit action metadata survives without attaching the full model', async
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ version, action: { metadata } });
   expect(sent[0]).not.toHaveProperty('metadata');
+});
+
+test('Basic event context keeps bare path and call keys as data beside real 1.0 expressions', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const file = {
+    path: ['folder', 'doc'],
+    call: 5,
+    title: { '@path': '/draft' },
+  };
+  const button = (file: unknown) => ({
+    id: 'root',
+    component: 'Button',
+    child: 'label',
+    action: {
+      event: { name: 'run', context: { file, page: { '@path': '/page' } } },
+    },
+  });
+  const create = (file: unknown) =>
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          ...main,
+          components: [button(file), text],
+          dataModel: { draft: 'old', page: 2 },
+        },
+      },
+    ]);
+  for (const bad of [
+    { '@path': 123 },
+    { ...file, title: { '@path': 123 } },
+    { ...file, title: { '@call': 'formatString', args: { value: false } } },
+  ])
+    expect(() => create(bad)).toThrow();
+  create(file);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  surface.dataModel.set('/draft', 'new');
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    action: { context: { file: { ...file, title: 'new' }, page: 2 } },
+  });
+});
+
+test('1.0 expression depth follows the invoked action even with identical event names', async (t) => {
+  const component = createComponentImplementation(
+    {
+      name: 'Form',
+      schema: z.object({ action: ActionSchema, onSave: ActionSchema }),
+    },
+    () => null,
+  );
+  const custom = new Catalog(
+    'urn:forms',
+    '1.0',
+    [component],
+    [...catalog.functions.values()],
+  );
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [custom],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const event = (input: unknown) => ({
+    event: { name: 'submit', context: { input } },
+  });
+  const merge = (levels: number) => {
+    let value: unknown = { '@path': '/draft' };
+    for (let i = 0; i < levels; i++) value = { field: value };
+    return { '@call': 'omochiMergeObjects', args: { objects: [value] } };
+  };
+  const form = (action: unknown, onSave: unknown) => ({
+    id: 'root',
+    component: 'Form',
+    action: event(action),
+    onSave: event(onSave),
+  });
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        catalogId: custom.id,
+        dataModel: { draft: 'hello' },
+        components: [form(merge(98), merge(99))],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const errors: string[] = [];
+  surface.onError.subscribe((e) => {
+    errors.push(String(e.message));
+  });
+  const binder = new GenericBinder<{
+    action: () => Promise<void>;
+    onSave: () => Promise<void>;
+  }>(new ComponentContext(surface, 'root'), component.schema);
+  t.after(() => binder.dispose());
+  binder.subscribe(() => {});
+  await binder.snapshot.onSave();
+  expect(sent).toHaveLength(0);
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
+  renderer.apply([
+    {
+      version,
+      updateComponents: {
+        surfaceId: 'main',
+        components: [form(merge(99), 'OK')],
+      },
+    },
+  ]);
+  await binder.snapshot.action();
+  await binder.snapshot.onSave();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toMatchObject({
+    action: { name: 'submit', context: { input: 'OK' } },
+  });
+  expect(errors).toHaveLength(2);
+  for (const message of errors)
+    expect(message).toContain('maximum expression depth');
 });
