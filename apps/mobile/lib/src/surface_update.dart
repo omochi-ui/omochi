@@ -11,10 +11,19 @@ void _validate(Object? value, String? catalog, int depth) {
   if (depth >= 127) _invalid();
   if (value is Map) {
     if (catalog != null &&
-        value.containsKey('@call') &&
-        value.containsKey('catalogId') &&
-        value['catalogId'] != catalog) {
-      _invalid();
+        (value.containsKey('@path') || value.containsKey('@call'))) {
+      if (!_expression(value) ||
+          value.containsKey('catalogId') && value['catalogId'] != catalog) {
+        _invalid();
+      }
+      // Argument names, like event context keys, are fields. Validate
+      // their values as expressions without interpreting the map itself.
+      if (value['args'] case final Map args) {
+        for (final arg in args.values) {
+          _validate(arg, catalog, depth + 2);
+        }
+      }
+      return;
     }
     for (final child in value.values) {
       _validate(child, catalog, depth + 1);
@@ -36,12 +45,40 @@ bool _expression(Object? value) =>
             (!value.containsKey('args') || value['args'] is Map) &&
             value.keys.every(const {'@call', 'args', 'catalogId'}.contains));
 
-void validateComponents(Object? components, String catalog) {
+// Core recursively interprets @call and @path even on the context map
+// itself. Escape only its field names for Core, leaving each expression
+// intact. ActionInputFunction decodes this layer when dispatching the event.
+Json _protectContext(Json component) {
+  final action = component['action'];
+  if (component['component'] != 'Button' || action is! Map) return component;
+  final event = action['event'];
+  if (event is! Map || event['context'] is! Map) return component;
+  final fields = (event['context'] as Map).cast<String, dynamic>();
+  if (!fields.keys.any((key) => key.startsWith('@'))) return component;
+  return {
+    ...component,
+    'action': <String, dynamic>{
+      ...action,
+      'event': <String, dynamic>{
+        ...event,
+        'context': {
+          for (final entry in fields.entries)
+            (entry.key.startsWith('@') ? '@${entry.key}' : entry.key):
+                entry.value,
+        },
+      },
+    },
+  };
+}
+
+List<Json> validateComponents(Object? components, String catalog) {
   if (components is! List || components.isEmpty) _invalid();
   final ids = <String>{};
-  for (final item in components) {
-    if (item is! Map ||
-        !core.isValidUax31Identifier(item['component'] as String) ||
+  final validated = <Json>[];
+  for (final component in components) {
+    if (component is! Json) _invalid();
+    final item = catalog == _basic ? _protectContext(component) : component;
+    if (!core.isValidUax31Identifier(item['component'] as String) ||
         !core.isValidUax31Identifier(item['id'] as String) ||
         !ids.add(item['id']) ||
         catalog == _basic && item.containsKey('catalogId') ||
@@ -86,7 +123,9 @@ void validateComponents(Object? components, String catalog) {
           catalog == _basic && entry.key != '@metadata';
       _validate(entry.value, expressions ? catalog : null, 5);
     }
+    validated.add(item);
   }
+  return validated;
 }
 
 class ExpansionExceeded extends FormatException {

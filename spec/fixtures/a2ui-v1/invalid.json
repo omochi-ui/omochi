@@ -898,6 +898,508 @@
           }
         ]
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@path": 123
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@path": "/name",
+                      "value": "bad"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": 42
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatString",
+                      "args": {
+                        "value": "ok"
+                      },
+                      "extra": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatString",
+                      "args": {
+                        "value": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatCurrency",
+                      "args": {
+                        "value": 42,
+                        "currency": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": {
+                        "value": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": {
+                        "value": 42,
+                        "grouping": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "regex",
+                      "args": {
+                        "value": "OK",
+                        "pattern": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "and",
+                      "args": {
+                        "values": [true, 1]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "length",
+                      "args": {
+                        "value": true,
+                        "min": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatDate",
+                      "args": {
+                        "value": "ok",
+                        "format": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "numeric",
+                      "args": {
+                        "value": "1",
+                        "min": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": 42
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "・東京",
+            "component": "Text",
+            "text": "bad"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "TextField",
+            "label": "Name",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "CheckBox",
+            "label": "Accept",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Slider",
+            "max": 100,
+            "value": "7"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "ChoicePicker",
+            "options": [],
+            "value": [1]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Image",
+            "url": false
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Tabs",
+            "tabs": [
+              {
+                "title": false,
+                "child": "item"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "inbound": [
@@ -963,6 +1465,55 @@
       "component": "TextField",
       "props": {
         "value": ""
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\{[a-z]+}$"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": false
+      }
+    },
+    {
+      "component": "CheckBox",
+      "props": {
+        "label": "OK",
+        "value": "false"
+      }
+    },
+    {
+      "component": "DateTimeInput",
+      "props": {
+        "value": 0
+      }
+    },
+    {
+      "component": "ChoicePicker",
+      "props": {
+        "options": [
+          {
+            "label": "S",
+            "value": "s"
+          }
+        ],
+        "value": [false]
+      }
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "max": 10,
+        "value": false
       }
     },
     {

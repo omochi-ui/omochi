@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
@@ -25,14 +27,17 @@ ComponentWidgetBuilder nativeButton(
         catalog.invoke,
         functions: catalog.functions.keys.toSet(),
       );
-      final input = await resolver.resolve(event['context'] ?? {});
+      final input = await resolver.resolveFields(event['context'] as Map? ?? {});
       final summary = await resolver.resolve(event['userMessage']);
       if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
       await owner.surface.dispatchAction({
         'event': {
           ...event,
           'context': input,
-          if (event.containsKey('userMessage')) 'userMessage': summary,
+          if (event.containsKey('userMessage'))
+            'userMessage': summary is Map || summary is List
+                ? jsonEncode(summary)
+                : ComponentProps.asString(summary),
         },
       }, node.componentId);
     } catch (error) {

@@ -3,6 +3,7 @@ import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
+import { UI, BASIC_CATALOG } from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
@@ -138,6 +139,30 @@ test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
   assert.equal(missing.value, undefined);
+});
+
+test('invalid Basic calls preserve sibling data for a corrected retry', () => {
+  const { declaration } = fixture('basic');
+  const { invalidInputs, retryInput } = fixture('snapshot');
+  const r = new Reconciler([], '1.0');
+  const snapshot = new A2uiSnapshot();
+  declaration.locals = {};
+  declaration.data.counter = 0;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  declaration.data.counter = 1;
+  const context =
+    declaration.root.slots[0].nodes.at(-1).props.action.event.context;
+  for (const input of invalidInputs) {
+    context.input = input;
+    assert.throws(() => r.render(declaration));
+  }
+  context.input = retryInput;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages().at(-1)?.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: { ...declaration.data, $local: {} },
+  });
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
@@ -426,6 +451,36 @@ test('1.0 client timestamps match Gateway acceptance', () => {
     frame.action.timestamp = value;
     assert.equal(isV1Client(frame), valid);
   }
+});
+
+test('1.0 treats undefined optional properties as omitted without accepting null', () => {
+  const build = (explicit: boolean) => {
+    const ui = new UI('main', BASIC_CATALOG);
+    ui.choicePicker('size', {
+      options: [{ label: 'S', value: 's' }],
+      ...(explicit ? { filterable: undefined } : {}),
+      checks: [
+        {
+          condition: { path: '/allowed' },
+          ...(explicit ? { message: undefined } : {}),
+        },
+      ],
+    });
+    return ui.build();
+  };
+  const reconciler = new Reconciler([], '1.0');
+  assert.deepEqual(
+    reconciler.render(build(true)),
+    new Reconciler([], '1.0').render(build(false)),
+  );
+  assert.deepEqual(reconciler.render(build(false)), []);
+  const bad = build(false);
+  const props = bad.root.slots![0]!.nodes[0]!.props;
+  props.filterable = null;
+  assert.throws(() => reconciler.render(bad), /invalid boolean/);
+  delete props.filterable;
+  props.checks = [{ condition: { path: '/allowed' }, message: null }];
+  assert.throws(() => reconciler.render(bad), /invalid check/);
 });
 
 test('previous templates cannot supply undeclared static children', () => {

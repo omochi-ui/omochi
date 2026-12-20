@@ -272,6 +272,28 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
+    def test_invalid_call_preserves_unsent_data(self) -> None:
+        case = fixture("snapshot")
+        ir = fixture("basic")["declaration"]
+        root = node(ir["root"])
+        r = Reconciler(version="1.0")
+        d = Declaration("main", ir["catalogId"], root, {"counter": 0})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        d.data["counter"] = 1
+        context = root.slots[0].nodes[-1].props["action"]["event"]["context"]
+        for value in case["invalidInputs"]:
+            context["input"] = value
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+        context["input"] = case["retryInput"]
+        for message in r.render(d):
+            snapshot.apply(message)
+        self.assertEqual(
+            snapshot.messages()[-1]["updateDataModel"]["value"]["counter"], 1
+        )
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")

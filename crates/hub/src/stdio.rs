@@ -91,7 +91,10 @@ impl Backend {
                         apply_snapshot(Arc::make_mut(&mut state.snapshot),&value)?;
                         let surface = surface_id(&value).context("missing Surface")?.to_owned();
                         let scope = if value.get("deleteSurface").is_some() {
-                            if let Some(old) = state.scopes.remove(&surface) { old.stop.cancel(); }
+                            // Validation above still runs for a no-op delete. Do not
+                            // charge subscribers for a surface they never received.
+                            let Some(old) = state.scopes.remove(&surface) else { continue };
+                            old.stop.cancel();
                             None
                         } else if value.get("createSurface").is_some() {
                             let scope = Scope { route: "_".into(), surface: surface.clone(), instance: 0,

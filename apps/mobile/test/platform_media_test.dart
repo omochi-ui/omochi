@@ -24,6 +24,8 @@ class _VideoBackend extends VideoPlayerPlatform {
   final disposed = <int>[];
   final played = <int>[];
   Completer<void>? pendingPause;
+  Completer<void>? pendingPlay;
+  bool waitForInitialization = false;
   bool failResume = false;
 
   @override
@@ -32,15 +34,16 @@ class _VideoBackend extends VideoPlayerPlatform {
   Future<int> createWithOptions(VideoCreationOptions options) async {
     final id = files.length;
     files.add(File.fromUri(Uri.parse(options.dataSource.uri!)));
-    events.add(
-      StreamController<VideoEvent>()..add(
+    events.add(StreamController<VideoEvent>());
+    if (!waitForInitialization) {
+      events.last.add(
         VideoEvent(
           eventType: VideoEventType.initialized,
           duration: const Duration(seconds: 5),
           size: const Size(640, 360),
         ),
-      ),
-    );
+      );
+    }
     return id;
   }
 
@@ -58,6 +61,7 @@ class _VideoBackend extends VideoPlayerPlatform {
   @override
   Future<void> play(int playerId) async {
     played.add(playerId);
+    if (playerId == 0) await pendingPlay?.future;
     if (failResume && played.length == 2) throw PlatformException(code: 'play');
   }
 
@@ -89,6 +93,86 @@ Future<void> _waitForIO(WidgetTester tester, bool Function() ready) async {
 enum _Failure { event, pause, resume, stalePause }
 
 void main() {
+  for (final initializing in [true, false]) {
+    for (final pause in [true, false]) {
+      testWidgets(
+        'release pending ${initializing ? "initialization" : "first play"} on ${pause ? "pause" : "dispose"}',
+        (tester) async {
+          final directory = Directory.systemTemp.createTempSync(
+            'omochi-pending-',
+          );
+          final paths = PathProviderPlatform.instance;
+          final backend = VideoPlayerPlatform.instance;
+          final player = _VideoBackend()
+            ..waitForInitialization = initializing
+            ..pendingPlay = initializing ? null : Completer<void>();
+          PathProviderPlatform.instance = _Paths(directory);
+          VideoPlayerPlatform.instance = player;
+          addTearDown(() {
+            PathProviderPlatform.instance = paths;
+            VideoPlayerPlatform.instance = backend;
+            directory.deleteSync(recursive: true);
+          });
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: PlatformMedia(
+                  key: const ValueKey('pending'),
+                  video: true,
+                  description: 'Sample',
+                  load: () => GatewayImageRequest(
+                    Future.value(Uint8List.fromList('....ftypisom'.codeUnits)),
+                    () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.byTooltip('Play'));
+          await _waitForIO(
+            tester,
+            () => initializing
+                ? player.events.isNotEmpty
+                : player.played.isNotEmpty,
+          );
+          expect(player.files.single.existsSync(), isTrue);
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          if (pause) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+            await tester.pump();
+          } else {
+            await tester.pumpWidget(const SizedBox());
+          }
+          await _waitForIO(tester, () => directory.listSync().isEmpty);
+          expect(player.disposed, [0]);
+          if (pause) {
+            player.pendingPlay?.complete();
+          } else {
+            player.pendingPlay?.completeError(
+              PlatformException(code: 'cancelled'),
+            );
+          }
+          if (pause) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+            await tester.pump();
+            expect(find.byTooltip('Play'), findsOneWidget);
+            expect(
+              find.text('This media format is not supported.'),
+              findsNothing,
+            );
+            await tester.pumpWidget(const SizedBox());
+          }
+          await tester.pump(const Duration(seconds: 16));
+          expect(player.disposed, [0]);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.android),
+      );
+    }
+  }
   for (final failure in _Failure.values) {
     _testPlaybackRecovery(failure);
   }

@@ -24,6 +24,25 @@ BADGE = {
     ],
     "properties": {
         "label": {"type": "string"},
+        "id": {"type": "string"},
+        "metadata": {"type": "string"},
+        "catalogId": {"type": "string"},
+        "target": {
+            "oneOf": [
+                {
+                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+                },
+                {"enum": [None]},
+            ]
+        },
+        "title": {
+            "anyOf": [
+                {"enum": [None]},
+                {
+                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+                },
+            ]
+        },
         "tone": {"enum": ["info", "warning"]},
         "rule": {
             "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule"
@@ -46,7 +65,11 @@ BADGE = {
                         "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"
                     },
                 },
-                {"type": "object", "additionalProperties": {"type": "string"}},
+                {
+                    "type": "object",
+                    "properties": {"selected": {"type": "string"}},
+                    "additionalProperties": {"type": "string"},
+                },
             ]
         },
         "self": {"type": "string"},
@@ -200,6 +223,7 @@ def main() -> None:
             (directory / "input.json").write_text(
                 json.dumps(
                     {
+                        "protocolVersion": "1.0",
                         "catalogId": "urn:test:typing",
                         "title": title,
                         "components": components,
@@ -256,7 +280,8 @@ from catalog import EmptyProps
 common_props: EmptyProps = {"@checks": [{"condition": {"path": "/ok"}}]}
 other.component("Empty", key="x61", **common_props)
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
-    byChild={"selected": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
+    metadata="display", catalogId="private", target="x61", title={"path": "/title"},
+    byChild={"selected": "x61", "other": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
 declaration = other.build()
 assert declaration.root.slots[0].nodes[0].props == {}
 messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
@@ -265,7 +290,9 @@ assert empty["checks"] == empty["accessibility"] == "private"
 checked = messages[1]["updateComponents"]["components"][2]
 assert "checks" not in checked and checked["@checks"] == [{"condition": {"@path": "/ok"}}]
 badge = messages[1]["updateComponents"]["components"][3]
-assert badge["byChild"] == {"selected": "x783631"}
+assert badge["byChild"] == {"selected": "x783631", "other": "x783631"}
+assert badge["target"] == "x783631" and badge["title"] == {"@path": "/title"}
+assert badge["metadata"] == "display" and badge["catalogId"] == "private"
 assert badge["rule"]["condition"] == {"@path": "/valid"}
 assert badge["caption"]["label"] == {"@path": "/title"}
 assert badge["byName"] == {"selected": "x783631", "fixed": "x61", "~3": "x61"}

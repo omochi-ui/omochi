@@ -53,6 +53,7 @@ enum _Failure { load, playback }
 class _PlatformMediaState extends State<PlatformMedia>
     with WidgetsBindingObserver {
   GatewayImageRequest? _request;
+  Completer<void>? _cancelPreparation;
   VideoPlayerController? _player;
   Directory? _folder;
   _Failure? _failure;
@@ -83,6 +84,8 @@ class _PlatformMediaState extends State<PlatformMedia>
   }
 
   void _close() {
+    _cancelPreparation?.complete();
+    _cancelPreparation = null;
     _request?.cancel();
     _request = null;
     _player?.removeListener(_checkPlayback);
@@ -96,10 +99,24 @@ class _PlatformMediaState extends State<PlatformMedia>
     if (player != null && player.value.hasError) _playbackFailed(player);
   }
 
+  // video_player 2.14 installs its position timer *after* the platform
+  // responds to play(), even if dispose() ran in the meantime. Keep the
+  // guard local to this invocation so a late reply cannot restart polling.
+  Future<void> _startPlayback(VideoPlayerController player) => runZoned(
+    player.play,
+    zoneSpecification: ZoneSpecification(
+      createPeriodicTimer: (self, parent, zone, duration, callback) {
+        final timer = parent.createPeriodicTimer(zone, duration, callback);
+        if (!identical(_player, player)) timer.cancel();
+        return timer;
+      },
+    ),
+  );
+
   Future<void> _togglePlayback(VideoPlayerController player) async {
     if (!identical(player, _player)) return;
     try {
-      await (player.value.isPlaying ? player.pause() : player.play());
+      await (player.value.isPlaying ? player.pause() : _startPlayback(player));
     } catch (_) {
       // Some backends reject the command without sending an error event.
       _playbackFailed(player);
@@ -133,7 +150,6 @@ class _PlatformMediaState extends State<PlatformMedia>
     final load = widget.load;
     if (load == null || _request != null) return;
     Directory? folder;
-    VideoPlayerController? player;
     GatewayImageRequest? current;
     bool active() => mounted && identical(current, _request);
     try {
@@ -146,35 +162,44 @@ class _PlatformMediaState extends State<PlatformMedia>
       if (!active()) return;
       final suffix = clipExtension(bytes);
       if (suffix == null) throw const FormatException('Unsupported clip');
-      folder = await (await getTemporaryDirectory()).createTemp('omochi-clip-');
+      final temporary = await getTemporaryDirectory();
+      if (!active()) return;
+      folder = await temporary.createTemp('omochi-clip-');
       if (!active()) return;
       final file = File('${folder.path}/clip.$suffix');
       await file.writeAsBytes(bytes);
       if (!active()) return;
-      player = VideoPlayerController.file(file);
-      await player.initialize().timeout(const Duration(seconds: 15));
+      // Transfer ownership before awaiting the backend. A paused app or
+      // unmounted widget must be able to release a player even when no
+      // initialization event or first play response ever arrives.
+      final player = VideoPlayerController.file(file);
+      _player = player;
+      _folder = folder;
+      folder = null;
+      final cancel = _cancelPreparation = Completer<void>();
+      Future<void> prepare(Future<void> operation) =>
+          Future.any([operation, cancel.future])
+              .timeout(const Duration(seconds: 15));
+      await prepare(player.initialize());
       if (!active()) return;
-      await player.play().timeout(const Duration(seconds: 15));
+      await prepare(_startPlayback(player));
       if (!active()) return;
       player.addListener(_checkPlayback);
       setState(() {
-        _player = player;
-        _folder = folder;
+        _cancelPreparation = null;
         _request = null;
       });
-      folder = null;
-      player = null;
       // An error event can also have arrived while play() was pending.
       _checkPlayback();
     } catch (_) {
       if (active()) {
         setState(() {
+          _close();
           _failure = _Failure.load;
-          _request = null;
         });
       }
     } finally {
-      await _release(player, folder);
+      if (folder != null) await _release(null, folder);
     }
   }
 
@@ -197,7 +222,7 @@ class _PlatformMediaState extends State<PlatformMedia>
   Widget _controls(BuildContext context) {
     final l = messagesFor(context);
     final player = _player;
-    if (player == null) {
+    if (player == null || _request != null) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [

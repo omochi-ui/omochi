@@ -2,6 +2,7 @@ import {
   assertMessageSurfaceId,
   withComponentType,
 } from './surface-message.js';
+import { identifier } from './xid.js';
 import { updateAtPointer } from './data-model.js';
 type Component = Record<string, unknown> & { id: string };
 type Body = { surfaceId: string };
@@ -32,7 +33,6 @@ export function validateReplayDepth(value: unknown, depth = 3): void {
       validateReplayDepth(child, depth + 1);
   }
 }
-const identifier = /^[_\p{XID_Start}]\p{XID_Continue}*$/u;
 export function validMetadata(value: unknown) {
   return (
     record(value) &&
@@ -164,24 +164,125 @@ const basicRequired = new Map<string, string[]>(
 );
 const basicCatalog =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
-const basicArguments = new Map<string, string[]>(
-  Object.entries({
-    required: ['value'],
-    regex: ['value', 'pattern'],
-    length: ['value'],
-    numeric: ['value'],
-    email: ['value'],
-    formatString: ['value'],
-    formatNumber: ['value'],
-    formatCurrency: ['currency', 'value'],
-    formatDate: ['format', 'value'],
-    pluralize: ['value', 'other'],
-    openUrl: ['url'],
-    and: ['values'],
-    or: ['values'],
-    not: ['value'],
-  }),
-);
+// A binding or call may supply the value at render time. Only literals
+// can be checked against the consuming Dynamic* type before publication.
+const stringValue = (v: unknown) => typeof v === 'string' || expression(v);
+const numberValue = (v: unknown) =>
+  (typeof v === 'number' && Number.isFinite(v)) || expression(v);
+const booleanValue = (v: unknown) => typeof v === 'boolean' || expression(v);
+
+function validBasicArguments(name: string, args: Record<string, unknown>) {
+  const v = args.value;
+  switch (name) {
+    case 'required':
+      return Object.hasOwn(args, 'value');
+    case 'regex':
+      return stringValue(v) && typeof args.pattern === 'string';
+    case 'length':
+      return (
+        (stringValue(v) || Array.isArray(v)) &&
+        ['min', 'max'].every(
+          (k) =>
+            !(k in args) ||
+            (typeof args[k] === 'number' &&
+              Number.isInteger(args[k]) &&
+              args[k] >= 0),
+        )
+      );
+    case 'numeric':
+      return (
+        numberValue(v) &&
+        ['min', 'max'].every((k) => !(k in args) || Number.isFinite(args[k]))
+      );
+    case 'email':
+    case 'formatString':
+      return stringValue(v);
+    case 'formatNumber':
+    case 'formatCurrency':
+      return (
+        numberValue(v) &&
+        (name !== 'formatCurrency' || stringValue(args.currency)) &&
+        (!('decimals' in args) || numberValue(args.decimals)) &&
+        (!('grouping' in args) || booleanValue(args.grouping))
+      );
+    case 'formatDate':
+      return v != null && stringValue(args.format);
+    case 'pluralize':
+      return (
+        numberValue(v) &&
+        stringValue(args.other) &&
+        ['zero', 'one', 'two', 'few', 'many'].every(
+          (k) => !(k in args) || stringValue(args[k]),
+        )
+      );
+    case 'openUrl':
+      return stringValue(args.url);
+    case 'and':
+    case 'or':
+      return (
+        Array.isArray(args.values) &&
+        args.values.length >= 2 &&
+        args.values.every(booleanValue)
+      );
+    case 'not':
+      return booleanValue(v);
+    default:
+      return true;
+  }
+}
+
+function validBasicProperties(kind: string, node: Record<string, unknown>) {
+  for (const key of [
+    'text',
+    'label',
+    'placeholder',
+    'url',
+    'posterUrl',
+    'description',
+  ]) {
+    if (key in node && !stringValue(node[key])) return false;
+  }
+  const v = node.value;
+  switch (kind) {
+    case 'TextField':
+      return stringValue(v);
+    case 'DateTimeInput':
+      return (
+        stringValue(v) &&
+        ['min', 'max'].every((k) => !(k in node) || stringValue(node[k]))
+      );
+    case 'CheckBox':
+      return booleanValue(v);
+    case 'Slider':
+      return (
+        numberValue(v) &&
+        Number.isFinite(node.max) &&
+        (!('min' in node) || Number.isFinite(node.min))
+      );
+    case 'Tabs':
+      return (
+        Array.isArray(node.tabs) &&
+        node.tabs.every((tab) => record(tab) && stringValue(tab.title))
+      );
+    case 'ChoicePicker':
+      return (
+        (expression(v) ||
+          (Array.isArray(v) && v.every((x) => typeof x === 'string'))) &&
+        Array.isArray(node.options) &&
+        node.options.every(
+          (o) =>
+            record(o) && stringValue(o.label) && typeof o.value === 'string',
+        )
+      );
+    case 'Icon':
+      return (
+        stringValue(node.name) ||
+        (record(node.name) && stringValue(node.name.svgPath))
+      );
+    default:
+      return true;
+  }
+}
 export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
@@ -192,18 +293,13 @@ export function validateCatalog(
   function calls(v: unknown): void {
     if (Array.isArray(v)) v.forEach(calls);
     else if (record(v)) {
-      if (v['@call'] === '@index' && !expression(v))
-        throw new Error('invalid @index arguments');
+      if (('@path' in v || '@call' in v) && !expression(v))
+        throw new Error('invalid expression');
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
       if (catalog === basicCatalog && typeof v['@call'] === 'string') {
-        const required = basicArguments.get(v['@call']);
-        const args = v.args;
-        if (
-          required &&
-          (!record(args) || required.some((k) => !Object.hasOwn(args, k)))
-        )
-          throw new Error('missing Basic function argument');
+        if (!validBasicArguments(v['@call'], record(v.args) ? v.args : {}))
+          throw new Error('invalid Basic function argument');
       }
       // Argument names and event context keys are data, even when named @call.
       if ('@call' in v && record(v.args)) Object.values(v.args).forEach(calls);
@@ -229,6 +325,7 @@ export function validateCatalog(
         'Slider',
         'DateTimeInput',
       ].includes(kind)) ||
+    !validBasicProperties(kind, node) ||
     (kind === 'Button' && !validAction(node.action))
   )
     throw new Error('invalid Basic component');

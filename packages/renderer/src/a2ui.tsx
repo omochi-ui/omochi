@@ -12,7 +12,7 @@ import {
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 import { installCatalogValidation } from './catalog.js';
-import { validateExpansion } from './expansion.js';
+import { orderComponentUpdates } from './expansion.js';
 import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -111,12 +111,16 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               budget,
               budget || options.restrictDataKeys ? 'restricted' : 'literal',
             );
-          } else {
-            if ('updateComponents' in message) {
-              validateExpansion(surface, message.updateComponents.components);
-            }
-            processor.processMessages([message]);
-          }
+          } else if ('updateComponents' in message) {
+            const update = message.updateComponents;
+            const components = orderComponentUpdates(
+              surface,
+              update.components,
+            );
+            processor.processMessages([
+              { ...message, updateComponents: { ...update, components } },
+            ]);
+          } else processor.processMessages([message]);
           changed = true;
         }
       } finally {

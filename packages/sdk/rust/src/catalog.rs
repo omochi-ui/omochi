@@ -68,6 +68,27 @@ component!(
     /// ```
     ButtonProps, "Button", { child: String, variant: Option<String>, action: Value }
 );
+impl ButtonProps {
+    /// Construct a button with a required child and action.
+    ///
+    /// ```
+    /// use omochi_ui::{ButtonProps, ComponentProps};
+    /// use serde_json::json;
+    /// let mut button = ButtonProps::new("label", json!({"event":{"name":"ok"}}));
+    /// button.variant = Some("primary".into());
+    /// assert_eq!(button.into_props()["action"]["event"]["name"], "ok");
+    /// ```
+    pub fn new(child: impl Into<String>, action: Value) -> Self {
+        Self {
+            child: child.into(),
+            action,
+            variant: None,
+            accessibility: None,
+            weight: None,
+        }
+    }
+}
+
 component!(TextFieldProps, "TextField", { label: Value, value: Option<Value>, variant: Option<String>, validation_regexp: Option<String> });
 component!(CheckBoxProps, "CheckBox", { label: Value, value: Value });
 component!(ChoicePickerProps, "ChoicePicker", { label: Option<Value>, variant: Option<String>, options: Vec<Value>, value: Value, display_style: Option<String>, filterable: Option<bool> });

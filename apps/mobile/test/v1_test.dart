@@ -19,8 +19,84 @@ dynamic fixture(String name) => jsonDecode(
 
 void main() {
   final basic = fixture('basic');
-  final catalog = fixture('catalog');
-  for (final i in [0, 1]) {
+  testWidgets(
+    'shared expressions resolve as typed action inputs and userMessage is text',
+    (tester) async {
+      final expressions = fixture('expressions') as List;
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final scope = TestScope('expressions');
+      client.scope = scope;
+      final input = {'@path': '/count'};
+      const data = {
+        'count': 42,
+        'draft': 'Edited',
+        'title': 'Hello',
+        'form': {'text': 'Submitted'},
+      };
+      client.onMessage({
+        'version': '1.0',
+        'createSurface': {
+          ...basic['initialMessages'][0]['createSurface'],
+          'surfaceId': counterId,
+          'dataModel': data,
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Button',
+              'child': 'label',
+              'action': {
+                'event': {
+                  'name': 'save',
+                  'userMessage': input,
+                  'context': {
+                    'input': input,
+                    'expressions': [
+                      for (final item in expressions) item['expected'],
+                    ],
+                  },
+                },
+              },
+            },
+            {'id': 'label', 'component': 'Text', 'text': 'Send'},
+          ],
+        },
+      });
+      expect(hub.error, isNull);
+      final surface = hub.contextForSurface(counterId);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: A2uiSurface(surface: surface)),
+        ),
+      );
+      for (final value in [42, true, false, 'hello']) {
+        surface.dataModel.set('/count', value);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Send'));
+        await tester.pumpAndSettle();
+        final action = scope.actions.last['action'];
+        expect(action['userMessage'], '$value');
+        expect(action['context']['input'], value);
+        expect(action['context']['expressions'], [
+          'Edited',
+          'Hello',
+          {'@path': 'literal', '@@call': 'text', 'path': 'plain', 'other': 3},
+          [
+            data['form'],
+            {'call': 'literal', 'other': true},
+          ],
+          {'call': 'literal'},
+        ]);
+      }
+      expect(hub.surfaceErrors, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
+  final catalog = fixture('catalog') as List;
+  for (final (i, entry) in catalog.indexed) {
     testWidgets('shared catalog case $i renders metadata and checks', (
       tester,
     ) async {
@@ -29,12 +105,13 @@ void main() {
         'version': '1.0',
         'createSurface': {
           ...basic['initialMessages'][0]['createSurface'],
-          'components': catalog[i]['expected'],
+          'components': entry['expected'],
           'dataModel': {
             'items': [
               {'name': '**plain**'},
             ],
             'name': 'BAD',
+            'input': 'BAD',
           },
         },
       });
@@ -46,7 +123,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      if (i == 0) {
+      final root = (entry['expected'] as List).singleWhere(
+        (c) => c['id'] == 'root',
+      );
+      if (root['component'] == 'List') {
         expect(find.text('**plain**'), findsOneWidget);
         expect(find.text('1. '), findsOneWidget);
         expect(
@@ -55,23 +135,116 @@ void main() {
           ),
           findsWidgets,
         );
+      } else if (root['component'] == 'CheckBox') {
+        expect(find.text('OK'), findsOneWidget);
+        final box = tester.widget<modern.Checkbox>(
+          find.byType(modern.Checkbox),
+        );
+        expect(box.value, isFalse);
+      } else if (root['component'] == 'ChoicePicker') {
+        expect(find.text('S'), findsOneWidget);
+        final group = tester.widget<modern.RadioGroup<String>>(
+          find.byType(modern.RadioGroup<String>),
+        );
+        expect(group.groupValue, 's');
+      } else if (root['value'] is Map && root['value']['@call'] != null) {
+        final input = tester.widget<modern.TextField>(
+          find.byType(modern.TextField),
+        );
+        expect(input.controller?.text, 'OK');
       } else {
         final input = find.byType(modern.TextField);
+        final path = root['value']['@path'] as String;
+        final pattern =
+            root['@checks'].single['condition']['args']['pattern'] as String;
+        final regex = RegExp(pattern, unicode: true);
+        // Exercise the mounted check against an independent ECMAScript
+        // matcher. An optional unanchored group can match every input.
+        final samples = [
+          'valid',
+          '{abc}',
+          '\t',
+          'BAD',
+          '1234567890',
+          r'\Ab',
+          'かな',
+          'カタカナ',
+          '123abc',
+          '１２３abc',
+          'cat',
+          'かなX',
+          '<',
+          '😀',
+          '[ABC]',
+          '-',
+          '-./0',
+          'a' * 512,
+          'a' * 513,
+        ];
+        final valid = samples.where(regex.hasMatch);
+        final invalid = samples.where((s) => !regex.hasMatch(s));
         expect(
-          tester.widget<modern.TextField>(input).decoration?.errorText,
-          isNotNull,
+          valid,
+          isNotEmpty,
+          reason: 'Add an accepted sample for $pattern',
         );
-        await tester.enterText(input, 'valid');
-        await tester.pumpAndSettle();
-        expect(
-          tester.widget<modern.TextField>(input).decoration?.errorText,
-          isNull,
-        );
-        expect(model.dataModel.get('/name'), 'valid');
+        for (final sample in {
+          ...invalid.take(1),
+          valid.first,
+          '１２３abc',
+          if (pattern.contains('512')) ...['a' * 512, 'a' * 513],
+        }) {
+          await tester.enterText(input, sample);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<modern.TextField>(input).decoration?.errorText,
+            regex.hasMatch(sample) ? isNull : isNotNull,
+            reason: '$pattern with $sample',
+          );
+          expect(model.dataModel.get(path), sample);
+        }
       }
       expect(hub.surfaceErrors, isEmpty);
       await tester.pumpWidget(const SizedBox());
       hub.dispose();
+    });
+  }
+  for (final (i, entry) in (fixture('data-model') as List).indexed) {
+    test('shared data-model updates $i preserve edits and replacements', () {
+      final hub = HubSession();
+      addTearDown(hub.dispose);
+      hub.receive({
+        'version': '1.0',
+        'createSurface': {
+          ...basic['initialMessages'][0]['createSurface'],
+          'dataModel': <String, dynamic>{
+            ...entry['before'],
+            if (entry.containsKey('locals'))
+              r'$local': {
+                for (final local in (entry['locals'] as Map).entries)
+                  local.key: local.value['initial'],
+              },
+          },
+        },
+      });
+      expect(hub.error, isNull);
+      final edits = entry['edit'];
+      for (final message in [
+        if (edits is List) ...edits else ?edits,
+        ...entry['messages'],
+      ]) {
+        hub.receive(message);
+        expect(hub.error, isNull);
+      }
+      final model = hub.contextForSurface('main').dataModel.get('/') as Map;
+      if (entry.containsKey('expectedInputs')) {
+        final key = entry.containsKey('expectedKey')
+            ? entry['expectedKey']
+            : 'inputs';
+        expect(key == null ? model : model[key], entry['expectedInputs']);
+      } else {
+        expect(model, entry['after']);
+      }
     });
   }
   test(
