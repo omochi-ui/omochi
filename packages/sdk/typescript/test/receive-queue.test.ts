@@ -224,7 +224,7 @@ function socketPath(transport: LocalServerTransport): string {
 }
 
 for (const kind of ['websocket', 'unix'] as const) {
-  test(`${kind} releases stale actions and bytes without closing sibling surfaces`, async (t) => {
+  test(`${kind} releases stale actions and keeps siblings live until ID reuse`, async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), 'omochi-queue-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const transport =
@@ -263,16 +263,17 @@ for (const kind of ['websocket', 'unix'] as const) {
         client.write(JSON.stringify(value) + '\n');
       };
     };
-    if (transport instanceof WebSocketServerTransport) {
+    const connect = async () => {
+      if (transport instanceof LocalServerTransport)
+        return connectLocal(transport);
       const client = new WebSocket(transport.url!);
       t.after(() => client.terminate());
       client.on('close', disconnected.resolve);
       client.on('message', (data) => inspect(data.toString()));
       await once(client, 'open');
-      write = (value) => client.send(JSON.stringify(value));
-    } else {
-      write = await connectLocal(transport);
-    }
+      return (value: unknown) => client.send(JSON.stringify(value));
+    };
+    write = await connect();
     const frame = (surfaceId: string, name: string, payload = '') => ({
       version: '1.0',
       action: {
@@ -323,11 +324,9 @@ for (const kind of ['websocket', 'unix'] as const) {
       );
       assert.equal((await actions.next()).value.action.name, 'sibling');
       await create('a');
-      if (transport instanceof LocalServerTransport) {
-        await disconnected.promise;
-        disconnected = barrier();
-        write = await connectLocal(transport);
-      }
+      await disconnected.promise;
+      disconnected = barrier();
+      write = await connect();
       write(frame('a', 'fresh'));
       assert.equal((await actions.next()).value.action.name, 'fresh');
       responded = barrier();
