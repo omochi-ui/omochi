@@ -856,14 +856,34 @@ fn wire_sites(schema: &Value, path: &str, out: &mut BTreeMap<String, &'static st
         out.insert(path.into(), role);
         return;
     }
-    if schema["$ref"]
-        .as_str()
-        .is_some_and(|r| r.ends_with("/Action"))
-    {
-        out.insert(format!("{path}.functionCall"), "expression");
-        out.insert(format!("{path}.event.userMessage"), "expression");
-        out.insert(format!("{path}.event.context"), "fields");
-        return;
+    match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+        Some("Action") => {
+            out.insert(format!("{path}.functionCall"), "expression");
+            out.insert(format!("{path}.event.userMessage"), "expression");
+            out.insert(format!("{path}.event.context"), "fields");
+        }
+        Some("CheckRule") => {
+            out.insert(format!("{path}.condition"), "expression");
+        }
+        Some("AccessibilityAttributes") => {
+            for field in ["label", "description", "hidden"] {
+                out.insert(format!("{path}.{field}"), "expression");
+            }
+        }
+        _ => {}
+    }
+    // ~3 cannot occur in an escaped key. It matches only dictionary entries
+    // without an explicit property schema, including nested object values.
+    if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
+        let wildcard = format!("{path}.~3");
+        out.insert(wildcard.clone(), "literal");
+        wire_sites(extra, &wildcard, out);
+        if let Some(props) = schema["properties"].as_object() {
+            for name in props.keys() {
+                out.entry(format!("{path}.{}", site_segment(name)))
+                    .or_insert("literal");
+            }
+        }
     }
     if let Some(props) = schema["properties"].as_object() {
         for (name, child) in props {
@@ -1202,6 +1222,9 @@ mod tests {
                         "child":{"$ref":"#/$defs/ComponentId"},
                         "title":{"$ref":"#/$defs/DynamicString"}
                     }}},
+                    "rule":{"$ref":"#/$defs/CheckRule"},
+                    "caption":{"$ref":"#/$defs/AccessibilityAttributes"},
+                    "byName":{"type":"object","properties":{"fixed":{"type":"string"}},"additionalProperties":{"$ref":"#/$defs/ComponentId"}},
                     "action":{"$ref":"#/$defs/Action"}
                 }},
                 "Inline": {"properties":{"id":{"type":"string"},"catalogId":{"type":"string"}}}
@@ -1213,6 +1236,12 @@ mod tests {
         for lang in [Language::Rs, Language::Ts, Language::Py] {
             let code = render(&catalog, lang).unwrap();
             for path in [
+                "rule.condition",
+                "caption.label",
+                "caption.description",
+                "caption.hidden",
+                "byName.~3",
+                "byName.fixed",
                 "panels.*.child",
                 "panels.*.title",
                 "action.event.context",

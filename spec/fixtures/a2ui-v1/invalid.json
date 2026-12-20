@@ -179,9 +179,7 @@
     {
       "props": {
         "accessibility": {
-          "live": [
-            "polite"
-          ]
+          "live": ["polite"]
         }
       }
     },
@@ -710,6 +708,36 @@
           "role": "button"
         }
       }
+    },
+    {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

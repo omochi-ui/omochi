@@ -64,6 +64,7 @@ fn expression(value: &Value) -> Value {
 struct IndexScope {
     uses_index: bool,
     children: Vec<String>,
+    templates: Vec<String>,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -104,7 +105,9 @@ fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()
             return Err(Error::Declaration("invalid component key".into()));
         }
         let encoded = component_id(id);
-        if !template {
+        if template {
+            scope.templates.push(encoded.clone());
+        } else {
             scope.children.push(encoded.clone());
         }
         *value = encoded.into();
@@ -207,24 +210,27 @@ fn encode(
                     | "Button.child"
             )
     {
-        return child(value, scope, path == "children.componentId");
+        return child(
+            value,
+            scope,
+            catalog == BASIC_V1 && path == "children.componentId",
+        );
     }
     match value {
         Value::Object(o) => {
             for (k, v) in o {
-                let key = if catalog == BASIC_V1 && path == "action.event.context" {
-                    "*"
-                } else {
-                    &segment(k)
-                };
-                encode(
-                    &format!("{path}.{key}"),
-                    v,
-                    component,
-                    catalog,
-                    roles,
-                    scope,
-                )?
+                let mut field = format!("{path}.{}", segment(k));
+                if catalog == BASIC_V1 && path == "action.event.context" {
+                    field = format!("{path}.*");
+                } else if !roles.is_empty() {
+                    let extra = format!("{path}.~3");
+                    if roles.iter().any(|(site, _)| *site == extra)
+                        && !roles.iter().any(|(site, _)| *site == field)
+                    {
+                        field = extra;
+                    }
+                }
+                encode(&field, v, component, catalog, roles, scope)?
             }
         }
         Value::Array(a) => {
@@ -590,6 +596,15 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
 pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
+    for scope in scopes.values() {
+        for id in scope.children.iter().chain(&scope.templates) {
+            if !scopes.contains_key(id) {
+                return Err(Error::Declaration(format!(
+                    "undefined child reference {id}"
+                )));
+            }
+        }
+    }
     // Ordinary child IDs can alias template nodes. Follow only paths
     // that never cross a template edge, visiting each ID once.
     let mut pending = vec![node.key.clone()];

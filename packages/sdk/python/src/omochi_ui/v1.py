@@ -241,11 +241,16 @@ def _safe_repeats(pattern: str) -> bool:
 class IndexScope:
     uses_index: bool = False
     children: list[str] = field(default_factory=list)
+    templates: list[str] = field(default_factory=list)
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     # An ordinary child ID can alias a template node. Follow all paths
     # from root that never cross a template edge, visiting each ID once.
+    for scope in scopes.values():
+        for ref in (*scope.children, *scope.templates):
+            if ref not in scopes:
+                raise DeclarationError("undefined child reference " + ref)
     pending = ["root"]
     visited: set[str] = set()
     while pending:
@@ -291,15 +296,22 @@ def properties(
         if name == component and catalog != BASIC_V1
     }
 
-    def child(value: Any) -> Any:
+    def child(value: Any, *, template: bool = False) -> Any:
         if not isinstance(value, str):
             return value
         key = component_id(value)
-        scope.children.append(key)
+        (scope.templates if template else scope.children).append(key)
         return key
 
     def segment(key: str) -> str:
         return key.replace("~", "~0").replace(".", "~1").replace("*", "~2")
+
+    def field_path(path: str, key: str) -> str:
+        if catalog == BASIC_V1 and path == "action.event.context":
+            return path + ".*"
+        exact = path + "." + segment(key)
+        extra = path + ".~3"
+        return extra if extra in custom and exact not in custom else exact
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
@@ -320,29 +332,20 @@ def properties(
             if isinstance(value, list):
                 return [child(v) for v in value]
             if isinstance(value, dict) and isinstance(value.get("componentId"), str):
-                return {**value, "componentId": component_id(value["componentId"])}
+                return {
+                    **value,
+                    "componentId": child(value["componentId"], template=True),
+                }
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
-            return (
-                component_id(value) if path == "children.componentId" else child(value)
+            return child(
+                value, template=catalog == BASIC_V1 and path == "children.componentId"
             )
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):
-            return {
-                k: encode(
-                    path
-                    + "."
-                    + (
-                        "*"
-                        if catalog == BASIC_V1 and path == "action.event.context"
-                        else segment(k)
-                    ),
-                    v,
-                )
-                for k, v in value.items()
-            }
+            return {k: encode(field_path(path, k), v) for k, v in value.items()}
         return value
 
     result = {}
