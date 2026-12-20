@@ -129,6 +129,7 @@ fn v1_replay() {
     for message in case["messages"].as_array().unwrap() {
         snapshot.apply(message).unwrap();
     }
+    snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
     for message in invalid["schema"]
