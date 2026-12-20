@@ -14,7 +14,10 @@ import {
   prepareSurfaceMessage,
 } from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
-import { assertResolvedInput } from './expressions.js';
+import {
+  assertInputExpressionDepth,
+  assertResolvedInput,
+} from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -120,17 +123,24 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     options.catalogs,
     (action) => {
       if (closed || applying) return;
+      const surface = processor.model.getSurface(action.surfaceId);
       try {
+        if (surface?.protocolVersion === '1.0') {
+          const source = surface.componentsModel.get(action.sourceComponentId);
+          const event = source?.properties.action?.event;
+          if (event?.name === action.name)
+            assertInputExpressionDepth(event.context?.input);
+        }
         assertResolvedInput(action.context);
       } catch (failure) {
-        void processor.model.getSurface(action.surfaceId)?.dispatchError({
+        void surface?.dispatchError({
           code: 'VALIDATION_FAILED',
           message: failure instanceof Error ? failure.message : String(failure),
         });
         return;
       }
       options.onMessage(
-        processor.model.getSurface(action.surfaceId)?.protocolVersion === '1.0'
+        surface?.protocolVersion === '1.0'
           ? {
               version: '1.0',
               action: {
