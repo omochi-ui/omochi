@@ -272,7 +272,13 @@ fn calls(value: &Value, catalog: &Value) -> bool {
                     .is_none_or(|name| has_basic_arguments(value, name)))
                 && (value["@call"] != "@index" || expression(value))
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
-                && o.values().all(|v| calls(v, catalog))
+                && (if o.contains_key("@call") {
+                    value["args"].as_object().unwrap_or(o)
+                } else {
+                    o
+                })
+                .values()
+                .all(|v| calls(v, catalog))
         }
         Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
         _ => true,
@@ -423,8 +429,15 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             .iter()
             .all(|(k, v)| match k.as_str() {
                 "@accessibility" | "@checks" => calls(v, catalog),
-                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "action"
-                | "label" | "value" | "placeholder" | "options" | "min" | "max"
+                "action" if basic => {
+                    calls(&v["functionCall"], catalog)
+                        && calls(&v["event"]["userMessage"], catalog)
+                        && v["event"]["context"].as_object().is_none_or(|entries| {
+                            entries.values().all(|entry| calls(entry, catalog))
+                        })
+                }
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label"
+                | "value" | "placeholder" | "options" | "min" | "max"
                     if basic =>
                 {
                     calls(v, catalog)
