@@ -9,6 +9,7 @@ fn catalog_sites() {
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("catalogId", "literal"),
             ("metadata", "literal"),
+            ("targets.*", "child"),
             ("accessibility", "literal"),
             ("accessibility.label", "child"),
             ("checks", "literal"),
@@ -25,20 +26,29 @@ fn catalog_sites() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
     let custom = &basic["custom"];
-    let mut ui = Ui::new("main", "urn:test:catalog");
-    ui.text_with(
-        "A",
-        omochi_ui::TextOptions {
-            key: Some("a".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+    let build_ui = || {
+        let mut ui = Ui::new("main", "urn:test:catalog");
+        ui.text_with(
+            "A",
+            omochi_ui::TextOptions {
+                key: Some("a".into()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let messages = ui
+        ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+            .unwrap();
+        ui
+    };
+    let messages = build_ui()
         .render(&mut Reconciler::with_version([], WireVersion::V1))
         .unwrap();
+    let (declaration, sites) = build_ui().build_with_sites();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    assert_eq!(
+        reconciler.render_with_sites(declaration, &sites).unwrap(),
+        messages
+    );
     assert_eq!(
         messages[1]["updateComponents"]["components"][1],
         custom["expected"]
@@ -93,6 +103,28 @@ fn reconcile_v1() {
 }
 
 #[test]
+fn custom_check_calls_use_their_own_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.catalog_id = "urn:test:catalog".into();
+    declaration.root = serde_json::from_value(json!({
+        "key":"root","component":"Panel","props":{
+            "@checks":[{"condition":{"call":"formatString","args":{},"returnType":"boolean"}}]
+        }
+    }))
+    .unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(declaration)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][0]["@checks"][0]["condition"],
+        json!({"@call":"formatString","args":{}})
+    );
+}
+
+#[test]
 fn v1_catalog() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
@@ -112,6 +144,32 @@ fn v1_catalog() {
             case["expected"]
         );
     }
+}
+
+#[test]
+fn rejected_child_preserves_unsent_data() {
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(json!({
+        "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
+        "locals": {}, "requiredCapabilities": [],
+        "root": {"key": "root", "component": "Text", "props": {"text": "A"}},
+        "data": {"n": 0}
+    }))
+    .unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("n".into(), json!(1));
+    let mut invalid = d.clone();
+    invalid.root = serde_json::from_value(json!({
+        "key": "root", "component": "Card", "props": {"child": 23}
+    }))
+    .unwrap();
+    assert!(r.render(invalid).is_err());
+    assert_eq!(
+        r.render(d).unwrap(),
+        vec![json!({
+            "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
+        })]
+    );
 }
 
 #[test]
@@ -194,6 +252,14 @@ fn v1_replay() {
     snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    for node in case["invalidComponents"].as_array().unwrap() {
+        let message = json!({
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "main", "components": [node]},
+        });
+        assert!(snapshot.apply(&message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
     for message in invalid["schema"]
         .as_array()
         .unwrap()

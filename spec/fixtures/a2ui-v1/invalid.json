@@ -1959,6 +1959,23 @@
     },
     {
       "props": {
+        "@catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "@metadata": {},
+        "metadata": {}
+      }
+    },
+    {
+      "props": {
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+      }
+    },
+    {
+      "props": {
         "accessibility": {
           "label": {
             "call": "formatString",
@@ -2367,6 +2384,143 @@
         },
         "validationRegexp": "^[a--b]+$"
       }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatString",
+              "args": {
+                "value": "false"
+              },
+              "returnType": "string"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "call": "formatNumber",
+              "args": {
+                "value": 0
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatCurrency",
+              "args": {
+                "value": 0,
+                "currency": "USD"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "formatDate",
+              "args": {
+                "value": "2026-12-21",
+                "format": "yyyy"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "pluralize",
+              "args": {
+                "value": 0,
+                "other": "false"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "name",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/name"
+                },
+                "checks": [
+                  {
+                    "condition": {
+                      "call": "@index",
+                      "args": {}
+                    }
+                  }
+                ]
+              },
+              "slots": []
+            }
+          ]
+        }
+      ]
     },
     {
       "component": "TextField",

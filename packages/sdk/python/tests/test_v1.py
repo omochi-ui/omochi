@@ -3,9 +3,9 @@ import unittest
 from dataclasses import replace
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
-from omochi_ui import BASIC_CATALOG, UI
+from omochi_ui import BASIC_CATALOG, STANDARD_CATALOG, UI
 from omochi_ui.errors import DeclarationError, ProtocolError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -54,6 +54,7 @@ class WireTests(unittest.TestCase):
             declaration,
             (
                 ("Badge", "metadata", "literal"),
+                ("Badge", "targets.*", "child"),
                 ("Badge", "accessibility", "literal"),
                 ("Badge", "accessibility.label", "child"),
                 ("Badge", "checks", "literal"),
@@ -109,6 +110,22 @@ class WireTests(unittest.TestCase):
         self.assertEqual(
             reconciler.close("main"),
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
+        )
+
+    def test_structured_validation_binding(self) -> None:
+        class Status(TypedDict):
+            valid: bool
+            message: str
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        initial: Status = {"valid": False, "message": "Invalid"}
+        status = ui.local("status", initial)
+        ui.text_field("name", label="Name", checks=[{"condition": status.bind()}])
+        messages = Reconciler(version="1.0").render(ui.build())
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(field["@checks"], [{"condition": {"@path": "/$local/status"}}])
+        self.assertEqual(
+            messages[2]["updateDataModel"]["value"]["$local"]["status"], initial
         )
 
     def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:
@@ -290,6 +307,53 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
+    def test_rejected_child_preserves_unsent_data(self) -> None:
+        r = Reconciler(version="1.0")
+        root = Node("root", "Text", {"text": "A"})
+        d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
+        r.render(d)
+        d.data["n"] = 1
+        d.root = Node("root", "Card", {"child": 23})
+        with self.assertRaises(DeclarationError):
+            r.render(d)
+        d.root = root
+        self.assertEqual(
+            r.render(d),
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1},
+                }
+            ],
+        )
+
+    def test_basic_number_arguments_accept_numeric_subclasses(self) -> None:
+        class Level(IntEnum):
+            MID = 2
+
+        class Ratio(float):
+            pass
+
+        def render(value: Any) -> Any:
+            ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+            ui.text(
+                {
+                    "call": "formatNumber",
+                    "args": {"value": value},
+                    "returnType": "string",
+                }
+            )
+            messages = Reconciler(version="1.0").render(ui.build())
+            return messages[1]["updateComponents"]["components"][0]["text"]["args"][
+                "value"
+            ]
+
+        self.assertEqual(render(Level.MID), 2)
+        self.assertEqual(render(Ratio(1.5)), 1.5)
+        for invalid in (True, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                render(invalid)
+
     def test_invalid_call_preserves_unsent_data(self) -> None:
         case = fixture("snapshot")
         ir = fixture("basic")["declaration"]
@@ -345,6 +409,18 @@ class WireTests(unittest.TestCase):
         snapshot.apply(case["contextMap"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        for component in case["invalidComponents"]:
+            with self.subTest(component=component), self.assertRaises(ValueError):
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateComponents": {
+                            "surfaceId": "main",
+                            "components": [component],
+                        },
+                    }
+                )
+            self.assertEqual(snapshot.messages(), replay)
         invalid = fixture("invalid")
         for message in invalid["schema"] + invalid["state"] + case["messages"][:1]:
             with self.assertRaises(ValueError):

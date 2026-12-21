@@ -72,6 +72,25 @@ test('a markerless template List labels one list with a listitem for every row',
   ).toEqual(['Tea', 'Coffee']);
 });
 
+test('a labelled Row or Column renders a single accessible group', (t) => {
+  for (const component of ['Row', 'Column']) {
+    const view = render([
+      {
+        id: 'root',
+        component,
+        children: ['item'],
+        '@accessibility': { label: 'Groceries' },
+      },
+      { id: 'item', component: 'Text', text: 'Tea' },
+    ]);
+    t.after(view.dispose);
+    const groups = view.container.querySelectorAll('[aria-label="Groceries"]');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.getAttribute('role')).toBe('group');
+    expect(groups[0]!.textContent).toBe('Tea');
+  }
+});
+
 test('native media elements participate in weighted rows and columns', (t) => {
   for (const component of ['Row', 'Column']) {
     const view = render([
@@ -108,15 +127,25 @@ test('native media elements participate in weighted rows and columns', (t) => {
   }
 });
 
-test('editing a combined date and time preserves its UTC offset through submission', async (t) => {
-  for (const zone of ['+09:00', '-03:30', 'Z', '']) {
+test('editing the clock preserves seconds and the offset through submission', async (t) => {
+  for (const [date, suffix] of [
+    ['2026-12-20T', ':35.9+09:00'],
+    ['2026-12-20T', ':00-03:30'],
+    ['2026-12-20T', ':00Z'],
+    ['2026-12-20T', ':00z'],
+    ['2026-12-20T', ':00'],
+    ['', ':00+09:00'],
+    ['', ':45.987Z'],
+    ['', ''],
+  ] as const) {
+    const original = date + '17:20' + suffix;
     const view = render(
       [
         { id: 'root', component: 'Column', children: ['when', 'save'] },
         {
           id: 'when',
           component: 'DateTimeInput',
-          enableDate: true,
+          enableDate: !!date,
           enableTime: true,
           value: { '@path': '/date' },
         },
@@ -130,7 +159,7 @@ test('editing a combined date and time preserves its UTC offset through submissi
         },
         { id: 'label', component: 'Text', text: 'Save' },
       ],
-      { date: '2026-12-20T17:20:00' + zone },
+      { date: original },
     );
     t.after(view.dispose);
     const settle = () =>
@@ -150,13 +179,15 @@ test('editing a combined date and time preserves its UTC offset through submissi
     const time =
       view.container.querySelector<HTMLInputElement>('input[type=time]')!;
     expect(time.value).toBe('17:20');
-    change(time, '');
-    await settle();
-    expect(time.value).toBe('');
-    expect(view.model.get('/date')).toBe('2026-12-20T17:20:00' + zone);
+    if (date) {
+      change(time, '');
+      await settle();
+      expect(time.value).toBe('');
+      expect(view.model.get('/date')).toBe(original);
+    }
     change(time, '17:42');
     await settle();
-    const edited = '2026-12-20T17:42:00' + zone;
+    const edited = date + '17:42' + suffix;
     expect(view.model.get('/date')).toBe(edited);
     view.container.querySelector('button')!.click();
     await Promise.resolve();
@@ -164,11 +195,23 @@ test('editing a combined date and time preserves its UTC offset through submissi
     expect(view.sent[0]).toMatchObject({
       action: { context: { input: edited } },
     });
-    change(
-      view.container.querySelector<HTMLInputElement>('input[type=date]')!,
-      '2026-12-21',
-    );
+    if (!date) continue;
+    const calendar =
+      view.container.querySelector<HTMLInputElement>('input[type=date]')!;
+    change(calendar, '');
     await settle();
-    expect(view.model.get('/date')).toBe('2026-12-21T17:42:00' + zone);
+    expect(calendar.value).toBe('');
+    expect(view.model.get('/date')).toBe(edited);
+    change(time, '17:43');
+    await settle();
+    expect(view.model.get('/date')).toBe(edited);
+    view.container.querySelector('button')!.click();
+    await Promise.resolve();
+    expect(view.sent[1]).toMatchObject({
+      action: { context: { input: edited } },
+    });
+    change(calendar, '2026-12-21');
+    await settle();
+    expect(view.model.get('/date')).toBe('2026-12-21T17:43' + suffix);
   }
 });

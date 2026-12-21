@@ -391,6 +391,27 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
+def _validate_check_call(value: Any, catalog: str) -> None:
+    if _has_void_call(value, catalog):
+        raise DeclarationError("void call in check condition")
+    # Basic formatters and @index may supply arguments, but the condition
+    # itself must return a boolean or validation result regardless of IR hints.
+    if (
+        catalog == BASIC_V1
+        and isinstance(value, dict)
+        and value.get("call")
+        in (
+            "formatString",
+            "formatNumber",
+            "formatCurrency",
+            "formatDate",
+            "pluralize",
+            "@index",
+        )
+    ):
+        raise DeclarationError("invalid check condition return type")
+
+
 def properties(
     props: dict[str, Any],
     component: str,
@@ -437,10 +458,8 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
-            if path in ("checks.*.condition", "@checks.*.condition") and _has_void_call(
-                value, catalog
-            ):
-                raise DeclarationError("void call in check condition")
+            if path in ("checks.*.condition", "@checks.*.condition"):
+                _validate_check_call(value, catalog)
             on_press = site in (
                 "Button.action.event.context.*",
                 "Button.action.functionCall",
@@ -478,7 +497,9 @@ def properties(
 
     result = {}
     for name, value in props.items():
-        if name in {"@accessibility", "@checks"} and (
+        if name == "@catalogId" and value != catalog:
+            raise DeclarationError("component catalog mismatch")
+        if name in {"@accessibility", "@checks", "@metadata", "@catalogId"} and (
             name[1:] in custom or name[1:] not in props
         ):
             result[name] = encode(name, value)
