@@ -42,6 +42,32 @@ test('1.0 direct patches and snapshots use the same replay depth and sparse allo
   }
 });
 
+test('1.0 checks deletion depth even when the path has no parent', () => {
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: 'test', dataModel: {} },
+  });
+  const before = snapshot.messages();
+  for (const depth of [125, 126, 127, 128]) {
+    const path = '/a'.repeat(depth);
+    const plan = () => planDataPatch({}, path, false, null, true);
+    const apply = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path, value: null },
+      });
+    if (depth <= 127) {
+      apply();
+      assert.deepEqual(plan().materialize(), {});
+    } else {
+      assert.throws(plan, { code: 'ProtocolError' });
+      assert.throws(apply);
+    }
+    assert.deepEqual(snapshot.messages(), before);
+  }
+});
+
 test('pointer patches match native snapshot semantics including holes and empty segments', () => {
   const fixtures: [unknown, string, boolean, unknown][] = [
     [undefined, '/0', true, 'first'],

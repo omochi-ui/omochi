@@ -1,5 +1,7 @@
 {
   "sparsePatches": [
+    { "root": {}, "path": "/100001", "accepted": true },
+    { "root": { "arr": [] }, "path": "/arr/100001", "accepted": false },
     {
       "root": { "arr": [] },
       "path": "/arr/10000/10000/10000/10000/10000/10000/10000/10000/10000/10000",
