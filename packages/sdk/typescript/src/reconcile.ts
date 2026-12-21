@@ -293,7 +293,7 @@ function dataDiff(
       return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
-    ].sort(modern ? compareKeys : undefined);
+    ].sort(compareKeys);
     if (creating) {
       // A numeric first write would create an array on a client with no draft.
       const first = keys.findIndex((key) => !isArrayIndex(key));
@@ -399,7 +399,7 @@ export class Reconciler {
           ...Object.keys(previous.locals),
           ...Object.keys(declaration.locals),
         ]),
-      ].sort(this.version === '1.0' ? compareKeys : undefined);
+      ].sort(compareKeys);
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)
           ? previous.locals[key]
