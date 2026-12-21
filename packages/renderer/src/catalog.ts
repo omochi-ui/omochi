@@ -19,7 +19,7 @@ export function validateComponentCatalog<T extends ComponentApi>(
   bindingCatalogId: string,
 ) {
   if (!catalog) throw new Error('missing surface catalog');
-  const { id } = catalog;
+  const { id, functions } = catalog;
   validateCatalog(node, id);
   const api =
     typeof node.component === 'string'
@@ -94,7 +94,7 @@ export function validateComponentCatalog<T extends ComponentApi>(
         expressions.push(checked);
         checkExpressions(checked);
         return behavior.type === 'ACTION'
-          ? guardActionInput(value, bindingCatalogId)
+          ? guardActionInput(value, bindingCatalogId, functions)
           : value;
       }
       case 'STATIC':

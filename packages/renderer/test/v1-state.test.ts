@@ -904,6 +904,55 @@ test('userMessage stringifies a binding at click time without changing typed act
   }
 });
 
+test('the built-in object merger diagnoses a missing operand before dispatch', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => sent.push(message),
+  });
+  t.after(() => renderer.close());
+  const input = {
+    '@call': 'omochiMergeObjects',
+    args: { objects: [{ '@path': '/value' }] },
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'send', context: { input } } },
+          },
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const failures: string[] = [];
+  surface.onError.subscribe((error) => {
+    failures.push(error.message);
+  });
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  await binder.snapshot.action();
+  expect(sent).toEqual([]);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toContain('mergeObjects expects JSON objects');
+  surface.dataModel.set('/value', { count: 3 });
+  await binder.snapshot.action();
+  expect(sent[0]).toMatchObject({
+    action: { context: { input: { count: 3 } } },
+  });
+});
+
 test('functions cannot turn missing action references in a clicked row into empty values', async (t) => {
   const sent: unknown[] = [];
   const renderer = createA2uiRenderer({
