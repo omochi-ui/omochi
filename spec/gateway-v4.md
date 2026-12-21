@@ -125,6 +125,12 @@ Each array contributes `max(0, index - length)` before the write. Existing
 entries and numeric object keys do not consume this budget. In v0.9, the
 combined numeric path indices must not exceed 100,000.
 
+The browser Hub checks both live and replay messages after adding the route
+prefix. If a message exceeds the frame limit, the Hub withdraws that service
+and retries its subscription with backoff, even for the same generation.
+Reusing a withdrawn Surface ID still requires plain WebSocket clients to
+reconnect to avoid routing stale actions to the new instance.
+
 Fanout buffers bound both message count and encoded bytes (16 MiB). A lagging
 subscriber reconnects for a fresh snapshot. Action/publication queues retain an
 8 MiB budget through processing. These are wire-data bounds, not total RSS caps.
