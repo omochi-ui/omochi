@@ -90,6 +90,9 @@ export function applyDirectCreate<T extends ComponentApi>(
         staging.dispose();
       }
     }
+    // Direct callers can supply a bare Web Core processor. Its validation
+    // and action bindings must match staging before it publishes the create.
+    installCatalogValidation(processor);
     try {
       processor.processMessages(batch);
       guardTemplateData(processor.model.getSurface(surfaceId)!);
