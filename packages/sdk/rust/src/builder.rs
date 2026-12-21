@@ -256,7 +256,7 @@ pub struct Ui {
     catalog_id: String,
     root: Node,
     target_path: Vec<(usize, usize)>,
-    sites: crate::v1::CatalogSites,
+    sites: crate::CatalogSites,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
     model_tokens: BTreeSet<u64>,
@@ -726,11 +726,18 @@ impl Ui {
     }
 
     /// Render using generated catalog field types without adding schema data to IR v2.
-    pub fn render(mut self, reconciler: &mut crate::Reconciler) -> Result<Vec<Value>> {
-        let sites = std::mem::take(&mut self.sites);
-        reconciler.render_with_sites(self.build(), &sites)
+    pub fn render(self, reconciler: &mut crate::Reconciler) -> Result<Vec<Value>> {
+        let (declaration, sites) = self.build_with_sites();
+        reconciler.render_with_sites(declaration, &sites)
     }
 
+    /// Preserve generated catalog conversions for [`crate::Reconciler::render_with_sites`].
+    pub fn build_with_sites(mut self) -> (Declaration, crate::CatalogSites) {
+        let sites = std::mem::take(&mut self.sites);
+        (self.build(), sites)
+    }
+
+    /// Build plain IR v2. Use [`Self::build_with_sites`] for generated catalogs.
     pub fn build(mut self) -> Declaration {
         if crate::input::uses_object_merge(&serde_json::to_value(&self.root).expect("JSON node")) {
             self.required_capabilities

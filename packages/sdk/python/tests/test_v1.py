@@ -52,6 +52,7 @@ class WireTests(unittest.TestCase):
             declaration,
             (
                 ("Badge", "metadata", "literal"),
+                ("Badge", "targets.*", "child"),
                 ("Badge", "accessibility", "literal"),
                 ("Badge", "accessibility.label", "child"),
                 ("Badge", "checks", "literal"),

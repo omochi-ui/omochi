@@ -1,4 +1,4 @@
-use crate::{Error, JsonObject, Node, Result};
+use crate::{CatalogSites, Error, JsonObject, Node, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -112,9 +112,6 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     }
     Ok(())
 }
-
-pub(crate) type CatalogSites =
-    std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
 
 fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
     if let Some(id) = value.as_str() {
@@ -310,13 +307,15 @@ fn properties(
                 sites.get(component).copied().unwrap_or_default()
             };
             let custom_field = |key: &str| roles.iter().any(|(field, _)| *field == key);
-            let common = matches!(name.as_str(), "@accessibility" | "@checks")
-                && (custom_field(&name[1..]) || !props.contains_key(&name[1..]));
+            let common = matches!(
+                name.as_str(),
+                "@accessibility" | "@checks" | "@metadata" | "@catalogId"
+            ) && (custom_field(&name[1..]) || !props.contains_key(&name[1..]));
             if matches!(name.as_str(), "id" | "component") || name.starts_with('@') && !common {
                 return Err(Error::Declaration("reserved component property".into()));
             }
             let custom = custom_field(name);
-            if name == "catalogId" && !custom && v != catalog {
+            if (name == "@catalogId" || name == "catalogId" && !custom) && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
             let mut value = v.clone();

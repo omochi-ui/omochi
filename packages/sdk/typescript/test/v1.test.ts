@@ -34,6 +34,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   ];
   const messages = new Reconciler([], '1.0').render(declaration, [
     ['Badge', 'metadata', 'literal'],
+    ['Badge', 'targets.*', 'child'],
     ['Badge', 'accessibility', 'literal'],
     ['Badge', 'accessibility.label', 'child'],
     ['Badge', 'checks', 'literal'],

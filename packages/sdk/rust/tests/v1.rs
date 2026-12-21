@@ -8,6 +8,7 @@ fn catalog_sites() {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("metadata", "literal"),
+            ("targets.*", "child"),
             ("accessibility", "literal"),
             ("accessibility.label", "child"),
             ("checks", "literal"),
@@ -24,20 +25,29 @@ fn catalog_sites() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
     let custom = &basic["custom"];
-    let mut ui = Ui::new("main", "urn:test:catalog");
-    ui.text_with(
-        "A",
-        omochi_ui::TextOptions {
-            key: Some("a".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+    let build_ui = || {
+        let mut ui = Ui::new("main", "urn:test:catalog");
+        ui.text_with(
+            "A",
+            omochi_ui::TextOptions {
+                key: Some("a".into()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let messages = ui
+        ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+            .unwrap();
+        ui
+    };
+    let messages = build_ui()
         .render(&mut Reconciler::with_version([], WireVersion::V1))
         .unwrap();
+    let (declaration, sites) = build_ui().build_with_sites();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    assert_eq!(
+        reconciler.render_with_sites(declaration, &sites).unwrap(),
+        messages
+    );
     assert_eq!(
         messages[1]["updateComponents"]["components"][1],
         custom["expected"]

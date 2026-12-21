@@ -3,6 +3,10 @@ use serde_json::{Map, Value};
 
 use crate::JsonObject;
 
+/// Generated field conversions grouped by component name, kept outside IR v2.
+pub type CatalogSites =
+    std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
+
 pub trait ComponentProps {
     const NAME: &'static str;
     /// Top-level derived child and expression fields of a generated catalog.
