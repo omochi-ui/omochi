@@ -46,7 +46,7 @@ class _WallClock {
       final match = _isoClock.firstMatch(value);
       if (match == null || match[1] != null) return null;
     }
-    final stamp = date ? value : '1970-01-01T$value';
+    final stamp = date ? value.replaceFirst('t', 'T') : '1970-01-01T$value';
     final parsed = DateTime.tryParse(stamp);
     if (parsed == null) return null;
     if (parsed.isUtc) return parsed.add(offset);

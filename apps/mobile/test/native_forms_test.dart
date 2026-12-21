@@ -127,20 +127,30 @@ void main() {
     });
   }
 
-  for (final scenario in [
-    'split',
-    'relative',
-    'map',
-    'swapped',
-    'direct',
-    'direct swapped',
-    'direct changed id',
-    'direct changed snapshot',
-    'reordered components',
-    'null',
-    'removed',
-    'progress',
-    'destination',
+  for (final (scenario, direct, swapped, identity, patch) in [
+    for (final name in [
+      'split',
+      'relative',
+      'map',
+      'reordered components',
+      'null',
+      'removed',
+      'progress',
+      'destination',
+    ])
+      (name, false, false, 'id', null),
+    ('swapped', false, true, 'id', null),
+    ('direct', true, false, 'id', null),
+    ('direct swapped', true, true, 'id', null),
+    for (final key in ['id', 'name'])
+      for (final change in [true, false])
+        (
+          'direct ${change ? "changed" : "repeated"} $key',
+          true,
+          false,
+          key,
+          change,
+        ),
   ]) {
     testWidgets('replay preserves safe drafts for $scenario', (tester) async {
       final client = TestClient();
@@ -150,11 +160,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final map = scenario == 'map';
-      final array = scenario == 'swapped';
-      final direct = scenario.startsWith('direct');
-      final reassign = scenario.startsWith('direct changed');
-      final identity = scenario.endsWith('snapshot') ? 'name' : 'id';
-      final swapped = scenario.endsWith('swapped');
+      final array = swapped && !direct;
+      final reassign = patch == true;
       final progress = scenario == 'progress';
       final relative = map || array || scenario == 'relative';
       final path = direct
@@ -248,18 +255,20 @@ void main() {
         hub.contextForSurface(counterId).dataModel.get(absolute),
         'unsaved',
       );
-      if (reassign) {
+      if (patch != null) {
         for (final index in [0, 1]) {
           client.onMessage({
             'version': '1.0',
             'updateDataModel': {
               'surfaceId': counterId,
               'path': '/items/$index/$identity',
-              'value': 2 - index,
+              'value': reassign ? 2 - index : 1 + index,
             },
           });
         }
         await tester.pumpAndSettle();
+      }
+      if (reassign) {
         await tester.enterText(find.byType(modern.TextField).first, 'for B');
         await tester.pumpAndSettle();
         expect(
@@ -445,6 +454,7 @@ void main() {
     ('01:30:45.9+09', null),
     ('2026-03-08T01:30:45+09', null),
     ('2026-03-08t01:30:45+09', null),
+    ('2026-03-08t01:30:45+09:00', '2026-03-08t01:39:10.500+09:00'),
     ('2026-03-08 01:30:45+09', null),
     ('01:30:45', null),
     ('01:30:45.9+09:00', null),
@@ -469,11 +479,14 @@ void main() {
                 'value': {'@path': '/time'},
                 'enableDate': date,
                 'enableTime': true,
-                if (value == '01:30') 'min': '42',
-                'max': ?max,
+                if (value == '01:30') 'min': {'@path': '/lower'},
+                if (date && max != null)
+                  'max': {'@path': '/upper'}
+                else
+                  'max': ?max,
               },
             ],
-            data: {'time': value},
+            data: {'time': value, 'lower': '42', 'upper': ?max},
           ),
         );
         await _mount(tester, hub);
@@ -520,7 +533,7 @@ void main() {
                 : value,
           );
         }
-        if (date) {
+        if (date && max == null) {
           await openPicker();
           expect(
             tester.widget<modern.TimePickerDialog>(picker).initialTime,
