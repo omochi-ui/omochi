@@ -47,7 +47,11 @@ export const actionBinding = createFunctionImplementation(
 
 /** Check the declaration before the binder resolves it, but fail only when
  * this particular action is invoked. The private marker can't occur in JSON. */
-export function guardActionInput(action: object, catalogId: string) {
+export function guardActionInput(
+  action: object,
+  catalogId: string,
+  functions: ReadonlyMap<string, unknown>,
+) {
   const { event, functionCall } = action as {
     event?: { context?: Record<string, unknown>; userMessage?: unknown };
     functionCall?: object;
@@ -69,7 +73,14 @@ export function guardActionInput(action: object, catalogId: string) {
     if ('@call' in value && typeof value['@call'] === 'string') {
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
-      return { ...value, args: fields(value.args, value['@call']) };
+      // The built-in merger checks its operands recursively and reports
+      // non-objects itself. Nested calls still guard their own arguments.
+      const name = value['@call'];
+      const ownChecks = functions.get(name) === mergeObjectsFunction;
+      return {
+        ...value,
+        args: fields(value.args, ownChecks ? undefined : name),
+      };
     }
     return fields(value, caller);
   }
