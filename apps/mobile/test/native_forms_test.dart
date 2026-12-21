@@ -294,12 +294,15 @@ void main() {
     });
   }
 
-  for (final date in [
-    '2026-10-20T01:30:45+09:00',
-    '2026-03-08T02:30:45+09:00',
+  for (final (date, max, targetDay) in [
+    ('2026-10-20T01:30:45+09:00', null, '21'),
+    ('2026-03-08T02:30:45+09:00', null, '21'),
+    ('2026-03-08T02:30:45+09:00', '2026-03-08T03:00:00+09:00', null),
+    ('2026-03-07T02:30:45+09:00', null, '08'),
+    ('2026-03-07T02:30:45+09:00', '2026-03-08T02:30:20.000+09:00', '08'),
   ]) {
     testWidgets(
-      'datetime confirmation preserves the original seconds and offset for $date',
+      'datetime confirmation preserves the original seconds and offset for $date max=$max',
       (tester) async {
         final client = TestClient();
         final hub = session(client);
@@ -320,6 +323,7 @@ void main() {
                 'value': {'@path': '/date'},
                 'enableDate': true,
                 'enableTime': true,
+                'max': ?max,
               },
               {
                 'id': 'go',
@@ -340,12 +344,14 @@ void main() {
           ),
         );
         await _mount(tester, hub);
-        for (final change in [false, true]) {
+        for (final day in [null, ?targetDay]) {
           await tester.tap(find.byIcon(modern.Icons.calendar_today));
           await tester.pumpAndSettle();
           final picker = tester.element(find.byType(modern.DatePickerDialog));
           final ok = modern.MaterialLocalizations.of(picker).okButtonLabel;
-          if (change) await tester.tap(find.text('21'));
+          if (day != null) {
+            await tester.tap(find.text(int.parse(day).toString()));
+          }
           await tester.tap(find.text(ok));
           await tester.pumpAndSettle();
           final time = tester.widget<modern.TimePickerDialog>(
@@ -360,9 +366,12 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Submit'));
           await tester.pumpAndSettle();
+          final edited = day == null ? date : date.replaceRange(8, 10, day);
           expect(
             client.scope!.actions.last['action']['context']['input'],
-            change ? date.replaceRange(8, 10, '21') : date,
+            max != null && DateTime.parse(edited).isAfter(DateTime.parse(max))
+                ? max
+                : edited,
           );
         }
         await tester.pumpWidget(const SizedBox());
