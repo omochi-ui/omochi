@@ -80,6 +80,7 @@ pub fn show(ui: &mut Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
                             children: Vec::new(),
                             enabled: true,
                             errors: Vec::new(),
+                            notices: Vec::new(),
                         };
                         media::show(ui, &icon, view.mount.with("agent-icon"));
                     }
@@ -120,6 +121,9 @@ impl View<'_> {
                 }
                 for error in &node.errors {
                     ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                for notice in &node.notices {
+                    ui.label(&notice.message);
                 }
             })
         });

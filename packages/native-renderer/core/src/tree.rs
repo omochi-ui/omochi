@@ -6,6 +6,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+/// Validation feedback that does not prevent activation.
+#[derive(Clone, Debug, Serialize)]
+pub struct Notice {
+    pub severity: String,
+    pub message: String,
+}
+
 /// A mounted occurrence. Use its key for input and action callbacks, including inside templates.
 #[derive(Clone, Debug, Serialize)]
 pub struct Node {
@@ -16,6 +23,8 @@ pub struct Node {
     pub children: Vec<Node>,
     pub enabled: bool,
     pub errors: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
 }
 
 // Only fields declared as DynamicString or DynamicBoolean accept these
@@ -253,6 +262,7 @@ impl Builder<'_> {
             children: Vec::new(),
             enabled: false,
             errors: Vec::new(),
+            notices: Vec::new(),
         };
         let Some(wire) = self.defs.get(id) else {
             return Ok(node);
@@ -319,8 +329,16 @@ impl Builder<'_> {
                     } else {
                         explicit.or(returned)
                     };
-                    node.errors
-                        .push(message.unwrap_or("Invalid value").to_owned());
+                    let message = message.unwrap_or("Invalid value").to_owned();
+                    match result["severity"].as_str() {
+                        Some(level @ ("info" | "warning")) if result["valid"] == false => {
+                            node.notices.push(Notice {
+                                severity: level.to_owned(),
+                                message,
+                            });
+                        }
+                        _ => node.errors.push(message),
+                    }
                 }
             }
         }

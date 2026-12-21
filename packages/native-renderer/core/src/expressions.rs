@@ -13,14 +13,13 @@ fn literal_key(key: &str) -> String {
 }
 
 pub(super) fn absolute(scope: &str, path: &str) -> String {
-    if path == "/" {
-        String::new()
-    } else if path.starts_with('/') {
-        path.into()
-    } else if path.is_empty() {
+    let trimmed = path.trim_end_matches('/');
+    if path.starts_with('/') {
+        trimmed.into()
+    } else if matches!(trimmed, "" | ".") {
         scope.into()
     } else {
-        format!("{scope}/{path}")
+        format!("{scope}/{trimmed}")
     }
 }
 
@@ -52,12 +51,50 @@ pub(super) fn resolve_url(raw: &str, base: Option<&Url>, media: bool) -> Option<
     (matches!(url.scheme(), "http" | "https") && url.host().is_some()).then(|| url.into())
 }
 
-fn matches_pattern(pattern: &str, value: &str) -> bool {
+fn matches_pattern(pattern: &str, value: &str) -> Result<bool, &'static str> {
+    // Web Core 0.18 limits matches to 4096 code points even when a
+    // declaration permits a larger counted repeat.
+    const MAX_CODE_POINTS: usize = 4096;
+    if value.chars().nth(MAX_CODE_POINTS).is_some() {
+        return Err("Value exceeds the maximum length for pattern matching.");
+    }
     // As in the SDK's web_pattern, keep Unicode literals and ranges but use
     // Web character classes. Match every escape so \\d stays a literal.
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.").unwrap());
-    let pattern = ESCAPE.replace_all(pattern, |m: &fancy_regex::Captures<'_, str>| {
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\.|\[\^?--|\[|\]|\{[0-9]+,[0-9]+\}").unwrap());
+    let mut in_class = false;
+    let pattern = TOKEN.replace_all(pattern, |m: &fancy_regex::Captures<'_, str>| {
+        // Expanding .{1,32768} in the regex compiler exceeds its memory
+        // budget. Optional repetitions beyond the input limit cannot
+        // consume any more characters. Keep required repetitions intact.
+        if !in_class && m[0].starts_with('{') {
+            let (lo, hi) = m[0][1..m[0].len() - 1].split_once(',').unwrap();
+            if lo.parse::<usize>().is_ok_and(|n| n <= MAX_CODE_POINTS)
+                && hi.parse::<usize>().is_ok_and(|n| n > MAX_CODE_POINTS)
+            {
+                return format!("{{{lo},{MAX_CODE_POINTS}}}");
+            }
+        }
         match &m[0] {
+            // Rust reserves -- for set subtraction. A leading hyphen in
+            // the shared catalog may instead begin a range, such as --0.
+            "[" | "[--" | "[^--" => {
+                in_class = true;
+                match &m[0] {
+                    "[--" => r"[\x2d-",
+                    "[^--" => r"[^\x2d-",
+                    _ => "[",
+                }
+            }
+            "]" => {
+                in_class = false;
+                "]"
+            }
+            r"\b" if in_class => r"\x08",
+            r"\b" => r"(?:(?<=[a-zA-Z0-9_])(?![a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?=[a-zA-Z0-9_]))",
+            r"\B" if !in_class => {
+                r"(?:(?<=[a-zA-Z0-9_])(?=[a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?![a-zA-Z0-9_]))"
+            }
             r"\w" => "[A-Za-z0-9_]",
             r"\W" => "[^A-Za-z0-9_]",
             r"\d" => "[0-9]",
@@ -69,18 +106,31 @@ fn matches_pattern(pattern: &str, value: &str) -> bool {
         .to_owned()
     });
     Regex::new(&pattern)
-        .ok()
-        .is_some_and(|re| re.is_match(value).unwrap_or(false))
+        .map_err(|_| "Invalid validation pattern.")?
+        .is_match(value)
+        .map_err(|_| "Validation pattern evaluation failed.")
 }
 
 #[test]
 fn web_regex_shorthands_preserve_literals_and_escaped_backslashes() {
-    assert!(matches_pattern(
-        r"^[\w\d]+日本\D\W\s\S$",
-        "a_0日本５é\u{feff}\u{85}"
-    ));
-    assert!(!matches_pattern(r"^[\w\d]+$", "é５"));
-    assert!(matches_pattern(r"^\\d$", r"\d"));
+    assert!(matches_pattern(r"^[\w\d]+日本\D\W\s\S$", "a_0日本５é\u{feff}\u{85}").unwrap());
+    assert!(!matches_pattern(r"^[\w\d]+$", "é５").unwrap());
+    assert!(matches_pattern(r"^\\d$", r"\d").unwrap());
+    assert!(matches_pattern(r"^[\b]$", "\x08").unwrap());
+    assert!(matches_pattern(r"^.{1,32768}$", &"日".repeat(4096)).unwrap());
+    assert_eq!(
+        matches_pattern(r"^.{1,32768}$", &"日".repeat(4097)),
+        Err("Value exceeds the maximum length for pattern matching.")
+    );
+}
+
+// Number-variant text fields still write strings. Preserve the model value
+// and coerce only at a numeric argument.
+pub(super) fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|n| n.is_finite())
 }
 
 // Apply DynamicBoolean coercion only after resolving expressions, so a
@@ -103,9 +153,9 @@ fn validation(valid: bool, message: &str) -> Value {
 }
 
 fn bounds(value: f64, args: &Value, subject: &str) -> Value {
-    if let Some(min) = args["min"].as_f64().filter(|&min| value < min) {
+    if let Some(min) = number(&args["min"]).filter(|&min| value < min) {
         validation(false, &format!("Minimum {subject} is {min}."))
-    } else if let Some(max) = args["max"].as_f64().filter(|&max| value > max) {
+    } else if let Some(max) = number(&args["max"]).filter(|&max| value > max) {
         validation(false, &format!("Maximum {subject} is {max}."))
     } else {
         json!({"valid":true})
@@ -181,7 +231,7 @@ impl Context<'_> {
                     let Some(offset) = v["args"].get("offset") else {
                         return Some(json!(index));
                     };
-                    let value = index as f64 + self.resolve(offset, depth + 1)?.as_f64()?;
+                    let value = index as f64 + number(&self.resolve(offset, depth + 1)?)?;
                     if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
                         return Some(json!(value as i64));
                     }
@@ -201,10 +251,10 @@ impl Context<'_> {
     fn call(&self, name: &str, a: &Value, depth: usize) -> Option<Value> {
         let v = &a["value"];
         match name {
-            "regex" => Some(validation(
-                matches_pattern(a["pattern"].as_str()?, v.as_str()?),
-                "Value does not match required pattern.",
-            )),
+            "regex" => Some(match matches_pattern(a["pattern"].as_str()?, v.as_str()?) {
+                Ok(valid) => validation(valid, "Value does not match required pattern."),
+                Err(message) => validation(false, message),
+            }),
             "length" => {
                 let count = match v {
                     Value::String(text) => text.encode_utf16().count(),
@@ -213,12 +263,10 @@ impl Context<'_> {
                 };
                 Some(bounds(count as f64, a, "length"))
             }
-            "numeric" => Some(
-                match v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()) {
-                    Some(x) if x.is_finite() => bounds(x, a, "value"),
-                    _ => validation(false, "Value must be a valid number."),
-                },
-            ),
+            "numeric" => Some(match number(v) {
+                Some(x) => bounds(x, a, "value"),
+                _ => validation(false, "Value must be a valid number."),
+            }),
             "email" => {
                 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
                     Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap()

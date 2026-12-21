@@ -241,37 +241,167 @@ fn check_arguments_can_be_literal_objects_with_path_or_call_keys() {
 }
 
 #[test]
-fn shared_regex_rejects_full_width_digits_in_field_and_button() {
+fn shared_web_regex_checks_agree_in_field_and_button() {
     let catalog: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/catalog.json"
     ))
     .unwrap();
-    let mut field = catalog
-        .into_iter()
-        .find(|case| case["root"]["props"]["validationRegexp"] == r"^\d+[a-z]+$")
-        .unwrap()["expected"][0]
-        .take();
-    field["id"] = json!("field");
+    for (pattern, pass, fail) in [
+        (r"^\d+[a-z]+$", "123abc", "１２３abc"),
+        ("^[--0]+$", "/", "1"),
+        ("^[^--0]+$", "1", "/"),
+        ("^.{1,32768}$", "ABC", ""),
+    ] {
+        let mut field = catalog
+            .iter()
+            .find(|case| case["root"]["props"]["validationRegexp"] == pattern)
+            .unwrap()["expected"][0]
+            .clone();
+        field["id"] = json!("field");
+        let mut panel = Panel::default();
+        panel
+            .apply(&create(
+                json!([
+                    {"id":"root","component":"Column","children":["field","send"]},
+                    field,
+                    {"id":"send","component":"Button","child":"label","@checks":field["@checks"],
+                        "action":{"event":{"name":"send"}}},
+                    {"id":"label","component":"Text","text":"Send"}
+                ]),
+                json!({"input":"","name":""}),
+            ))
+            .unwrap();
+        for (input, valid) in [(pass, true), (fail, false)] {
+            panel.edit("main", "field", json!(input)).unwrap();
+            assert_eq!(
+                panel.tree("main").unwrap().children[0].errors.is_empty(),
+                valid,
+                "{pattern}: {input}"
+            );
+            assert_eq!(
+                panel.can_activate("main", "send"),
+                valid,
+                "{pattern}: {input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn word_boundaries_are_ascii_and_invalid_patterns_have_a_distinct_diagnostic() {
+    for (pattern, valid) in [(r"^\w+\b", true), (r"^ABC\B", false), ("(", false)] {
+        let mut panel = Panel::default();
+        panel.apply(&create(json!([
+            {"id":"root","component":"Button","child":"label","action":{"event":{"name":"go"}},
+             "@checks":[{"condition":{"@call":"regex","args":{"value":"ABC日本","pattern":pattern}}}]},
+            {"id":"label","component":"Text","text":"Go"}
+        ]), json!({}))).unwrap();
+        assert_eq!(panel.can_activate("main", "root"), valid, "{pattern}");
+        if !valid {
+            assert_eq!(
+                panel.tree("main").unwrap().errors[0],
+                if pattern == "(" {
+                    "Invalid validation pattern."
+                } else {
+                    "Value does not match required pattern."
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn trailing_slashes_and_current_row_are_shared_by_reads_edits_and_actions() {
+    for (path, data) in [
+        ("/name/", json!({"name":"Initial"})),
+        (".", json!({"items":["Initial"]})),
+    ] {
+        let mut panel = Panel::default();
+        let input = json!({"@path":path});
+        let children = if path == "." {
+            json!({"componentId":"row","path":"/items/"})
+        } else {
+            json!(["row"])
+        };
+        panel.apply(&create(json!([
+            {"id":"root","component":"Column","children":children},
+            {"id":"row","component":"Column","children":["field","send"]},
+            {"id":"field","component":"TextField","label":"Name","value":input},
+            {"id":"send","component":"Button","child":"label","action":{"event":{"name":"go","context":{"input":input}}}},
+            {"id":"label","component":"Text","text":"Go"}
+        ]), data)).unwrap();
+        let tree = panel.tree("main").unwrap();
+        let row = &tree.children[0];
+        assert_eq!(row.children[0].props["value"], "Initial");
+        panel
+            .edit_instance("main", &row.children[0].key, json!("edited"))
+            .unwrap();
+        let event = panel
+            .activate_instance("main", &row.children[1].key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(event["action"]["context"]["input"], "edited");
+    }
+}
+
+#[test]
+fn numeric_text_field_edits_supply_index_and_currency_without_changing_context_types() {
     let mut panel = Panel::default();
-    panel
-        .apply(&create(
-            json!([
-                {"id":"root","component":"Column","children":["field","send"]},
-                field,
-                {"id":"send","component":"Button","child":"label","@checks":field["@checks"],
-                    "action":{"event":{"name":"send"}}},
-                {"id":"label","component":"Text","text":"Send"}
-            ]),
-            json!({"input":""}),
-        ))
-        .unwrap();
-    for (input, valid) in [("１２３abc", false), ("123abc", true)] {
-        panel.edit("main", "field", json!(input)).unwrap();
-        assert_eq!(
-            panel.tree("main").unwrap().children[0].errors.is_empty(),
-            valid
-        );
-        assert_eq!(panel.can_activate("main", "send"), valid);
+    panel.set_locale("en-US").unwrap();
+    let value = json!({"@path":"/offset"});
+    let index = json!({"@call":"@index","args":{"offset":value}});
+    let money = json!({"@call":"formatCurrency","args":{"value":value,"currency":"USD"}});
+    panel.apply(&create(json!([
+        {"id":"root","component":"Column","children":["offset","list"]},
+        {"id":"offset","component":"TextField","label":"Offset","variant":"number","value":value},
+        {"id":"list","component":"List","children":{"componentId":"row","path":"/items"}},
+        {"id":"row","component":"Button","child":"label","action":{"event":{"name":"go","context":{"input":index,"money":money,"raw":value}}}},
+        {"id":"label","component":"Text","text":index}
+    ]),json!({"items":[1,2],"offset":1}))).unwrap();
+    panel.edit("main", "offset", json!("2")).unwrap();
+    let tree = panel.tree("main").unwrap();
+    for (position, row) in tree.children[1].children.iter().enumerate() {
+        assert_eq!(row.children[0].props["text"], (position + 2).to_string());
+        let event = panel.activate_instance("main", &row.key).unwrap().unwrap();
+        assert_eq!(event["action"]["context"]["input"], position + 2);
+        assert_eq!(event["action"]["context"]["raw"], "2");
+    }
+    let key = &tree.children[1].children[0].key;
+    panel.edit("main", "offset", json!("1234.5")).unwrap();
+    let event = panel.activate_instance("main", key).unwrap().unwrap();
+    assert_eq!(event["action"]["context"]["money"], "$1,234.50");
+    for bad in ["NaN", "Infinity", "bad"] {
+        panel.edit("main", "offset", json!(bad)).unwrap();
+        assert!(!panel.can_activate("main", key));
+    }
+}
+
+#[test]
+fn only_errors_block_an_action() {
+    for severity in [Some("warning"), Some("info"), Some("error"), None] {
+        let mut panel = Panel::default();
+        let mut status = json!({"valid":false,"message":"Check"});
+        if let Some(level) = severity {
+            status["severity"] = json!(level);
+        }
+        panel.apply(&create(json!([
+            {"id":"root","component":"Button","child":"label","action":{"event":{"name":"go"}},
+             "@checks":[{"condition":{"@path":"/status"}}]},
+            {"id":"label","component":"Text","text":"Go"}
+        ]),json!({"status":status}))).unwrap();
+        let notice = matches!(severity, Some("warning" | "info"));
+        let tree = panel.tree("main").unwrap();
+        assert_eq!(tree.enabled, notice);
+        assert_eq!(panel.action("main", "root").is_some(), notice);
+        if notice {
+            assert!(tree.errors.is_empty());
+            assert_eq!(
+                serde_json::to_value(tree).unwrap()["notices"][0],
+                json!({"message":"Check","severity":severity})
+            );
+        } else {
+            assert_eq!(tree.errors, ["Check"]);
+        }
     }
 }
 
