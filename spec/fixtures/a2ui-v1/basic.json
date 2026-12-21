@@ -446,5 +446,57 @@
         }
       ]
     }
+  },
+  "voidAction": {
+    "root": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Open"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "id": "x6f6b",
+        "component": "Text",
+        "text": "Open"
+      },
+      {
+        "id": "root",
+        "component": "Button",
+        "child": "x6f6b",
+        "action": {
+          "functionCall": {
+            "@call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            }
+          }
+        }
+      }
+    ]
   }
 }
