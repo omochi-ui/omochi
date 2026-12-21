@@ -178,7 +178,7 @@ class FormDrafts {
       binding['@path'] is String &&
       core.DataModel.resolvePath(binding['@path'] as String, base) == path;
 
-  void reset(String id, String path) {
+  void reset(String id, String path, {required bool repeated}) {
     String normalized(String pointer) =>
         pointer.split('/').where((s) => s.isNotEmpty).join('/');
     final update = normalized(path);
@@ -192,6 +192,7 @@ class FormDrafts {
 
     _active[id]?.edits.removeWhere((key, edit) {
       if (affects(key)) return true;
+      if (repeated) return false;
       // A patch can replace the identity of a positional row without
       // touching the field. Never reuse that edit's original value or row
       // snapshot for a later edit at the same index.
