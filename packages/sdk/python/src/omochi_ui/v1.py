@@ -373,22 +373,24 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 def _validate_check_call(value: Any, catalog: str) -> None:
     if _has_void_call(value, catalog):
         raise DeclarationError("void call in check condition")
-    # Basic formatters and @index may supply arguments, but the condition
-    # itself must return a boolean or validation result regardless of IR hints.
     if (
         catalog == BASIC_V1
         and isinstance(value, dict)
-        and value.get("call")
-        in (
-            "formatString",
-            "formatNumber",
-            "formatCurrency",
-            "formatDate",
-            "pluralize",
-            "@index",
-        )
+        and value.get("call") in NON_CONDITION_CALLS
     ):
         raise DeclarationError("invalid check condition return type")
+
+
+# These Basic functions can never be the outermost condition of a check.
+NON_CONDITION_CALLS = (
+    "formatString",
+    "formatNumber",
+    "formatCurrency",
+    "formatDate",
+    "pluralize",
+    "@index",
+    "openUrl",
+)
 
 
 def properties(

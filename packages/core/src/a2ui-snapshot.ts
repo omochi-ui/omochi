@@ -109,7 +109,23 @@ function validAction(action: unknown): boolean {
   );
 }
 
-function validCommon(node: Record<string, unknown>) {
+// Basic formatters and @index may supply arguments, but the outermost
+// call must return a boolean or validation result.
+const nonConditionCalls = new Set([
+  'formatString',
+  'formatNumber',
+  'formatCurrency',
+  'formatDate',
+  'pluralize',
+  '@index',
+  'openUrl',
+]);
+
+export function isNonConditionCall(name: unknown): boolean {
+  return typeof name === 'string' && nonConditionCalls.has(name);
+}
+
+function validCommon(node: Record<string, unknown>, catalog?: string) {
   if (
     typeof node.id !== 'string' ||
     !identifier.test(node.id) ||
@@ -140,6 +156,9 @@ function validCommon(node: Record<string, unknown>) {
           (check) =>
             record(check) &&
             expression(check.condition) &&
+            (catalog !== basicCatalog ||
+              (record(check.condition) &&
+                !isNonConditionCall(check.condition['@call']))) &&
             (!('message' in check) || typeof check.message === 'string') &&
             Object.keys(check).every(
               (k) => k === 'condition' || k === 'message',
@@ -406,7 +425,7 @@ export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
 ) {
-  if (!validCommon(node)) throw new Error('invalid component');
+  if (!validCommon(node, catalog)) throw new Error('invalid component');
   if ('@catalogId' in node && node['@catalogId'] !== catalog)
     throw new Error('component catalog mismatch');
   function calls(v: unknown): void {
