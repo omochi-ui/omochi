@@ -840,7 +840,7 @@ test('custom actions check formatter arguments at click time without changing th
   expect(custom.invoker).toBe(invoke);
 });
 
-test('a missing @index offset fails on the clicked row while an omitted offset uses the row index', async (t) => {
+test('only an omitted @index offset defaults to zero in the clicked row', async (t) => {
   const sent: unknown[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [catalog],
@@ -873,11 +873,14 @@ test('a missing @index offset fails on the clicked row while an omitted offset u
           {
             id: 'row',
             component: 'Row',
-            children: ['bare', 'absolute', 'relative'],
+            children: ['bare', 'absolute', 'relative', 'nested'],
           },
           button('bare'),
           button('absolute', { offset: { '@path': '/offset' } }),
           button('relative', { offset: { '@path': 'offset' } }),
+          button('nested', {
+            offset: { '@call': 'not', args: { value: false } },
+          }),
           text,
         ],
       },
@@ -904,6 +907,17 @@ test('a missing @index offset fails on the clicked row while an omitted offset u
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ action: { context: { input: 1 } } });
   expect(errors).toHaveLength(2);
+  const invalid = [{ '@path': '/n' }, false, null, '', '  ', 'Infinity', '2x'];
+  for (const offset of invalid) {
+    surface.dataModel.set('/rows/1/offset', offset);
+    await relative();
+    expect(sent).toHaveLength(1);
+    expect(errors.at(-1)).toContain('@index');
+  }
+  await bind('nested')();
+  expect(sent).toHaveLength(1);
+  expect(errors).toHaveLength(3 + invalid.length);
+  expect(errors.at(-1)).toContain('@index');
   surface.dataModel.set('/offset', 10);
   surface.dataModel.set('/rows/1/offset', 20);
   await absolute();
@@ -911,6 +925,72 @@ test('a missing @index offset fails on the clicked row while an omitted offset u
   expect(sent).toHaveLength(3);
   expect(sent[1]).toMatchObject({ action: { context: { input: 11 } } });
   expect(sent[2]).toMatchObject({ action: { context: { input: 21 } } });
+  for (const offset of ['2', '2.5']) {
+    surface.dataModel.set('/rows/1/offset', offset);
+    await relative();
+    expect(sent.at(-1)).toMatchObject({
+      action: { context: { input: Number(offset) + 1 } },
+    });
+    expect(surface.dataModel.get('/rows/1/offset')).toBe(offset);
+  }
+});
+
+test('userMessage stringifies a call result without changing typed row inputs', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => sent.push(message),
+  });
+  t.after(() => renderer.close());
+  const calls = {
+    number: { '@call': '@index', args: { offset: { '@path': 'offset' } } },
+    boolean: { '@call': 'not', args: { value: false } },
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        dataModel: { rows: [{ offset: 7 }, { offset: 5 }] },
+        components: [
+          {
+            id: 'root',
+            component: 'List',
+            children: { path: '/rows', componentId: 'row' },
+          },
+          { id: 'row', component: 'Row', children: Object.keys(calls) },
+          ...Object.entries(calls).map(([id, input]) => ({
+            id,
+            component: 'Button',
+            child: 'label',
+            action: {
+              event: { name: id, userMessage: input, context: { input } },
+            },
+          })),
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  for (const [id, value] of [
+    ['number', 6],
+    ['boolean', true],
+  ] as const) {
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, id, '/rows/1', undefined, 1),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    await binder.snapshot.action();
+    expect(sent.at(-1)).toMatchObject({
+      action: {
+        name: id,
+        userMessage: String(value),
+        context: { input: value },
+      },
+    });
+  }
 });
 
 test('userMessage stringifies a binding at click time without changing typed action inputs', async (t) => {

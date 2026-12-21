@@ -6,6 +6,7 @@ from typing import Any
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
+from .snapshot import _is_array_index
 from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
@@ -148,6 +149,8 @@ def _draft_parents(
     old, _, prior = _bindings(
         previous.components, previous.scopes, previous.data, previous.selections
     )
+    # A confirmation action can retain a selection without its picker or list.
+    prior.update(previous.selections)
     inherited = {
         p for p in prior if _json_equal(_lookup(previous.data, p), _lookup(data, p))
     }
@@ -180,6 +183,8 @@ def _draft_parents(
                 ):
                     continue
                 submitted_drafts.add(path)
+                if path in inherited:
+                    selections.add(path)
             parents.update(ancestors)
     return parents
 
@@ -204,6 +209,9 @@ def _data_diff(
                 continue
             patches.extend(_data_diff(left, right, protected, f"{path}/{index}"))
         return patches
+    creating = before is ... and path in protected
+    if creating:
+        before = {}
     if isinstance(before, dict) and isinstance(after, dict):
         if (
             path
@@ -220,16 +228,22 @@ def _data_diff(
         ):
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
-        for key in sorted(before.keys() | after.keys()):
+        keys = sorted(before.keys() | after.keys())
+        if creating:
+            # A numeric first write would create an array on a client with no draft.
+            first = next((key for key in keys if not _is_array_index(key)), None)
+            if first is None:
+                raise DeclarationError("cannot create a protected object")
+            keys.remove(first)
+            keys.insert(0, first)
+        for key in keys:
             escaped = key.replace("~", "~0").replace("/", "~1")
             child_path = f"{path}/{escaped}"
             if key not in after:
                 changes.append((child_path, False, None))
-            elif key not in before:
-                changes.append((child_path, True, deepcopy(after[key])))
             else:
                 changes.extend(
-                    _data_diff(before[key], after[key], protected, child_path)
+                    _data_diff(before.get(key, ...), after[key], protected, child_path)
                 )
         return changes
     return [(path or "/", True, deepcopy(after))]

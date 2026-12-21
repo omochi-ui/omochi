@@ -25,17 +25,25 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
 
 // Web Core can coerce an absent argument to a default before an action is
 // dispatched. In particular @index is a system function outside any catalog
-// invoker. Read referenced arguments in the clicked row before that coercion.
+// invoker. Check the resolved argument in the clicked row before that coercion.
 export const actionBinding = createFunctionImplementation(
   {
     name: 'omochiActionBinding',
     returnType: 'any',
-    schema: z.object({ path: z.string(), caller: z.string().optional() }),
+    schema: z.object({ value: z.unknown(), caller: z.string().optional() }),
   },
-  ({ path, caller }, context) => {
-    const value = context.resolveDynamicValue({ '@path': path });
+  ({ value, caller }) => {
     if (caller !== undefined) {
       assertResolvedInput(value, caller);
+      if (caller === '@index') {
+        // TextField writes numeric edits as strings. Coerce just this
+        // argument, leaving other references to the same data untouched.
+        const offset =
+          typeof value === 'string' && value.trim() ? Number(value) : value;
+        if (!Number.isFinite(offset))
+          throw new Error('@index requires a finite offset');
+        return offset;
+      }
       return value;
     }
     // Only userMessage consumes a DynamicString. Keep missing summaries
@@ -57,25 +65,35 @@ export function guardActionInput(
     functionCall?: object;
   };
   let changed = false;
-  function binding(path: unknown, caller?: string) {
+  function binding(value: unknown, caller?: string) {
     changed = true;
     return {
       '@call': actionBinding.name,
       catalogId,
-      args: caller === undefined ? { path } : { path, caller },
+      args: caller === undefined ? { value } : { value, caller },
     };
   }
   function guard(value: unknown, caller?: string): unknown {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map((v) => guard(v, caller));
-    if ('@path' in value)
-      return caller ? binding(value['@path'], caller) : value;
+    if ('@path' in value) return caller ? binding(value, caller) : value;
     if ('@call' in value && typeof value['@call'] === 'string') {
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
+      const name = value['@call'];
+      // Validate the entire offset, including nested call results. Omission
+      // is the only case in which the system function may default to zero.
+      if (name === '@index' && 'offset' in value.args) {
+        return {
+          ...value,
+          args: {
+            ...value.args,
+            offset: binding(guard(value.args.offset), name),
+          },
+        };
+      }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.
-      const name = value['@call'];
       const ownChecks = functions.get(name) === mergeObjectsFunction;
       return {
         ...value,
@@ -104,9 +122,11 @@ export function guardActionInput(
   const context = event.context && fields(event.context);
   const summary = event.userMessage;
   const userMessage =
-    summary && typeof summary === 'object' && '@path' in summary
-      ? binding(summary['@path'])
-      : guard(summary);
+    summary &&
+    typeof summary === 'object' &&
+    ('@path' in summary || '@call' in summary)
+      ? binding(guard(summary))
+      : summary;
   if (!changed) return action;
   return {
     ...action,

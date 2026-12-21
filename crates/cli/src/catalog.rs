@@ -226,7 +226,20 @@ fn resolve(
         resolved
             .as_object()
             .context("schema reference must resolve to an object")?;
-        let target = resolve(resolved, doc, target_path, &target_stack, depth + 1)?;
+        // A vendored common type has the same identity as its official URL.
+        // Check the actual target first, and leave unrelated local definitions
+        // (including ones also named Child) to the ordinary resolver.
+        let target = if let Some(
+            id @ ("https://a2ui.org/specification/v1_0/common_types.json"
+            | "https://a2ui.org/specification/v0_9/common_types.json"),
+        ) = doc["$id"].as_str()
+            && let Some(name) = fragment.strip_prefix("/$defs/")
+            && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable"))
+        {
+            json!({"$ref":format!("{id}#{fragment}")})
+        } else {
+            resolve(resolved, doc, target_path, &target_stack, depth + 1)?
+        };
         // Siblings belong to the referring document, including relative refs.
         let siblings = Value::Object(
             object
@@ -470,6 +483,27 @@ fn validate_enums(schema: &Value) -> Result<()> {
 fn ty(schema: &Value, lang: Language) -> Result<String> {
     ty_schema(&normalize_conjunction(schema.clone(), None), lang)
 }
+fn common_type(name: &str) -> Option<[&'static str; 3]> {
+    Some(match name {
+        "ComponentId" | "Child" => ["string", "str", "String"],
+        "ChildList" => [
+            "string[] | { componentId: string; path: string }",
+            "list[str] | dict[str, str]",
+            "Value",
+        ],
+        "DataBinding" => ["DataBinding", "DataBinding", "Value"],
+        "FunctionCall" => ["FunctionCall", "FunctionCall", "Value"],
+        "DynamicValue" => ["DynamicValue", "Any", "Value"],
+        "DynamicString" => ["DynamicString", "DynamicString", "Value"],
+        "DynamicNumber" => ["DynamicNumber", "DynamicNumber", "Value"],
+        "DynamicBoolean" => ["DynamicBoolean", "DynamicBoolean", "Value"],
+        "DynamicStringList" => ["DynamicStringList", "DynamicStringList", "Value"],
+        "AccessibilityAttributes" => ["Accessibility", "Accessibility", "Value"],
+        "CheckRule" => ["CheckRule", "CheckRule", "Value"],
+        "Action" => ["WireAction", "dict[str, Any]", "Value"],
+        _ => return None,
+    })
+}
 fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
     use Language::*;
     if schema.as_object().is_some_and(Map::is_empty) {
@@ -477,25 +511,8 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
     }
     if let Some(reference) = schema["$ref"].as_str() {
         let name = reference.rsplit('/').next().unwrap();
-        let mapped = match name {
-            "ComponentId" | "Child" => ["string", "str", "String"],
-            "ChildList" => [
-                "string[] | { componentId: string; path: string }",
-                "list[str] | dict[str, str]",
-                "Value",
-            ],
-            "DataBinding" => ["DataBinding", "DataBinding", "Value"],
-            "FunctionCall" => ["FunctionCall", "FunctionCall", "Value"],
-            "DynamicValue" => ["DynamicValue", "Any", "Value"],
-            "DynamicString" => ["DynamicString", "DynamicString", "Value"],
-            "DynamicNumber" => ["DynamicNumber", "DynamicNumber", "Value"],
-            "DynamicBoolean" => ["DynamicBoolean", "DynamicBoolean", "Value"],
-            "DynamicStringList" => ["DynamicStringList", "DynamicStringList", "Value"],
-            "AccessibilityAttributes" => ["Accessibility", "Accessibility", "Value"],
-            "CheckRule" => ["CheckRule", "CheckRule", "Value"],
-            "Action" => ["WireAction", "dict[str, Any]", "Value"],
-            _ => bail!("unsupported schema reference: {reference}"),
-        };
+        let mapped = common_type(name)
+            .with_context(|| format!("unsupported schema reference: {reference}"))?;
         return Ok(mapped[lang as usize].into());
     }
     if let Some(layers) = schema["allOf"].as_array() {
@@ -944,65 +961,91 @@ fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
     Ok(sites)
 }
 
+// JSON scalar enums do not need an explicit type. Only their string values
+// could also be child IDs.
+fn scalar_allows_string(schema: &Value) -> Option<bool> {
+    match schema["type"].as_str() {
+        Some("string") => Some(true),
+        Some("boolean" | "integer" | "number") => Some(false),
+        _ => schema["enum"]
+            .as_array()
+            .filter(|values| values.iter().all(|v| !v.is_object() && !v.is_array()))
+            .map(|values| values.iter().any(Value::is_string)),
+    }
+}
+
 // Compare alternatives with the other allOf constraints already in scope.
 // Encoding an expression leaves a scalar alone, but encoding a child ID
 // changes strings. Never select a child conversion for an ordinary string.
-fn collect_layers<'a>(schema: &'a Value, path: &str, layers: &mut Vec<&'a Value>) -> Result<()> {
+fn collect_layers<'a>(
+    schemas: &[&'a Value],
+    path: &str,
+    layers: &mut Vec<&'a Value>,
+) -> Result<()> {
     let start = layers.len();
-    conjuncts(schema, layers);
-    for index in start..layers.len() {
+    for schema in schemas {
+        conjuncts(schema, layers);
+    }
+    // A nullable role is unconditional for every non-null value. Include
+    // these layers too before comparing the remaining alternatives.
+    let mut unions = Vec::new();
+    let mut index = start;
+    while index < layers.len() {
+        let schema = layers[index];
+        index += 1;
         for keyword in ["anyOf", "oneOf"] {
-            let Some(branches) = layers[index][keyword].as_array() else {
+            let Some(branches) = schema[keyword].as_array() else {
                 continue;
             };
-            let mut alternatives = branches
+            let alternatives: Vec<_> = branches
                 .iter()
-                .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]));
-            let Some(first) = alternatives.next() else {
-                continue;
-            };
-            let mut rest = alternatives.peekable();
-            if rest.peek().is_none() {
-                collect_layers(first, path, layers)?;
+                .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]))
+                .collect();
+            match alternatives.as_slice() {
+                [] => {}
+                [only] => conjuncts(only, layers),
+                _ => unions.push((keyword, alternatives)),
+            }
+        }
+    }
+    for (keyword, alternatives) in unions {
+        let mut selected = None;
+        let mut literal_string = false;
+        for branch in alternatives {
+            let mut candidate = layers.clone();
+            collect_layers(&[branch], path, &mut candidate)?;
+            let sites = conversion_sites(&candidate, path)?;
+            if sites.is_empty()
+                && let Some(allows_string) = scalar_allows_string(branch)
+            {
+                literal_string |= allows_string;
                 continue;
             }
-            let mut selected = None;
-            let mut scalar = false;
-            for branch in std::iter::once(first).chain(rest) {
-                let mut candidate = layers.clone();
-                collect_layers(branch, path, &mut candidate)?;
-                let sites = conversion_sites(&candidate, path)?;
-                if sites.is_empty()
-                    && matches!(
-                        branch["type"].as_str(),
-                        Some("string" | "boolean" | "integer" | "number")
-                    )
-                {
-                    scalar = true;
-                    continue;
-                }
-                if let Some((_, common)) = &selected {
-                    if common != &sites {
-                        bail!("{path}: ambiguous {keyword} wire roles");
-                    }
-                } else {
-                    selected = Some((candidate, sites));
-                }
-            }
-            if let Some((candidate, sites)) = selected {
-                if scalar && sites.get(path) == Some(&"child") {
+            if let Some((_, common)) = &selected {
+                if common != &sites {
                     bail!("{path}: ambiguous {keyword} wire roles");
                 }
-                *layers = candidate;
+            } else {
+                selected = Some((candidate, sites));
             }
+        }
+        if let Some((candidate, sites)) = selected {
+            if literal_string && sites.get(path) == Some(&"child") {
+                bail!("{path}: ambiguous {keyword} wire roles");
+            }
+            *layers = candidate;
         }
     }
     Ok(())
 }
 
 fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
+    path_sites(&[schema], path, out)
+}
+
+fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     let mut layers = Vec::new();
-    collect_layers(schema, path, &mut layers)?;
+    collect_layers(schemas, path, &mut layers)?;
     layer_sites(&layers, path, out)
 }
 
@@ -1042,24 +1085,24 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
                     );
                 }
             }
-            collect_layers(extra, &format!("{path}.~3"), &mut extras)?;
+            extras.push(extra);
         }
         if let Some(props) = schema["properties"].as_object() {
             properties.extend(props.keys());
         }
         if let Some(item) = schema.get("items") {
-            collect_layers(item, &format!("{path}.*"), &mut items)?;
+            items.push(item);
         }
     }
     if !items.is_empty() {
-        layer_sites(&items, &format!("{path}.*"), out)?;
+        path_sites(&items, &format!("{path}.*"), out)?;
     }
     // ~3 matches dictionary entries without an exact site. Each allOf layer
     // excludes only its own declared properties from its fallback.
     if !extras.is_empty() {
         let wildcard = format!("{path}.~3");
         add_site(out, wildcard.clone(), "literal")?;
-        layer_sites(&extras, &wildcard, out)?;
+        path_sites(&extras, &wildcard, out)?;
     }
     for key in properties {
         let field = format!("{path}.{}", site_segment(key));
@@ -1069,13 +1112,13 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
                 .get(key)
                 .or_else(|| layer.get("additionalProperties").filter(|v| v.is_object()))
             {
-                collect_layers(child, &field, &mut constraints)?;
+                constraints.push(child);
             }
         }
         if !extras.is_empty() {
             add_site(out, field.clone(), "literal")?;
         }
-        layer_sites(&constraints, &field, out)?;
+        path_sites(&constraints, &field, out)?;
     }
     Ok(())
 }
@@ -1393,6 +1436,82 @@ pub fn generate(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vendored_common_types_keep_their_symbolic_roles() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "https://a2ui.org/specification/v1_0/common_types.json";
+        let common = json!({"$id":id,"$defs":{
+            "Child":{"$ref":"#/$defs/ComponentId"},
+            "ComponentId":{"type":"string"},
+            "DataBinding":{"type":"object"}
+        }});
+        std::fs::write(dir.path().join("vendored.json"), common.to_string()).unwrap();
+        let catalog = json!({"$defs":{"Child":{"type":"string"}},"components":{
+            "Panel":{"properties":{
+                "target":{"$ref":"vendored.json#/$defs/Child"},
+                "mode":{"oneOf":[{"enum":["on","off"]},{"$ref":"vendored.json#/$defs/DataBinding"}]},
+                "plain":{"$ref":"#/$defs/Child"}
+            }}
+        }});
+        let path = dir.path().join("catalog.json");
+        let resolved = resolve(&catalog, &catalog, &path, &BTreeSet::new(), 0).unwrap();
+        let m = model(resolved, None, String::new()).unwrap();
+        for lang in [Language::Ts, Language::Py, Language::Rs] {
+            let code = render(&m, lang).unwrap();
+            assert!(code.contains(r#""target", "child""#), "{code}");
+            assert!(code.contains(r#""mode", "expression""#), "{code}");
+            assert!(!code.contains(r#""plain", "child""#), "{code}");
+        }
+    }
+
+    #[test]
+    fn nested_unions_consider_all_layers_at_each_path() {
+        let child = json!({"$ref":"#/$defs/ComponentId"});
+        let layer = |value: &Value| {
+            json!({
+                "items":value,
+                "properties":{"nested":value},
+                "additionalProperties":value,
+            })
+        };
+        for keyword in ["anyOf", "oneOf"] {
+            let union = layer(&json!({keyword:[{"type":"string"}, child]}));
+            for fixed in [
+                layer(&child),
+                layer(&json!({"anyOf":[child,{"type":"null"}]})),
+            ] {
+                for layers in [json!([union, fixed]), json!([fixed, union])] {
+                    let mut sites = Sites::new();
+                    wire_sites(&json!({"allOf":layers}), "label", &mut sites).unwrap();
+                    for field in ["label.*", "label.nested", "label.~3"] {
+                        assert_eq!(sites[field], "child");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_string_literals_overlap_child_ids() {
+        let child = json!({"$ref":"#/$defs/ComponentId"});
+        for keyword in ["anyOf", "oneOf"] {
+            for literal in [
+                json!({"type":"boolean"}),
+                json!({"type":"integer"}),
+                json!({"type":"number"}),
+                json!({"enum":[false,1,null]}),
+            ] {
+                for pair in [json!([literal, child]), json!([child, literal])] {
+                    let mut sites = Sites::new();
+                    wire_sites(&json!({keyword:pair}), "target", &mut sites).unwrap();
+                    assert_eq!(sites["target"], "child");
+                }
+            }
+            let overlap = json!({keyword:[child,{"enum":[false,"a"]}]});
+            assert!(wire_sites(&overlap, "target", &mut Sites::new()).is_err());
+        }
+    }
+
     #[test]
     fn nullable_wire_roles_and_explicit_v1_data_survive_generation() {
         let catalog = model(

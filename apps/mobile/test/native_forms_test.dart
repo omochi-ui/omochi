@@ -132,6 +132,9 @@ void main() {
     'relative',
     'map',
     'swapped',
+    'direct',
+    'direct swapped',
+    'reordered components',
     'null',
     'removed',
     'progress',
@@ -146,16 +149,20 @@ void main() {
       await tester.pumpAndSettle();
       final map = scenario == 'map';
       final array = scenario == 'swapped';
+      final direct = scenario.startsWith('direct');
+      final swapped = scenario.endsWith('swapped');
       final progress = scenario == 'progress';
       final relative = map || array || scenario == 'relative';
-      final path = progress
+      final path = direct
+          ? '/items/0/note'
+          : progress
           ? r'/$local/note'
           : relative
           ? 'note'
           : '/note';
       final absolute = map
           ? '/items/b/note'
-          : array
+          : array || direct
           ? '/items/0/note'
           : progress
           ? path
@@ -202,13 +209,17 @@ void main() {
             'items': {
               'b': {'note': 'before'},
             },
-          if (array)
+          if (array || direct)
             'items': [
-              {'id': fresh ? 2 : 1, 'note': 'before'},
-              {'id': fresh ? 1 : 2, 'note': 'before'},
+              {'id': fresh && swapped ? 2 : 1, 'note': 'before'},
+              {'id': fresh && swapped ? 1 : 2, 'note': 'before'},
             ],
           if (progress) r'$local': {'note': 'before'},
-          if (!map && !array && !progress && !(fresh && scenario == 'removed'))
+          if (!map &&
+              !array &&
+              !direct &&
+              !progress &&
+              !(fresh && scenario == 'removed'))
             'note': ['null', 'removed'].contains(scenario) ? null : 'before',
         },
       );
@@ -275,7 +286,39 @@ void main() {
         client.onMessage(replay);
       }
       await tester.pumpAndSettle();
-      final skipped = ['swapped', 'removed', 'destination'].contains(scenario);
+      if (scenario == 'reordered components') {
+        expect(hub.canRestore(counterId), isTrue);
+        final initial = hub.contextForSurface(counterId);
+        // The prefix root → label → send → label requires a detached model.
+        for (final components in [
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['label'],
+            },
+            {
+              'id': 'label',
+              'component': 'Column',
+              'children': ['send'],
+            },
+            {'id': 'send', 'component': 'Text', 'text': 'Pending'},
+          ],
+          replay['createSurface']['components'],
+        ]) {
+          client.onMessage({
+            'version': '1.0',
+            'updateComponents': {
+              'surfaceId': counterId,
+              'components': components,
+            },
+          });
+          await tester.pumpAndSettle();
+          expect(hub.awaitingDraftData(counterId), isFalse);
+        }
+        expect(initial.isDisposed, isTrue);
+      }
+      final skipped = swapped || ['removed', 'destination'].contains(scenario);
       expect(hub.skippedDrafts(counterId), skipped ? [absolute] : isEmpty);
       expect(hub.canRestore(counterId), !skipped);
       await tester.tap(
@@ -290,8 +333,124 @@ void main() {
                   : 'before'
             : 'unsaved',
       );
+      if (direct) {
+        final data = hub.contextForSurface(counterId).dataModel;
+        expect(data.get('/items/0/id'), swapped ? 2 : 1);
+        expect(data.get('/items/1/note'), 'before');
+      }
       await tester.pumpWidget(const SizedBox());
     });
+  }
+
+  for (final (value, max) in [
+    ('01:30', null),
+    ('01:30:45', null),
+    ('01:30:45.9+09:00', null),
+    ('01:30:45.9+09:00', '01:39:10.500+09:00'),
+    ('01:30:45z', null),
+    ('2026-03-08T01:30:45+09:00', null),
+  ]) {
+    testWidgets(
+      'pick wall time without losing seconds or zone in $value max=$max',
+      (tester) async {
+        final client = TestClient();
+        final hub = session(client);
+        await hub.startNative();
+        client.scope = TestScope('time');
+        final date = value.contains('T');
+        hub.receive(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/time'},
+                'enableDate': date,
+                'enableTime': true,
+                'max': ?max,
+              },
+            ],
+            data: {'time': value},
+          ),
+        );
+        await _mount(tester, hub);
+        final picker = find.byType(modern.TimePickerDialog);
+        Future<void> openPicker() async {
+          await tester.tap(
+            find.byIcon(
+              date ? modern.Icons.calendar_today : modern.Icons.access_time,
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (date) {
+            final calendar = tester.element(
+              find.byType(modern.DatePickerDialog),
+            );
+            await tester.tap(
+              find.text(
+                modern.MaterialLocalizations.of(calendar).okButtonLabel,
+              ),
+            );
+            await tester.pumpAndSettle();
+          }
+        }
+
+        for (final edit in [false, true]) {
+          await openPicker();
+          final time = tester.widget<modern.TimePickerDialog>(picker);
+          expect(time.initialTime, const modern.TimeOfDay(hour: 1, minute: 30));
+          final context = tester.element(picker);
+          if (edit) {
+            Navigator.of(
+              context,
+            ).pop(modern.TimeOfDay(hour: date ? 2 : 1, minute: date ? 30 : 42));
+          } else {
+            await tester.tap(
+              find.text(modern.MaterialLocalizations.of(context).okButtonLabel),
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(
+            hub.contextForSurface(counterId).dataModel.get('/time'),
+            edit
+                ? max ?? value.replaceFirst('01:30', date ? '02:30' : '01:42')
+                : value,
+          );
+        }
+        if (date) {
+          await openPicker();
+          expect(
+            tester.widget<modern.TimePickerDialog>(picker).initialTime,
+            const modern.TimeOfDay(hour: 2, minute: 30),
+          );
+          const updated = '2026-03-08T02:15:36-03:00';
+          hub.receive({
+            'version': '1.0',
+            'updateDataModel': {
+              'surfaceId': counterId,
+              'path': '/time',
+              'value': updated,
+            },
+          });
+          await tester.pumpAndSettle();
+          expect(picker, findsNothing);
+          expect(
+            hub.contextForSurface(counterId).dataModel.get('/time'),
+            updated,
+          );
+          await openPicker();
+          expect(
+            tester.widget<modern.TimePickerDialog>(picker).initialTime,
+            const modern.TimeOfDay(hour: 2, minute: 15),
+          );
+          Navigator.of(tester.element(picker)).pop();
+          await tester.pumpAndSettle();
+        }
+        await tester.pumpWidget(const SizedBox());
+        await hub.stopNative();
+        hub.dispose();
+      },
+    );
   }
 
   for (final (date, max, targetDay) in [
@@ -357,10 +516,7 @@ void main() {
           final time = tester.widget<modern.TimePickerDialog>(
             find.byType(modern.TimePickerDialog),
           );
-          expect(
-            time.initialTime.hour,
-            DateTime.parse(date.substring(0, 19)).hour,
-          );
+          expect(time.initialTime.hour, int.parse(date.substring(11, 13)));
           expect(time.initialTime.minute, 30);
           await tester.tap(find.text(ok));
           await tester.pumpAndSettle();

@@ -1,5 +1,7 @@
 {
   "sparsePatches": [
+    { "root": {}, "path": "/100001", "accepted": true },
+    { "root": { "arr": [] }, "path": "/arr/100001", "accepted": false },
     {
       "root": { "arr": [] },
       "path": "/arr/10000/10000/10000/10000/10000/10000/10000/10000/10000/10000",
@@ -90,6 +92,33 @@
         "value": "reset"
       }
     }
+  ],
+  "invalidComponents": [
+    { "id": "root", "component": "List", "children": { "componentId": "item" } },
+    { "id": "root", "component": "Row", "children": { "path": "/items" } },
+    { "id": "root", "component": "Column", "children": { "componentId": "item", "path": 1 } },
+    { "id": "root", "component": "List", "children": { "componentId": "item", "path": "/items", "extra": 1 } },
+    { "id": "root", "component": "Row", "children": ["item", 7] },
+    { "id": "root", "component": "Column", "children": ["bad-id"] },
+    { "id": "root", "component": "Card", "child": 23 },
+    { "id": "root", "component": "Button", "child": "bad-id", "action": { "event": { "name": "save" } } },
+    { "id": "root", "component": "Modal", "trigger": {}, "content": "item" },
+    { "id": "root", "component": "Modal", "trigger": "item", "content": false },
+    { "id": "root", "component": "Text", "text": "Title", "variant": "h1" },
+    { "id": "root", "component": "Text", "text": "Title", "weight": "4" },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "variant": "invalid" },
+    { "id": "root", "component": "Icon", "name": "invalid" },
+    { "id": "root", "component": "Image", "url": "img", "fit": "stretch" },
+    { "id": "root", "component": "Image", "url": "img", "variant": "caption" },
+    { "id": "root", "component": "List", "children": [], "direction": "row" },
+    { "id": "root", "component": "Row", "children": [], "align": "left" },
+    { "id": "root", "component": "Column", "children": [], "justify": "left" },
+    { "id": "root", "component": "Divider", "axis": "row" },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "go" } }, "variant": "secondary" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "variant": "single" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "displayStyle": "list" },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 0 },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 1.5 }
   ],
   "expectedData": {
     "items": [

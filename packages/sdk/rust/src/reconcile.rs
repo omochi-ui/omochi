@@ -43,14 +43,16 @@ impl Reconciler {
         }
     }
 
+    /// Render plain IR. Use [`Self::render_with_sites`] for generated catalogs.
     pub fn render(&mut self, declaration: Declaration) -> Result<Vec<Value>> {
         self.render_with_sites(declaration, &BTreeMap::new())
     }
 
-    pub(crate) fn render_with_sites(
+    /// Render the declaration and catalog conversions from [`crate::Ui::build_with_sites`].
+    pub fn render_with_sites(
         &mut self,
         mut declaration: Declaration,
-        sites: &crate::v1::CatalogSites,
+        sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let missing: Vec<_> = declaration
@@ -119,13 +121,18 @@ impl Reconciler {
                     &previous.selections,
                 );
                 old.paths.extend(previous.submitted_drafts);
+                // A confirmation action can retain a selection without its picker or list.
+                old.selections.extend(previous.selections);
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
                 selections = std::mem::take(&mut current.selections);
-                draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)
+                let parents =
+                    draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts);
+                selections.extend(submitted_drafts.intersection(&old.selections).cloned());
+                parents
             };
-            for change in data_diff(&before, &after, "", &protected)? {
+            for change in data_diff(Some(&before), &after, "", &protected)? {
                 if protected.contains(&change.path) {
                     return Err(Error::Declaration(
                         "replacement would reset an input".into(),
@@ -397,17 +404,17 @@ fn draft_parents(
 }
 
 fn data_diff(
-    before: &Value,
+    before: Option<&Value>,
     after: &Value,
     path: &str,
     protected: &BTreeSet<String>,
 ) -> Result<Vec<Change>> {
-    if json_equal(before, after) {
+    if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);
     }
     // Keep array positions stable when patching siblings of a live input.
     if protected.contains(path)
-        && let (Some(left), Some(right)) = (before.as_array(), after.as_array())
+        && let (Some(left), Some(right)) = (before.and_then(Value::as_array), after.as_array())
         && left.len() == right.len()
     {
         let mut changes = Vec::new();
@@ -418,11 +425,20 @@ fn data_diff(
                 }
                 continue;
             }
-            changes.extend(data_diff(a, b, &format!("{path}/{index}"), protected)?);
+            changes.extend(data_diff(
+                Some(a),
+                b,
+                &format!("{path}/{index}"),
+                protected,
+            )?);
         }
         return Ok(changes);
     }
-    if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
+    let empty = JsonObject::new();
+    let left = before
+        .and_then(Value::as_object)
+        .or_else(|| (before.is_none() && protected.contains(path)).then_some(&empty));
+    if let (Some(left), Some(right)) = (left, after.as_object()) {
         if !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
             // rejects null writes and empty keys on individual fields.
@@ -436,20 +452,29 @@ fn data_diff(
                 value: Some(after.clone()),
             }]);
         }
-        let keys: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
+        let mut keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
+        let first = if before.is_none() {
+            // A numeric first write would create an array on a client with no draft.
+            let key = keys
+                .iter()
+                .copied()
+                .find(|key| !crate::snapshot::is_array_index(key))
+                .ok_or_else(|| Error::Declaration("cannot create a protected object".into()))?;
+            keys.take(key)
+        } else {
+            None
+        };
         let mut changes = Vec::new();
-        for key in keys {
+        for key in first.into_iter().chain(keys) {
             let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-            match (left.get(&key), right.get(&key)) {
-                (_, None) => changes.push(Change {
+            match right.get(key) {
+                None => changes.push(Change {
                     path: child_path,
                     value: None,
                 }),
-                (None, Some(value)) => changes.push(Change {
-                    path: child_path,
-                    value: Some(value.clone()),
-                }),
-                (Some(a), Some(b)) => changes.extend(data_diff(a, b, &child_path, protected)?),
+                Some(value) => {
+                    changes.extend(data_diff(left.get(key), value, &child_path, protected)?)
+                }
             }
         }
         return Ok(changes);

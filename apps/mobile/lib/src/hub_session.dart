@@ -240,7 +240,9 @@ class HubSession extends ChangeNotifier {
       'deleteSurface': {'surfaceId': id},
     });
     renderer.processMessages({'version': '1.0', 'createSurface': create});
-    renderer.model.getSurface(id)!.dataModel.set('/', data);
+    final replacement = renderer.model.getSurface(id)!;
+    replacement.dataModel.set('/', data);
+    _receivedData[replacement] = _receivedData[surface];
   }
 
   void receive(Object value) {

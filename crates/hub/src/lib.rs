@@ -431,6 +431,9 @@ impl Hub {
     }
     async fn remove(&self, route: &str, epoch: u64) {
         let mut state = self.state.lock().await;
+        self.remove_locked(&mut state, route, epoch);
+    }
+    fn remove_locked(&self, state: &mut State, route: &str, epoch: u64) {
         if state.channels.get(route).is_some_and(|c| c.epoch == epoch) {
             if let Some(channel) = state.channels.remove(route) {
                 for surface in channel.snapshot.surface_ids() {
@@ -685,6 +688,8 @@ impl Hub {
             let service = spec.clone();
             let task = tokio::spawn(async move {
                 let _permit = permit;
+                let minimum = Duration::from_millis(250);
+                let mut retry = minimum;
                 loop {
                     let result = tokio::select! {
                         _=token.cancelled()=>break,
@@ -694,14 +699,20 @@ impl Hub {
                     if let Err(error) = result
                         && let Some(error) = error.downcast_ref::<capacity::CapacityError>()
                     {
-                        if let Some(capacity) = &hub.capacity {
-                            capacity.disable(&route, service.generation);
-                        }
                         hub.service_unavailable(&route, &service, &name, local, *error)
                             .await;
-                        break;
+                        if let Some(capacity) = &hub.capacity {
+                            // Embedded admission releases this slot for other services.
+                            capacity.disable(&route, service.generation);
+                            break;
+                        }
+                        // A gateway snapshot can shrink without a generation change.
+                        // Back off while its routed form exceeds browser capacity.
+                        retry = (retry * 2).min(Duration::from_secs(5));
+                    } else {
+                        retry = minimum;
                     }
-                    tokio::select! { _=token.cancelled()=>break, _=tokio::time::sleep(Duration::from_millis(250))=>{} }
+                    tokio::select! { _=token.cancelled()=>break, _=tokio::time::sleep(retry)=>{} }
                 }
             });
             services.insert(id.clone(), (spec.clone(), stop, task));
@@ -779,6 +790,7 @@ impl Hub {
                     .cloned();
                 state.emit(message, scope);
             }
+            state.unavailable.remove(&route);
             state.channels.insert(
                 route.clone(),
                 Channel {
@@ -808,11 +820,16 @@ impl Hub {
                     .get_mut(&route)
                     .filter(|c| c.epoch == epoch)
                     .context("superseded service")?;
-                capacity::apply_retained(
+                if let Err(error) = capacity::apply_retained(
                     &mut channel.snapshot,
                     &mut channel.snapshot_charge,
                     &message,
-                )?;
+                ) {
+                    // Merged replay size is known only after applying the edit.
+                    // Withdraw before another subscriber can freeze that snapshot.
+                    self.remove_locked(&mut state, &route, epoch);
+                    return Err(error);
+                }
                 let surface = scoped::surface_id(&message).context("missing surface")?;
                 let scope = if message.get("deleteSurface").is_some() {
                     if let Some(scope) = channel.scopes.remove(surface) {

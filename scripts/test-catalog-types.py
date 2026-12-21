@@ -210,6 +210,17 @@ def main() -> None:
                     },
                     "Product": {
                         "properties": {
+                            "@metadata": {"type": "object"},
+                            "@catalogId": {"type": "string"},
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "oneOf": [
+                                        {"type": "boolean"},
+                                        {"$ref": "common_types.json#/$defs/Child"},
+                                    ]
+                                },
+                            },
                             "@accessibility": {
                                 "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"
                             },
@@ -223,14 +234,14 @@ def main() -> None:
                             },
                             "binding": {
                                 "oneOf": [
-                                    {"type": "string"},
+                                    {"enum": ["on", "off"]},
                                     {
                                         "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
                                     },
                                 ]
                             },
                         },
-                        "required": ["@accessibility"],
+                        "required": ["@accessibility", "@metadata", "@catalogId"],
                     },
                     "Mixed": {
                         "allOf": [
@@ -260,6 +271,14 @@ def main() -> None:
         ]:
             directory = Path(temporary) / name
             directory.mkdir()
+            (directory / "common_types.json").write_text(
+                json.dumps(
+                    {
+                        "$id": "https://a2ui.org/specification/v1_0/common_types.json",
+                        "$defs": {"Child": {"type": "string"}},
+                    }
+                )
+            )
             # Exercise Pyright's own targeted suppression independently of mypy's.
             (directory / "pyrightconfig.json").write_text(
                 json.dumps(
@@ -335,6 +354,7 @@ other.component("RequiredOnly",key="c", metadata="display", catalogId="private",
 other.component("Target",key="d", target="x61",another="x61")
 from catalog import ProductProps, MixedProps
 product: ProductProps = {"@accessibility":{"label":"Hi"}, "binding":{"path":"/input"},
+    "@metadata":{"extensions":{"sample":True}}, "@catalogId":TESTCATALOG.id, "targets":[False, "a"],
     "interaction":{"event":{"name":"go","context":{"@call":"@index","input":{"path":"/state"}}, "userMessage":{"path":"/name"}}}}
 other.component("Product",key="e", **product)
 mixed: MixedProps = {"accessibility":{"label":{"path":"literal"}}, "@accessibility":{"label":{"path":"/label"}}}
@@ -354,6 +374,9 @@ assert required["accessibility"] == {} and required["checks"] == []
 assert required["metadata"] == "display" and required["catalogId"] == "private"
 assert target["target"] == target["another"] == "x783631"
 assert encoded["@accessibility"]["label"] == "Hi"
+assert encoded["@metadata"] == {"extensions":{"sample":True}}
+assert encoded["@catalogId"] == TESTCATALOG.id
+assert encoded["targets"] == [False, "x61"]
 assert encoded["binding"] == {"@path":"/input"}
 assert encoded["interaction"]["event"]["context"] == {"@call":"@index","input":{"@path":"/state"}}
 assert encoded["interaction"]["event"]["userMessage"] == {"@path":"/name"}

@@ -37,7 +37,7 @@ pub struct SnapshotCursor {
     phase: u8,
 }
 
-fn is_array_index(value: &str) -> bool {
+pub(crate) fn is_array_index(value: &str) -> bool {
     !value.is_empty()
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && (value == "0" || !value.starts_with('0'))
@@ -325,7 +325,38 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
     }
 }
 
+const BASIC_ICONS: &str = "
+accountCircle add arrowBack arrowForward attachFile calendarToday call camera
+check close delete download edit event error fastForward favorite favoriteOff
+folder help home info locationOn lock lockOpen mail menu moreVert moreHoriz
+notificationsOff notifications pause payment person phone photo play print
+refresh rewind search send settings share shoppingCart skipNext skipPrevious
+star starHalf starOff stop upload visibility visibilityOff volumeDown volumeMute
+volumeOff volumeUp warning
+";
+
+fn child_id(value: &Value) -> bool {
+    value.as_str().is_some_and(crate::valid_identifier)
+}
+
+fn valid_children(value: &Value) -> bool {
+    match value {
+        Value::Array(ids) => ids.iter().all(child_id),
+        Value::Object(obj) => {
+            obj.len() == 2 && child_id(&value["componentId"]) && value["path"].is_string()
+        }
+        _ => false,
+    }
+}
+
 fn valid_basic_properties(kind: &str, node: &Value) -> bool {
+    let optional = |key: &str, choices: &[&str]| {
+        node.get(key)
+            .is_none_or(|v| v.as_str().is_some_and(|s| choices.contains(&s)))
+    };
+    if node.get("weight").is_some_and(|v| !v.is_number()) {
+        return false;
+    }
     if ![
         "text",
         "label",
@@ -341,7 +372,51 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
     }
     let value = &node["value"];
     match kind {
-        "TextField" => string_value(value),
+        "Text" => optional("variant", &["caption", "body"]),
+        "Image" => {
+            optional("fit", &["contain", "cover", "fill", "none", "scaleDown"])
+                && optional(
+                    "variant",
+                    &[
+                        "icon",
+                        "avatar",
+                        "smallFeature",
+                        "mediumFeature",
+                        "largeFeature",
+                        "header",
+                    ],
+                )
+        }
+        "Row" | "Column" | "List" => {
+            valid_children(&node["children"])
+                && optional("align", &["start", "center", "end", "stretch"])
+                && if kind == "List" {
+                    optional("direction", &["horizontal", "vertical"])
+                } else {
+                    optional(
+                        "justify",
+                        &[
+                            "start",
+                            "center",
+                            "end",
+                            "stretch",
+                            "spaceAround",
+                            "spaceBetween",
+                            "spaceEvenly",
+                        ],
+                    )
+                }
+        }
+        "Card" => child_id(&node["child"]),
+        "Button" => {
+            child_id(&node["child"]) && optional("variant", &["default", "primary", "borderless"])
+        }
+        "Modal" => child_id(&node["trigger"]) && child_id(&node["content"]),
+        "Divider" => optional("axis", &["horizontal", "vertical"]),
+        "TextField" => {
+            string_value(value)
+                && optional("variant", &["longText", "number", "shortText", "obscured"])
+        }
         "DateTimeInput" => {
             string_value(value)
                 && ["enableDate", "enableTime"]
@@ -356,19 +431,25 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
             number_value(value)
                 && node["max"].is_number()
                 && node.get("min").is_none_or(Value::is_number)
+                && node.get("steps").is_none_or(|v| {
+                    v.as_f64().is_some_and(|n| {
+                        n.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&n)
+                    })
+                })
         }
         "Tabs" => node["tabs"].as_array().is_some_and(|tabs| {
             !tabs.is_empty()
-                && tabs.iter().all(|tab| {
-                    string_value(&tab["title"])
-                        && tab["child"].as_str().is_some_and(crate::valid_identifier)
-                })
+                && tabs
+                    .iter()
+                    .all(|tab| string_value(&tab["title"]) && child_id(&tab["child"]))
         }),
         "ChoicePicker" => {
             (expression(value)
                 || value
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_string)))
+                && optional("variant", &["multipleSelection", "mutuallyExclusive"])
+                && optional("displayStyle", &["checkbox", "chips"])
                 && node.get("filterable").is_none_or(Value::is_boolean)
                 && node["options"].as_array().is_some_and(|options| {
                     options
@@ -376,7 +457,13 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
                         .all(|opt| string_value(&opt["label"]) && opt["value"].is_string())
                 })
         }
-        "Icon" => string_value(&node["name"]) || string_value(&node["name"]["svgPath"]),
+        "Icon" => {
+            let icon = &node["name"];
+            icon.as_str()
+                .is_some_and(|name| BASIC_ICONS.split_ascii_whitespace().any(|s| s == name))
+                || string_value(&icon["svgPath"])
+                || (icon.get("@path").is_some() && expression(icon))
+        }
         _ => true,
     }
 }

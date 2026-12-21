@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import TypedDict, assert_type
 
 from omochi_ui import UI, Action, ActionContext, App, Expr, InputSchema, schema
+from omochi_ui.catalog import ValidationResult
 
 
 @dataclass
@@ -16,6 +17,11 @@ class RunInput:
 
 class RunExpr(TypedDict):
     temperature: float | Expr[float]
+
+
+class Status(TypedDict):
+    valid: bool
+    message: str
 
 
 inputs = InputSchema(RunInput, RunExpr)
@@ -39,11 +45,17 @@ def view(ui: UI, state: State) -> None:
     ui.slider("temperature", 0, 100, bind=form.field(temperature).bind())
     ui.button("Run", run.call({"temperature": form.field(temperature).value()}))
     ok = ui.local("ok", True)
+    initial: Status = {"valid": False, "message": "Invalid"}
+    status = ui.local("status", initial)
+    result: ValidationResult = {"valid": True}
+    validation = ui.local("validation", result)
     ui.text_field(
         "name",
         label="Name",
         checks=[
             {"condition": ok.bind(), "message": "Invalid"},
+            {"condition": status.bind()},
+            {"condition": validation.bind()},
             {
                 "condition": {
                     "call": "required",

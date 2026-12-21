@@ -29,7 +29,7 @@ function formatPaths(value: JsonValue | undefined): string[] {
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
-    if (end < 0 || !/^[\p{L}\p{N}_$./~-]+$/u.test(path)) return ['/'];
+    if (end < 0 || !/^[\p{XID_Continue}./-]+$/u.test(path)) return ['/'];
     paths.push(path);
   }
   return paths;
@@ -210,6 +210,30 @@ function validateCalls(
     scope.usesIndex = true;
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
+
+// Basic formatters and @index may supply arguments, but the condition itself
+// must return a boolean or validation result regardless of IR hints.
+const nonConditionCalls = new Set([
+  'formatString',
+  'formatNumber',
+  'formatCurrency',
+  'formatDate',
+  'pluralize',
+  '@index',
+]);
+
+function validateCheckCall(value: JsonValue, catalog: string): void {
+  if (hasVoidCall(value, catalog))
+    throw new DeclarationError('void call in check condition');
+  if (
+    catalog === BASIC_V1 &&
+    record(value) &&
+    typeof value.call === 'string' &&
+    nonConditionCalls.has(value.call)
+  )
+    throw new DeclarationError('invalid check condition return type');
+}
+
 export function properties(
   props: JsonObject,
   component: string,
@@ -261,14 +285,12 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (
-        (path === 'checks.*.condition' || path === '@checks.*.condition') &&
-        hasVoidCall(value, catalog)
-      )
-        throw new DeclarationError('void call in check condition');
+      if (path === 'checks.*.condition' || path === '@checks.*.condition')
+        validateCheckCall(value, catalog);
       const result = expression(
         value,
         site === 'Button.action.event.context.*' ||
+          site === 'Button.action.functionCall' ||
           path.endsWith('.event.userMessage')
           ? scope.submitted
           : undefined,
@@ -321,7 +343,11 @@ export function properties(
   }
   return Object.fromEntries(
     definedEntries(props).map(([name, value]) => {
-      if (name === '@accessibility' || name === '@checks') {
+      if (name === '@catalogId' && value !== catalog)
+        throw new DeclarationError('component catalog mismatch');
+      if (
+        ['@accessibility', '@checks', '@metadata', '@catalogId'].includes(name)
+      ) {
         const alias = name.slice(1);
         if (custom.has(alias) || props[alias] === undefined)
           return [name, encode(name, value)];

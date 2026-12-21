@@ -7,7 +7,14 @@ export interface FunctionCall {
   call: string;
   args: JsonObject;
   returnType:
-    'string' | 'number' | 'boolean' | 'array' | 'object' | 'any' | 'void';
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'array'
+    | 'object'
+    | 'validationResult'
+    | 'any'
+    | 'void';
 }
 export type DynamicString = string | DataBinding | FunctionCall;
 export type DynamicNumber = number | DataBinding | FunctionCall;

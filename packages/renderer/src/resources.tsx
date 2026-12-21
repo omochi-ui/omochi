@@ -270,38 +270,44 @@ export function createV1Catalog(policy: ImagePolicy) {
     createComponentImplementation(
       v1.A2uiDateTimeInput,
       ({ props, context }) => {
-        // The upstream combined editor rebuilds the time without the UTC
-        // offset. Intercept just that change before its light-DOM listener,
-        // keeping the original controls, validation, and date editing behavior.
-        const timestamp =
-          props.enableDate &&
-          props.enableTime &&
+        // The controls expose only the calendar date, hour and minute.
+        // Keep the original seconds and zone verbatim, without converting
+        // the wall clock through the browser's local time zone.
+        const suffix =
           typeof props.value === 'string'
-            ? /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/.exec(
+            ? /^(?:\d{4}-\d{2}-\d{2}T)?\d{2}:\d{2}((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)$/.exec(
                 props.value,
-              )
-            : null;
-        function editTime(event: Event) {
+              )?.[1]
+            : undefined;
+        function editClock(event: Event) {
           const field = event.target;
           if (
-            !timestamp ||
             !(field instanceof HTMLInputElement) ||
-            field.type !== 'time'
+            (field.type !== 'time' && field.type !== 'date')
           )
             return;
+          if (!props.enableDate) {
+            if (!field.value || suffix === undefined) return;
+            event.stopPropagation();
+            props.setValue?.(field.value.slice(0, 5) + suffix);
+            return;
+          }
+          // Either half can be cleared while editing. Commit only once
+          // both controls contain a value, in either order.
           event.stopPropagation();
-          // Keep a cleared time in the editor until it is complete. The
-          // upstream listener would commit an invalid timestamp without a zone.
-          if (!field.value) return;
+          const host = event.currentTarget as HTMLElement;
+          const date =
+            host.querySelector<HTMLInputElement>('input[type=date]')?.value;
           const time =
-            field.value.length === 5 ? field.value + ':00' : field.value;
-          props.setValue?.(timestamp[1] + 'T' + time + (timestamp[2] ?? ''));
+            host.querySelector<HTMLInputElement>('input[type=time]')?.value;
+          if (date && time)
+            props.setValue?.(date + 'T' + time.slice(0, 5) + (suffix ?? ':00'));
         }
         return (
           <BasicView
             implementation={v1.A2uiDateTimeInput}
             context={context}
-            captureChange={timestamp ? editTime : undefined}
+            captureChange={props.enableTime ? editClock : undefined}
           />
         );
       },
@@ -329,7 +335,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           return createElement(
             tag,
             {
-              ref: isList ? accessibilityRef : undefined,
+              ref: accessibilityRef,
               role:
                 tag !== 'div'
                   ? undefined

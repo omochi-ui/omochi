@@ -2333,6 +2333,37 @@
         }
       }
     },
+    "viaRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "event": {
+            "name": "save",
+            "context": {
+              "input": {
+                "path": "/profile/choice/0"
+              }
+            }
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "next",
+              "component": "Text",
+              "props": {
+                "text": "Confirm"
+              }
+            }
+          ]
+        }
+      ]
+    },
     "afterRoot": {
       "key": "root",
       "component": "List",
@@ -2681,7 +2712,7 @@
               "input": {
                 "call": "formatString",
                 "args": {
-                  "value": "\\${/profile/name} says ${/other}"
+                  "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café}"
                 }
               }
             }
@@ -2737,7 +2768,7 @@
                     "input": {
                       "@call": "formatString",
                       "args": {
-                        "value": "\\${/profile/name} says ${/other}"
+                        "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café}"
                       }
                     }
                   }
@@ -2759,5 +2790,201 @@
         }
       }
     ]
+  },
+  {
+    "name": "confirm an edited URL with a function call",
+    "binding": "/profile/url",
+    "afterRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": {
+                "path": "/profile/url"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Save"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "url": "https://example.org/old"
+      }
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/url",
+        "value": "https://example.org/new"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "x6f6b",
+              "component": "Text",
+              "text": "Save"
+            },
+            {
+              "id": "root",
+              "component": "Button",
+              "child": "x6f6b",
+              "action": {
+                "functionCall": {
+                  "@call": "openUrl",
+                  "args": {
+                    "url": {
+                      "@path": "/profile/url"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "url": "https://example.org/new",
+      "optional": "Added"
+    }
+  },
+  {
+    "name": "add a sibling of a draft under a new parent",
+    "binding": "/profile/name",
+    "before": {},
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "status": "ready"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/status",
+          "value": "ready"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Alice",
+      "status": "ready"
+    }
+  },
+  {
+    "name": "create nested draft parents as objects before numeric keys",
+    "binding": "/account/profile/name",
+    "before": {},
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/account/profile/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "account": {
+        "profile": {
+          "0": "zero"
+        }
+      }
+    },
+    "after": {
+      "account": {
+        "profile": {
+          "0": "zero",
+          "status": "ready"
+        }
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/account/profile/status",
+          "value": "ready"
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/account/profile/0",
+          "value": "zero"
+        }
+      }
+    ],
+    "expectedKey": "account",
+    "expectedInputs": {
+      "profile": {
+        "name": "Alice",
+        "status": "ready",
+        "0": "zero"
+      }
+    }
   }
 ]

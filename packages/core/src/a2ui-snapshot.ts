@@ -248,7 +248,40 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
   }
 }
 
+const basicIcons = new Set(
+  `
+accountCircle add arrowBack arrowForward attachFile calendarToday call camera
+check close delete download edit event error fastForward favorite favoriteOff
+folder help home info locationOn lock lockOpen mail menu moreVert moreHoriz
+notificationsOff notifications pause payment person phone photo play print
+refresh rewind search send settings share shoppingCart skipNext skipPrevious
+star starHalf starOff stop upload visibility visibilityOff volumeDown volumeMute
+volumeOff volumeUp warning
+`
+    .trim()
+    .split(/\s+/),
+);
+
+function childId(value: unknown) {
+  return typeof value === 'string' && identifier.test(value);
+}
+function validChildren(value: unknown) {
+  return Array.isArray(value)
+    ? value.every(childId)
+    : record(value) &&
+        Object.keys(value).length === 2 &&
+        childId(value.componentId) &&
+        typeof value.path === 'string';
+}
+
 function validBasicProperties(kind: string, node: Record<string, unknown>) {
+  if ('weight' in node && !Number.isFinite(node.weight)) return false;
+  const optional = (key: string, ...choices: string[]) => {
+    const value = node[key];
+    return (
+      !(key in node) || (typeof value === 'string' && choices.includes(value))
+    );
+  };
   for (const key of [
     'text',
     'label',
@@ -261,8 +294,56 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
   }
   const v = node.value;
   switch (kind) {
+    case 'Text':
+      return optional('variant', 'caption', 'body');
+    case 'Image':
+      return (
+        optional('fit', 'contain', 'cover', 'fill', 'none', 'scaleDown') &&
+        optional(
+          'variant',
+          'icon',
+          'avatar',
+          'smallFeature',
+          'mediumFeature',
+          'largeFeature',
+          'header',
+        )
+      );
+    case 'Row':
+    case 'Column':
+    case 'List':
+      return (
+        validChildren(node.children) &&
+        optional('align', 'start', 'center', 'end', 'stretch') &&
+        (kind === 'List'
+          ? optional('direction', 'horizontal', 'vertical')
+          : optional(
+              'justify',
+              'start',
+              'center',
+              'end',
+              'stretch',
+              'spaceAround',
+              'spaceBetween',
+              'spaceEvenly',
+            ))
+      );
+    case 'Card':
+      return childId(node.child);
+    case 'Button':
+      return (
+        childId(node.child) &&
+        optional('variant', 'default', 'primary', 'borderless')
+      );
+    case 'Modal':
+      return childId(node.trigger) && childId(node.content);
+    case 'Divider':
+      return optional('axis', 'horizontal', 'vertical');
     case 'TextField':
-      return stringValue(v);
+      return (
+        stringValue(v) &&
+        optional('variant', 'longText', 'number', 'shortText', 'obscured')
+      );
     case 'DateTimeInput':
       return (
         stringValue(v) &&
@@ -277,6 +358,10 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
       return (
         numberValue(v) &&
         Number.isFinite(node.max) &&
+        (!('steps' in node) ||
+          (typeof node.steps === 'number' &&
+            Number.isSafeInteger(node.steps) &&
+            node.steps >= 1)) &&
         (!('min' in node) || Number.isFinite(node.min))
       );
     case 'Tabs':
@@ -284,17 +369,15 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
         Array.isArray(node.tabs) &&
         node.tabs.length > 0 &&
         node.tabs.every(
-          (tab) =>
-            record(tab) &&
-            stringValue(tab.title) &&
-            typeof tab.child === 'string' &&
-            identifier.test(tab.child),
+          (tab) => record(tab) && stringValue(tab.title) && childId(tab.child),
         )
       );
     case 'ChoicePicker':
       return (
         (expression(v) ||
           (Array.isArray(v) && v.every((x) => typeof x === 'string'))) &&
+        optional('variant', 'multipleSelection', 'mutuallyExclusive') &&
+        optional('displayStyle', 'checkbox', 'chips') &&
         (!('filterable' in node) || typeof node.filterable === 'boolean') &&
         Array.isArray(node.options) &&
         node.options.every(
@@ -304,8 +387,10 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
       );
     case 'Icon':
       return (
-        stringValue(node.name) ||
-        (record(node.name) && stringValue(node.name.svgPath))
+        (typeof node.name === 'string' && basicIcons.has(node.name)) ||
+        (record(node.name) &&
+          (stringValue(node.name.svgPath) ||
+            ('@path' in node.name && expression(node.name))))
       );
     default:
       return true;
