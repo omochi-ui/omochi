@@ -270,6 +270,11 @@
                   "args": {
                     "value": 42
                   }
+                },
+                "input": {
+                  "temperature": {
+                    "@@type": "hot"
+                  }
                 }
               }
             }

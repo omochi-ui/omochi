@@ -73,8 +73,7 @@ function expression(value: unknown): boolean {
   const name = value['@call'];
   return (
     typeof name === 'string' &&
-    !!name &&
-    (!name.startsWith('@') || (name === '@index' && validIndex(value))) &&
+    (identifier.test(name) || (name === '@index' && validIndex(value))) &&
     (!('args' in value) || record(value.args)) &&
     (!('catalogId' in value) || typeof value.catalogId === 'string') &&
     Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
@@ -273,6 +272,9 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
     case 'DateTimeInput':
       return (
         stringValue(v) &&
+        ['enableDate', 'enableTime'].every(
+          (k) => !(k in node) || typeof node[k] === 'boolean',
+        ) &&
         ['min', 'max'].every((k) => !(k in node) || stringValue(node[k]))
       );
     case 'CheckBox':
@@ -286,12 +288,20 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
     case 'Tabs':
       return (
         Array.isArray(node.tabs) &&
-        node.tabs.every((tab) => record(tab) && stringValue(tab.title))
+        node.tabs.length > 0 &&
+        node.tabs.every(
+          (tab) =>
+            record(tab) &&
+            stringValue(tab.title) &&
+            typeof tab.child === 'string' &&
+            identifier.test(tab.child),
+        )
       );
     case 'ChoicePicker':
       return (
         (expression(v) ||
           (Array.isArray(v) && v.every((x) => typeof x === 'string'))) &&
+        (!('filterable' in node) || typeof node.filterable === 'boolean') &&
         Array.isArray(node.options) &&
         node.options.every(
           (o) =>
@@ -317,7 +327,11 @@ export function validateCatalog(
   function calls(v: unknown): void {
     if (Array.isArray(v)) v.forEach(calls);
     else if (record(v)) {
-      if (('@path' in v || '@call' in v) && !expression(v))
+      if (
+        '@path' in v || '@call' in v
+          ? !expression(v)
+          : Object.keys(v).some((key) => /^@(?!@)/.test(key))
+      )
         throw new Error('invalid expression');
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
