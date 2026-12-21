@@ -1,4 +1,4 @@
-import { validMetadata } from '@omochi-ui/core/browser';
+import { isNonConditionCall, validMetadata } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -188,26 +188,10 @@ function validateCalls(
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 
-// Basic formatters and @index may supply arguments, but the condition itself
-// must return a boolean or validation result regardless of IR hints.
-const nonConditionCalls = new Set([
-  'formatString',
-  'formatNumber',
-  'formatCurrency',
-  'formatDate',
-  'pluralize',
-  '@index',
-]);
-
 function validateCheckCall(value: JsonValue, catalog: string): void {
   if (hasVoidCall(value, catalog))
     throw new DeclarationError('void call in check condition');
-  if (
-    catalog === BASIC_V1 &&
-    record(value) &&
-    typeof value.call === 'string' &&
-    nonConditionCalls.has(value.call)
-  )
+  if (catalog === BASIC_V1 && record(value) && isNonConditionCall(value.call))
     throw new DeclarationError('invalid check condition return type');
 }
 
