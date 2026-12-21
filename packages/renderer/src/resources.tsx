@@ -463,33 +463,35 @@ export function createV1Catalog(policy: ImagePolicy) {
         // The upstream combined editor rebuilds the time without the UTC
         // offset. Intercept just that change before its light-DOM listener,
         // keeping the original controls, validation, and date editing behavior.
-        const zoned =
+        const timestamp =
           props.enableDate &&
           props.enableTime &&
           typeof props.value === 'string'
-            ? /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.exec(
+            ? /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/.exec(
                 props.value,
               )
             : null;
         function editTime(event: Event) {
           const field = event.target;
           if (
-            !zoned ||
+            !timestamp ||
             !(field instanceof HTMLInputElement) ||
-            field.type !== 'time' ||
-            !field.value
+            field.type !== 'time'
           )
             return;
           event.stopPropagation();
+          // Keep a cleared time in the editor until it is complete. The
+          // upstream listener would commit an invalid timestamp without a zone.
+          if (!field.value) return;
           const time =
             field.value.length === 5 ? field.value + ':00' : field.value;
-          props.setValue?.(zoned[1] + 'T' + time + zoned[2]);
+          props.setValue?.(timestamp[1] + 'T' + time + (timestamp[2] ?? ''));
         }
         return (
           <BasicView
             implementation={v1.A2uiDateTimeInput}
             context={context}
-            captureChange={zoned ? editTime : undefined}
+            captureChange={timestamp ? editTime : undefined}
           />
         );
       },
