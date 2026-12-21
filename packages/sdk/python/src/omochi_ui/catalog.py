@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
 
+from .references import ModelBinding
+
 DataBinding = TypedDict("DataBinding", {"path": str})
 FunctionCall = TypedDict(
     "FunctionCall", {"call": str, "args": dict[str, Any], "returnType": str}
@@ -20,8 +22,13 @@ class Accessibility(TypedDict, total=False):
     live: Literal["off", "polite", "assertive"]
 
 
+class _CheckCall(TypedDict):
+    call: str
+    args: dict[str, Any]
+
+
 class CheckRule(TypedDict, total=False):
-    condition: Required[DataBinding | FunctionCall]
+    condition: Required[DataBinding | ModelBinding[bool] | FunctionCall | _CheckCall]
     message: str
 
 
