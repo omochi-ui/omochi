@@ -38,6 +38,21 @@ def view(ui: UI, state: State) -> None:
     form = ui.local("form", RunInput(state.temperature))
     ui.slider("temperature", 0, 100, bind=form.field(temperature).bind())
     ui.button("Run", run.call({"temperature": form.field(temperature).value()}))
+    ok = ui.local("ok", True)
+    ui.text_field(
+        "name",
+        label="Name",
+        checks=[
+            {"condition": ok.bind(), "message": "Invalid"},
+            {
+                "condition": {
+                    "call": "required",
+                    "args": {"value": {"path": "/inputs/name"}},
+                },
+                "message": "Required",
+            },
+        ],
+    )
 
 
 from omochi_ui import merge_objects

@@ -728,6 +728,182 @@ test('action context names are literal and only their values are expressions', a
   }
 });
 
+test('custom actions check formatter arguments at click time without changing the supplied catalog', async (t) => {
+  const form = createComponentImplementation(
+    { name: 'Form', schema: z.object({ action: ActionSchema }) },
+    () => null,
+  );
+  const custom = new Catalog(
+    'urn:forms',
+    '1.0',
+    [form],
+    [...catalog.functions.values()],
+  );
+  const invoke = custom.invoker;
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [custom],
+    onMessage: (message) => sent.push(message),
+  });
+  t.after(() => renderer.close());
+  const input = {
+    '@call': 'formatNumber',
+    args: { value: { '@path': '/draft' } },
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        surfaceId: 'main',
+        catalogId: custom.id,
+        components: [
+          {
+            id: 'root',
+            component: 'Form',
+            action: { event: { name: 'save', context: { input } } },
+          },
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const errors: string[] = [];
+  surface.onError.subscribe((error) => {
+    errors.push(error.message);
+  });
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    form.schema,
+  );
+  t.after(() => binder.dispose());
+  await binder.snapshot.action();
+  expect(sent).toEqual([]);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain('formatNumber');
+  surface.dataModel.set('/draft', 42);
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ action: { context: { input: '42' } } });
+  expect(custom.invoker).toBe(invoke);
+});
+
+test('a missing @index offset fails on the clicked row while an omitted offset uses the row index', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => sent.push(message),
+  });
+  t.after(() => renderer.close());
+  const button = (id: string, args?: object) => ({
+    id,
+    component: 'Button',
+    child: 'label',
+    action: {
+      event: {
+        name: id,
+        context: { input: { '@call': '@index', ...(args ? { args } : {}) } },
+      },
+    },
+  });
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        dataModel: { rows: [{ offset: 7 }, {}] },
+        components: [
+          {
+            id: 'root',
+            component: 'List',
+            children: { path: '/rows', componentId: 'row' },
+          },
+          {
+            id: 'row',
+            component: 'Row',
+            children: ['bare', 'absolute', 'relative'],
+          },
+          button('bare'),
+          button('absolute', { offset: { '@path': '/offset' } }),
+          button('relative', { offset: { '@path': 'offset' } }),
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const errors: string[] = [];
+  surface.onError.subscribe((error) => {
+    errors.push(error.message);
+  });
+  const bind = (id: string) => {
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, id, '/rows/1', undefined, 1),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    return binder.snapshot.action;
+  };
+  const absolute = bind('absolute'),
+    relative = bind('relative');
+  await bind('bare')();
+  await absolute();
+  await relative();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ action: { context: { input: 1 } } });
+  expect(errors).toHaveLength(2);
+  surface.dataModel.set('/offset', 10);
+  surface.dataModel.set('/rows/1/offset', 20);
+  await absolute();
+  await relative();
+  expect(sent).toHaveLength(3);
+  expect(sent[1]).toMatchObject({ action: { context: { input: 11 } } });
+  expect(sent[2]).toMatchObject({ action: { context: { input: 21 } } });
+});
+
+test('userMessage stringifies a binding at click time without changing typed action inputs', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => sent.push(message),
+  });
+  t.after(() => renderer.close());
+  const input = { '@path': '/count' };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: {
+              event: { name: 'send', userMessage: input, context: { input } },
+            },
+          },
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  const click = binder.snapshot.action;
+  for (const [i, value] of [42, true, false, 'hello'].entries()) {
+    surface.dataModel.set('/count', value);
+    await click();
+    expect(sent).toHaveLength(i + 1);
+    expect(sent[i]).toMatchObject({
+      action: { userMessage: String(value), context: { input: value } },
+    });
+  }
+});
+
 test('functions cannot turn missing action references in a clicked row into empty values', async (t) => {
   const sent: unknown[] = [];
   const renderer = createA2uiRenderer({

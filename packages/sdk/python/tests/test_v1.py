@@ -1,9 +1,11 @@
 import json
 import unittest
 from dataclasses import replace
+from enum import IntEnum
 from pathlib import Path
 from typing import Any
 
+from omochi_ui import BASIC_CATALOG, UI
 from omochi_ui.errors import DeclarationError, ProtocolError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -110,8 +112,25 @@ class WireTests(unittest.TestCase):
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
         )
 
+    def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:
+        class Level(IntEnum):
+            MID = 2
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        ui.component("Slider", key="level", max=3, value=Level.MID)
+        messages = Reconciler(version="1.0").render(ui.build())
+        value = messages[1]["updateComponents"]["components"][0]["value"]
+        self.assertIs(type(value), int)
+        self.assertEqual(value, 2)
+
+        for invalid in (True, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+                ui.component("Slider", key="level", max=3, value=invalid)
+                Reconciler(version="1.0").render(ui.build())
+
     def test_catalog(self) -> None:
-        for case in fixture("catalog"):
+        for case in [*fixture("catalog"), fixture("basic")["voidAction"]]:
             ir = fixture("basic")["declaration"]
             declaration = Declaration("main", ir["catalogId"], node(case["root"]), {})
             messages = Reconciler(version="1.0").render(declaration)

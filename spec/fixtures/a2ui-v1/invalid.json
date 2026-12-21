@@ -2392,6 +2392,145 @@
         },
         "validationRegexp": "^[a--b]+$"
       }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com"
+              },
+              "returnType": "void"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com"
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": "a"
+              },
+              "returnType": "void"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "checks": [
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": {
+                  "call": "openUrl",
+                  "args": {
+                    "url": "https://example.com"
+                  },
+                  "returnType": "void"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": "Heading",
+        "variant": "h2",
+        "metadata": {
+          "extensions": null
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": "Heading",
+        "variant": "h2",
+        "metadata": null
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {
+        "listStyle": "ordered",
+        "metadata": {
+          "extensions": null
+        }
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\d+-{0,1}\\d+$"
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
+        "validationRegexp": "^\\d+-{00,1}\\d+$"
+      },
+      "slots": []
     }
   ],
   "timestamps": [
