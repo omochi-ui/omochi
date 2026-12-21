@@ -40,7 +40,7 @@ for checker in ("mypy", "pyright"):
     base = [sys.executable, "-m", checker]
     if checker == "mypy":
         base += ["--follow-imports=silent"]
-    for prefix, expected in [("", 10), ("interface_", 10)]:
+    for prefix, expected in [("", 11), ("interface_", 10)]:
         positive = str(sdk / f"tests/typing/{prefix}positive.py")
         negative = str(sdk / f"tests/typing/{prefix}negative.py")
         subprocess.run([*base, positive], cwd=root, env=env, check=True)

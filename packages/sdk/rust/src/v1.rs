@@ -1,4 +1,4 @@
-use crate::{Error, JsonObject, Node, Result};
+use crate::{CatalogSites, Error, JsonObject, Node, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -113,9 +113,6 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     Ok(())
 }
 
-pub(crate) type CatalogSites =
-    std::collections::BTreeMap<&'static str, &'static [(&'static str, &'static str)]>;
-
 fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
     if let Some(id) = value.as_str() {
         if id.is_empty() {
@@ -134,6 +131,32 @@ fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()
 
 fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
+}
+
+fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
+    if has_void_call(value, catalog) {
+        return Err(Error::Declaration("void call in check condition".into()));
+    }
+    // Basic formatters and @index may supply arguments, but the condition
+    // itself must return a boolean or validation result regardless of IR hints.
+    if catalog == BASIC_V1
+        && matches!(
+            value["call"].as_str(),
+            Some(
+                "formatString"
+                    | "formatNumber"
+                    | "formatCurrency"
+                    | "formatDate"
+                    | "pluralize"
+                    | "@index"
+            )
+        )
+    {
+        return Err(Error::Declaration(
+            "invalid check condition return type".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn encode(
@@ -203,10 +226,8 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if matches!(path, "checks.*.condition" | "@checks.*.condition")
-            && has_void_call(value, catalog)
-        {
-            return Err(Error::Declaration("void call in check condition".into()));
+        if matches!(path, "checks.*.condition" | "@checks.*.condition") {
+            validate_check_call(value, catalog)?;
         }
         *value = expression(value);
         return validate_calls(value, catalog, scope);
@@ -286,13 +307,15 @@ fn properties(
                 sites.get(component).copied().unwrap_or_default()
             };
             let custom_field = |key: &str| roles.iter().any(|(field, _)| *field == key);
-            let common = matches!(name.as_str(), "@accessibility" | "@checks")
-                && (custom_field(&name[1..]) || !props.contains_key(&name[1..]));
+            let common = matches!(
+                name.as_str(),
+                "@accessibility" | "@checks" | "@metadata" | "@catalogId"
+            ) && (custom_field(&name[1..]) || !props.contains_key(&name[1..]));
             if matches!(name.as_str(), "id" | "component") || name.starts_with('@') && !common {
                 return Err(Error::Declaration("reserved component property".into()));
             }
             let custom = custom_field(name);
-            if name == "catalogId" && !custom && v != catalog {
+            if (name == "@catalogId" || name == "catalogId" && !custom) && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
             let mut value = v.clone();
