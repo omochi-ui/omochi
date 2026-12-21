@@ -342,6 +342,9 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
         "TextField" => string_value(value),
         "DateTimeInput" => {
             string_value(value)
+                && ["enableDate", "enableTime"]
+                    .iter()
+                    .all(|k| node.get(*k).is_none_or(Value::is_boolean))
                 && ["min", "max"]
                     .iter()
                     .all(|k| node.get(*k).is_none_or(string_value))
@@ -352,14 +355,19 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
                 && node["max"].is_number()
                 && node.get("min").is_none_or(Value::is_number)
         }
-        "Tabs" => node["tabs"]
-            .as_array()
-            .is_some_and(|tabs| tabs.iter().all(|tab| string_value(&tab["title"]))),
+        "Tabs" => node["tabs"].as_array().is_some_and(|tabs| {
+            !tabs.is_empty()
+                && tabs.iter().all(|tab| {
+                    string_value(&tab["title"])
+                        && tab["child"].as_str().is_some_and(crate::valid_identifier)
+                })
+        }),
         "ChoicePicker" => {
             (expression(value)
                 || value
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_string)))
+                && node.get("filterable").is_none_or(Value::is_boolean)
                 && node["options"].as_array().is_some_and(|options| {
                     options
                         .iter()
@@ -377,7 +385,11 @@ fn calls(value: &Value, catalog: &Value) -> bool {
                 || value["@call"]
                     .as_str()
                     .is_none_or(|name| valid_basic_arguments(&value["args"], name)))
-                && (!(o.contains_key("@call") || o.contains_key("@path")) || expression(value))
+                && (if o.contains_key("@call") || o.contains_key("@path") {
+                    expression(value)
+                } else {
+                    o.keys().all(|k| !k.starts_with('@') || k.starts_with("@@"))
+                })
                 && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
                 && (if o.contains_key("@call") {
                     value["args"].as_object().unwrap_or(o)
@@ -411,8 +423,7 @@ fn expression(value: &Value) -> bool {
     obj.get("@call")
         .and_then(Value::as_str)
         .is_some_and(|name| {
-            !name.is_empty()
-                && (!name.starts_with('@') || (name == "@index" && !obj.contains_key("catalogId")))
+            crate::valid_identifier(name) || (name == "@index" && !obj.contains_key("catalogId"))
         })
         && obj.get("args").is_none_or(Value::is_object)
         && obj.get("catalogId").is_none_or(Value::is_string)
@@ -490,15 +501,10 @@ fn valid_basic(node: &Value) -> bool {
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
-    let identifier = |v: &str| {
-        let mut chars = v.chars();
-        chars
-            .next()
-            .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
-            && chars.all(unicode_ident::is_xid_continue)
-    };
-    if !node["id"].as_str().is_some_and(identifier)
-        || !node["component"].as_str().is_some_and(identifier)
+    if !node["id"].as_str().is_some_and(crate::valid_identifier)
+        || !node["component"]
+            .as_str()
+            .is_some_and(crate::valid_identifier)
         || node["component"] == "Surface"
         || node.get("@catalogId").is_some_and(|id| id != catalog)
         || node

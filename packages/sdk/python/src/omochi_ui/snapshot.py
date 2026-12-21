@@ -121,8 +121,13 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
         case "TextField":
             return _string(value)
         case "DateTimeInput":
-            return _string(value) and all(
-                k not in node or _string(node[k]) for k in ("min", "max")
+            return (
+                _string(value)
+                and all(
+                    isinstance(node.get(k, False), bool)
+                    for k in ("enableDate", "enableTime")
+                )
+                and all(k not in node or _string(node[k]) for k in ("min", "max"))
             )
         case "CheckBox":
             return _boolean(value)
@@ -133,9 +138,16 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                 and type(node.get("min", 0)) in (int, float)
             )
         case "Tabs":
-            return isinstance(node.get("tabs"), (list, tuple)) and all(
-                isinstance(tab, dict) and _string(tab.get("title"))
-                for tab in node["tabs"]
+            return (
+                isinstance(node.get("tabs"), (list, tuple))
+                and bool(node["tabs"])
+                and all(
+                    isinstance(tab, dict)
+                    and _string(tab.get("title"))
+                    and isinstance(tab.get("child"), str)
+                    and IDENTIFIER.fullmatch(tab["child"])
+                    for tab in node["tabs"]
+                )
             )
         case "ChoicePicker":
             return (
@@ -146,6 +158,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                         and all(isinstance(x, str) for x in value)
                     )
                 )
+                and isinstance(node.get("filterable", False), bool)
                 and isinstance(node.get("options"), (list, tuple))
                 and all(
                     isinstance(option, dict)
@@ -165,7 +178,10 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
 
 def _calls(value: Any, catalog: str) -> None:
     if isinstance(value, dict):
-        if ("@path" in value or "@call" in value) and not _expression(value):
+        if "@path" in value or "@call" in value:
+            if not _expression(value):
+                raise ValueError("invalid expression")
+        elif any(k.startswith("@") and not k.startswith("@@") for k in value):
             raise ValueError("invalid expression")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise ValueError("wrong function catalog")
@@ -351,9 +367,9 @@ def _expression(value: Any) -> bool:
                 return False
     return (
         isinstance(name, str)
-        and bool(name)
         and (
-            not name.startswith("@") or (name == "@index" and "catalogId" not in value)
+            IDENTIFIER.fullmatch(name) is not None
+            or (name == "@index" and "catalogId" not in value)
         )
         and isinstance(value.get("args", {}), dict)
         and isinstance(value.get("catalogId", ""), str)
