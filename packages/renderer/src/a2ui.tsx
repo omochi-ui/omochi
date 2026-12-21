@@ -1,7 +1,6 @@
 import {
   jsonBytes,
   parseSurfaceMessage,
-  validateReplayDepth,
   type ClientMessage,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
@@ -93,10 +92,9 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             throw new Error('duplicate or mismatched surface');
           if (id === '')
             throw new Error('Surface ID must be a nonempty string');
-          parseSurfaceMessage(message);
+          if (!('createSurface' in message)) parseSurfaceMessage(message);
           if ('createSurface' in message) {
             const { dataModel } = message.createSurface;
-            validateReplayDepth(dataModel);
             // With a budget, applyDirectCreate validates the whole message.
             if (options.restrictDataKeys && !budget && dataModel !== undefined)
               jsonBytes(dataModel);

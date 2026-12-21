@@ -2,9 +2,11 @@ import { installCatalogValidation } from './catalog.js';
 import { rendererBatch } from './messages.js';
 import {
   SessionFault,
+  assertMessageSurfaceId,
   jsonBytes,
   planDataPatch,
   parseSurfaceMessage,
+  validateReplayDepth,
   MAX_JSON_DEPTH,
   type JsonKeyPolicy,
   type V1Message,
@@ -66,11 +68,14 @@ export function applyDirectCreate<T extends ComponentApi>(
   message: V1Message,
   budget?: RenderBudget,
 ): void {
-  if (!('createSurface' in message)) throw new SessionFault('RenderError');
-  const release = budget?.reserve(jsonBytes(message));
+  const parsed = parseSurfaceMessage(message);
+  if (!('createSurface' in parsed)) throw new SessionFault('RenderError');
+  assertMessageSurfaceId(parsed);
+  const { surfaceId, components, dataModel } = parsed.createSurface;
+  validateReplayDepth(dataModel);
+  const release = budget?.reserve(jsonBytes(parsed));
   try {
-    const batch = rendererBatch(message);
-    const { surfaceId, components, dataModel } = message.createSurface;
+    const batch = rendererBatch(parsed);
     if (processor.model.getSurface(surfaceId))
       throw new SessionFault('ProtocolError');
     if (components || dataModel) {
