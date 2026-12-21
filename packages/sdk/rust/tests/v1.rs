@@ -100,7 +100,7 @@ fn v1_catalog() {
         "../../../../spec/fixtures/a2ui-v1/catalog.json"
     ))
     .unwrap();
-    for case in cases {
+    for case in cases.iter().chain([&basic["voidAction"]]) {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         declaration.root = serde_json::from_value(case["root"].clone()).unwrap();

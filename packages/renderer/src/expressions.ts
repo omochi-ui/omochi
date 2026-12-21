@@ -23,20 +23,88 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
       assertInputExpressionDepth(item, depth + 1);
 }
 
+// Web Core can coerce an absent argument to a default before an action is
+// dispatched. In particular @index is a system function outside any catalog
+// invoker. Read referenced arguments in the clicked row before that coercion.
+export const actionBinding = createFunctionImplementation(
+  {
+    name: 'omochiActionBinding',
+    returnType: 'any',
+    schema: z.object({ path: z.string(), caller: z.string().optional() }),
+  },
+  ({ path, caller }, context) => {
+    const value = context.resolveDynamicValue({ '@path': path });
+    if (caller !== undefined) {
+      assertResolvedInput(value, caller);
+      return value;
+    }
+    // Only userMessage consumes a DynamicString. Keep missing summaries
+    // absent and preserve typed data in the context, even for the same path.
+    if (value == null) return value;
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  },
+);
+
 /** Check the declaration before the binder resolves it, but fail only when
  * this particular action is invoked. The private marker can't occur in JSON. */
-export function guardActionInput(action: object) {
-  const { event } = action as { event?: { context?: Record<string, unknown> } };
-  if (!event?.context) return action;
+export function guardActionInput(action: object, catalogId: string) {
+  const { event, functionCall } = action as {
+    event?: { context?: Record<string, unknown>; userMessage?: unknown };
+    functionCall?: object;
+  };
+  let changed = false;
+  function binding(path: unknown, caller?: string) {
+    changed = true;
+    return {
+      '@call': actionBinding.name,
+      catalogId,
+      args: caller === undefined ? { path } : { path, caller },
+    };
+  }
+  function guard(value: unknown, caller?: string): unknown {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map((v) => guard(v, caller));
+    if ('@path' in value)
+      return caller ? binding(value['@path'], caller) : value;
+    if ('@call' in value && typeof value['@call'] === 'string') {
+      if (!('args' in value) || !value.args || typeof value.args !== 'object')
+        return value;
+      return { ...value, args: fields(value.args, value['@call']) };
+    }
+    return fields(value, caller);
+  }
+  function fields(value: object, caller?: string) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, guard(item, caller)]),
+    );
+  }
+  if (!event) {
+    const guarded = guard(functionCall);
+    return changed ? { ...action, functionCall: guarded } : action;
+  }
   try {
-    assertInputExpressionDepth(event.context.input);
-    return action;
+    assertInputExpressionDepth(event.context?.input);
   } catch {
     return {
       ...action,
       event: { ...event, context: { ...event.context, input: depthError } },
     };
   }
+  const context = event.context && fields(event.context);
+  const summary = event.userMessage;
+  const userMessage =
+    summary && typeof summary === 'object' && '@path' in summary
+      ? binding(summary['@path'])
+      : guard(summary);
+  if (!changed) return action;
+  return {
+    ...action,
+    event: {
+      ...event,
+      ...(context && { context }),
+      ...(userMessage !== undefined && { userMessage }),
+    },
+  };
 }
 
 /** Resolve expression syntax once; values obtained from the model are already data. */
