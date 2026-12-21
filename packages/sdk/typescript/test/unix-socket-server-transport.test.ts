@@ -74,12 +74,14 @@ async function runtimeDir(
 
 function connectClient(socketPath: string): {
   socket: Socket;
+  reader: ReturnType<typeof createInterface>;
   next: () => Promise<JsonObject>;
 } {
   const socket = createConnection(socketPath);
   const pending: JsonObject[] = [];
   const waiters: Array<(message: JsonObject) => void> = [];
-  createInterface({ input: socket, crlfDelay: Infinity }).on('line', (line) => {
+  const reader = createInterface({ input: socket, crlfDelay: Infinity });
+  reader.on('line', (line) => {
     if (!line.trim()) return;
     const message = JSON.parse(line) as JsonObject;
     if (message.omochi === 'resources/1') return;
@@ -89,6 +91,7 @@ function connectClient(socketPath: string): {
   });
   return {
     socket,
+    reader,
     next: () => {
       const message = pending.shift();
       return message
@@ -321,7 +324,7 @@ test('queued and unread actions expire at surface recreation', async (t) => {
   });
   t.after(() => transport.close());
   await transport.ready;
-  const { socket, next } = connectClient(socketPath(transport));
+  const { socket, reader, next } = connectClient(socketPath(transport));
   t.after(() => {
     socket.destroy();
   });
@@ -367,9 +370,12 @@ test('queued and unread actions expire at surface recreation', async (t) => {
     socket.once('close', () => resolve()),
   );
   // Closing with unread bytes may reset the socket instead of returning EOF.
-  socket.once('error', (error: NodeJS.ErrnoException) => {
+  // Readline forwards the same input error to its own listeners.
+  const expectReset = (error: NodeJS.ErrnoException) => {
     assert.equal(error.code, 'ECONNRESET');
-  });
+  };
+  socket.once('error', expectReset);
+  reader.once('error', expectReset);
   send('unread');
   await transport.send(deletion);
   await transport.send(create);
