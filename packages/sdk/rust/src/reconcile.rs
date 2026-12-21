@@ -12,6 +12,7 @@ struct Snapshot {
     components: BTreeMap<String, JsonObject>,
     scopes: BTreeMap<String, crate::v1::IndexScope>,
     submitted_drafts: BTreeSet<String>,
+    selections: BTreeSet<String>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
 }
@@ -87,6 +88,7 @@ impl Reconciler {
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         let mut submitted_drafts = BTreeSet::new();
+        let mut selections = BTreeSet::new();
         if previous
             .as_ref()
             .is_some_and(|value| value.catalog_id != declaration.catalog_id)
@@ -109,16 +111,21 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             let before = Value::Object(previous.data);
-            let mut old = input_paths(&previous.components, &previous.scopes, &before).paths;
-            old.extend(previous.submitted_drafts);
-            let protected = draft_parents(
-                &old,
-                input_paths(&components, &scopes, &after),
-                &before,
-                &after,
-                &mut submitted_drafts,
-            );
-            for change in data_diff(&before, &after, "", &protected) {
+            let protected = {
+                let mut old = input_paths(
+                    &previous.components,
+                    &previous.scopes,
+                    &before,
+                    &previous.selections,
+                );
+                old.paths.extend(previous.submitted_drafts);
+                old.selections
+                    .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
+                let mut current = input_paths(&components, &scopes, &after, &old.selections);
+                selections = std::mem::take(&mut current.selections);
+                draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)
+            };
+            for change in data_diff(&before, &after, "", &protected)? {
                 if protected.contains(&change.path) {
                     return Err(Error::Declaration(
                         "replacement would reset an input".into(),
@@ -173,6 +180,7 @@ impl Reconciler {
                 components,
                 scopes,
                 submitted_drafts,
+                selections,
                 data: declaration.data,
                 locals: declaration.locals,
             },
@@ -257,17 +265,18 @@ fn resolve(base: &str, path: &str) -> String {
 struct Bindings {
     paths: BTreeSet<String>,
     submitted: BTreeSet<String>,
+    selections: BTreeSet<String>,
 }
 
 fn input_paths(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     data: &Value,
+    inherited: &BTreeSet<String>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
     // A picker can populate an empty collection. Discover its templates in
     // either order, including when both are relative to another template row.
-    let mut selections = BTreeSet::new();
     let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
@@ -279,19 +288,19 @@ fn input_paths(
         if !seen.insert((id, base.clone())) {
             continue;
         }
-        if let Some(path) = node.get("value").and_then(|v| v["@path"].as_str()) {
+        let Some(scope) = scopes.get(id) else {
+            continue;
+        };
+        if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
             if node["component"] == "ChoicePicker" {
-                selections.insert(binding.clone());
+                bindings.selections.insert(binding.clone());
                 if let Some(targets) = waiting.remove(&binding) {
                     pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
                 }
             }
             bindings.paths.insert(binding);
         }
-        let Some(scope) = scopes.get(id) else {
-            continue;
-        };
         bindings
             .submitted
             .extend(scope.submitted.iter().map(|field| resolve(&base, field)));
@@ -303,6 +312,11 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
+            // Keep reachable rows created by a picker that has since closed.
+            if inherited.contains(&prefix) {
+                bindings.paths.insert(prefix.clone());
+                bindings.selections.insert(prefix.clone());
+            }
             // Local rows can be client-created. Use one representative so
             // absolute bindings remain reachable without assuming a count.
             if prefix == "/$local" || prefix.starts_with("/$local/") {
@@ -321,7 +335,7 @@ fn input_paths(
                         pending.push((target.as_str(), format!("{prefix}/{segment}")));
                     }
                 }
-                _ if selections.contains(&prefix) => {
+                _ if bindings.selections.contains(&prefix) => {
                     pending.push((target.as_str(), "/$local".to_owned()))
                 }
                 _ => waiting.entry(prefix).or_default().push(target),
@@ -387,21 +401,26 @@ fn data_diff(
     after: &Value,
     path: &str,
     protected: &BTreeSet<String>,
-) -> Vec<Change> {
+) -> Result<Vec<Change>> {
     if json_equal(before, after) {
-        return vec![];
+        return Ok(vec![]);
     }
     // Keep array positions stable when patching siblings of a live input.
     if protected.contains(path)
         && let (Some(left), Some(right)) = (before.as_array(), after.as_array())
         && left.len() == right.len()
     {
-        return left
-            .iter()
-            .zip(right)
-            .enumerate()
-            .flat_map(|(index, (a, b))| data_diff(a, b, &format!("{path}/{index}"), protected))
-            .collect();
+        let mut changes = Vec::new();
+        for (index, (a, b)) in left.iter().zip(right).enumerate() {
+            if index > 10000 {
+                if !json_equal(a, b) {
+                    return Err(Error::Declaration("array index limit exceeded".into()));
+                }
+                continue;
+            }
+            changes.extend(data_diff(a, b, &format!("{path}/{index}"), protected)?);
+        }
+        return Ok(changes);
     }
     if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
         if !path.is_empty()
@@ -412,36 +431,35 @@ fn data_diff(
                     .iter()
                     .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protected.contains(path)
         {
-            return vec![Change {
+            return Ok(vec![Change {
                 path: path.into(),
                 value: Some(after.clone()),
-            }];
+            }]);
         }
         let keys: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
-        return keys
-            .into_iter()
-            .flat_map(|key| {
-                let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                match (left.get(&key), right.get(&key)) {
-                    (_, None) => vec![Change {
-                        path: child_path,
-                        value: None,
-                    }],
-                    (None, Some(value)) => vec![Change {
-                        path: child_path,
-                        value: Some(value.clone()),
-                    }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path, protected),
-                }
-            })
-            .collect();
+        let mut changes = Vec::new();
+        for key in keys {
+            let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
+            match (left.get(&key), right.get(&key)) {
+                (_, None) => changes.push(Change {
+                    path: child_path,
+                    value: None,
+                }),
+                (None, Some(value)) => changes.push(Change {
+                    path: child_path,
+                    value: Some(value.clone()),
+                }),
+                (Some(a), Some(b)) => changes.extend(data_diff(a, b, &child_path, protected)?),
+            }
+        }
+        return Ok(changes);
     }
-    vec![Change {
+    Ok(vec![Change {
         path: if path.is_empty() {
             "/".into()
         } else {
             path.into()
         },
         value: Some(after.clone()),
-    }]
+    }])
 }

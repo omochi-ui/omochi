@@ -21,6 +21,15 @@ class AppMessagesJa extends AppMessages {
   String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
 
   @override
+  String get waitingForForm => 'フォームと初期値を受信しています…';
+
+  @override
+  String get discardDraft => '下書きを破棄';
+
+  @override
+  String get discardWaitingDraft => 'フォームの受信が完了する前に、未送信の下書きを破棄しますか？';
+
+  @override
   String skippedDraft(Object field) {
     return '「$field」は復元できないため、現在の値を使います。';
   }

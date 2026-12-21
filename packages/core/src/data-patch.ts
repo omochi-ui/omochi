@@ -1,5 +1,12 @@
 import { SessionFault } from './browser-session.js';
-import { MAX_JSON_DEPTH, dataPath, isArrayIndex } from './data-path.js';
+import {
+  MAX_JSON_DEPTH,
+  MAX_REPLAY_DEPTH,
+  REPLAY_BODY_DEPTH,
+  MAX_PATH_INDICES,
+  dataPath,
+  isArrayIndex,
+} from './data-path.js';
 import {
   jsonEntries,
   jsonStringBytes,
@@ -58,7 +65,8 @@ export function planDataPatch(
   const replacement = original(present ? value : undefined);
   const missing = original(undefined);
 
-  let remainingGaps = 100000;
+  // As in the SDK snapshots, 1.0 charges only new null placeholders.
+  let remainingGaps = MAX_PATH_INDICES;
   function edit(node: unknown, position: number): VirtualNode {
     if (position === parts.length) return replacement;
     const key = parts[position]!;
@@ -168,7 +176,8 @@ export function planDataPatch(
     };
   }
   const plan = edit(root, 0);
-  if (modern && plan.maxDepth > 125) throw new SessionFault('ProtocolError');
+  if (modern && plan.maxDepth + REPLAY_BODY_DEPTH > MAX_REPLAY_DEPTH)
+    throw new SessionFault('ProtocolError');
   return {
     byteSize: plan.byteSize,
     maxDepth: plan.maxDepth,

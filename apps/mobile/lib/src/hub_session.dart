@@ -72,14 +72,30 @@ class HubSession extends ChangeNotifier {
 
   final Map<String, String> surfaceErrors = {};
   final _drafts = FormDrafts();
+  final _receivedData = Expando<bool>();
   bool needsReview(String id) => _drafts.pending(id);
-  bool canRestore(String id) => _drafts.canRestore(id, contextForSurface(id));
+  bool awaitingDraftData(String id) {
+    if (!needsReview(id)) return false;
+    final model = contextForSurface(id);
+    return _receivedData[model] != true ||
+        model.componentsModel.get(model.rootId) == null;
+  }
+
+  bool canRestore(String id) =>
+      !awaitingDraftData(id) && _drafts.canRestore(id, contextForSurface(id));
 
   List<String> skippedDrafts(String id) =>
-      _drafts.skipped(id, contextForSurface(id));
+      awaitingDraftData(id) ? [] : _drafts.skipped(id, contextForSurface(id));
 
-  void reviewInput(String id, {required bool restore}) {
+  void reviewInput(
+    String id, {
+    required bool restore,
+    bool discardPending = false,
+  }) {
     if (!needsReview(id) || !surfaceIds.contains(id)) return;
+    if (awaitingDraftData(id) != discardPending || restore && discardPending) {
+      return;
+    }
     try {
       _drafts.decide(id, contextForSurface(id), restore: restore);
     } catch (e) {
@@ -169,7 +185,7 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
-          onEdit: (node, path, before, after) {
+          onEdit: (node, path, location, before, after) {
             final owner = node.context!;
             final scope = _renderScopes[owner.surface.id];
             if (scope == null || owner.surface.isDisposed) return;
@@ -178,6 +194,7 @@ class HubSession extends ChangeNotifier {
               owner.surface,
               owner.componentModel,
               path,
+              location,
               before,
               after,
             );
@@ -286,6 +303,15 @@ class HubSession extends ChangeNotifier {
       }
       final renderId = renderMessage[key]['surfaceId'] as String;
       if (j['version'] == '1.0') {
+        if (key == 'createSurface' && body.containsKey('metadata')) {
+          renderMessage = {
+            ...renderMessage,
+            key: {
+              ...renderMessage[key],
+              'metadata': metadataForCore(body['metadata']),
+            },
+          };
+        }
         if (key == 'createSurface' && existing?.id == renderId) {
           throw FormatException(messages.errorInvalidServerMessage);
         }
@@ -343,6 +369,13 @@ class HubSession extends ChangeNotifier {
         _drafts.retract(id, existing);
       }
       renderer.processMessages(renderMessage);
+      // Snapshot replay sends create, definitions, and the root model as
+      // separate frames. An empty initial model still counts as received.
+      if (key == 'createSurface' && body.containsKey('dataModel') ||
+          key == 'updateDataModel' &&
+              const [null, '', '/'].contains(body['path'])) {
+        _receivedData[renderer.model.getSurface(renderId)!] = true;
+      }
       if (key == 'updateComponents') {
         _drafts.checkForm(id, renderer.model.getSurface(renderId)!);
       }

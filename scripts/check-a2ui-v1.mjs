@@ -55,12 +55,26 @@ for (const message of [
   validateBasicMessage(message);
 function validateBasicMessage(message) {
   assert(outbound(message), ajv.errorsText(outbound.errors));
+  assert(
+    message.createSurface ||
+      message.updateComponents ||
+      message.updateDataModel ||
+      message.deleteSurface,
+    'expected a Surface message',
+  );
   if (message.createSurface)
     assert.equal(message.createSurface.catalogId, catalog.$id);
   for (const node of (message.createSurface ?? message.updateComponents)
     ?.components ?? []) {
     for (const key of ['metadata', 'checks', 'accessibility', 'catalogId'])
       assert(!Object.hasOwn(node, key), `legacy Basic attribute ${key}`);
+    if (node.component === 'TextField')
+      assert(
+        !Object.hasOwn(node, 'validationRegexp'),
+        'legacy TextField validationRegexp',
+      );
+    if (node.component === 'List')
+      assert(!Object.hasOwn(node, 'listStyle'), 'legacy List listStyle');
     if (Object.hasOwn(node, '@catalogId'))
       assert.equal(node['@catalogId'], catalog.$id);
     const validate = ajv.getSchema(
@@ -93,6 +107,35 @@ const rpc = {
 };
 assert(inbound(rpc), ajv.errorsText(inbound.errors));
 assert.throws(() => validateBasicAction(rpc), /expected a Basic action/);
+for (const payload of [
+  { agentFunctionResponse: { functionCallId: 'test', value: 1 } },
+  { callRendererFunction: rpc.callAgentFunction },
+]) {
+  const message = { version: '1.0', ...payload };
+  assert(outbound(message), ajv.errorsText(outbound.errors));
+  assert.throws(
+    () => validateBasicMessage(message),
+    /expected a Surface message/,
+  );
+}
+for (const node of [
+  {
+    component: 'TextField',
+    label: 'T',
+    value: 'abc',
+    validationRegexp: '^a+$',
+  },
+  { component: 'List', children: ['label'], listStyle: 'ordered' },
+]) {
+  const message = {
+    version: '1.0',
+    updateComponents: {
+      surfaceId: 'main',
+      components: [{ id: 'root', ...node }],
+    },
+  };
+  assert.throws(() => validateBasicMessage(message), /legacy (TextField|List)/);
+}
 const invalid = fixture('invalid');
 for (const message of invalid.schema) assert(!outbound(message));
 for (const message of invalid.inbound) assert(!inbound(message));

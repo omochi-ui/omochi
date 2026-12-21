@@ -294,6 +294,31 @@ class WireTests(unittest.TestCase):
             snapshot.messages()[-1]["updateDataModel"]["value"]["counter"], 1
         )
 
+    def test_sparse_patches_charge_only_new_null_gaps(self) -> None:
+        for case in fixture("snapshot")["sparsePatches"]:
+            snapshot = A2uiSnapshot()
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "s",
+                        "catalogId": "test",
+                        "dataModel": case["root"],
+                    },
+                }
+            )
+            patch = {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": case["path"], "value": 5},
+            }
+            if case["accepted"]:
+                snapshot.apply(patch)
+            else:
+                before = snapshot.messages()
+                with self.assertRaises(ValueError):
+                    snapshot.apply(patch)
+                self.assertEqual(snapshot.messages(), before)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
@@ -361,11 +386,51 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(DeclarationError):
             reconciler.render(declaration, sites)
 
+    def test_protected_array_index_limit_preserves_pending_edits(self) -> None:
+        rows: list[Any] = [{"name": "Alice"}] + [0] * 10001
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            Node(
+                "root",
+                "TextField",
+                {"label": "Name", "value": {"path": "/rows/0/name"}},
+            ),
+            {"rows": rows},
+        )
+        r = Reconciler(version="1.0")
+        client = A2uiSnapshot()
+        for message in r.render(declaration):
+            client.apply(message)
+        rows[10000] = rows[10001] = 1
+        for _ in range(2):
+            with self.assertRaises(DeclarationError):
+                r.render(declaration)
+        rows[10001] = 0
+        changes = r.render(declaration)
+        self.assertEqual(
+            changes,
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/rows/10000",
+                        "value": 1,
+                    },
+                }
+            ],
+        )
+        client.apply(changes[0])
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
             declaration = Declaration(
-                "main", ir["catalogId"], node(ir["root"]), case["before"]
+                "main",
+                case.get("catalogId", ir["catalogId"]),
+                node(ir["root"]),
+                case["before"],
             )
             reconciler = Reconciler(version="1.0")
             if "binding" in case:

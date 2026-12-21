@@ -18,6 +18,7 @@ import 'button.dart';
 import 'catalog_actions.dart';
 import 'client_api.dart';
 import 'column.dart';
+import 'date_time.dart';
 import 'desktop_media.dart';
 import 'image_budget.dart';
 import 'map_template.dart';
@@ -260,6 +261,9 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
+              if (v1 && component.name == 'DateTimeInput') {
+                props = dateTimeProps(props);
+              }
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)

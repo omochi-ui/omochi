@@ -21,6 +21,20 @@ function definedEntries(value: JsonObject) {
   return Object.entries(value).filter(([, item]) => item !== undefined);
 }
 
+// A computed template or an embedded call can read any draft. Use the
+// existing whole-model dependency when no single pointer describes it.
+function formatPaths(value: JsonValue | undefined): string[] {
+  if (typeof value !== 'string') return ['/'];
+  const paths: string[] = [];
+  for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
+    const end = part.indexOf('}');
+    const path = part.slice(0, end).trim();
+    if (end < 0 || !/^[\p{L}\p{N}_$./~-]+$/u.test(path)) return ['/'];
+    paths.push(path);
+  }
+  return paths;
+}
+
 export function expression(value: JsonValue, submitted?: string[]): JsonValue {
   if (Array.isArray(value)) return value.map((v) => expression(v, submitted));
   if (!value || typeof value !== 'object') return value;
@@ -44,6 +58,8 @@ export function expression(value: JsonValue, submitted?: string[]): JsonValue {
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
   ) {
     const result: JsonObject = { '@call': value.call };
+    if (submitted && value.call === 'formatString')
+      for (const path of formatPaths(value.args.value)) submitted.push(path);
     result.args = fields(value.args, submitted);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
@@ -101,14 +117,18 @@ const children = new Set([
   'Button.child',
 ]);
 const common = new Set([
+  '@accessibility.label',
+  '@accessibility.description',
+  '@accessibility.hidden',
+  '@checks.*.condition',
   'accessibility.label',
   'accessibility.description',
   'accessibility.hidden',
   'checks.*.condition',
-  '@checks.*.condition',
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  binding?: string;
   submitted: string[];
   children: string[];
   templates: [string, string][];
@@ -205,7 +225,8 @@ export function properties(
       !Array.isArray(value)
     ) {
       const result = fields(value, scope.submitted);
-      validateCalls(result, catalog, scope);
+      for (const field of Object.values(result))
+        validateCalls(field, catalog, scope);
       return result;
     }
     const site = component + '.' + path;
@@ -221,6 +242,14 @@ export function properties(
           ? scope.submitted
           : undefined,
       );
+      if (
+        path === 'value' &&
+        result &&
+        typeof result === 'object' &&
+        !Array.isArray(result) &&
+        typeof result['@path'] === 'string'
+      )
+        scope.binding = result['@path'];
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -261,11 +290,11 @@ export function properties(
   }
   return Object.fromEntries(
     definedEntries(props).map(([name, value]) => {
-      if (
-        name === '@checks' &&
-        (custom.has('checks') || props.checks === undefined)
-      )
-        return [name, encode(name, value)];
+      if (name === '@accessibility' || name === '@checks') {
+        const alias = name.slice(1);
+        if (custom.has(alias) || props[alias] === undefined)
+          return [name, encode(name, value)];
+      }
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (custom.has(name)) return [name, encode(segment(name), value)];

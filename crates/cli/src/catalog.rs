@@ -686,6 +686,15 @@ fn collect_component_properties(
     properties: &mut Map<String, Value>,
     required: &mut BTreeSet<String>,
 ) -> Result<()> {
+    collect_properties(schema, schema, properties, required)
+}
+
+fn collect_properties(
+    root: &Value,
+    schema: &Value,
+    properties: &mut Map<String, Value>,
+    required: &mut BTreeSet<String>,
+) -> Result<()> {
     for keyword in ["anyOf", "oneOf"] {
         if schema.get(keyword).is_some() {
             bail!(
@@ -697,7 +706,13 @@ fn collect_component_properties(
         if reference.ends_with("/ComponentCommon") {
             add_component_property(
                 properties,
-                "accessibility",
+                if declares_property(root, "accessibility")
+                    || declares_property(root, "@accessibility")
+                {
+                    "@accessibility"
+                } else {
+                    "accessibility"
+                },
                 json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"}),
             );
         } else if reference.ends_with("/Checkable") {
@@ -722,7 +737,7 @@ fn collect_component_properties(
     }
     if let Some(layers) = schema["allOf"].as_array() {
         for (index, layer) in layers.iter().enumerate() {
-            collect_component_properties(layer, properties, required)
+            collect_properties(root, layer, properties, required)
                 .with_context(|| format!("allOf[{index}]"))?;
         }
     }
@@ -752,13 +767,40 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
                 properties.entry(key.clone()).or_insert_with(|| json!({}));
             }
         }
+        // A name introduced by another layer (even just via required)
+        // still receives this layer's dictionary constraints.
+        let mut layers = Vec::new();
+        conjuncts(schema, &mut layers);
+        let inline_id = layers
+            .iter()
+            .any(|layer| layer["properties"].get("id").is_some());
+        for layer in layers {
+            if let Some(extra) = layer.get("additionalProperties").filter(|v| v.is_object()) {
+                for (key, property) in properties.iter_mut() {
+                    if layer["properties"].get(key).is_none() {
+                        if layer["patternProperties"]
+                            .as_object()
+                            .is_some_and(|p| !p.is_empty())
+                        {
+                            let mut sites = Sites::new();
+                            wire_sites(extra, key, &mut sites)?;
+                            if sites.values().any(|role| *role != "literal") {
+                                bail!(
+                                    "component {component:?}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
+                                );
+                            }
+                            continue;
+                        }
+                        intersect_schemas(property, extra.clone());
+                    }
+                }
+            }
+        }
         components.push(Component {
             custom_names: properties
                 .keys()
                 .filter(|key| match key.as_str() {
-                    "metadata" | "catalogId" => {
-                        catalog["protocolVersion"] == "1.0" || !declares_property(schema, "id")
-                    }
+                    "metadata" | "catalogId" => catalog["protocolVersion"] == "1.0" || !inline_id,
                     "accessibility" | "checks" => declares_property(schema, key),
                     _ => false,
                 })
@@ -846,6 +888,9 @@ fn wire_role(schema: &Value) -> Option<&'static str> {
 // attribute. Preserve names declared by the component itself as data.
 fn declares_property(schema: &Value, key: &str) -> bool {
     schema["properties"].get(key).is_some()
+        || schema["required"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == key))
         || schema["allOf"]
             .as_array()
             .is_some_and(|layers| layers.iter().any(|s| declares_property(s, key)))
@@ -868,41 +913,89 @@ fn add_site(out: &mut Sites, path: String, role: &'static str) -> Result<()> {
     Ok(())
 }
 
-// A generated binding has one fixed set of conversions. Null is unchanged
-// by every conversion. Keep the other branch as a schema until we know
-// which sibling allOf layers also constrain each dictionary entry.
-fn collect_layers<'a>(schema: &'a Value, path: &str, layers: &mut Vec<&'a Value>) -> Result<()> {
+fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
     layers.push(schema);
     if let Some(parts) = schema["allOf"].as_array() {
         for part in parts {
-            collect_layers(part, path, layers)?;
+            conjuncts(part, layers);
         }
     }
-    for keyword in ["anyOf", "oneOf"] {
-        let Some(branches) = schema[keyword].as_array() else {
-            continue;
-        };
-        let mut alternatives = branches
-            .iter()
-            .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]));
-        let Some(first) = alternatives.next() else {
-            continue;
-        };
-        let mut representative = Vec::new();
-        collect_layers(first, path, &mut representative)?;
-        let mut rest = alternatives.peekable();
-        if rest.peek().is_some() {
-            let mut common = Sites::new();
-            layer_sites(&representative, path, &mut common)?;
-            for branch in rest {
-                let mut sites = Sites::new();
-                wire_sites(branch, path, &mut sites)?;
-                if common != sites {
-                    bail!("{path}: ambiguous {keyword} wire roles");
-                }
+}
+
+// A literal marker only changes conversion when it prevents a typed
+// dictionary fallback from matching this field or one of its descendants.
+fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
+    let mut sites = Sites::new();
+    layer_sites(layers, path, &mut sites)?;
+    let mut typed_defaults = BTreeSet::new();
+    for (site, role) in &sites {
+        if *role != "literal" {
+            for (index, _) in site.match_indices(".~3") {
+                typed_defaults.insert(site[..index].to_owned());
             }
         }
-        layers.extend(representative);
+    }
+    sites.retain(|site, role| {
+        *role != "literal"
+            || site
+                .rsplit_once('.')
+                .is_some_and(|(parent, key)| key != "~3" && typed_defaults.contains(parent))
+    });
+    Ok(sites)
+}
+
+// Compare alternatives with the other allOf constraints already in scope.
+// Encoding an expression leaves a scalar alone, but encoding a child ID
+// changes strings. Never select a child conversion for an ordinary string.
+fn collect_layers<'a>(schema: &'a Value, path: &str, layers: &mut Vec<&'a Value>) -> Result<()> {
+    let start = layers.len();
+    conjuncts(schema, layers);
+    for index in start..layers.len() {
+        for keyword in ["anyOf", "oneOf"] {
+            let Some(branches) = layers[index][keyword].as_array() else {
+                continue;
+            };
+            let mut alternatives = branches
+                .iter()
+                .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]));
+            let Some(first) = alternatives.next() else {
+                continue;
+            };
+            let mut rest = alternatives.peekable();
+            if rest.peek().is_none() {
+                collect_layers(first, path, layers)?;
+                continue;
+            }
+            let mut selected = None;
+            let mut scalar = false;
+            for branch in std::iter::once(first).chain(rest) {
+                let mut candidate = layers.clone();
+                collect_layers(branch, path, &mut candidate)?;
+                let sites = conversion_sites(&candidate, path)?;
+                if sites.is_empty()
+                    && matches!(
+                        branch["type"].as_str(),
+                        Some("string" | "boolean" | "integer" | "number")
+                    )
+                {
+                    scalar = true;
+                    continue;
+                }
+                if let Some((_, common)) = &selected {
+                    if common != &sites {
+                        bail!("{path}: ambiguous {keyword} wire roles");
+                    }
+                } else {
+                    selected = Some((candidate, sites));
+                }
+            }
+            if let Some((candidate, sites)) = selected {
+                if scalar && sites.get(path) == Some(&"child") {
+                    bail!("{path}: ambiguous {keyword} wire roles");
+                }
+                *layers = candidate;
+            }
+        }
     }
     Ok(())
 }
@@ -924,6 +1017,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
         match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
             Some("Action") => {
                 add_site(out, format!("{path}.functionCall"), "expression")?;
+                add_site(out, format!("{path}.event"), "literal")?;
                 add_site(out, format!("{path}.event.userMessage"), "expression")?;
                 add_site(out, format!("{path}.event.context"), "fields")?;
             }
@@ -1332,6 +1426,78 @@ mod tests {
                 error.contains("target") && error.contains(keyword),
                 "{error}"
             );
+        }
+    }
+
+    #[test]
+    fn compatible_unions_keep_only_required_conversions() {
+        let string = json!({"type":"string"});
+        let binding = json!({"$ref":"#/$defs/DataBinding"});
+        let map = json!({"type":"object","additionalProperties": string});
+        let child = json!({"$ref":"#/$defs/ComponentId"});
+        for keyword in ["anyOf", "oneOf"] {
+            for pair in [json!([string, binding]), json!([binding, string])] {
+                let mut sites = Sites::new();
+                wire_sites(&json!({keyword:pair}), "label", &mut sites).unwrap();
+                assert_eq!(sites["label"], "expression");
+            }
+            for pair in [
+                json!([string, map]),
+                json!([map, string]),
+                json!([{"type":"object"},map]),
+            ] {
+                let mut sites = Sites::new();
+                wire_sites(&json!({keyword:pair}), "label", &mut sites).unwrap();
+                assert!(sites.values().all(|s| *s == "literal"));
+            }
+            // Sibling constraints supply the same role in both branches.
+            let mut sites = Sites::new();
+            wire_sites(
+                &json!({"allOf":[{keyword:[string,child]},child]}),
+                "target",
+                &mut sites,
+            )
+            .unwrap();
+            assert_eq!(sites["target"], "child");
+            let typed = json!({"additionalProperties":child});
+            let except = json!({"additionalProperties":child,"properties":{"keep":string}});
+            assert!(
+                wire_sites(&json!({keyword:[typed,except]}), "label", &mut Sites::new()).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn component_dictionary_and_action_constraints_reach_generated_sites() {
+        let schema = json!({"protocolVersion":"1.0","components":{
+            "Badge":{"allOf":[
+                {"properties":{"component":{},"id":{},"excluded":{"type":"string"}},
+                "additionalProperties":{"$ref":"#/$defs/ComponentId"}},
+                {"properties":{"target":{"type":"string"}},"required":["another"]}
+            ]},
+            "Product":{"properties":{
+                "label":{"anyOf":[{"type":"string"},{"type":"object","additionalProperties":{"type":"string"}}]},
+                "value":{"oneOf":[{"type":"string"},{"$ref":"#/$defs/DataBinding"}]},
+                "action":{"allOf":[{"$ref":"#/$defs/Action"},{"type":"object","additionalProperties":{}}]}
+            },"required":["accessibility","checks","metadata","catalogId"]}
+        }});
+        let m = model(schema, None, String::new()).unwrap();
+        for lang in [Language::Ts, Language::Py, Language::Rs] {
+            let code = render(&m, lang).unwrap();
+            for field in ["target", "another"] {
+                assert!(code.contains(&format!(r#""{field}", "child""#)), "{code}");
+            }
+            assert!(!code.contains(r#""excluded", "child""#));
+            for field in [
+                "accessibility",
+                "checks",
+                "metadata",
+                "catalogId",
+                "action.event",
+            ] {
+                assert!(code.contains(&format!(r#""{field}", "literal""#)), "{code}");
+            }
+            assert!(code.contains(r#""value", "expression""#));
         }
     }
 

@@ -11,8 +11,32 @@ typedef _Edit = ({
   Object? value,
   String component,
   String? options,
+  DraftBinding binding,
 });
 typedef _Draft = ({String? form, Map<String, _Edit> edits});
+
+typedef DraftBinding = ({String base, String? row, bool present});
+
+// Capture before the first write: null and an absent property are different
+// defaults. A map key identifies its row. For positional arrays, also check
+// the row's ID, or the original row when no ID is provided.
+DraftBinding draftBinding(core.DataModel model, String base, String path) {
+  var identity = '';
+  if (base != '/') {
+    final parent = model.get(base.substring(0, base.lastIndexOf('/')));
+    final row = model.get(base);
+    final key = row is Map ? row['id'] : null;
+    identity = jsonEncode([
+      parent is List,
+      if (key is String || key is num) key else if (parent is List) row,
+    ]);
+  }
+  return (
+    base: base,
+    row: identity.length <= 32768 ? identity : null,
+    present: model.hasPath(path),
+  );
+}
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
 /// service and Surface. No action, renderer or old capability is retained.
@@ -33,6 +57,10 @@ class FormDrafts {
         // A change to picker options invalidates just its own edit.
         if (component.type == 'ChoicePicker')
           (component.toJson()..remove('options'))
+        else if (component.type == 'Text')
+          // Progress and other changing display text do not alter bindings,
+          // parent edges, or the action destination.
+          (component.toJson()..remove('text'))
         else
           component.toJson(),
     ]);
@@ -59,6 +87,7 @@ class FormDrafts {
     core.SurfaceModel surface,
     core.ComponentModel component,
     String path,
+    DraftBinding location,
     Object? before,
     Object? value,
   ) {
@@ -80,6 +109,7 @@ class FormDrafts {
         value: null,
         component: '',
         options: null,
+        binding: (base: '/', row: null, present: false),
       );
       return;
     }
@@ -89,13 +119,18 @@ class FormDrafts {
         ? options != null && v is List && v.every((item) => item is String)
         : v is String || v is num || v is bool;
     final binding = component.properties['value'];
+    final initial = old?.binding ?? location;
     final safe =
-        supported(original) &&
+        initial.present &&
+        initial.row != null &&
+        initial.base == location.base &&
+        (original == null || supported(original)) &&
         supported(value) &&
         (old == null ||
-            old.options == options && old.component == component.id) &&
-        binding is Map &&
-        binding['@path'] == path &&
+            old.value != null &&
+                old.options == options &&
+                old.component == component.id) &&
+        _matches(binding, initial.base, path) &&
         path != '/' &&
         jsonEncode([original, value]).length <= 32768;
     Object? copy(Object? v) => !safe
@@ -108,8 +143,14 @@ class FormDrafts {
       value: copy(value),
       component: component.id,
       options: options,
+      binding: initial,
     );
   }
+
+  bool _matches(Object? binding, String base, String path) =>
+      binding is Map &&
+      binding['@path'] is String &&
+      core.DataModel.resolvePath(binding['@path'] as String, base) == path;
 
   void reset(String id, String path) {
     _active[id]?.edits.removeWhere(
@@ -156,9 +197,9 @@ class FormDrafts {
       final binding = component?.properties['value'];
       if (edit.value == null ||
           component == null ||
-          binding is! Map ||
-          binding['@path'] != entry.key ||
-          !surface.dataModel.hasPath(entry.key) ||
+          !_matches(binding, edit.binding.base, entry.key) ||
+          draftBinding(surface.dataModel, edit.binding.base, entry.key) !=
+              edit.binding ||
           !_same(surface.dataModel.get(entry.key), edit.original)) {
         continue;
       }

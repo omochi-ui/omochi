@@ -115,8 +115,11 @@ bounded separately from long-lived subscriptions.
 Snapshots have a 16 MiB encoded-data limit. Every materialized gateway replay
 message must also fit the 4 MiB frame including its envelope; individually valid
 patches that exceed this limit after merging cause the service to be retracted.
-Data-model paths reject prototype keys, excessive depth and combined numeric
-indices above 100,000 before applying sparse array patches.
+Data-model paths reject prototype keys and excessive depth. A2UI 1.0 limits
+each array index to 10,000 and each patch to 100,000 newly skipped slots.
+Each array contributes `max(0, index - length)` before the write. Existing
+entries and numeric object keys do not consume this budget. In v0.9, the
+combined numeric path indices must not exceed 100,000.
 
 Fanout buffers bound both message count and encoded bytes (16 MiB). A lagging
 subscriber reconnects for a fresh snapshot. Action/publication queues retain an

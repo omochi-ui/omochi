@@ -154,6 +154,30 @@ fn invalid_call_preserves_unsent_data() {
 }
 
 #[test]
+fn sparse_patches_charge_only_new_null_gaps() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    for case in fixture["sparsePatches"].as_array().unwrap() {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"s","catalogId":"test","dataModel":case["root"]
+            }}))
+            .unwrap();
+        let before = snapshot.messages();
+        let result = snapshot.apply(&json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"s","path":case["path"],"value":5
+        }}));
+        assert_eq!(result.is_ok(), case["accepted"], "{case}");
+        if result.is_err() {
+            assert_eq!(snapshot.messages(), before);
+        }
+    }
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(
@@ -210,6 +234,37 @@ fn v1_replay() {
 }
 
 #[test]
+fn protected_array_index_limit_preserves_pending_edits() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/rows/0/name"}}})).unwrap();
+    let mut rows = vec![json!(0); 10002];
+    rows[0] = json!({"name":"Alice"});
+    declaration.data.insert("rows".into(), Value::Array(rows));
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut client = omochi_ui::A2uiSnapshot::new();
+    for message in r.render(declaration.clone()).unwrap() {
+        client.apply(&message).unwrap();
+    }
+    declaration.data["rows"][10000] = json!(1);
+    declaration.data["rows"][10001] = json!(1);
+    for _ in 0..2 {
+        assert!(r.render(declaration.clone()).is_err());
+    }
+    declaration.data["rows"][10001] = json!(0);
+    let changes = r.render(declaration).unwrap();
+    assert_eq!(
+        changes,
+        vec![
+            json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/rows/10000","value":1}})
+        ]
+    );
+    client.apply(&changes[0]).unwrap();
+}
+
+#[test]
 fn v1_data() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
@@ -220,6 +275,9 @@ fn v1_data() {
     for case in cases {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
+        if let Some(catalog) = case["catalogId"].as_str() {
+            declaration.catalog_id = catalog.into();
+        }
         let mut r = Reconciler::with_version([], WireVersion::V1);
         if let Some(path) = case.get("binding") {
             declaration.root=serde_json::from_value(json!({"key":"root","component":"TextField","props":{"label":"Input","value":{"path":path}}})).unwrap();

@@ -25,6 +25,9 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
   expect(hub.error, isNull);
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: const [
+        modern.GlobalMaterialLocalizations.delegate,
+      ],
       home: Scaffold(
         body: A2uiSurface(surface: hub.contextForSurface(counterId)),
       ),
@@ -34,6 +37,243 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
 }
 
 void main() {
+  for (final scenario in [
+    'split',
+    'relative',
+    'map',
+    'swapped',
+    'null',
+    'removed',
+    'progress',
+    'destination',
+  ]) {
+    testWidgets('replay preserves safe drafts for $scenario', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      final map = scenario == 'map';
+      final array = scenario == 'swapped';
+      final progress = scenario == 'progress';
+      final relative = map || array || scenario == 'relative';
+      final path = progress
+          ? r'/$local/note'
+          : relative
+          ? 'note'
+          : '/note';
+      final absolute = map
+          ? '/items/b/note'
+          : array
+          ? '/items/0/note'
+          : progress
+          ? path
+          : '/note';
+      Json status(bool fresh) => {
+        'id': 'progress',
+        'component': 'Text',
+        'text': fresh ? '1 completed' : '0 completed',
+      };
+      Json form(bool fresh) => _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': [map || array ? 'rows' : 'note', 'progress', 'send'],
+          },
+          if (map || array)
+            {
+              'id': 'rows',
+              'component': 'Column',
+              'children': {'componentId': 'note', 'path': '/items'},
+            },
+          {
+            'id': 'note',
+            'component': 'TextField',
+            'label': 'Note',
+            'value': {'@path': path},
+          },
+          status(fresh && progress),
+          {
+            'id': 'send',
+            'component': 'Button',
+            'child': 'label',
+            'action': {
+              'event': {
+                'name': fresh && scenario == 'destination' ? 'other' : 'save',
+              },
+            },
+          },
+          {'id': 'label', 'component': 'Text', 'text': 'Save'},
+        ],
+        data: {
+          if (map)
+            'items': {
+              'b': {'note': 'before'},
+            },
+          if (array)
+            'items': [
+              {'id': fresh ? 2 : 1, 'note': 'before'},
+              {'id': fresh ? 1 : 2, 'note': 'before'},
+            ],
+          if (progress) r'$local': {'note': 'before'},
+          if (!map && !array && !progress && !(fresh && scenario == 'removed'))
+            'note': ['null', 'removed'].contains(scenario) ? null : 'before',
+        },
+      );
+      client.scope = TestScope('old');
+      client.onMessage(form(false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(modern.TextField).first, 'unsaved');
+      await tester.pumpAndSettle();
+      if (progress) {
+        client.onMessage({
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': counterId,
+            'components': [status(true)],
+          },
+        });
+        await tester.pumpAndSettle();
+      }
+      expect(
+        hub.contextForSurface(counterId).dataModel.get(absolute),
+        'unsaved',
+      );
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      client.scope = TestScope('new');
+      final replay = form(true);
+      if (scenario == 'split') {
+        final components = replay['createSurface'].remove('components');
+        final data = replay['createSurface'].remove('dataModel');
+        for (final frame in [
+          replay,
+          {
+            'version': '1.0',
+            'updateComponents': {
+              'surfaceId': counterId,
+              'components': components,
+            },
+          },
+        ]) {
+          client.onMessage(frame);
+          await tester.pumpAndSettle();
+          expect(find.text('Use current values'), findsNothing);
+          expect(find.textContaining('Cannot restore'), findsNothing);
+          expect(find.text('Restore edits'), findsNothing);
+          expect(hub.skippedDrafts(counterId), isEmpty);
+          hub.reviewInput(counterId, restore: false);
+          expect(hub.needsReview(counterId), isTrue);
+        }
+        await tester.tap(find.text('Discard edits'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        client.onMessage({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/',
+            'value': data,
+          },
+        });
+      } else {
+        client.onMessage(replay);
+      }
+      await tester.pumpAndSettle();
+      final skipped = ['swapped', 'removed', 'destination'].contains(scenario);
+      expect(hub.skippedDrafts(counterId), skipped ? [absolute] : isEmpty);
+      expect(hub.canRestore(counterId), !skipped);
+      await tester.tap(
+        find.text(skipped ? 'Use current values' : 'Restore edits'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        hub.contextForSurface(counterId).dataModel.get(absolute),
+        skipped
+            ? scenario == 'removed'
+                  ? null
+                  : 'before'
+            : 'unsaved',
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets(
+    'datetime confirmation preserves the original seconds and offset',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('date');
+      const date = '2026-10-20T01:30:45+09:00';
+      hub.receive(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['field', 'go'],
+            },
+            {
+              'id': 'field',
+              'component': 'DateTimeInput',
+              'label': 'Appointment',
+              'value': {'@path': '/date'},
+              'enableDate': true,
+              'enableTime': true,
+            },
+            {
+              'id': 'go',
+              'component': 'Button',
+              'child': 'label',
+              'action': {
+                'event': {
+                  'name': 'save',
+                  'context': {
+                    'input': {'@path': '/date'},
+                  },
+                },
+              },
+            },
+            {'id': 'label', 'component': 'Text', 'text': 'Submit'},
+          ],
+          data: {'date': date},
+        ),
+      );
+      await _mount(tester, hub);
+      for (final change in [false, true]) {
+        await tester.tap(find.byIcon(modern.Icons.calendar_today));
+        await tester.pumpAndSettle();
+        final picker = tester.element(find.byType(modern.DatePickerDialog));
+        final ok = modern.MaterialLocalizations.of(picker).okButtonLabel;
+        if (change) await tester.tap(find.text('21'));
+        await tester.tap(find.text(ok));
+        await tester.pumpAndSettle();
+        final time = tester.widget<modern.TimePickerDialog>(
+          find.byType(modern.TimePickerDialog),
+        );
+        expect(time.initialTime.hour, 1);
+        expect(time.initialTime.minute, 30);
+        await tester.tap(find.text(ok));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Submit'));
+        await tester.pumpAndSettle();
+        expect(
+          client.scope!.actions.last['action']['context']['input'],
+          change ? '2026-10-21T01:30:45+09:00' : date,
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
   testWidgets('client edits cannot over-expand an object template', (
     tester,
   ) async {

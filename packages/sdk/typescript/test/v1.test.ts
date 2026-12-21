@@ -204,8 +204,35 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   assert.equal(fresh.messages().length, 1);
 });
 
+test('protected array patches reject oversized indices without committing an earlier edit', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/0/name' } },
+  };
+  const rows = [{ name: 'Alice' }, ...Array(10001).fill(0)];
+  declaration.data = { rows };
+  const r = new Reconciler([], '1.0');
+  const client = new A2uiSnapshot();
+  for (const m of r.render(declaration)) client.apply(m);
+  rows[10000] = rows[10001] = 1;
+  assert.throws(() => r.render(declaration));
+  assert.throws(() => r.render(declaration));
+  rows[10001] = 0;
+  const changes = r.render(declaration);
+  assert.deepEqual(changes, [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/rows/10000', value: 1 },
+    },
+  ]);
+  client.apply(changes[0]!);
+});
+
 test('1.0 data updates include explicit deletion and replace arrays', () => {
   for (const {
+    catalogId,
     before,
     beforeSync,
     edit,
@@ -220,6 +247,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     expectedKey = 'inputs',
   } of fixture('data-model')) {
     const { declaration } = fixture('basic');
+    if (catalogId) declaration.catalogId = catalogId;
     const r = new Reconciler([], '1.0');
     if (binding)
       declaration.root = {

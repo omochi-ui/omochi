@@ -19,6 +19,20 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
+def _format_paths(value: Any) -> list[str]:
+    # A computed template or an embedded call can read any draft.
+    if not isinstance(value, str):
+        return ["/"]
+    paths = []
+    for part in value.replace(r"\${", "").split("${")[1:]:
+        token, end, _ = part.partition("}")
+        path = token.strip()
+        if not end or not re.fullmatch(r"[\w$./~-]+", path):
+            return ["/"]
+        paths.append(path)
+    return paths
+
+
 def expression(value: Any, submitted: list[str] | None = None) -> Any:
     if isinstance(value, list):
         return [expression(item, submitted) for item in value]
@@ -40,6 +54,8 @@ def expression(value: Any, submitted: list[str] | None = None) -> Any:
         }
     ):
         result: dict[str, Any] = {"@call": value["call"]}
+        if submitted is not None and value["call"] == "formatString":
+            submitted.extend(_format_paths(value["args"].get("value")))
         result["args"] = {k: expression(v, submitted) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
@@ -86,11 +102,14 @@ _CHILDREN = {
     "Button.child",
 }
 _COMMON = {
+    "@accessibility.label",
+    "@accessibility.description",
+    "@accessibility.hidden",
+    "@checks.*.condition",
     "accessibility.label",
     "accessibility.description",
     "accessibility.hidden",
     "checks.*.condition",
-    "@checks.*.condition",
 }
 
 
@@ -295,6 +314,7 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    binding: str | None = None
     submitted: list[str] = field(default_factory=list)
     children: list[str] = field(default_factory=list)
     templates: list[tuple[str, str]] = field(default_factory=list)
@@ -376,7 +396,8 @@ def properties(
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
             result = {k: expression(v, scope.submitted) for k, v in value.items()}
-            _validate_calls(result, catalog, scope)
+            for field_value in result.values():
+                _validate_calls(field_value, catalog, scope)
             return result
         site = component + "." + path
         if (
@@ -391,6 +412,8 @@ def properties(
                 or path.endswith(".event.userMessage")
                 else None,
             )
+            if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
+                scope.binding = encoded["@path"]
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children" or (
@@ -421,7 +444,9 @@ def properties(
 
     result = {}
     for name, value in props.items():
-        if name == "@checks" and ("checks" in custom or "checks" not in props):
+        if name in {"@accessibility", "@checks"} and (
+            name[1:] in custom or name[1:] not in props
+        ):
             result[name] = encode(name, value)
             continue
         if name in {"id", "component"} or name.startswith("@"):

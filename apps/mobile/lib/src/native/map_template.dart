@@ -2,6 +2,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import '../surface_update.dart';
+import '../form_drafts.dart';
 
 typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
 
@@ -15,6 +16,7 @@ final _instances = Expando<_Children>();
 typedef FormEdit = void Function(
   LayoutNode node,
   String path,
+  DraftBinding location,
   Object? before,
   Object? after,
 );
@@ -38,8 +40,13 @@ ComponentProps guardFormBinding(
         throw core.A2uiDataError(error.message, path: path);
       }
       final before = context.surface.dataModel.get(path);
+      final location = draftBinding(
+        context.surface.dataModel,
+        context.dataContext.resolvePath('.'),
+        path,
+      );
       binding.set(value);
-      onEdit(node, path, before, context.surface.dataModel.get(path));
+      onEdit(node, path, location, before, context.surface.dataModel.get(path));
     }, binding.path),
   });
 }

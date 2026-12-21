@@ -353,6 +353,11 @@
       "dynamic": {
         "path": "/title"
       },
+      "@accessibility": {
+        "label": {
+          "path": "/title"
+        }
+      },
       "children": [
         "a"
       ],
@@ -373,6 +378,7 @@
         "event": {
           "name": "tap",
           "context": {
+            "@call": "@index",
             "input": {
               "path": "/title"
             }
@@ -404,6 +410,11 @@
       "dynamic": {
         "@path": "/title"
       },
+      "@accessibility": {
+        "label": {
+          "@path": "/title"
+        }
+      },
       "children": [
         "x61"
       ],
@@ -424,6 +435,7 @@
         "event": {
           "name": "tap",
           "context": {
+            "@call": "@index",
             "input": {
               "@path": "/title"
             }

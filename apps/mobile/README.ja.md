@@ -62,6 +62,14 @@ Linux の開発には clang、CMake、Ninja、pkg-config、GTK 3、libsecret、G
 
 デスクトップ版では、Linux に libmpv 2（`libmpv.so.2`）をインストールするか、Windows の実行ファイルの隣に対応する `libmpv-2.dll` を配置してください。同梱のレンダラー FFI で AudioPlayer と Video の再生・一時停止・再開ができます。再生ボタンを押すと、接続中の Hub が音声・動画の MIME 型を持つ最大 8 MiB のデータを取得します。取得対象は権限のある Omochi リソースと公開 HTTPS（443 番ポート）です。外部 Hub では認証後の ping でメディア対応を確認し、対象の画面で公開中の URI だけを取得します。未対応の接続では再生ボタンを無効にし、理由を表示します。Android・iOS・macOS は端末のコーデックが対応する WAV・MP3・AAC・MP4/M4A・WebM・Ogg・FLAC の一時ファイルをアプリのキャッシュに作成して端末のプレーヤーに渡し、画面を閉じたときや休止時に削除します。Video のポスターは同じ画面の画像として取得し、失敗しても再生できます。アニメーション画像は表示中に順次デコードし、次のフレーム用の容量が足りないときは先頭フレームを表示します。
 
+デスクトップ版の再生テストでは、次の環境変数を設定して `flutter test test/desktop_player_test.dart` を実行します。デコードと、一時停止・再開時の再生位置を確認できます。環境変数が未設定の場合、該当するテストはスキップされます。
+
+- `OMOCHI_RENDERER_LIBRARY` に同梱の `libomochi_renderer_ffi.so` または `omochi_renderer_ffi.dll` の絶対パスを指定します。
+- `OMOCHI_TEST_WAV` に長さ 3 秒の PCM WAV ファイルを指定します。
+- `OMOCHI_TEST_WEBM` に長さ 3 秒で、映像が VP9、音声が Opus の WebM ファイルを指定します。
+
+各デスクトップ OS の実機でも両方のファイルをアプリで再生し、音声が聞こえることと映像が表示されることを確認してください。
+
 bundle を永続的な場所に展開した後、ブラウザーからの `omochi://` 起動を使う場合だけ、同梱の登録スクリプトを実行します。既存の `omochi://` ハンドラーを、このユーザーの Omochi アプリに変更します。
 
 ```sh

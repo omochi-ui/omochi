@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:a2ui_core/a2ui_core.dart' as core;
 
 import 'models.dart';
+import 'xid.dart';
 
 Never _invalid() => throw const FormatException('Invalid A2UI surface update');
 
@@ -71,23 +72,48 @@ Json _protectContext(Json component) {
   };
 }
 
+// a2ui_core 0.11 validates metadata again using the engine's Unicode tables.
+// Keep the wire names in the input and encode names unknown to that engine
+// only in its private model. Escape our prefix too, so aliases never collide.
+Json metadataForCore(Object? metadata) {
+  if (metadata is! Map || metadata.keys.any((key) => key != 'extensions')) {
+    _invalid();
+  }
+  if (!metadata.containsKey('extensions')) return {};
+  final fields = metadata['extensions'];
+  if (fields is! Map) _invalid();
+  const prefix = '_omochiXid_';
+  final extensions = <String, dynamic>{};
+  for (final entry in fields.entries) {
+    final key = entry.key;
+    if (key is! String || !identifier.hasMatch(key)) _invalid();
+    final encoded = key.startsWith(prefix) || !core.isValidUax31Identifier(key)
+        ? prefix +
+              key.codeUnits
+                  .map((n) => n.toRadixString(16).padLeft(4, '0'))
+                  .join()
+        : key;
+    extensions[encoded] = entry.value;
+  }
+  return {'extensions': extensions};
+}
+
 List<Json> validateComponents(Object? components, String catalog) {
   if (components is! List || components.isEmpty) _invalid();
   final ids = <String>{};
   final validated = <Json>[];
   for (final component in components) {
     if (component is! Json) _invalid();
-    final item = catalog == _basic ? _protectContext(component) : component;
-    if (!core.isValidUax31Identifier(item['component'] as String) ||
-        !core.isValidUax31Identifier(item['id'] as String) ||
+    var item = catalog == _basic ? _protectContext(component) : component;
+    if (!identifier.hasMatch(item['component'] as String) ||
+        !identifier.hasMatch(item['id'] as String) ||
         !ids.add(item['id']) ||
         catalog == _basic && item.containsKey('catalogId') ||
         item.containsKey('@catalogId') && item['@catalogId'] != catalog) {
       _invalid();
     }
     if (item.containsKey('@metadata')) {
-      if (item['@metadata'] == null) _invalid();
-      core.validateMetadata(item['@metadata']);
+      item = {...item, '@metadata': metadataForCore(item['@metadata'])};
     }
     if (item.containsKey('@accessibility')) {
       final access = item['@accessibility'];

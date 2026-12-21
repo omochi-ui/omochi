@@ -29,6 +29,37 @@ function setup() {
   return createA2uiRenderer({ catalogs: [catalog], onMessage() {} });
 }
 
+test('replay of Unicode 18 extension names also depends on Web Core host tables', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const snapshot = new A2uiSnapshot();
+  const name = '\u0558';
+  const create = {
+    version,
+    createSurface: {
+      ...main,
+      components: [
+        {
+          ...text,
+          id: 'root',
+          '@metadata': { extensions: { [name]: 'Test' } },
+        },
+      ],
+    },
+  };
+  snapshot.apply(create);
+  const replay = () => renderer.apply(snapshot.messages());
+  if (/^\p{XID_Start}$/u.test(name)) {
+    replay();
+    expect(renderer.processor.model.getSurface('main')).toBeDefined();
+  } else {
+    expect(replay).toThrow(/extension identifier/i);
+    expect(
+      renderer.processor.model.getSurface('main')?.componentsModel.get('root'),
+    ).toBeUndefined();
+  }
+});
+
 test('a rejected inline create leaves no surface or notifications and can be retried', (t) => {
   const renderer = setup();
   t.after(() => renderer.close());

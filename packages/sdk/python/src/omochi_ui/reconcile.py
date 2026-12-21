@@ -24,6 +24,7 @@ class SurfaceSnapshot:
     components: dict[str, dict[str, Any]]
     scopes: dict[str, IndexScope]
     submitted_drafts: set[str]
+    selections: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -75,7 +76,8 @@ def _bindings(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
-) -> tuple[set[str], set[str]]:
+    inherited: set[str],
+) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
     # A picker can populate an empty collection. Discover its templates in
@@ -91,22 +93,25 @@ def _bindings(
             continue
         visited.add((key, base))
         component = components[key]
-        bound = component.get("value")
-        if isinstance(bound, dict) and isinstance(bound.get("@path"), str):
-            binding = _resolve(base, bound["@path"])
+        if key not in scopes:
+            continue
+        scope = scopes[key]
+        if scope.binding is not None:
+            binding = _resolve(base, scope.binding)
             paths.add(binding)
             if component["component"] == "ChoicePicker":
                 selections.add(binding)
                 pending.extend(
                     (target, "/$local") for target in waiting.pop(binding, [])
                 )
-        if key not in scopes:
-            continue
-        scope = scopes[key]
         submitted.update(_resolve(base, field) for field in scope.submitted)
         pending.extend((child, base) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
+            # Keep reachable rows created by a picker that has since closed.
+            if prefix in inherited:
+                paths.add(prefix)
+                selections.add(prefix)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
@@ -125,7 +130,7 @@ def _bindings(
                 pending.append((target, "/$local"))
             else:
                 waiting.setdefault(prefix, []).append(target)
-    return paths, submitted
+    return paths, submitted, selections
 
 
 def _ancestors(path: str) -> set[str]:
@@ -134,13 +139,21 @@ def _ancestors(path: str) -> set[str]:
 
 def _draft_parents(
     previous: SurfaceSnapshot,
-    current: tuple[set[str], set[str]],
+    components: dict[str, dict[str, Any]],
+    scopes: dict[str, IndexScope],
     data: dict[str, Any],
     submitted_drafts: set[str],
+    selections: set[str],
 ) -> set[str]:
-    old, _ = _bindings(previous.components, previous.scopes, previous.data)
+    old, _, prior = _bindings(
+        previous.components, previous.scopes, previous.data, previous.selections
+    )
+    inherited = {
+        p for p in prior if _json_equal(_lookup(previous.data, p), _lookup(data, p))
+    }
+    fields, submitted, current = _bindings(components, scopes, data, inherited)
+    selections.update(current)
     old.update(previous.submitted_drafts)
-    fields, submitted = current
     candidates = old.copy()
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")
@@ -183,11 +196,14 @@ def _data_diff(
         and isinstance(after, (list, tuple))
         and len(before) == len(after)
     ):
-        return [
-            change
-            for index, (left, right) in enumerate(zip(before, after))
-            for change in _data_diff(left, right, protected, f"{path}/{index}")
-        ]
+        patches = []
+        for index, (left, right) in enumerate(zip(before, after)):
+            if index > 10000:
+                if not _json_equal(left, right):
+                    raise DeclarationError("array index limit exceeded")
+                continue
+            patches.extend(_data_diff(left, right, protected, f"{path}/{index}"))
+        return patches
     if isinstance(before, dict) and isinstance(after, dict):
         if (
             path
@@ -245,6 +261,7 @@ class Reconciler:
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         submitted_drafts: set[str] = set()
+        selections: set[str] = set()
 
         if previous is not None and previous.catalog_id != declaration.catalog_id:
             messages.append(wire.delete())
@@ -277,9 +294,11 @@ class Reconciler:
                 messages.append(wire.components(changed))
             protected = _draft_parents(
                 previous,
-                _bindings(components, scopes, declaration.data),
+                components,
+                scopes,
                 declaration.data,
                 submitted_drafts,
+                selections,
             )
             for path, has_value, value in _data_diff(
                 previous.data, declaration.data, protected
@@ -305,6 +324,7 @@ class Reconciler:
             components=components,
             scopes=scopes,
             submitted_drafts=submitted_drafts,
+            selections=selections,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )
