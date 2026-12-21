@@ -128,8 +128,11 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
-Generated catalogs can supply `@checks` directly. Declaring both `checks`
-and `@checks` on one node is an error.
+Generated catalogs can supply `@checks` and `@accessibility` directly.
+The SDK rejects two spellings of the same common attribute on one node.
+If the catalog declares its own `checks` property, it is independent of
+`@checks` and both may appear together. The same rule applies to a
+catalog-defined `accessibility` and the common `@accessibility`.
 
 Web and Flutter display plain Text literally. Set
 `@metadata.extensions.omochiMarkdown` to true to render Markdown.
