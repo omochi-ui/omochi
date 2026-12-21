@@ -150,6 +150,10 @@ test('editing a combined date and time preserves its UTC offset through submissi
     const time =
       view.container.querySelector<HTMLInputElement>('input[type=time]')!;
     expect(time.value).toBe('17:20');
+    change(time, '');
+    await settle();
+    expect(time.value).toBe('');
+    expect(view.model.get('/date')).toBe('2026-12-20T17:20:00' + zone);
     change(time, '17:42');
     await settle();
     const edited = '2026-12-20T17:42:00' + zone;

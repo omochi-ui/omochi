@@ -5,17 +5,18 @@ import {
   scrapeComponentBehavior,
   V10_CHILD_REF_OPTIONS,
   type BehaviorNode,
-  type Catalog,
+  Catalog,
   type ComponentApi,
 } from '@a2ui/web_core';
 import { validateCatalog } from '@omochi-ui/core/browser';
-import { guardActionInput } from './expressions.js';
+import { actionBinding, guardActionInput } from './expressions.js';
 
 /** Follow the same typed expression sites as Web Core's component binder.
  * A static JSON field can contain objects shaped like calls. */
 export function validateComponentCatalog<T extends ComponentApi>(
   node: Record<string, unknown>,
   catalog: Catalog<T> | null | undefined,
+  bindingCatalogId: string,
 ) {
   if (!catalog) throw new Error('missing surface catalog');
   const { id } = catalog;
@@ -92,7 +93,9 @@ export function validateComponentCatalog<T extends ComponentApi>(
         }
         expressions.push(checked);
         checkExpressions(checked);
-        return behavior.type === 'ACTION' ? guardActionInput(value) : value;
+        return behavior.type === 'ACTION'
+          ? guardActionInput(value, bindingCatalogId)
+          : value;
       }
       case 'STATIC':
         if (containsDirective(value)) hasOpaqueDirectives = true;
@@ -163,16 +166,27 @@ function validationAction(action: object) {
 // Web Core 0.18 performs a second, untyped nested-call scan, even inside
 // z.unknown() fields. Its processor has no public hook for that pass. Adapt
 // this processor only. Validate the original expressions, then give the
-// binder a guarded copy only for nodes containing an over-deep action.
+// binder a guarded copy for action-time binding and expression depth checks.
 export function installCatalogValidation<T extends ComponentApi>(
   processor: MessageProcessor<T>,
 ) {
+  // Keep the adapter local to the processor's surfaces. Caller-owned
+  // catalogs (including their function maps and invokers) remain unchanged.
+  let id = 'urn:omochi-ui:action-bindings';
+  while (processor.catalogs.some((catalog) => catalog.id === id))
+    id += ':local';
+  const bindings = new Catalog<T>(id, '1.0', [], [actionBinding]);
   const guardedNodes = new WeakMap<object, Record<string, unknown>>();
   const apply = processor['applyComponentUpdate'].bind(processor);
   processor['applyComponentUpdate'] = (
     node: Record<string, unknown>,
     surface: SurfaceModel<T>,
-  ) => apply(guardedNodes.get(node) ?? node, surface);
+  ) => {
+    const guarded = guardedNodes.get(node);
+    if (guarded && surface.availableCatalogs instanceof Map)
+      surface.availableCatalogs.set(id, bindings);
+    return apply(guarded ?? node, surface);
+  };
   const validate = processor['validateComponentProperties'].bind(processor);
   processor['validateComponentProperties'] = (
     node: Record<string, unknown>,
@@ -183,7 +197,7 @@ export function installCatalogValidation<T extends ComponentApi>(
     if (surface.protocolVersion !== '1.0' || !catalog)
       return validate(node, surface);
     const { expressions, hasOpaqueDirectives, guarded, validation } =
-      validateComponentCatalog(node, catalog);
+      validateComponentCatalog(node, catalog, id);
     if (guarded !== node) guardedNodes.set(node, guarded);
     if (
       catalog.id ===
