@@ -1,9 +1,13 @@
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../form_drafts.dart';
+import 'map_template.dart';
+
 final _isoClock = RegExp(
-  r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?(\d\d:\d\d)(:\d\d(?:[.,]\d+)?)?([zZ]|[+-]\d\d:?\d\d)?$',
+  r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:[.,]\d+)?)?([zZ]|[+-]\d\d(?::?\d\d)?)?$',
 );
 
 // UTC here is a calendar for wall-clock arithmetic, not the user's zone.
@@ -15,6 +19,7 @@ class _WallClock {
     if (match != null && (match[1] != null) == date) {
       final local = '${match[1] ?? '1970-01-01'}T${match[2]}${match[3] ?? ''}';
       initial = DateTime.tryParse('${local}Z');
+      if (date) separator = raw[10];
       seconds = match[3] ?? '';
       zone = match[4] ?? '';
       if (zone.isNotEmpty && initial != null) {
@@ -29,12 +34,18 @@ class _WallClock {
   final ComponentProps props;
   bool get date => props.boolean('enableDate') == true;
   DateTime? initial, min, max;
-  String seconds = ':00', zone = '';
+  String seconds = ':00', zone = '', separator = 'T';
   Duration offset = Duration.zero;
 
   DateTime? _bound(String key) {
     final value = props.string(key);
     if (value == null) return null;
+    // DateTime.parse also accepts an hour alone, and silently carries
+    // values like 42 into the following day.
+    if (!date) {
+      final match = _isoClock.firstMatch(value);
+      if (match == null || match[1] != null) return null;
+    }
     final stamp = date ? value : '1970-01-01T$value';
     final parsed = DateTime.tryParse(stamp);
     if (parsed == null) return null;
@@ -61,7 +72,7 @@ class _WallClock {
     final result = bounded == picked
         ? stamp
         : bounded.toIso8601String().split('Z').first;
-    return '${date ? result : result.substring(11)}$zone';
+    return '${date ? result.replaceRange(10, 11, separator) : result.substring(11)}$zone';
   }
 }
 
@@ -69,7 +80,7 @@ class _WallClock {
 /// zone. Read TimeOfDay directly so the original wall time and offset survive.
 class WallTimeInput extends StatefulWidget {
   // Replacing the binding or its value invalidates a picker already open.
-  WallTimeInput(this.props)
+  WallTimeInput(this.props, this.node)
     : super(
         key: ValueKey((
           props.writable('value')?.path,
@@ -78,6 +89,7 @@ class WallTimeInput extends StatefulWidget {
         )),
       );
   final ComponentProps props;
+  final LayoutNode node;
 
   @override
   State<WallTimeInput> createState() => _WallTimeInputState();
@@ -113,7 +125,32 @@ class _WallTimeInputState extends State<WallTimeInput> {
   }
 
   Future<void> _pick() async {
-    if (_picker != null) return;
+    if (_picker != null || widget.node.disposed) return;
+    final owner = widget.node.context!;
+    final surface = owner.surface;
+    final binding = widget.props.writable('value');
+    if (binding == null || surface.isDisposed) return;
+    final model = surface.dataModel;
+    final path = owner.dataContext.resolvePath(binding.path);
+    final base = owner.dataContext.resolvePath('.');
+    final initial = draftBinding(model, base, path);
+    final root = initial.rows == null ? model.get('/') : null;
+    bool stillCurrent() {
+      if (!mounted ||
+          surface.isDisposed ||
+          widget.node.disposed ||
+          !identical(owner, widget.node.context) ||
+          model.get(path) != binding.value) {
+        return false;
+      }
+      // The resolved value alone cannot identify a row after a reorder.
+      // Oversized snapshots are usable only while the root is unchanged.
+      if (initial.rows == null) return identical(root, model.get('/'));
+      final next = draftBinding(model, base, path);
+      return next.present == initial.present &&
+          mapEquals(next.rows, initial.rows);
+    }
+
     final clock = _WallClock(widget.props);
     final current = clock.initial ?? DateTime.now();
     var day = current;
@@ -132,15 +169,13 @@ class _WallTimeInputState extends State<WallTimeInput> {
               : today,
         ),
       );
-      if (!mounted || selected == null) return;
+      if (selected == null || !stillCurrent()) return;
       day = selected;
     }
     final time = await _show<TimeOfDay>(
       TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
     );
-    if (!mounted || time == null) return;
-    final surface = A2uiSurface.of(context);
-    if (surface.isDisposed) return;
+    if (time == null || !stillCurrent()) return;
     try {
       widget.props
           .writable('value')

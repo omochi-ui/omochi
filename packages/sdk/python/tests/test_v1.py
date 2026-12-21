@@ -350,7 +350,7 @@ class WireTests(unittest.TestCase):
 
         self.assertEqual(render(Level.MID), 2)
         self.assertEqual(render(Ratio(1.5)), 1.5)
-        for invalid in (True, float("nan"), float("inf"), -float("inf")):
+        for invalid in (True, 10**309, float("nan"), float("inf"), -float("inf")):
             with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
                 render(invalid)
 
