@@ -126,6 +126,12 @@ static void check_button_names(omochi::Panel &panel, omochi::QtPanel &view) {
   update();
   require(buttonAccess->text(QAccessible::Name) == "補足",
           "Qt failed to restore a visible automatic caption");
+  components[4u]["@accessibility"]["label"] = "Open form";
+  components[5u]["@accessibility"]["hidden"] = true;
+  update();
+  require(visible(trigger, "Open") && trigger->text().isEmpty() &&
+              triggerAccess->text(QAccessible::Name) == "Open form",
+          "Qt lost the explicit modal trigger label for a hidden caption");
 }
 
 int main(int argc, char **argv) {

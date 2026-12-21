@@ -206,6 +206,8 @@ class QtPanel : public QWidget {
     for (const auto &msg : node["errors"])
       if (msg.isString())
         errors << QString::fromStdString(msg.asString());
+    for (const auto &notice : node["notices"])
+      errors << qtext(notice, "message");
     slot.error->setText(errors.join('\n'));
     slot.error->setVisible(!errors.empty());
     control->setAccessibleName(
@@ -245,6 +247,9 @@ class QtPanel : public QWidget {
     } else if (kind == "Button" || kind == "Modal") {
       auto *button = static_cast<QPushButton *>(control);
       const auto &trigger = children[0u];
+      if (kind == "Modal" && !hidden && button->accessibleName().isEmpty())
+        button->setAccessibleName(
+            qtext(trigger["props"]["accessibility"], "label"));
       const auto &child = kind == "Modal" && trigger["kind"] == "Button"
                               ? trigger["children"][0u]
                               : trigger;

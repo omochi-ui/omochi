@@ -18,7 +18,13 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
     if name == "formatDate" {
         return date(value, args["format"].as_str()?, locale);
     }
-    let mut number: Decimal = value.as_number()?.to_string().parse().ok()?;
+    let mut number: Decimal = if let Some(n) = value.as_number() {
+        n.to_string()
+    } else {
+        crate::expressions::number(value)?.to_string()
+    }
+    .parse()
+    .ok()?;
     number.trim_end();
     if name == "pluralize" {
         let rules = PluralRules::try_new_cardinal(locale.clone().into()).ok()?;
@@ -45,7 +51,7 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
     let decimals = match args.get("decimals") {
         None => None,
         Some(v) => {
-            let n = v.as_f64()?;
+            let n = crate::expressions::number(v)?;
             if n.fract() != 0.0 || !(0.0..=100.0).contains(&n) {
                 return None;
             }

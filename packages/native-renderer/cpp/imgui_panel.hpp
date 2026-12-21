@@ -119,7 +119,7 @@ class ImGuiTree {
     auto s = intrinsic(n, w);
     if (field_label(n))
       s.y += line;
-    s.y += n["errors"].size() * (line + gap);
+    s.y += (n["errors"].size() + n["notices"].size()) * (line + gap);
     return measured.emplace(key, s).first->second;
   }
   ImVec2 intrinsic(const Node &n, float w) {
@@ -538,7 +538,8 @@ class ImGuiTree {
       size.y = std::max(1.f, size.y - line);
       ImGui::SetCursorScreenPos(pos);
     }
-    size.y = std::max(1.f, size.y - n["errors"].size() * (line + gap));
+    size.y = std::max(1.f, size.y - (n["errors"].size() + n["notices"].size()) *
+                                        (line + gap));
     if (k == "Row" || k == "Column") {
       layout(n, pos, size);
     } else if (k == "List") {
@@ -663,6 +664,8 @@ class ImGuiTree {
       if (error.isString())
         text(error.asString());
     }
+    for (const auto &notice : n["notices"])
+      text(str(notice, "message"));
     ImGui::PopID();
   }
 

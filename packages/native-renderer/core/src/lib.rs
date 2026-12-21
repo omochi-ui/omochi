@@ -17,8 +17,8 @@ use std::{
     ops::Deref,
     sync::{Arc, RwLock},
 };
-pub use tree::Node;
 use tree::{Interaction, Surface};
+pub use tree::{Node, Notice};
 use url::Url;
 
 pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";

@@ -283,6 +283,7 @@ mod tests {
             children: Vec::new(),
             enabled: true,
             errors: Vec::new(),
+            notices: Vec::new(),
         };
         let ctx = egui::Context::default();
         let id = Id::unique("photo");

@@ -238,6 +238,9 @@ fn render_node(
         if !hint.is_empty() {
             result = result.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
         }
+        for notice in &n.notices {
+            result = result.child(div().text_sm().child(notice.message.clone()));
+        }
         for error in &n.errors {
             result = result.child(
                 div()
