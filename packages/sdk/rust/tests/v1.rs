@@ -115,6 +115,32 @@ fn v1_catalog() {
 }
 
 #[test]
+fn rejected_child_preserves_unsent_data() {
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(json!({
+        "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
+        "locals": {}, "requiredCapabilities": [],
+        "root": {"key": "root", "component": "Text", "props": {"text": "A"}},
+        "data": {"n": 0}
+    }))
+    .unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("n".into(), json!(1));
+    let mut invalid = d.clone();
+    invalid.root = serde_json::from_value(json!({
+        "key": "root", "component": "Card", "props": {"child": 23}
+    }))
+    .unwrap();
+    assert!(r.render(invalid).is_err());
+    assert_eq!(
+        r.render(d).unwrap(),
+        vec![json!({
+            "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
+        })]
+    );
+}
+
+#[test]
 fn invalid_call_preserves_unsent_data() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
@@ -170,6 +196,14 @@ fn v1_replay() {
     snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    for node in case["invalidComponents"].as_array().unwrap() {
+        let message = json!({
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "main", "components": [node]},
+        });
+        assert!(snapshot.apply(&message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
     for message in invalid["schema"]
         .as_array()
         .unwrap()

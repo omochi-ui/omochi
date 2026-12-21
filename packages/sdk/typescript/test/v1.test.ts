@@ -142,6 +142,23 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
+test('a rejected child ID leaves the pending data change for retry', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
+  declaration.data = { n: 0 };
+  r.render(declaration);
+  declaration.data.n = 1;
+  const root = { key: 'root', component: 'Card', props: { child: 23 } };
+  assert.throws(() => r.render({ ...declaration, root }));
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
+    },
+  ]);
+});
+
 test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   const { declaration } = fixture('basic');
   const { invalidInputs, retryInput } = fixture('snapshot');
@@ -177,6 +194,17 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     path: '/',
     value: expectedData,
   });
+  for (const node of fixture('snapshot').invalidComponents) {
+    assert.throws(
+      () =>
+        snapshot.apply({
+          version: '1.0',
+          updateComponents: { surfaceId: 'main', components: [node] },
+        }),
+      JSON.stringify(node),
+    );
+    assert.deepEqual(snapshot.messages(), replay);
+  }
   const invalid = fixture('invalid');
   for (const message of [...invalid.schema, ...invalid.state, messages[0]]) {
     assert.throws(() => snapshot.apply(message));
