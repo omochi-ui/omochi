@@ -131,6 +131,23 @@
     },
     {
       "props": {
+        "@catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "@metadata": {},
+        "metadata": {}
+      }
+    },
+    {
+      "props": {
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+      }
+    },
+    {
+      "props": {
         "accessibility": {
           "label": {
             "call": "formatString",

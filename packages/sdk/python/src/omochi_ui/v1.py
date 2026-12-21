@@ -205,7 +205,9 @@ def properties(
 
     result = {}
     for name, value in props.items():
-        if name in {"@accessibility", "@checks"} and (
+        if name == "@catalogId" and value != catalog:
+            raise DeclarationError("component catalog mismatch")
+        if name in {"@accessibility", "@checks", "@metadata", "@catalogId"} and (
             name[1:] in custom or name[1:] not in props
         ):
             result[name] = encode(name, value)

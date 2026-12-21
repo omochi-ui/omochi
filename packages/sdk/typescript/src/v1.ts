@@ -230,7 +230,11 @@ export function properties(
   }
   return Object.fromEntries(
     Object.entries(props).map(([name, value]) => {
-      if (name === '@accessibility' || name === '@checks') {
+      if (name === '@catalogId' && value !== catalog)
+        throw new DeclarationError('component catalog mismatch');
+      if (
+        ['@accessibility', '@checks', '@metadata', '@catalogId'].includes(name)
+      ) {
         const alias = name.slice(1);
         if (custom.has(alias) || props[alias] === undefined)
           return [name, encode(name, value)];

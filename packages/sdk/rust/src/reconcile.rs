@@ -40,14 +40,16 @@ impl Reconciler {
         }
     }
 
+    /// Render plain IR. Use [`Self::render_with_sites`] for generated catalogs.
     pub fn render(&mut self, declaration: Declaration) -> Result<Vec<Value>> {
         self.render_with_sites(declaration, &BTreeMap::new())
     }
 
-    pub(crate) fn render_with_sites(
+    /// Render the declaration and catalog conversions from [`crate::Ui::build_with_sites`].
+    pub fn render_with_sites(
         &mut self,
         mut declaration: Declaration,
-        sites: &crate::v1::CatalogSites,
+        sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let missing: Vec<_> = declaration

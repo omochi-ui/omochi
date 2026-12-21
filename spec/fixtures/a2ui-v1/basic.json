@@ -348,6 +348,13 @@
         "path": "literal"
       },
       "metadata": "display",
+      "@metadata": {
+        "extensions": {
+          "sample": true
+        }
+      },
+      "@catalogId": "urn:test:catalog",
+      "targets": ["a", false, 2],
       "panels": [
         {
           "child": "a",
@@ -397,6 +404,13 @@
         "path": "literal"
       },
       "metadata": "display",
+      "@metadata": {
+        "extensions": {
+          "sample": true
+        }
+      },
+      "@catalogId": "urn:test:catalog",
+      "targets": ["x61", false, 2],
       "panels": [
         {
           "child": "x61",
