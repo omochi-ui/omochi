@@ -228,5 +228,13 @@ test('editing the clock preserves seconds and the offset through submission', as
     await settle();
     expect(calendar.value).toBe('2026-12-20');
     expect(time.value).toBe('17:20');
+    for (const day of ['2027-01-10', '2027-01-11']) {
+      change(calendar, day);
+      await settle();
+      expect(time.value).toBe('17:20');
+      expect(view.model.get('/date')).toBe(
+        day + date.at(-1) + '17:20' + suffix,
+      );
+    }
   }
 });
