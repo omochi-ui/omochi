@@ -14,6 +14,8 @@ import {
   createContext,
   createElement,
   useContext,
+  useLayoutEffect,
+  useRef,
   type CSSProperties,
 } from 'react';
 import { ScopedImage } from './image_view.js';
@@ -31,11 +33,30 @@ function BasicView({
   implementation,
   context,
   captureChange,
+  initialTime,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
   captureChange?: (event: Event) => void;
+  initialTime?: string;
 }) {
+  const host = useRef<
+    (HTMLElement & { updateComplete?: Promise<unknown> }) | null
+  >(null);
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!element || !initialTime) return;
+    // Lit recognizes only an uppercase T. Supply the missing wall time
+    // after its controls mount, without rewriting the model on display.
+    let active = true;
+    void element.updateComplete?.then(() => {
+      const input = element.querySelector<HTMLInputElement>('input[type=time]');
+      if (active && input) input.value = initialTime;
+    });
+    return () => {
+      active = false;
+    };
+  }, [context, initialTime]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -45,6 +66,7 @@ function BasicView({
   return createElement(implementation.tagName, {
     ref: (element: (HTMLElement & { context: ComponentContext }) | null) => {
       if (!element) return;
+      host.current = element;
       element.context = context;
       if (captureChange) {
         element.addEventListener('change', captureChange, true);
@@ -273,12 +295,14 @@ export function createV1Catalog(policy: ImagePolicy) {
         // The controls expose only the calendar date, hour and minute.
         // Keep the original seconds and zone verbatim, without converting
         // the wall clock through the browser's local time zone.
-        const suffix =
+        const clock =
           typeof props.value === 'string'
-            ? /^(?:\d{4}-\d{2}-\d{2}T)?\d{2}:\d{2}((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)$/.exec(
+            ? /^(?:\d{4}-\d{2}-\d{2}([Tt ]))?(\d{2}:\d{2})((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2})?)?)$/.exec(
                 props.value,
-              )?.[1]
+              )
             : undefined;
+        const separator = clock?.[1] ?? 'T';
+        const suffix = clock?.[3];
         function editClock(event: Event) {
           const field = event.target;
           if (
@@ -301,13 +325,16 @@ export function createV1Catalog(policy: ImagePolicy) {
           const time =
             host.querySelector<HTMLInputElement>('input[type=time]')?.value;
           if (date && time)
-            props.setValue?.(date + 'T' + time.slice(0, 5) + (suffix ?? ':00'));
+            props.setValue?.(
+              date + separator + time.slice(0, 5) + (suffix ?? ':00'),
+            );
         }
         return (
           <BasicView
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={props.enableTime ? editClock : undefined}
+            initialTime={separator !== 'T' ? clock?.[2] : undefined}
           />
         );
       },

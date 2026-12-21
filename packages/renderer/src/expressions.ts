@@ -39,7 +39,10 @@ export const actionBinding = createFunctionImplementation(
         // TextField writes numeric edits as strings. Coerce just this
         // argument, leaving other references to the same data untouched.
         const offset =
-          typeof value === 'string' && value.trim() ? Number(value) : value;
+          typeof value === 'string' &&
+          /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+            ? Number(value)
+            : value;
         if (!Number.isFinite(offset))
           throw new Error('@index requires a finite offset');
         return offset;

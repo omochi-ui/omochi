@@ -134,6 +134,10 @@ test('editing the clock preserves seconds and the offset through submission', as
     ['2026-12-20T', ':00Z'],
     ['2026-12-20T', ':00z'],
     ['2026-12-20T', ':00'],
+    ['2026-12-20t', ':45+09:00'],
+    ['2026-12-20 ', ':45.9+09'],
+    ['2026-12-20T', ':45+09'],
+    ['', ':45+09'],
     ['', ':00+09:00'],
     ['', ':45.987Z'],
     ['', ''],
@@ -180,6 +184,10 @@ test('editing the clock preserves seconds and the offset through submission', as
       view.container.querySelector<HTMLInputElement>('input[type=time]')!;
     expect(time.value).toBe('17:20');
     if (date) {
+      expect(
+        view.container.querySelector<HTMLInputElement>('input[type=date]')!
+          .value,
+      ).toBe('2026-12-20');
       change(time, '');
       await settle();
       expect(time.value).toBe('');
@@ -187,6 +195,7 @@ test('editing the clock preserves seconds and the offset through submission', as
     }
     change(time, '17:42');
     await settle();
+    expect(time.value).toBe('17:42');
     const edited = date + '17:42' + suffix;
     expect(view.model.get('/date')).toBe(edited);
     view.container.querySelector('button')!.click();
@@ -212,6 +221,12 @@ test('editing the clock preserves seconds and the offset through submission', as
     });
     change(calendar, '2026-12-21');
     await settle();
-    expect(view.model.get('/date')).toBe('2026-12-21T17:43' + suffix);
+    expect(view.model.get('/date')).toBe(
+      '2026-12-21' + date.at(-1) + '17:43' + suffix,
+    );
+    flushSync(() => view.model.set('/date', original));
+    await settle();
+    expect(calendar.value).toBe('2026-12-20');
+    expect(time.value).toBe('17:20');
   }
 });

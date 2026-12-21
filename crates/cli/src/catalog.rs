@@ -1008,35 +1008,66 @@ fn collect_layers<'a>(
             }
         }
     }
-    for (keyword, alternatives) in unions {
-        let mut selected = None;
-        let mut literal_string = false;
-        for branch in alternatives {
-            let mut candidate = layers.clone();
-            collect_layers(&[branch], path, &mut candidate)?;
-            let sites = conversion_sites(&candidate, path)?;
-            if sites.is_empty()
-                && let Some(allows_string) = scalar_allows_string(branch)
-            {
-                literal_string |= allows_string;
-                continue;
-            }
-            if let Some((_, common)) = &selected {
-                if common != &sites {
-                    bail!("{path}: ambiguous {keyword} wire roles");
+    // An unambiguous union can constrain another union in the same allOf.
+    // Retry undecided alternatives only after another layer was resolved.
+    while !unions.is_empty() {
+        let mut deferred = Vec::new();
+        let mut failure = None;
+        let mut changed = false;
+        for (keyword, alternatives) in unions {
+            match union_layers(&alternatives, keyword, path, layers) {
+                Ok(Some(candidate)) => {
+                    *layers = candidate;
+                    changed = true;
                 }
-            } else {
-                selected = Some((candidate, sites));
+                Ok(None) => {}
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    deferred.push((keyword, alternatives));
+                }
             }
         }
-        if let Some((candidate, sites)) = selected {
-            if literal_string && sites.get(path) == Some(&"child") {
-                bail!("{path}: ambiguous {keyword} wire roles");
-            }
-            *layers = candidate;
+        if !changed && let Some(error) = failure {
+            return Err(error);
         }
+        unions = deferred;
     }
     Ok(())
+}
+
+fn union_layers<'a>(
+    alternatives: &[&'a Value],
+    keyword: &str,
+    path: &str,
+    layers: &[&'a Value],
+) -> Result<Option<Vec<&'a Value>>> {
+    let mut selected = None;
+    let mut literal_string = false;
+    for branch in alternatives {
+        let mut candidate = layers.to_vec();
+        collect_layers(&[branch], path, &mut candidate)?;
+        let sites = conversion_sites(&candidate, path)?;
+        if sites.is_empty()
+            && let Some(allows_string) = scalar_allows_string(branch)
+        {
+            literal_string |= allows_string;
+            continue;
+        }
+        if let Some((_, common)) = &selected {
+            if common != &sites {
+                bail!("{path}: ambiguous {keyword} wire roles");
+            }
+        } else {
+            selected = Some((candidate, sites));
+        }
+    }
+    if let Some((candidate, sites)) = selected {
+        if literal_string && sites.get(path) == Some(&"child") {
+            bail!("{path}: ambiguous {keyword} wire roles");
+        }
+        return Ok(Some(candidate));
+    }
+    Ok(None)
 }
 
 fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
@@ -1479,6 +1510,7 @@ mod tests {
             for fixed in [
                 layer(&child),
                 layer(&json!({"anyOf":[child,{"type":"null"}]})),
+                layer(&json!({keyword:[{"type":"boolean"},child]})),
             ] {
                 for layers in [json!([union, fixed]), json!([fixed, union])] {
                     let mut sites = Sites::new();

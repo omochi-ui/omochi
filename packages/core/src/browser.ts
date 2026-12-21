@@ -7,6 +7,7 @@ export type CreateSurfaceMessage = Extract<
 >;
 export * from './browser-session.js';
 export * from './service-id.js';
+export { identifier as a2uiIdentifier } from './xid.js';
 export * from './prefix.js';
 export * from './data-path.js';
 export * from './json-size.js';
@@ -24,6 +25,7 @@ export {
   A2uiSnapshot,
   parseSurfaceMessage,
   validateCatalog,
+  isNonConditionCall,
   validMetadata,
   validateReplayDepth,
   type V1Message,

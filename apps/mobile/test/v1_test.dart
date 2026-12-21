@@ -152,6 +152,21 @@ void main() {
           find.byType(modern.TextField),
         );
         expect(input.controller?.text, 'OK');
+      } else if ((root['@checks'] as List).length > 1) {
+        final checks = root['@checks'] as List;
+        expect(checks.map((c) => c['condition']['@call']), ['required', 'not']);
+        final input = find.byType(modern.TextField);
+        // required(formatString("false")) and not(false) both succeed
+        // independently of the editable field's own value.
+        for (final sample in ['', 'edited']) {
+          await tester.enterText(input, sample);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<modern.TextField>(input).decoration?.errorText,
+            isNull,
+          );
+          expect(model.dataModel.get('/name'), sample);
+        }
       } else {
         final input = find.byType(modern.TextField);
         final path = root['value']['@path'] as String;

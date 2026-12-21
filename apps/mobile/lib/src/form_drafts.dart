@@ -179,14 +179,27 @@ class FormDrafts {
       core.DataModel.resolvePath(binding['@path'] as String, base) == path;
 
   void reset(String id, String path) {
-    _active[id]?.edits.removeWhere(
-      (key, _) =>
-          path.isEmpty ||
-          path == '/' ||
-          key == path ||
-          key.startsWith('$path/') ||
-          key.isNotEmpty && path.startsWith('$key/'),
-    );
+    String normalized(String pointer) =>
+        pointer.split('/').where((s) => s.isNotEmpty).join('/');
+    final update = normalized(path);
+    bool affects(String pointer) {
+      final target = normalized(pointer);
+      return update.isEmpty ||
+          target == update ||
+          target.startsWith('$update/') ||
+          target.isNotEmpty && update.startsWith('$target/');
+    }
+
+    _active[id]?.edits.removeWhere((key, edit) {
+      if (affects(key)) return true;
+      // A patch can replace the identity of a positional row without
+      // touching the field. Never reuse that edit's original value or row
+      // snapshot for a later edit at the same index.
+      return edit.binding.rows?.entries.any(
+            (row) => affects(row.value.snapshot ? row.key : '${row.key}/id'),
+          ) ??
+          false;
+    });
     if (_active[id]?.edits.isEmpty == true) _active.remove(id);
   }
 

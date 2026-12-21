@@ -275,7 +275,7 @@ List<CatalogImplementation> nativeCatalogs(
                       child: modern.Material(
                         type: modern.MaterialType.transparency,
                         child: clock
-                            ? WallTimeInput(props)
+                            ? WallTimeInput(props, node)
                             : component.builder(
                                 context,
                                 node,

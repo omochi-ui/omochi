@@ -907,7 +907,18 @@ test('only an omitted @index offset defaults to zero in the clicked row', async 
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ action: { context: { input: 1 } } });
   expect(errors).toHaveLength(2);
-  const invalid = [{ '@path': '/n' }, false, null, '', '  ', 'Infinity', '2x'];
+  const invalid = [
+    { '@path': '/n' },
+    false,
+    null,
+    '',
+    '  ',
+    'Infinity',
+    '2x',
+    '0x10',
+    '0b10',
+    '0o10',
+  ];
   for (const offset of invalid) {
     surface.dataModel.set('/rows/1/offset', offset);
     await relative();
@@ -925,7 +936,7 @@ test('only an omitted @index offset defaults to zero in the clicked row', async 
   expect(sent).toHaveLength(3);
   expect(sent[1]).toMatchObject({ action: { context: { input: 11 } } });
   expect(sent[2]).toMatchObject({ action: { context: { input: 21 } } });
-  for (const offset of ['2', '2.5']) {
+  for (const offset of ['2', '2.5', ' -.5 ', '+4.2e-1']) {
     surface.dataModel.set('/rows/1/offset', offset);
     await relative();
     expect(sent.at(-1)).toMatchObject({
