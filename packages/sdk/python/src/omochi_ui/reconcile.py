@@ -185,7 +185,16 @@ def _draft_parents(
                 submitted_drafts.add(path)
                 if path in inherited:
                     selections.add(path)
-            parents.update(ancestors)
+            for parent in ancestors:
+                # A draft written through an index creates a missing parent as an array.
+                segment = path[len(parent) + 1 :].partition("/")[0]
+                if (
+                    _is_array_index(segment)
+                    and _lookup(previous.data, parent) is ...
+                    and isinstance(_lookup(data, parent), dict)
+                ):
+                    raise DeclarationError("draft parent may already be an array")
+                parents.add(parent)
     return parents
 
 

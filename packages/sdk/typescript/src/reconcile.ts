@@ -27,6 +27,18 @@ interface SurfaceSnapshot {
 
 const clone = <T>(value: T): T => structuredClone(value);
 
+// Python and Rust compare Unicode scalars. The JS default compares UTF-16 units.
+function compareKeys(left: string, right: string): number {
+  let i = 0;
+  while (i < left.length && i < right.length) {
+    const a = left.codePointAt(i)!;
+    const b = right.codePointAt(i)!;
+    if (a !== b) return a - b;
+    i += a > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
+}
+
 function equal(
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -219,7 +231,17 @@ function draftParents(
         submittedDrafts.add(path);
         if (prior.has(path)) selections.add(path);
       }
-      for (const parent of ancestors) parents.add(parent);
+      for (const parent of ancestors) {
+        // A draft written through an index creates a missing parent as an array.
+        const next = path.slice(parent.length + 1).split('/', 1)[0]!;
+        if (
+          isArrayIndex(next) &&
+          lookup(previous.data, parent) === undefined &&
+          object(lookup(data, parent))
+        )
+          throw new DeclarationError('draft parent may already be an array');
+        parents.add(parent);
+      }
     }
   }
   return parents;
@@ -274,7 +296,7 @@ function dataDiff(
       return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
-    ].sort();
+    ].sort(modern ? compareKeys : undefined);
     if (creating) {
       // A numeric first write would create an array on a client with no draft.
       const first = keys.findIndex((key) => !isArrayIndex(key));
@@ -387,7 +409,7 @@ export class Reconciler {
           ...Object.keys(previous.locals),
           ...Object.keys(declaration.locals),
         ]),
-      ].sort();
+      ].sort(this.version === '1.0' ? compareKeys : undefined);
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)
           ? previous.locals[key]

@@ -2712,7 +2712,7 @@
               "input": {
                 "call": "formatString",
                 "args": {
-                  "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café}"
+                  "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café} ${/\u0558}"
                 }
               }
             }
@@ -2768,7 +2768,7 @@
                     "input": {
                       "@call": "formatString",
                       "args": {
-                        "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café}"
+                        "value": "\\${/profile/name} says ${/other} ${/नाम} ${/Café} ${/\u0558}"
                       }
                     }
                   }
@@ -2985,6 +2985,133 @@
         "status": "ready",
         "0": "zero"
       }
+    }
+  },
+  {
+    "name": "a missing parent may already be an array on the client",
+    "binding": "/profile/0/name",
+    "before": {},
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/0/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "status": "ready"
+      }
+    },
+    "after": {
+      "status": "ready"
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/status",
+          "value": "ready"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": [
+      {
+        "name": "Alice"
+      }
+    ]
+  },
+  {
+    "name": "a numeric key under an existing object stays an object key",
+    "binding": "/profile/0/name",
+    "before": {
+      "profile": {}
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/0/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "status": "ready"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/status",
+          "value": "ready"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "0": {
+        "name": "Alice"
+      },
+      "status": "ready"
+    }
+  },
+  {
+    "name": "apply sibling patches in Unicode scalar order",
+    "binding": "/profile/name",
+    "before": {},
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "😀": 1,
+        "\ue000": 2
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/\ue000",
+          "value": 2
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/😀",
+          "value": 1
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Alice",
+      "😀": 1,
+      "\ue000": 2
     }
   }
 ]

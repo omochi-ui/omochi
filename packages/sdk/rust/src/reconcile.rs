@@ -130,7 +130,7 @@ impl Reconciler {
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
                 selections = std::mem::take(&mut current.selections);
                 let parents =
-                    draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts);
+                    draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)?;
                 selections.extend(submitted_drafts.intersection(&old.selections).cloned());
                 parents
             } else {
@@ -368,7 +368,7 @@ fn draft_parents(
     before: &Value,
     after: &Value,
     submitted_drafts: &mut BTreeSet<String>,
-) -> BTreeSet<String> {
+) -> Result<BTreeSet<String>> {
     let mut candidates = old.clone();
     // Builder inputs can also be consumed directly by action contexts.
     if let Some(inputs) = before["inputs"].as_object() {
@@ -407,10 +407,25 @@ fn draft_parents(
                 }
                 submitted_drafts.insert(path.clone());
             }
-            parents.extend(ancestors.map(str::to_owned));
+            for parent in ancestors {
+                // A draft written through an index creates a missing parent as an array.
+                let next = path[parent.len() + 1..]
+                    .split('/')
+                    .next()
+                    .unwrap_or_default();
+                if crate::snapshot::is_array_index(next)
+                    && before.pointer(parent).is_none()
+                    && after.pointer(parent).is_some_and(Value::is_object)
+                {
+                    return Err(Error::Declaration(
+                        "draft parent may already be an array".into(),
+                    ));
+                }
+                parents.insert(parent.to_owned());
+            }
         }
     }
-    parents
+    Ok(parents)
 }
 
 fn data_diff(

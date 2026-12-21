@@ -1,3 +1,4 @@
+import { a2uiIdentifier } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -29,7 +30,14 @@ function formatPaths(value: JsonValue | undefined): string[] {
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
-    if (end < 0 || !/^[\p{XID_Continue}./-]+$/u.test(path)) return ['/'];
+    // A valid first character lets the pinned table check the remaining
+    // non-separators as XID_Continue, just as in the Python SDK.
+    if (
+      end < 0 ||
+      !path ||
+      !a2uiIdentifier.test('_' + path.replace(/[./-]/g, ''))
+    )
+      return ['/'];
     paths.push(path);
   }
   return paths;
