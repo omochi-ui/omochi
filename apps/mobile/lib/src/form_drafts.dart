@@ -15,27 +15,35 @@ typedef _Edit = ({
 });
 typedef _Draft = ({String? form, Map<String, _Edit> edits});
 
-typedef DraftBinding = ({String base, String? row, bool present});
+typedef DraftRow = ({bool snapshot, String identity});
+typedef DraftBinding = ({
+  String base,
+  Map<String, DraftRow>? rows,
+  bool present,
+});
 
 // Capture before the first write: null and an absent property are different
 // defaults. A map key identifies its row. For positional arrays, also check
 // the row's ID, or the original row when no ID is provided.
 DraftBinding draftBinding(core.DataModel model, String base, String path) {
-  var identity = '';
-  if (base != '/') {
-    final parent = model.get(base.substring(0, base.lastIndexOf('/')));
-    final row = model.get(base);
+  final rows = <String, DraftRow>{};
+  final present = model.hasPath(path);
+  if (base == '/') return (base: base, rows: rows, present: present);
+  var prefix = '';
+  var size = 0;
+  for (final segment in base.split('/').skip(1)) {
+    final parent = model.get(prefix);
+    prefix = '$prefix/$segment';
+    if (parent is! List && prefix != base) continue;
+    final row = model.get(prefix);
     final key = row is Map ? row['id'] : null;
-    identity = jsonEncode([
-      parent is List,
-      if (key is String || key is num) key else if (parent is List) row,
-    ]);
+    final snapshot = parent is List && key is! String && key is! num;
+    final identity = jsonEncode([parent is List, snapshot ? row : key]);
+    size += prefix.length + identity.length;
+    if (size > 32768) return (base: base, rows: null, present: present);
+    rows[prefix] = (snapshot: snapshot, identity: identity);
   }
-  return (
-    base: base,
-    row: identity.length <= 32768 ? identity : null,
-    present: model.hasPath(path),
-  );
+  return (base: base, rows: rows, present: present);
 }
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
@@ -109,7 +117,7 @@ class FormDrafts {
         value: null,
         component: '',
         options: null,
-        binding: (base: '/', row: null, present: false),
+        binding: (base: '/', rows: null, present: false),
       );
       return;
     }
@@ -120,9 +128,22 @@ class FormDrafts {
         : v is String || v is num || v is bool;
     final binding = component.properties['value'];
     final initial = old?.binding ?? location;
+    // A second edit in the same positional row sees the first edit in
+    // the live model. Compare each shared ancestor with its first snapshot.
+    final rows = location.rows;
+    if (old == null && rows != null) {
+      rows.updateAll((prefix, row) {
+        if (!row.snapshot) return row;
+        for (final edit in fields.values) {
+          final first = edit.binding.rows?[prefix];
+          if (first != null && first.snapshot) return first;
+        }
+        return row;
+      });
+    }
     final safe =
         initial.present &&
-        initial.row != null &&
+        initial.rows != null &&
         initial.base == location.base &&
         (original == null || supported(original)) &&
         supported(value) &&
@@ -195,11 +216,16 @@ class FormDrafts {
       final edit = entry.value;
       final component = surface.componentsModel.get(edit.component);
       final binding = component?.properties['value'];
+      final current = draftBinding(
+        surface.dataModel,
+        edit.binding.base,
+        entry.key,
+      );
       if (edit.value == null ||
           component == null ||
           !_matches(binding, edit.binding.base, entry.key) ||
-          draftBinding(surface.dataModel, edit.binding.base, entry.key) !=
-              edit.binding ||
+          !current.present ||
+          !mapEquals(current.rows, edit.binding.rows) ||
           !_same(surface.dataModel.get(entry.key), edit.original)) {
         continue;
       }
