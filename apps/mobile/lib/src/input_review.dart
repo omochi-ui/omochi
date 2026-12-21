@@ -11,6 +11,42 @@ class InputReview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labels = messagesFor(context);
+    if (hub.awaitingDraftData(id)) {
+      // A surface with no data has no final replay frame. Keep a deliberate
+      // escape hatch without treating an incomplete form as a mismatch.
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(labels.waitingForForm),
+            TextButton(
+              onPressed: () async {
+                final discard = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    content: Text(labels.discardWaitingDraft),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(labels.cancel),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(labels.discardDraft),
+                      ),
+                    ],
+                  ),
+                );
+                if (context.mounted && discard == true) {
+                  hub.reviewInput(id, restore: false, discardPending: true);
+                }
+              },
+              child: Text(labels.discardDraft),
+            ),
+          ],
+        ),
+      );
+    }
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

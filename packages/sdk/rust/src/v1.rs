@@ -182,7 +182,11 @@ fn encode(
     if kind == Some("expression")
         || matches!(
             path,
-            "accessibility.label"
+            "@accessibility.label"
+                | "@accessibility.description"
+                | "@accessibility.hidden"
+                | "@checks.*.condition"
+                | "accessibility.label"
                 | "accessibility.description"
                 | "accessibility.hidden"
                 | "checks.*.condition"
@@ -300,19 +304,18 @@ fn properties(
     props
         .iter()
         .map(|(name, v)| {
-            let name = match name.as_str() {
-                "@checks" if !props.contains_key("checks") => "checks",
-                other => other,
-            };
-            if matches!(name, "id" | "component") || name.starts_with('@') {
-                return Err(Error::Declaration("reserved component property".into()));
-            }
             let roles = if catalog == BASIC_V1 {
                 &[][..]
             } else {
                 sites.get(component).copied().unwrap_or_default()
             };
-            let custom = roles.iter().any(|(field, _)| *field == name);
+            let custom_field = |key: &str| roles.iter().any(|(field, _)| *field == key);
+            let common = matches!(name.as_str(), "@accessibility" | "@checks")
+                && (custom_field(&name[1..]) || !props.contains_key(&name[1..]));
+            if matches!(name.as_str(), "id" | "component") || name.starts_with('@') && !common {
+                return Err(Error::Declaration("reserved component property".into()));
+            }
+            let custom = custom_field(name);
             if name == "catalogId" && !custom && v != catalog {
                 return Err(Error::Declaration("component catalog mismatch".into()));
             }
@@ -321,7 +324,7 @@ fn properties(
             if custom {
                 return Ok((name.to_owned(), value));
             }
-            let key = match name {
+            let key = match name.as_str() {
                 "metadata" | "accessibility" | "checks" | "catalogId" => format!("@{name}"),
                 _ => name.to_owned(),
             };

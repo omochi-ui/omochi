@@ -153,6 +153,30 @@ fn invalid_call_preserves_unsent_data() {
 }
 
 #[test]
+fn sparse_patches_charge_only_new_null_gaps() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    for case in fixture["sparsePatches"].as_array().unwrap() {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"s","catalogId":"test","dataModel":case["root"]
+            }}))
+            .unwrap();
+        let before = snapshot.messages();
+        let result = snapshot.apply(&json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"s","path":case["path"],"value":5
+        }}));
+        assert_eq!(result.is_ok(), case["accepted"], "{case}");
+        if result.is_err() {
+            assert_eq!(snapshot.messages(), before);
+        }
+    }
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(

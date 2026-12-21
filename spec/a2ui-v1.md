@@ -80,12 +80,19 @@ button.weight = Some(1.0);
 
 ### Declarations
 
-A2UI 1.0 component IDs, component names and metadata extension names use
+A2UI 1.0 component IDs, component names, ordinary function names and metadata extension names use
 Unicode 18.0 XID_Start (or underscore) followed by XID_Continue characters.
-The Python and TypeScript alphabets are generated from the Rust SDK's pinned
+The Python, TypeScript and Flutter alphabets are generated from the Rust SDK's pinned
 `unicode-ident` data. To update them together after changing that pin, run
 `UPDATE_A2UI_XID=1 cargo test --manifest-path packages/sdk/rust/Cargo.toml --test xid`.
 See the [Unicode data license](UNICODE-LICENSE.txt).
+
+Web Core 0.18 also checks identifiers using the host JavaScript engine's
+Unicode tables. For interoperability, use characters recognized by every
+target runtime. For example, an extension name starting with U+0558 passes
+the SDK's Unicode 18 check but fails Web Core validation on Bun 1.4.5.
+A successful SDK snapshot alone does not guarantee replay on an engine
+with older tables.
 
 Keep IR v2 keys. The wire ID for root is `root`. For every other key use
 `x` followed by lowercase hex of the UTF-8 bytes without normalization.

@@ -23,6 +23,16 @@ class AppMessagesEn extends AppMessages {
       'Reconnected. Input values were reset. Review before sending.';
 
   @override
+  String get waitingForForm => 'Waiting for the form and its values…';
+
+  @override
+  String get discardDraft => 'Discard edits';
+
+  @override
+  String get discardWaitingDraft =>
+      'Discard your unsent edits before the form has finished loading?';
+
+  @override
   String skippedDraft(Object field) {
     return 'Cannot restore $field. Its current value will be kept.';
   }

@@ -208,6 +208,13 @@ impl Drop for SnapshotLease {
 }
 
 pub(crate) fn snapshot_bytes(snapshot: &A2uiSnapshot, native: bool) -> anyhow::Result<usize> {
+    // Plain /ws replays merged roots as one frame. Check the same frame
+    // limit during admission, even when every incremental patch would fit.
+    let message_limit = if native {
+        MAX_RENDER_MESSAGE
+    } else {
+        omochi_protocol::MAX_FRAME_BYTES
+    };
     // Serialize/count one replay message at a time rather than materializing the
     // whole service into another Vec<Value> just to account it.
     let mut cursor = SnapshotCursor::default();
@@ -215,7 +222,7 @@ pub(crate) fn snapshot_bytes(snapshot: &A2uiSnapshot, native: bool) -> anyhow::R
     let mut first = true;
     while let Some(message) = snapshot.next_message(&mut cursor) {
         let size = serde_json::to_vec(&message)?.len();
-        if native && size > MAX_RENDER_MESSAGE {
+        if size > message_limit {
             return Err(CapacityError::MessageLimit.into());
         }
         if native && let Some(surface) = crate::scoped::surface_id(&message) {

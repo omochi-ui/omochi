@@ -88,7 +88,11 @@ impl Backend {
                             continue;
                         }
                         let mut state = shared.state.lock().await;
-                        apply_snapshot(Arc::make_mut(&mut state.snapshot),&value)?;
+                        // Admission measures the merged replay after applying the
+                        // patch. Preserve the last replayable state on failure.
+                        let mut candidate = (*state.snapshot).clone();
+                        apply_snapshot(&mut candidate, &value)?;
+                        state.snapshot = Arc::new(candidate);
                         let surface = surface_id(&value).context("missing Surface")?.to_owned();
                         let scope = if value.get("deleteSurface").is_some() {
                             // Validation above still runs for a no-op delete. Do not
