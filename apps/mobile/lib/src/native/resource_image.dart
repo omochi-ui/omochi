@@ -264,9 +264,10 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
-              if (v1 && component.name == 'DateTimeInput') {
-                props = dateTimeProps(props);
-              }
+              final clock =
+                  v1 &&
+                  component.name == 'DateTimeInput' &&
+                  props.boolean('enableTime') == true;
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)
@@ -277,12 +278,14 @@ List<CatalogImplementation> nativeCatalogs(
                       ],
                       child: modern.Material(
                         type: modern.MaterialType.transparency,
-                        child: component.builder(
-                          context,
-                          node,
-                          props,
-                          buildChild,
-                        ),
+                        child: clock
+                            ? WallTimeInput(props)
+                            : component.builder(
+                                context,
+                                node,
+                                props,
+                                buildChild,
+                              ),
                       ),
                     );
               // Guard each child of a layout independently so a player can

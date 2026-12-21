@@ -28,20 +28,25 @@ typedef DraftBinding = ({
 DraftBinding draftBinding(core.DataModel model, String base, String path) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
-  if (base == '/') return (base: base, rows: rows, present: present);
-  var prefix = '';
   var size = 0;
-  for (final segment in base.split('/').skip(1)) {
-    final parent = model.get(prefix);
-    prefix = '$prefix/$segment';
-    if (parent is! List && prefix != base) continue;
-    final row = model.get(prefix);
-    final key = row is Map ? row['id'] : null;
-    final snapshot = parent is List && key is! String && key is! num;
-    final identity = jsonEncode([parent is List, snapshot ? row : key]);
-    size += prefix.length + identity.length;
-    if (size > 32768) return (base: base, rows: null, present: present);
-    rows[prefix] = (snapshot: snapshot, identity: identity);
+  // An absolute binding can reach an array outside its template, even
+  // when the field itself is at the root. Check both sets of ancestors.
+  for (final target in {base, path}) {
+    var prefix = '';
+    for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
+      final parent = model.get(prefix);
+      prefix = '$prefix/$segment';
+      if (rows.containsKey(prefix) || (parent is! List && prefix != base)) {
+        continue;
+      }
+      final row = model.get(prefix);
+      final key = row is Map ? row['id'] : null;
+      final snapshot = parent is List && key is! String && key is! num;
+      final identity = jsonEncode([parent is List, snapshot ? row : key]);
+      size += prefix.length + identity.length;
+      if (size > 32768) return (base: base, rows: null, present: present);
+      rows[prefix] = (snapshot: snapshot, identity: identity);
+    }
   }
   return (base: base, rows: rows, present: present);
 }
