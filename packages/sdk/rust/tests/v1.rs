@@ -9,6 +9,7 @@ fn catalog_sites() {
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
             ("catalogId", "literal"),
             ("metadata", "literal"),
+            ("targets.*", "child"),
             ("accessibility", "literal"),
             ("accessibility.label", "child"),
             ("checks", "literal"),
@@ -25,20 +26,29 @@ fn catalog_sites() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
     let custom = &basic["custom"];
-    let mut ui = Ui::new("main", "urn:test:catalog");
-    ui.text_with(
-        "A",
-        omochi_ui::TextOptions {
-            key: Some("a".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+    let build_ui = || {
+        let mut ui = Ui::new("main", "urn:test:catalog");
+        ui.text_with(
+            "A",
+            omochi_ui::TextOptions {
+                key: Some("a".into()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let messages = ui
+        ui.component("b", Badge(custom["props"].as_object().unwrap().clone()))
+            .unwrap();
+        ui
+    };
+    let messages = build_ui()
         .render(&mut Reconciler::with_version([], WireVersion::V1))
         .unwrap();
+    let (declaration, sites) = build_ui().build_with_sites();
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    assert_eq!(
+        reconciler.render_with_sites(declaration, &sites).unwrap(),
+        messages
+    );
     assert_eq!(
         messages[1]["updateComponents"]["components"][1],
         custom["expected"]
@@ -89,6 +99,28 @@ fn reconcile_v1() {
     assert_eq!(
         r.close("main"),
         vec![json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}})]
+    );
+}
+
+#[test]
+fn custom_check_calls_use_their_own_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.catalog_id = "urn:test:catalog".into();
+    declaration.root = serde_json::from_value(json!({
+        "key":"root","component":"Panel","props":{
+            "@checks":[{"condition":{"call":"formatString","args":{},"returnType":"boolean"}}]
+        }
+    }))
+    .unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(declaration)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][0]["@checks"][0]["condition"],
+        json!({"@call":"formatString","args":{}})
     );
 }
 

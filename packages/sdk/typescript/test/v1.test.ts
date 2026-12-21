@@ -35,6 +35,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   ];
   const messages = new Reconciler([], '1.0').render(declaration, [
     ['Badge', 'metadata', 'literal'],
+    ['Badge', 'targets.*', 'child'],
     ['Badge', 'accessibility', 'literal'],
     ['Badge', 'accessibility.label', 'child'],
     ['Badge', 'checks', 'literal'],
@@ -134,6 +135,32 @@ test('direct Button declarations require an action', () => {
     components: { action?: unknown }[];
   };
   assert.deepEqual(update.components.at(-1)?.action, { event });
+});
+
+test('validation result calls are accepted only for suitable Basic functions', () => {
+  const build = (call: string) => {
+    const ui = new UI('main', BASIC_CATALOG);
+    ui.textField('name', {
+      label: 'Name',
+      checks: [
+        {
+          condition: {
+            call,
+            args: { value: { path: '/inputs/name' } },
+            returnType: 'validationResult',
+          },
+        },
+      ],
+    });
+    return ui.build();
+  };
+  const reconciler = new Reconciler([], '1.0');
+  reconciler.render(build('required'));
+  assert.throws(
+    () => reconciler.render(build('formatString')),
+    /invalid check/,
+  );
+  assert.deepEqual(reconciler.render(build('required')), []);
 });
 
 test('direct TextField declarations require a value', () => {
