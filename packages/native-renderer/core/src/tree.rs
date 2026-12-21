@@ -410,13 +410,23 @@ impl Builder<'_> {
                     event
                         .get("context")
                         .map_or_else(|| Some(json!({})), |v| ctx.fields(v))
-                        .map(|context| Interaction::Event {
-                            user_message: event.get("userMessage").and_then(|expr| {
-                                dynamic_string(&ctx.eval(expr)?).map(std::borrow::Cow::into_owned)
-                            }),
-                            id: id.into(),
-                            name: event["name"].as_str().unwrap().into(),
-                            context,
+                        .and_then(|context| {
+                            // A missing summary binding is optional. A failed
+                            // call is an evaluation error, just as in context.
+                            let summary = &event["userMessage"];
+                            let user_message = match ctx.eval(summary) {
+                                Some(value) => {
+                                    dynamic_string(&value).map(std::borrow::Cow::into_owned)
+                                }
+                                None if summary.get("call").is_some() => return None,
+                                None => None,
+                            };
+                            Some(Interaction::Event {
+                                user_message,
+                                id: id.into(),
+                                name: event["name"].as_str().unwrap().into(),
+                                context,
+                            })
                         })
                 } else {
                     let f = &action["functionCall"];

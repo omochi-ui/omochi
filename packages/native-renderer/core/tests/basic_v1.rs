@@ -375,6 +375,40 @@ fn missing_required_field_still_shows_a_validation_message() {
 }
 
 #[test]
+fn failed_summary_calls_block_actions_but_missing_summary_bindings_are_optional() {
+    let index = json!({"@call":"@index","args":{"offset":{"@path":"offset"}}});
+    for summary in [
+        index.clone(),
+        json!({"@call":"required","args":{"value":index}}),
+        json!({"@path":"label"}),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&create(json!([
+            {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Button","child":"label","action":{"event":{
+                "name":"go","context":{"input":7},"userMessage":summary
+            }}},
+            {"id":"label","component":"Text","text":"Go"}
+        ]), json!({"items":[{},{"offset":2,"label":"ok"}]}))).unwrap();
+        let tree = panel.tree("main").unwrap();
+        let missing = &tree.children[0].key;
+        if summary.get("@call").is_some() {
+            assert!(!panel.can_activate("main", missing));
+            assert!(panel.activate_instance("main", missing).is_err());
+        } else {
+            let event = panel.activate_instance("main", missing).unwrap().unwrap();
+            assert!(event["action"].get("userMessage").is_none());
+        }
+        let event = panel
+            .activate_instance("main", &tree.children[1].key)
+            .unwrap()
+            .unwrap();
+        assert!(event["action"]["userMessage"].is_string());
+        assert_eq!(event["action"]["context"]["input"], 7);
+    }
+}
+
+#[test]
 fn required_propagates_nested_evaluation_errors_and_accepts_resolved_empty_values() {
     let mut panel = Panel::default();
     let index = json!({"@call":"@index","args":{"offset":{"@path":"offset"}}});
