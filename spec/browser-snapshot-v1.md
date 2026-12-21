@@ -176,11 +176,14 @@ overlay, measuring the candidate without cloning/expanding it. It leaves root an
 value untouched. materialize traverses that overlay and clones the full result,
 never sharing mutable objects with either input. It may be called only after the
 caller reserves its measured output. Errors are fixed ProtocolError/CapacityExceeded
-messages. No schema parse or renderer dependency belongs in this helper. Preserve
-all pointer segments, including empty ones; canonical numeric indices match core,
-so 01 is an object key but not an array index. Root '' and '/' are special. Both
-consumers use the same operation and normalization semantics, not DataModel.set's
-nested-path parser.
+messages. No schema parse or renderer dependency belongs in this helper.
+
+For 1.0, discard empty pointer segments before decoding the keys. Thus `//x`
+and `/x/` both address `x` at the root. A path with no remaining segments
+addresses the root. Keep empty keys in object values. To change an empty key,
+replace the containing object and preserve its other fields. Canonical numeric
+indices match core, so `01` can be an object key but cannot index an array.
+Both consumers use the same operation and normalization semantics.
 
 ## Manager integration and failure ordering
 

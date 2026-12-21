@@ -251,6 +251,10 @@ fn shared_web_regex_checks_agree_in_field_and_button() {
         ("^[--0]+$", "/", "1"),
         ("^[^--0]+$", "1", "/"),
         ("^.{1,32768}$", "ABC", ""),
+        ("^.{1,32768}$", "ABC", "A\rB"),
+        ("^.{1,32768}$", "ABC", "A\nB"),
+        ("^.{1,32768}$", "ABC", "A\u{2028}B"),
+        ("^.{1,32768}$", "ABC", "A\u{2029}B"),
     ] {
         let mut field = catalog
             .iter()
@@ -314,12 +318,17 @@ fn word_boundaries_are_ascii_and_invalid_patterns_have_a_distinct_diagnostic() {
 fn trailing_slashes_and_current_row_are_shared_by_reads_edits_and_actions() {
     for (path, data) in [
         ("/name/", json!({"name":"Initial"})),
+        (
+            "/person//name",
+            json!({"person":{"name":"Initial","":{"name":"old"}}}),
+        ),
+        ("//person///name//", json!({"person":{"name":"Initial"}})),
         (".", json!({"items":["Initial"]})),
     ] {
         let mut panel = Panel::default();
         let input = json!({"@path":path});
         let children = if path == "." {
-            json!({"componentId":"row","path":"/items/"})
+            json!({"componentId":"row","path":"//items/"})
         } else {
             json!(["row"])
         };
@@ -341,6 +350,84 @@ fn trailing_slashes_and_current_row_are_shared_by_reads_edits_and_actions() {
             .unwrap()
             .unwrap();
         assert_eq!(event["action"]["context"]["input"], "edited");
+    }
+}
+
+#[test]
+fn missing_required_field_still_shows_a_validation_message() {
+    let mut panel = Panel::default();
+    let value = json!({"@path":"/name"});
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"TextField","label":"Name","value":value,
+                 "@checks":[{"condition":{"@call":"required","args":{"value":value}}}]}
+            ]),
+            json!({}),
+        ))
+        .unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().errors,
+        ["This field is required."]
+    );
+    panel.edit("main", "root", json!("Ada")).unwrap();
+    assert!(panel.tree("main").unwrap().errors.is_empty());
+}
+
+#[test]
+fn required_propagates_nested_evaluation_errors_and_accepts_resolved_empty_values() {
+    let mut panel = Panel::default();
+    let index = json!({"@call":"@index","args":{"offset":{"@path":"offset"}}});
+    let required = |value: Value| json!({"@call":"required","args":{"value":value}});
+    panel.apply(&create(json!([
+        {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+        {"id":"row","component":"Button","child":"label","action":{"event":{"name":"go","context":{
+            "input":required(index), "empty":required(json!({"@path":"name"}))
+        }}}},
+        {"id":"label","component":"Text","text":"Go"}
+    ]), json!({"items":[{"name":""},{"name":"","offset":-1}]}))).unwrap();
+    let tree = panel.tree("main").unwrap();
+    let missing = &tree.children[0].key;
+    assert!(!panel.can_activate("main", missing));
+    assert!(panel.activate_instance("main", missing).is_err());
+    let event = panel
+        .activate_instance("main", &tree.children[1].key)
+        .unwrap()
+        .unwrap();
+    let context = &event["action"]["context"];
+    assert_eq!(context["input"], json!({"valid":true}));
+    assert_eq!(
+        context["empty"],
+        json!({"valid":false,"message":"This field is required."})
+    );
+}
+
+#[test]
+fn text_amounts_round_ties_away_from_zero_for_currency_and_numbers() {
+    let mut panel = Panel::default();
+    panel.set_locale("en-US").unwrap();
+    let value = json!({"@path":"/value"});
+    panel.apply(&create(json!([
+        {"id":"root","component":"Button","child":"label","action":{"event":{"name":"go","context":{
+            "money":{"@call":"formatCurrency","args":{"value":value,"currency":"USD","decimals":2}},
+            "defaultMoney":{"@call":"formatCurrency","args":{"value":value,"currency":"USD"}},
+            "integer":{"@call":"formatNumber","args":{"value":value,"decimals":0}}
+        }}}},
+        {"id":"label","component":"Text","text":"Go"}
+    ]),json!({}))).unwrap();
+    for (raw, money, integer) in [
+        ("3.145", "$3.15", "3"),
+        ("-3.145", "-$3.15", "-3"),
+        ("2.5", "$2.50", "3"),
+        ("-2.5", "-$2.50", "-3"),
+        ("3.144", "$3.14", "3"),
+    ] {
+        panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/value","value":raw}})).unwrap();
+        let event = panel.action("main", "root").unwrap();
+        let context = &event["action"]["context"];
+        assert_eq!(context["money"], money);
+        assert_eq!(context["defaultMoney"], money);
+        assert_eq!(context["integer"], integer);
     }
 }
 

@@ -1,6 +1,6 @@
 //! Locale-sensitive Basic Catalog functions use CLDR data on every backend.
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
-use fixed_decimal::Decimal;
+use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::Gregorian;
 use icu_datetime::{
     input::{Date, DateTime as CalendarDateTime, Time},
@@ -12,6 +12,10 @@ use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 use serde_json::Value;
 use writeable::TryWriteable;
+
+// Intl.NumberFormat rounds ties away from zero, including negative amounts.
+const HALF_EXPAND: SignedRoundingMode =
+    SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand);
 
 pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String> {
     let value = &args["value"];
@@ -59,7 +63,7 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
         }
     };
     if name == "formatNumber" {
-        number.round(-decimals.unwrap_or(3));
+        number.round_with_mode(-decimals.unwrap_or(3), HALF_EXPAND);
         if let Some(n) = decimals {
             number.pad_end(-n)
         } else {
@@ -93,7 +97,7 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
             .saturating_sub(1) as i16
     };
     let digits = decimals.unwrap_or_else(default_digits);
-    number.round(-digits);
+    number.round_with_mode(-digits, HALF_EXPAND);
     number.pad_end(-digits);
     number.sign = fixed_decimal::Sign::None;
     formatted.replace_range(

@@ -13,14 +13,21 @@ fn literal_key(key: &str) -> String {
 }
 
 pub(super) fn absolute(scope: &str, path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    if path.starts_with('/') {
-        trimmed.into()
-    } else if matches!(trimmed, "" | ".") {
-        scope.into()
-    } else {
-        format!("{scope}/{trimmed}")
+    if matches!(path.trim_end_matches('/'), "" | ".") && !path.starts_with('/') {
+        return scope.into();
     }
+    // Use the same 1.0 pointer as snapshot writes. Split before unescaping
+    // so that an encoded slash remains part of its key.
+    let mut result = if path.starts_with('/') {
+        String::new()
+    } else {
+        scope.to_owned()
+    };
+    for segment in path.split('/').filter(|s| !s.is_empty()) {
+        result.push('/');
+        result.push_str(segment);
+    }
+    result
 }
 
 pub(super) fn resolve_url(raw: &str, base: Option<&Url>, media: bool) -> Option<String> {
@@ -61,7 +68,7 @@ fn matches_pattern(pattern: &str, value: &str) -> Result<bool, &'static str> {
     // As in the SDK's web_pattern, keep Unicode literals and ranges but use
     // Web character classes. Match every escape so \\d stays a literal.
     static TOKEN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\.|\[\^?--|\[|\]|\{[0-9]+,[0-9]+\}").unwrap());
+        LazyLock::new(|| Regex::new(r"\\.|\[\^?--|\[|\]|\.|\{[0-9]+,[0-9]+\}").unwrap());
     let mut in_class = false;
     let pattern = TOKEN.replace_all(pattern, |m: &fancy_regex::Captures<'_, str>| {
         // Expanding .{1,32768} in the regex compiler exceeds its memory
@@ -90,6 +97,7 @@ fn matches_pattern(pattern: &str, value: &str) -> Result<bool, &'static str> {
                 in_class = false;
                 "]"
             }
+            "." if !in_class => r"[^\r\n\u2028\u2029]",
             r"\b" if in_class => r"\x08",
             r"\b" => r"(?:(?<=[a-zA-Z0-9_])(?![a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?=[a-zA-Z0-9_]))",
             r"\B" if !in_class => {
@@ -117,6 +125,10 @@ fn web_regex_shorthands_preserve_literals_and_escaped_backslashes() {
     assert!(!matches_pattern(r"^[\w\d]+$", "é５").unwrap());
     assert!(matches_pattern(r"^\\d$", r"\d").unwrap());
     assert!(matches_pattern(r"^[\b]$", "\x08").unwrap());
+    for pattern in [r"^[.]$", r"^\.$"] {
+        assert!(matches_pattern(pattern, ".").unwrap());
+        assert!(!matches_pattern(pattern, "x").unwrap());
+    }
     assert!(matches_pattern(r"^.{1,32768}$", &"日".repeat(4096)).unwrap());
     assert_eq!(
         matches_pattern(r"^.{1,32768}$", &"日".repeat(4097)),
@@ -201,6 +213,17 @@ impl Context<'_> {
     pub fn eval(&self, value: &Value) -> Option<Value> {
         self.resolve(value, 0)
     }
+    pub fn check(&self, condition: &Value) -> Value {
+        // A required field can be uninitialized when the form first renders.
+        // Only a check may turn that missing binding into a validation message.
+        self.eval(condition).unwrap_or_else(|| {
+            if condition["call"] == "required" && condition["args"]["value"].get("path").is_some() {
+                validation(false, "This field is required.")
+            } else {
+                Value::Null
+            }
+        })
+    }
     fn resolve(&self, v: &Value, depth: usize) -> Option<Value> {
         if depth >= 80 {
             return None;
@@ -216,16 +239,6 @@ impl Context<'_> {
                 .cloned(),
             Value::Object(m) if m.contains_key("call") => {
                 let name = m["call"].as_str()?;
-                // A missing required argument is itself a negative validation result.
-                if name == "required" {
-                    let value = self.resolve(&v["args"]["value"], depth + 1);
-                    let valid = value.is_some_and(|v| {
-                        !(v.is_null()
-                            || v.as_str() == Some("")
-                            || v.as_array().is_some_and(Vec::is_empty))
-                    });
-                    return Some(validation(valid, "This field is required."));
-                }
                 if name == "@index" {
                     let index = self.index?;
                     let Some(offset) = v["args"].get("offset") else {
@@ -251,6 +264,12 @@ impl Context<'_> {
     fn call(&self, name: &str, a: &Value, depth: usize) -> Option<Value> {
         let v = &a["value"];
         match name {
+            // Only successfully evaluated arguments can yield a validation
+            // result. Missing bindings and failed calls propagate from resolve.
+            "required" => Some(validation(
+                !(v.is_null() || v.as_str() == Some("") || v.as_array().is_some_and(Vec::is_empty)),
+                "This field is required.",
+            )),
             "regex" => Some(match matches_pattern(a["pattern"].as_str()?, v.as_str()?) {
                 Ok(valid) => validation(valid, "Value does not match required pattern."),
                 Err(message) => validation(false, message),

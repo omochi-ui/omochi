@@ -320,7 +320,7 @@ impl Builder<'_> {
         if let Some(checks) = wire["checks"].as_array() {
             for check in checks {
                 let condition = &check["condition"];
-                let result = ctx.eval(condition).unwrap_or_default();
+                let result = ctx.check(condition);
                 if !boolean(&result) {
                     let explicit = check["message"].as_str();
                     let returned = result["message"].as_str();
