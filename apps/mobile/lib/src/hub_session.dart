@@ -370,6 +370,15 @@ class HubSession extends ChangeNotifier {
           (key == 'deleteSurface' || key == 'createSurface')) {
         _drafts.retract(id, existing);
       }
+      // Repeating an ID (or another scalar in an unkeyed row) leaves
+      // sibling drafts bound to the same row. A null patch can delete a key.
+      final path = key == 'updateDataModel'
+          ? body['path'] as String? ?? '/'
+          : null;
+      final repeated =
+          path != null &&
+          body['value'] != null &&
+          existing?.dataModel.get(path) == body['value'];
       renderer.processMessages(renderMessage);
       // Snapshot replay sends create, definitions, and the root model as
       // separate frames. An empty initial model still counts as received.
@@ -381,8 +390,8 @@ class HubSession extends ChangeNotifier {
       if (key == 'updateComponents') {
         _drafts.checkForm(id, renderer.model.getSurface(renderId)!);
       }
-      if (key == 'updateDataModel') {
-        _drafts.reset(id, body['path'] as String? ?? '/');
+      if (path != null) {
+        _drafts.reset(id, path, repeated: repeated);
       }
       if (key == 'createSurface') {
         // Install the complete validated root before mounting any widgets.

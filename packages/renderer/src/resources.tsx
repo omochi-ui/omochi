@@ -33,30 +33,30 @@ function BasicView({
   implementation,
   context,
   captureChange,
-  initialTime,
+  alternateDateTime,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
   captureChange?: (event: Event) => void;
-  initialTime?: string;
+  alternateDateTime?: string;
 }) {
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
   useLayoutEffect(() => {
     const element = host.current;
-    if (!element || !initialTime) return;
+    if (!element || !alternateDateTime) return;
     // Lit recognizes only an uppercase T. Supply the missing wall time
     // after its controls mount, without rewriting the model on display.
     let active = true;
     void element.updateComplete?.then(() => {
       const input = element.querySelector<HTMLInputElement>('input[type=time]');
-      if (active && input) input.value = initialTime;
+      if (active && input) input.value = alternateDateTime.slice(11, 16);
     });
     return () => {
       active = false;
     };
-  }, [context, initialTime]);
+  }, [context, alternateDateTime]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -297,12 +297,12 @@ export function createV1Catalog(policy: ImagePolicy) {
         // the wall clock through the browser's local time zone.
         const clock =
           typeof props.value === 'string'
-            ? /^(?:\d{4}-\d{2}-\d{2}([Tt ]))?(\d{2}:\d{2})((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2})?)?)$/.exec(
+            ? /^(?:\d{4}-\d{2}-\d{2}([Tt ]))?\d{2}:\d{2}((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2})?)?)$/.exec(
                 props.value,
               )
             : undefined;
         const separator = clock?.[1] ?? 'T';
-        const suffix = clock?.[3];
+        const suffix = clock?.[2];
         function editClock(event: Event) {
           const field = event.target;
           if (
@@ -334,7 +334,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={props.enableTime ? editClock : undefined}
-            initialTime={separator !== 'T' ? clock?.[2] : undefined}
+            alternateDateTime={separator !== 'T' ? clock?.[0] : undefined}
           />
         );
       },
