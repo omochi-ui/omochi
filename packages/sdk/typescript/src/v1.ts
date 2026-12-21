@@ -22,14 +22,11 @@ function definedEntries(value: JsonObject) {
   return Object.entries(value).filter(([, item]) => item !== undefined);
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
-  if (!value || typeof value !== 'object') return value;
-  const entries = definedEntries(value);
-  const keys = entries.map(([key]) => key);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
-    return { '@path': value.path };
-  if (
+function isCall(
+  value: JsonObject,
+  keys: string[],
+): value is JsonObject & { call: string; args: JsonObject } {
+  return (
     Object.hasOwn(value, 'call') &&
     typeof value.call === 'string' &&
     Object.hasOwn(value, 'args') &&
@@ -37,7 +34,36 @@ export function expression(value: JsonValue): JsonValue {
     typeof value.args === 'object' &&
     !Array.isArray(value.args) &&
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
+  );
+}
+
+function hasVoidCall(value: JsonValue, catalog: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (
+    !Array.isArray(value) &&
+    isCall(
+      value,
+      definedEntries(value).map(([k]) => k),
+    )
   ) {
+    if (
+      value.returnType === 'void' ||
+      (catalog === BASIC_V1 && value.call === 'openUrl')
+    )
+      return true;
+    value = value.args;
+  }
+  return Object.values(value).some((item) => hasVoidCall(item, catalog));
+}
+
+export function expression(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map(expression);
+  if (!value || typeof value !== 'object') return value;
+  const entries = definedEntries(value);
+  const keys = entries.map(([key]) => key);
+  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+    return { '@path': value.path };
+  if (isCall(value, keys)) {
     const result: JsonObject = { '@call': value.call };
     result.args = fields(value.args);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
@@ -211,6 +237,11 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
+      if (
+        (path === 'checks.*.condition' || path === '@checks.*.condition') &&
+        hasVoidCall(value, catalog)
+      )
+        throw new DeclarationError('void call in check condition');
       const result = expression(value);
       validateCalls(result, catalog, scope);
       return result;
@@ -428,10 +459,16 @@ function safeRepeats(pattern: string) {
         repeated = unbounded;
         if (unbounded && (atom.ambiguous || overlap(previous, atom.chars)))
           safe = false;
-        const optional = atom.empty || /^[*?]|\{0[,}]/.test(q);
+        const bounds = /^\{([0-9]+)(?:,([0-9]*))?\}/.exec(q);
+        const fromZero = bounds !== null && Number(bounds[1]) === 0;
+        const emptyRange =
+          fromZero &&
+          (bounds[2] === undefined ||
+            (bounds[2] !== '' && Number(bounds[2]) === 0));
+        const optional = atom.empty || /^[*?]/.test(q) || fromZero;
         if (!optional) previous.clear();
         if (unbounded) for (const n of atom.chars) previous.add(n);
-        if (!/^\{0(?:,0)?\}/.test(q)) {
+        if (!emptyRange) {
           if (nullable) for (const n of atom.first) branch.add(n);
           for (const n of atom.chars) chars.add(n);
         }
@@ -530,8 +567,13 @@ export function basic(component: string, props: JsonObject): void {
     if (context?.input === null) delete context.input;
   }
   function extension(key: string, value: JsonValue) {
-    const metadata = (props['@metadata'] ??= {}) as JsonObject;
-    const extensions = (metadata.extensions ??= {}) as JsonObject;
+    if (!Object.hasOwn(props, '@metadata')) props['@metadata'] = {};
+    const metadata = props['@metadata'];
+    if (!record(metadata)) throw new DeclarationError('invalid metadata');
+    if (!Object.hasOwn(metadata, 'extensions')) metadata.extensions = {};
+    const extensions = metadata.extensions;
+    if (!record(extensions))
+      throw new DeclarationError('invalid metadata extensions');
     if (Object.hasOwn(extensions, key))
       throw new DeclarationError('duplicate extension ' + key);
     extensions[key] = value;

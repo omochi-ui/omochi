@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Container
 from copy import deepcopy
@@ -18,14 +19,8 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
-def expression(value: Any) -> Any:
-    if isinstance(value, list):
-        return [expression(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    if value.keys() == {"path"} and isinstance(value["path"], str):
-        return {"@path": value["path"]}
-    if (
+def _is_call(value: dict[str, Any]) -> bool:
+    return (
         isinstance(value.get("call"), str)
         and isinstance(value.get("args"), dict)
         and value.keys()
@@ -35,7 +30,31 @@ def expression(value: Any) -> Any:
             "returnType",
             "catalogId",
         }
-    ):
+    )
+
+
+def _has_void_call(value: Any, catalog: str) -> bool:
+    if isinstance(value, list):
+        return any(_has_void_call(item, catalog) for item in value)
+    if not isinstance(value, dict):
+        return False
+    if _is_call(value):
+        if value.get("returnType") == "void" or (
+            catalog == BASIC_V1 and value["call"] == "openUrl"
+        ):
+            return True
+        value = value["args"]
+    return any(_has_void_call(item, catalog) for item in value.values())
+
+
+def expression(value: Any) -> Any:
+    if isinstance(value, list):
+        return [expression(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if value.keys() == {"path"} and isinstance(value["path"], str):
+        return {"@path": value["path"]}
+    if _is_call(value):
         result: dict[str, Any] = {"@call": value["call"]}
         result["args"] = {k: expression(v) for k, v in value["args"].items()}
         if "catalogId" in value:
@@ -265,12 +284,19 @@ def _safe_repeats(pattern: str) -> bool:
                 )
                 if unbounded and (alternatives or previous & consumed):
                     safe = False
-                optional = blank or q.startswith(("*", "?", "{0,", "{0}"))
+                bounds = re.match(r"\{([0-9]+)(?:,([0-9]*))?\}", q)
+                from_zero = empty_range = False
+                if bounds is not None:
+                    from_zero = int(bounds[1]) == 0
+                    empty_range = from_zero and (
+                        bounds[2] is None or (bounds[2] != "" and int(bounds[2]) == 0)
+                    )
+                optional = blank or q.startswith(("*", "?")) or from_zero
                 if not optional:
                     previous.clear()
                 if unbounded:
                     previous.update(consumed)
-                if not q.startswith(("{0}", "{0,0}")):
+                if not empty_range:
                     if nullable:
                         branch.update(starts)
                     chars.update(consumed)
@@ -386,6 +412,10 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
+            if path in ("checks.*.condition", "@checks.*.condition") and _has_void_call(
+                value, catalog
+            ):
+                raise DeclarationError("void call in check condition")
             encoded = expression(value)
             _validate_calls(encoded, catalog, scope)
             return encoded
@@ -508,7 +538,12 @@ def basic(component: str, props: dict[str, Any]) -> None:
             context.pop("input", None)
 
     def extension(key: str, value: Any) -> None:
-        extensions = props.setdefault("@metadata", {}).setdefault("extensions", {})
+        metadata = props.setdefault("@metadata", {})
+        if not isinstance(metadata, dict):
+            raise DeclarationError("invalid metadata")
+        extensions = metadata.setdefault("extensions", {})
+        if not isinstance(extensions, dict):
+            raise DeclarationError("invalid metadata extensions")
         if key in extensions:
             raise DeclarationError(f"duplicate extension {key}")
         extensions[key] = value
@@ -517,6 +552,15 @@ def basic(component: str, props: dict[str, Any]) -> None:
         extension("omochiHeading", props.pop("variant"))
     if component == "List" and "listStyle" in props:
         extension("omochiListStyle", props.pop("listStyle"))
+    if component == "Slider":
+        for name in ("value", "min", "max", "steps"):
+            number = props.get(name)
+            if isinstance(number, int) and not isinstance(number, bool):
+                props[name] = int(number)
+            elif isinstance(number, float):
+                if not math.isfinite(number):
+                    raise DeclarationError(f"invalid Slider {name}")
+                props[name] = float(number)
     if (
         "value" in props
         and not dynamic(value := props["value"])

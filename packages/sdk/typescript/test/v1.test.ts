@@ -84,7 +84,10 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
 });
 
 test('1.0 Basic Catalog maps headings, template references and checks', () => {
-  for (const { root, expected } of fixture('catalog')) {
+  for (const { root, expected } of [
+    ...fixture('catalog'),
+    fixture('basic').voidAction,
+  ]) {
     const { declaration } = fixture('basic');
     const messages = new Reconciler([], '1.0').render({ ...declaration, root });
     assert.deepEqual(messages[1]!.updateComponents, {

@@ -16,19 +16,36 @@ fn component_id(key: &str) -> String {
     id
 }
 
+fn is_call(obj: &JsonObject) -> bool {
+    obj.get("call").is_some_and(Value::is_string)
+        && obj.get("args").is_some_and(Value::is_object)
+        && obj
+            .keys()
+            .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
+}
+
+fn has_void_call(value: &Value, catalog: &str) -> bool {
+    match value {
+        Value::Object(obj) if is_call(obj) => {
+            value["returnType"] == "void"
+                || (catalog == BASIC_V1 && value["call"] == "openUrl")
+                || value["args"]
+                    .as_object()
+                    .is_some_and(|args| args.values().any(|item| has_void_call(item, catalog)))
+        }
+        Value::Object(obj) => obj.values().any(|item| has_void_call(item, catalog)),
+        Value::Array(items) => items.iter().any(|item| has_void_call(item, catalog)),
+        _ => false,
+    }
+}
+
 fn expression(value: &Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(expression).collect()),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
             json!({"@path":value["path"]})
         }
-        Value::Object(obj)
-            if value["call"].is_string()
-                && value["args"].is_object()
-                && obj.keys().all(|k| {
-                    matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId")
-                }) =>
-        {
+        Value::Object(obj) if is_call(obj) => {
             let mut result = json!({"@call":value["call"]});
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
@@ -186,6 +203,11 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
+        if matches!(path, "checks.*.condition" | "@checks.*.condition")
+            && has_void_call(value, catalog)
+        {
+            return Err(Error::Declaration("void call in check condition".into()));
+        }
         *value = expression(value);
         return validate_calls(value, catalog, scope);
     }
@@ -518,17 +540,21 @@ fn safe_repeats(pattern: &str) -> bool {
                 if unbounded && (atom.ambiguous || !previous.is_disjoint(&atom.chars)) {
                     return None;
                 }
-                let optional = atom.empty
-                    || q.starts_with(['*', '?'])
-                    || q.starts_with("{0,")
-                    || q.starts_with("{0}");
+                let bounds = q
+                    .strip_prefix('{')
+                    .and_then(|s| s.trim_end_matches('?').strip_suffix('}'))
+                    .map(|s| s.split_once(',').unwrap_or((s, s)));
+                let from_zero = bounds.is_some_and(|(lower, _)| lower.parse::<u32>() == Ok(0));
+                let empty_range =
+                    from_zero && bounds.is_some_and(|(_, upper)| upper.parse::<u32>() == Ok(0));
+                let optional = atom.empty || q.starts_with(['*', '?']) || from_zero;
                 if !optional {
                     previous.clear()
                 }
                 if unbounded {
                     previous.extend(&atom.chars)
                 }
-                if !q.starts_with("{0}") && !q.starts_with("{0,0}") {
+                if !empty_range {
                     if nullable {
                         branch.extend(atom.first)
                     }
