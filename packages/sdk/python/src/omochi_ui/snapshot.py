@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -21,8 +22,14 @@ def _string(v: Any) -> bool:
     return isinstance(v, str) or _expression(v)
 
 
+def _finite_number(v: Any) -> bool:
+    return (isinstance(v, int) and not isinstance(v, bool)) or (
+        isinstance(v, float) and math.isfinite(v)
+    )
+
+
 def _number(v: Any) -> bool:
-    return type(v) in (int, float) or _expression(v)
+    return _finite_number(v) or _expression(v)
 
 
 def _boolean(v: Any) -> bool:
@@ -47,11 +54,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
                 and (_string(value) or isinstance(value, (list, tuple)))
                 and all(
                     k not in args
-                    or (
-                        type(args[k]) in (int, float)
-                        and args[k] >= 0
-                        and args[k] % 1 == 0
-                    )
+                    or (_finite_number(args[k]) and args[k] >= 0 and args[k] % 1 == 0)
                     for k in ("min", "max")
                 )
             )
@@ -60,8 +63,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
                 {"value"} < keys <= {"value", "min", "max"}
                 and _number(value)
                 and all(
-                    k not in args or type(args[k]) in (int, float)
-                    for k in ("min", "max")
+                    k not in args or _finite_number(args[k]) for k in ("min", "max")
                 )
             )
         case "email" | "formatString":
@@ -110,7 +112,92 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
             return True
 
 
+_BASIC_ICONS = frozenset(
+    [
+        "accountCircle",
+        "add",
+        "arrowBack",
+        "arrowForward",
+        "attachFile",
+        "calendarToday",
+        "call",
+        "camera",
+        "check",
+        "close",
+        "delete",
+        "download",
+        "edit",
+        "event",
+        "error",
+        "fastForward",
+        "favorite",
+        "favoriteOff",
+        "folder",
+        "help",
+        "home",
+        "info",
+        "locationOn",
+        "lock",
+        "lockOpen",
+        "mail",
+        "menu",
+        "moreVert",
+        "moreHoriz",
+        "notificationsOff",
+        "notifications",
+        "pause",
+        "payment",
+        "person",
+        "phone",
+        "photo",
+        "play",
+        "print",
+        "refresh",
+        "rewind",
+        "search",
+        "send",
+        "settings",
+        "share",
+        "shoppingCart",
+        "skipNext",
+        "skipPrevious",
+        "star",
+        "starHalf",
+        "starOff",
+        "stop",
+        "upload",
+        "visibility",
+        "visibilityOff",
+        "volumeDown",
+        "volumeMute",
+        "volumeOff",
+        "volumeUp",
+        "warning",
+    ]
+)
+
+
+def _child_id(value: Any) -> bool:
+    return isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None
+
+
+def _valid_children(value: Any) -> bool:
+    if isinstance(value, (list, tuple)):
+        return all(_child_id(child) for child in value)
+    return (
+        isinstance(value, dict)
+        and value.keys() == {"componentId", "path"}
+        and _child_id(value["componentId"])
+        and isinstance(value["path"], str)
+    )
+
+
 def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
+    def optional(key: str, *choices: str) -> bool:
+        return key not in node or node[key] in choices
+
+    if "weight" in node and not _finite_number(node["weight"]):
+        return False
     if any(
         k in node and not _string(node[k])
         for k in ("text", "label", "placeholder", "url", "posterUrl", "description")
@@ -118,8 +205,53 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
         return False
     value = node.get("value")
     match kind:
+        case "Text":
+            return optional("variant", "caption", "body")
+        case "Image":
+            return optional(
+                "fit", "contain", "cover", "fill", "none", "scaleDown"
+            ) and optional(
+                "variant",
+                "icon",
+                "avatar",
+                "smallFeature",
+                "mediumFeature",
+                "largeFeature",
+                "header",
+            )
+        case "Row" | "Column" | "List":
+            return (
+                _valid_children(node.get("children"))
+                and optional("align", "start", "center", "end", "stretch")
+                and (
+                    optional("direction", "horizontal", "vertical")
+                    if kind == "List"
+                    else optional(
+                        "justify",
+                        "start",
+                        "center",
+                        "end",
+                        "stretch",
+                        "spaceAround",
+                        "spaceBetween",
+                        "spaceEvenly",
+                    )
+                )
+            )
+        case "Card":
+            return _child_id(node.get("child"))
+        case "Button":
+            return _child_id(node.get("child")) and optional(
+                "variant", "default", "primary", "borderless"
+            )
+        case "Modal":
+            return _child_id(node.get("trigger")) and _child_id(node.get("content"))
+        case "Divider":
+            return optional("axis", "horizontal", "vertical")
         case "TextField":
-            return _string(value)
+            return _string(value) and optional(
+                "variant", "longText", "number", "shortText", "obscured"
+            )
         case "DateTimeInput":
             return (
                 _string(value)
@@ -132,10 +264,14 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
         case "CheckBox":
             return _boolean(value)
         case "Slider":
+            steps = node.get("steps", 1)
             return (
                 _number(value)
-                and type(node.get("max")) in (int, float)
-                and type(node.get("min", 0)) in (int, float)
+                and _finite_number(node.get("max"))
+                and _finite_number(node.get("min", 0))
+                and _finite_number(steps)
+                and 1 <= steps <= 2**53 - 1
+                and steps % 1 == 0
             )
         case "Tabs":
             return (
@@ -144,8 +280,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                 and all(
                     isinstance(tab, dict)
                     and _string(tab.get("title"))
-                    and isinstance(tab.get("child"), str)
-                    and IDENTIFIER.fullmatch(tab["child"])
+                    and _child_id(tab.get("child"))
                     for tab in node["tabs"]
                 )
             )
@@ -158,6 +293,8 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                         and all(isinstance(x, str) for x in value)
                     )
                 )
+                and optional("variant", "multipleSelection", "mutuallyExclusive")
+                and optional("displayStyle", "checkbox", "chips")
                 and isinstance(node.get("filterable", False), bool)
                 and isinstance(node.get("options"), (list, tuple))
                 and all(
@@ -169,8 +306,12 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
             )
         case "Icon":
             icon = node.get("name")
-            return _string(icon) or (
-                isinstance(icon, dict) and _string(icon.get("svgPath"))
+            return (isinstance(icon, str) and icon in _BASIC_ICONS) or (
+                isinstance(icon, dict)
+                and (
+                    _string(icon.get("svgPath"))
+                    or ("@path" in icon and _expression(icon))
+                )
             )
         case _:
             return True
@@ -363,7 +504,7 @@ def _expression(value: Any) -> bool:
             return False
         if "offset" in args:
             offset = args["offset"]
-            if type(offset) not in (int, float) and not _expression(offset):
+            if not _number(offset):
                 return False
     return (
         isinstance(name, str)

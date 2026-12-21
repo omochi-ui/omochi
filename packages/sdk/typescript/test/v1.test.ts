@@ -36,6 +36,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   ];
   const messages = new Reconciler([], '1.0').render(declaration, [
     ['Badge', 'metadata', 'literal'],
+    ['Badge', 'targets.*', 'child'],
     ['Badge', 'accessibility', 'literal'],
     ['Badge', 'accessibility.label', 'child'],
     ['Badge', 'checks', 'literal'],
@@ -137,10 +138,53 @@ test('direct Button declarations require an action', () => {
   assert.deepEqual(update.components.at(-1)?.action, { event });
 });
 
+test('validation result calls are accepted only for suitable Basic functions', () => {
+  const build = (call: string) => {
+    const ui = new UI('main', BASIC_CATALOG);
+    ui.textField('name', {
+      label: 'Name',
+      checks: [
+        {
+          condition: {
+            call,
+            args: { value: { path: '/inputs/name' } },
+            returnType: 'validationResult',
+          },
+        },
+      ],
+    });
+    return ui.build();
+  };
+  const reconciler = new Reconciler([], '1.0');
+  reconciler.render(build('required'));
+  assert.throws(
+    () => reconciler.render(build('formatString')),
+    /invalid check/,
+  );
+  assert.deepEqual(reconciler.render(build('required')), []);
+});
+
 test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
   assert.equal(missing.value, undefined);
+});
+
+test('a rejected child ID leaves the pending data change for retry', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
+  declaration.data = { n: 0 };
+  r.render(declaration);
+  declaration.data.n = 1;
+  const root = { key: 'root', component: 'Card', props: { child: 23 } };
+  assert.throws(() => r.render({ ...declaration, root }));
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
+    },
+  ]);
 });
 
 test('invalid Basic calls preserve sibling data for a corrected retry', () => {
@@ -178,6 +222,17 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     path: '/',
     value: expectedData,
   });
+  for (const node of fixture('snapshot').invalidComponents) {
+    assert.throws(
+      () =>
+        snapshot.apply({
+          version: '1.0',
+          updateComponents: { surfaceId: 'main', components: [node] },
+        }),
+      JSON.stringify(node),
+    );
+    assert.deepEqual(snapshot.messages(), replay);
+  }
   const invalid = fixture('invalid');
   for (const message of [...invalid.schema, ...invalid.state, messages[0]]) {
     assert.throws(() => snapshot.apply(message));
