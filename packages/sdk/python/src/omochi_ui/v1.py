@@ -87,6 +87,10 @@ _CHILDREN = {
     "Button.child",
 }
 _COMMON = {
+    "@accessibility.label",
+    "@accessibility.description",
+    "@accessibility.hidden",
+    "@checks.*.condition",
     "accessibility.label",
     "accessibility.description",
     "accessibility.hidden",
@@ -372,7 +376,8 @@ def properties(
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
             result = {k: expression(v) for k, v in value.items()}
-            _validate_calls(result, catalog, scope)
+            for field_value in result.values():
+                _validate_calls(field_value, catalog, scope)
             return result
         site = component + "." + path
         if (
@@ -405,8 +410,11 @@ def properties(
 
     result = {}
     for name, value in props.items():
-        if name == "@checks" and "checks" not in props:
-            name = "checks"
+        if name in {"@accessibility", "@checks"} and (
+            name[1:] in custom or name[1:] not in props
+        ):
+            result[name] = encode(name, value)
+            continue
         if name in {"id", "component"} or name.startswith("@"):
             raise DeclarationError("reserved component property " + name)
         if name in custom:

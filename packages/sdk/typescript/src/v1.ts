@@ -98,6 +98,10 @@ const children = new Set([
   'Button.child',
 ]);
 const common = new Set([
+  '@accessibility.label',
+  '@accessibility.description',
+  '@accessibility.hidden',
+  '@checks.*.condition',
   'accessibility.label',
   'accessibility.description',
   'accessibility.hidden',
@@ -196,7 +200,8 @@ export function properties(
       !Array.isArray(value)
     ) {
       const result = fields(value);
-      validateCalls(result, catalog, scope);
+      for (const field of Object.values(result))
+        validateCalls(field, catalog, scope);
       return result;
     }
     const site = component + '.' + path;
@@ -239,7 +244,11 @@ export function properties(
   }
   return Object.fromEntries(
     definedEntries(props).map(([name, value]) => {
-      if (name === '@checks' && props.checks === undefined) name = 'checks';
+      if (name === '@accessibility' || name === '@checks') {
+        const alias = name.slice(1);
+        if (custom.has(alias) || props[alias] === undefined)
+          return [name, encode(name, value)];
+      }
       if (['id', 'component'].includes(name) || name.startsWith('@'))
         throw new DeclarationError('reserved component property ' + name);
       if (custom.has(name)) return [name, encode(segment(name), value)];
