@@ -322,9 +322,12 @@ async fn browser(socket: WebSocket, hub: Hub) {
                         }
                         handles.insert(id.to_owned(), handle.clone());
                     }
-                    if !matches!(tokio::time::timeout(Duration::from_secs(5),
-                        writer.send(Message::Text(message.to_string().into()))).await, Ok(Ok(()))) {
-                        break 1001;
+                    let write = writer.send(Message::Text(message.to_string().into()));
+                    tokio::select! {
+                        _ = hub.stop.cancelled() => break hub.close_code.load(std::sync::atomic::Ordering::Acquire),
+                        result = tokio::time::timeout(Duration::from_secs(5), write) => {
+                            if !matches!(result, Ok(Ok(()))) { break 1001; }
+                        }
                     }
                 }
                 if subscription.acknowledge(batch.sequence).is_err() { break 1013 }
@@ -511,7 +514,84 @@ async fn owners(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[tokio::test]
+    async fn preview_shutdown_interrupts_a_stalled_websocket_write() {
+        let (mut child, input) = tokio::io::duplex(65536);
+        let (hub, backend) = Hub::attach_stdio(input, tokio::io::sink());
+        let root = tempfile::tempdir().unwrap();
+        let (address, server) = serve(
+            HttpState {
+                hub: hub.clone(),
+                dashboards: DashboardStore::open(root.path().join("state")).unwrap(),
+                allow_origins: vec![],
+                assets: None,
+                presets: vec![],
+            },
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        let client = tokio::net::TcpSocket::new_v4().unwrap();
+        client.set_recv_buffer_size(4096).unwrap();
+        let stream = client.connect(address).await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async(format!("ws://{address}/ws"), stream)
+            .await
+            .unwrap();
+        let create =
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:test"}});
+        child
+            .write_all(format!("{create}\n").as_bytes())
+            .await
+            .unwrap();
+        assert!(socket.next().await.unwrap().unwrap().is_text());
+        // Leave the reader open but stop draining it. Replacing the same
+        // field stays below both the live and retained frame limits.
+        let patch = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/a","value":"a".repeat(2 * 1024 * 1024)}});
+        let line = format!("{patch}\n");
+        for _ in 0..3 {
+            child.write_all(line.as_bytes()).await.unwrap();
+        }
+        drop(child);
+        backend.await.unwrap().unwrap();
+        hub.shutdown();
+        server.await.unwrap().unwrap();
+        drop(socket);
+    }
+
+    #[tokio::test]
+    async fn preview_admits_only_updates_that_fit_on_plain_websocket_replay() {
+        let (mut child, input) = tokio::io::duplex(65536);
+        let (hub, backend) = Hub::attach_stdio(input, tokio::io::sink());
+        let create =
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:test"}});
+        child
+            .write_all(format!("{create}\n").as_bytes())
+            .await
+            .unwrap();
+        for path in ["/a", "/b"] {
+            let patch = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":"a".repeat(2 * 1024 * 1024)}});
+            child
+                .write_all(format!("{patch}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        drop(child);
+        let error = backend.await.unwrap().unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&CapacityError::MessageLimit));
+        // A new preview still gets the last admitted root, never a 1009.
+        let mut replay = hub.subscribe_browser().await.unwrap();
+        let first = replay.next_plain_frame().await.unwrap();
+        assert_eq!(first.message.as_deref(), Some(&create));
+        replay.acknowledge(first.sequence).unwrap();
+        let second = replay.next_plain_frame().await.unwrap();
+        let model = &second.message.as_deref().unwrap()["updateDataModel"]["value"];
+        assert_eq!(model["a"].as_str().unwrap().len(), 2 * 1024 * 1024);
+        assert!(model.get("b").is_none());
+    }
+
     #[tokio::test]
     async fn browser_api_preserves_crud_conflicts_sse_and_origin_checks() {
         let root = tempfile::tempdir().unwrap();

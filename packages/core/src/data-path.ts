@@ -3,6 +3,10 @@ import { isArrayIndex, MAX_PATH_INDICES } from './data-model.js';
 
 export { isArrayIndex, MAX_PATH_INDICES };
 export const MAX_JSON_DEPTH = 128;
+// The native JSON decoder requires container nesting strictly below 128.
+// A replayed data root sits inside the service frame, message and body.
+export const MAX_REPLAY_DEPTH = MAX_JSON_DEPTH - 1;
+export const REPLAY_BODY_DEPTH = 3;
 export const PROHIBITED_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
   'prototype',

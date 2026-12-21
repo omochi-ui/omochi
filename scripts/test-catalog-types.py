@@ -185,6 +185,55 @@ def main() -> None:
                 "multiple",
                 {
                     "Badge": BADGE,
+                    "RequiredOnly": {
+                        "required": ["metadata", "catalogId", "accessibility", "checks"]
+                    },
+                    "Target": {
+                        "allOf": [
+                            {
+                                "properties": {"id": {}, "component": {}},
+                                "additionalProperties": {
+                                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+                                },
+                            },
+                            {
+                                "properties": {"target": {"type": "string"}},
+                                "required": ["another"],
+                            },
+                        ]
+                    },
+                    "Product": {
+                        "properties": {
+                            "@accessibility": {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"
+                            },
+                            "interaction": {
+                                "allOf": [
+                                    {
+                                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Action"
+                                    },
+                                    {"type": "object", "additionalProperties": {}},
+                                ]
+                            },
+                            "binding": {
+                                "oneOf": [
+                                    {"type": "string"},
+                                    {
+                                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+                                    },
+                                ]
+                            },
+                        },
+                        "required": ["@accessibility"],
+                    },
+                    "Mixed": {
+                        "allOf": [
+                            {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon"
+                            },
+                            {"properties": {"accessibility": {"type": "object"}}},
+                        ]
+                    },
                     "Empty": {
                         "properties": {
                             "checks": {"type": "string"},
@@ -269,6 +318,14 @@ other.component("Empty", key="x61")
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
     metadata="display", catalogId="private", target="x61", title={"path": "/title"},
     byChild={"selected": "x61", "other": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
+other.component("RequiredOnly",key="c", metadata="display", catalogId="private", accessibility={},checks=[])
+other.component("Target",key="d", target="x61",another="x61")
+from catalog import ProductProps, MixedProps
+product: ProductProps = {"@accessibility":{"label":"Hi"}, "binding":{"path":"/input"},
+    "interaction":{"event":{"name":"go","context":{"@call":"@index","input":{"path":"/state"}}, "userMessage":{"path":"/name"}}}}
+other.component("Product",key="e", **product)
+mixed: MixedProps = {"accessibility":{"label":{"path":"literal"}}, "@accessibility":{"label":{"path":"/label"}}}
+other.component("Mixed",key="f", **mixed)
 declaration = other.build()
 assert declaration.root.slots[0].nodes[0].props == {}
 messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
@@ -277,6 +334,16 @@ assert empty["checks"] == empty["accessibility"] == "private"
 badge = messages[1]["updateComponents"]["components"][3]
 assert badge["byChild"] == {"selected": "x783631", "other": "x783631"}
 assert badge["target"] == "x783631" and badge["title"] == {"@path": "/title"}
+required, target, encoded, both = messages[1]["updateComponents"]["components"][4:8]
+assert required["accessibility"] == {} and required["checks"] == []
+assert required["metadata"] == "display" and required["catalogId"] == "private"
+assert target["target"] == target["another"] == "x783631"
+assert encoded["@accessibility"]["label"] == "Hi"
+assert encoded["binding"] == {"@path":"/input"}
+assert encoded["interaction"]["event"]["context"] == {"@call":"@index","input":{"@path":"/state"}}
+assert encoded["interaction"]["event"]["userMessage"] == {"@path":"/name"}
+assert both["accessibility"]["label"] == {"path":"literal"}
+assert both["@accessibility"]["label"] == {"@path":"/label"}
 assert badge["metadata"] == "display" and badge["catalogId"] == "private"
 assert badge["rule"]["condition"] == {"@path": "/valid"}
 assert badge["caption"]["label"] == {"@path": "/title"}
