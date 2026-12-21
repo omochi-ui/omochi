@@ -117,6 +117,24 @@ abstract class AppMessages {
   /// **'Reconnected. Input values were reset. Review before sending.'**
   String get reviewDraft;
 
+  /// No description provided for @waitingForForm.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the form and its values…'**
+  String get waitingForForm;
+
+  /// No description provided for @discardDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard edits'**
+  String get discardDraft;
+
+  /// No description provided for @discardWaitingDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard your unsent edits before the form has finished loading?'**
+  String get discardWaitingDraft;
+
   /// No description provided for @skippedDraft.
   ///
   /// In en, this message translates to:
