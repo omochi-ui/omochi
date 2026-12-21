@@ -137,21 +137,7 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     if has_void_call(value, catalog) {
         return Err(Error::Declaration("void call in check condition".into()));
     }
-    // Basic formatters and @index may supply arguments, but the condition
-    // itself must return a boolean or validation result regardless of IR hints.
-    if catalog == BASIC_V1
-        && matches!(
-            value["call"].as_str(),
-            Some(
-                "formatString"
-                    | "formatNumber"
-                    | "formatCurrency"
-                    | "formatDate"
-                    | "pluralize"
-                    | "@index"
-            )
-        )
-    {
+    if catalog == BASIC_V1 && crate::snapshot::non_condition_call(&value["call"]) {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
         ));
