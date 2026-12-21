@@ -35,6 +35,8 @@ mod reconcile;
 mod snapshot;
 #[cfg(feature = "runtime")]
 mod transport;
+#[cfg(feature = "embedded")]
+mod wire;
 
 #[cfg(feature = "embedded")]
 pub use app::{ActionContext, App, Runtime};
@@ -55,10 +57,12 @@ pub use local_server::{
     prepare_omochi_runtime_root, validate_service_id,
 };
 #[cfg(feature = "embedded")]
-pub use reconcile::{PROTOCOL_VERSION, Reconciler};
+pub use reconcile::Reconciler;
 pub use snapshot::{A2uiSnapshot, SnapshotCursor};
 #[cfg(feature = "runtime")]
 pub use transport::{CallbackTransport, StdioTransport, Transport};
+#[cfg(feature = "embedded")]
+pub use wire::PROTOCOL_VERSION;
 
 #[cfg(feature = "runtime")]
 pub mod resources;
