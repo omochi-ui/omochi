@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from ._xid import IDENTIFIER
-from .v1 import BASIC_V1, valid_metadata
+from .v1 import BASIC_V1, NON_CONDITION_CALLS, valid_metadata
 
 
 def _clone(value: Any, depth: int = 0) -> Any:
@@ -23,9 +23,13 @@ def _string(v: Any) -> bool:
 
 
 def _finite_number(v: Any) -> bool:
-    return (isinstance(v, int) and not isinstance(v, bool)) or (
-        isinstance(v, float) and math.isfinite(v)
-    )
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        # A Python int can exceed the finite range of a wire number.
+        return False
 
 
 def _number(v: Any) -> bool:
@@ -592,6 +596,10 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         or any(
             not isinstance(c, dict)
             or not _expression(c.get("condition"))
+            or (
+                catalog == BASIC_V1
+                and c["condition"].get("@call") in NON_CONDITION_CALLS
+            )
             or not isinstance(c.get("message", ""), str)
             or not c.keys() <= {"condition", "message"}
             for c in checks

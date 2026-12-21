@@ -587,6 +587,22 @@ fn valid_basic(node: &Value) -> bool {
         && (kind != "Button" || valid_action(&node["action"]))
 }
 
+// Only the outermost call must return a boolean or validation result.
+pub(crate) fn non_condition_call(name: &Value) -> bool {
+    matches!(
+        name.as_str(),
+        Some(
+            "formatString"
+                | "formatNumber"
+                | "formatCurrency"
+                | "formatDate"
+                | "pluralize"
+                | "@index"
+                | "openUrl"
+        )
+    )
+}
+
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
     if !node["id"].as_str().is_some_and(crate::valid_identifier)
         || !node["component"]
@@ -611,6 +627,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !checks.as_array().is_some_and(|items| {
                 items.iter().all(|c| {
                     expression(&c["condition"])
+                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]["@call"]))
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()
