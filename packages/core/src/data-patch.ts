@@ -1,4 +1,5 @@
 import { SessionFault } from './browser-session.js';
+import { MAX_V1_PATH_SEGMENTS } from './data-model.js';
 import {
   MAX_JSON_DEPTH,
   MAX_REPLAY_DEPTH,
@@ -49,7 +50,7 @@ export function planDataPatch(
     const encoder = new TextEncoder();
     if (
       encoder.encode(path).length > 8192 ||
-      parts.length > 127 ||
+      parts.length > MAX_V1_PATH_SEGMENTS ||
       parts.some((part) => encoder.encode(part).length > 1024) ||
       (!parts.length &&
         (!present ||

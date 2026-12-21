@@ -27,8 +27,32 @@ class _CheckCall(TypedDict):
     args: dict[str, Any]
 
 
+class _ValidationStatus(TypedDict):
+    valid: bool
+
+
+class _ValidationMessage(_ValidationStatus):
+    message: str
+
+
+class ValidationResult(_ValidationStatus, total=False):
+    message: str
+    code: str
+    severity: Literal["error", "warning", "info"]
+
+
 class CheckRule(TypedDict, total=False):
-    condition: Required[DataBinding | ModelBinding[bool] | FunctionCall | _CheckCall]
+    # ModelBinding is invariant. Include the common narrower TypedDict shapes
+    # so callers can omit optional fields or require a message.
+    condition: Required[
+        DataBinding
+        | ModelBinding[bool]
+        | ModelBinding[ValidationResult]
+        | ModelBinding[_ValidationStatus]
+        | ModelBinding[_ValidationMessage]
+        | FunctionCall
+        | _CheckCall
+    ]
     message: str
 
 

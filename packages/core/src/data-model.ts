@@ -1,4 +1,7 @@
 export const MAX_PATH_INDICES = 100000;
+// Count decoded segments independently of the resulting replay depth. A
+// deletion through a missing parent creates no containers.
+export const MAX_V1_PATH_SEGMENTS = 127;
 
 export function pointerParts(path: string): string[] {
   if (path === '' || path === '/') return [];
@@ -38,7 +41,10 @@ export function updateAtPointer(
     if (bytes(path) > 8192) throw new Error('path too long');
     path = path.replace(/\/+/g, '/').replace(/\/$/, '');
     const parts = pointerParts(path);
-    if (parts.length > 125 || parts.some((k) => bytes(k) > 1024))
+    if (
+      parts.length > MAX_V1_PATH_SEGMENTS ||
+      parts.some((k) => bytes(k) > 1024)
+    )
       throw new Error('path limit exceeded');
     if (!path && (!value || Array.isArray(value) || typeof value !== 'object'))
       throw new Error('expected object root');
