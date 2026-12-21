@@ -109,6 +109,37 @@ test('installed processor gets missing direct roots and shared pointer semantics
   }
 });
 
+test('the public create API rejects invalid frames before reservation or publication', (t) => {
+  const legacy = new Catalog('urn:legacy', 'v0.9', [], []);
+  const processor = new MessageProcessor([resourceCatalog, legacy]);
+  t.after(() => processor.dispose());
+  const charge = accounting();
+  const published: string[] = [];
+  processor.onSurfaceCreated((surface) => published.push(surface.id));
+  const model = JSON.parse('{"a":'.repeat(125) + '5' + '}'.repeat(125));
+  for (const invalid of [
+    { version: 'v0.9', createSurface: { surfaceId, catalogId: legacy.id } },
+    {
+      ...create,
+      createSurface: { ...create.createSurface, dataModel: [1, 2, 3] },
+    },
+    { ...create, createSurface: { ...create.createSurface, dataModel: model } },
+    { ...create, createSurface: { ...create.createSurface, surfaceId: '' } },
+    { ...create, extra: true },
+  ]) {
+    const frame = JSON.parse(JSON.stringify(invalid));
+    assert.throws(() => applyDirectCreate(processor, frame, charge.budget));
+    assert.equal(
+      processor.model.getSurface(frame.createSurface.surfaceId),
+      undefined,
+    );
+    assert.equal(charge.peak, 0);
+  }
+  assert.deepEqual(published, []);
+  applyDirectCreate(processor, create, charge.budget);
+  assert.deepEqual(published, [surfaceId]);
+});
+
 test('the public patch API rejects malformed frames and mismatched surface versions before mutating data', (t) => {
   const processor = new MessageProcessor([resourceCatalog]);
   t.after(() => processor.dispose());
