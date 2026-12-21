@@ -292,6 +292,31 @@ class WireTests(unittest.TestCase):
             snapshot.messages()[-1]["updateDataModel"]["value"]["counter"], 1
         )
 
+    def test_sparse_patches_charge_only_new_null_gaps(self) -> None:
+        for case in fixture("snapshot")["sparsePatches"]:
+            snapshot = A2uiSnapshot()
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "s",
+                        "catalogId": "test",
+                        "dataModel": case["root"],
+                    },
+                }
+            )
+            patch = {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": case["path"], "value": 5},
+            }
+            if case["accepted"]:
+                snapshot.apply(patch)
+            else:
+                before = snapshot.messages()
+                with self.assertRaises(ValueError):
+                    snapshot.apply(patch)
+                self.assertEqual(snapshot.messages(), before)
+
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()
         case = fixture("snapshot")
