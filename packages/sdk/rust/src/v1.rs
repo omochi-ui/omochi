@@ -16,6 +16,29 @@ fn component_id(key: &str) -> String {
     id
 }
 
+// A computed template or an embedded call can read any draft.
+fn format_paths(value: &Value) -> Vec<String> {
+    let Some(template) = value.as_str() else {
+        return vec!["/".into()];
+    };
+    let mut paths = Vec::new();
+    for part in template.replace(r"\${", "").split("${").skip(1) {
+        let Some((token, _)) = part.split_once('}') else {
+            return vec!["/".into()];
+        };
+        let path = token.trim();
+        if path.is_empty()
+            || !path
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_$./~-".contains(c))
+        {
+            return vec!["/".into()];
+        }
+        paths.push(path.to_owned());
+    }
+    paths
+}
+
 fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
     match value {
         Value::Array(items) => Value::Array(
@@ -38,6 +61,11 @@ fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
                 }) =>
         {
             let mut result = json!({"@call":value["call"]});
+            if value["call"] == "formatString"
+                && let Some(paths) = submitted.as_deref_mut()
+            {
+                paths.extend(format_paths(&value["args"]["value"]));
+            }
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
@@ -71,6 +99,7 @@ fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
 #[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     uses_index: bool,
+    pub(crate) binding: Option<String>,
     pub(crate) submitted: Vec<String>,
     pub(crate) children: Vec<String>,
     pub(crate) templates: Vec<(String, String)>,
@@ -196,6 +225,9 @@ fn encode(
             (site == "Button.action.event.context.*" || path.ends_with(".event.userMessage"))
                 .then_some(&mut scope.submitted),
         );
+        if path == "value" {
+            scope.binding = value["@path"].as_str().map(str::to_owned);
+        }
         return validate_calls(value, catalog, scope);
     }
     if kind == Some("children")

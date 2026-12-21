@@ -360,11 +360,51 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(DeclarationError):
             reconciler.render(declaration, sites)
 
+    def test_protected_array_index_limit_preserves_pending_edits(self) -> None:
+        rows: list[Any] = [{"name": "Alice"}] + [0] * 10001
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            Node(
+                "root",
+                "TextField",
+                {"label": "Name", "value": {"path": "/rows/0/name"}},
+            ),
+            {"rows": rows},
+        )
+        r = Reconciler(version="1.0")
+        client = A2uiSnapshot()
+        for message in r.render(declaration):
+            client.apply(message)
+        rows[10000] = rows[10001] = 1
+        for _ in range(2):
+            with self.assertRaises(DeclarationError):
+                r.render(declaration)
+        rows[10001] = 0
+        changes = r.render(declaration)
+        self.assertEqual(
+            changes,
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/rows/10000",
+                        "value": 1,
+                    },
+                }
+            ],
+        )
+        client.apply(changes[0])
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
             declaration = Declaration(
-                "main", ir["catalogId"], node(ir["root"]), case["before"]
+                "main",
+                case.get("catalogId", ir["catalogId"]),
+                node(ir["root"]),
+                case["before"],
             )
             reconciler = Reconciler(version="1.0")
             if "binding" in case:

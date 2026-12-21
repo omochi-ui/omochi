@@ -19,6 +19,7 @@ interface SurfaceSnapshot {
   components: Map<string, JsonObject>;
   scopes: Map<string, IndexScope>;
   submittedDrafts: Set<string>;
+  selections: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -89,6 +90,7 @@ function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
+  inherited: Set<string>,
 ) {
   const paths = new Set<string>();
   const submitted = new Set<string>();
@@ -107,8 +109,10 @@ function inputPaths(
     if (seen.has(base)) continue;
     seen.add(base);
     visited.set(id, seen);
-    if (object(node.value) && typeof node.value['@path'] === 'string') {
-      const bound = resolve(base, node.value['@path']);
+    const scope = scopes.get(id);
+    if (!scope) continue;
+    if (scope.binding !== undefined) {
+      const bound = resolve(base, scope.binding);
       paths.add(bound);
       if (node.component === 'ChoicePicker') {
         selections.add(bound);
@@ -117,12 +121,16 @@ function inputPaths(
         waiting.delete(bound);
       }
     }
-    const scope = scopes.get(id);
-    if (!scope) continue;
     for (const field of scope.submitted) submitted.add(resolve(base, field));
     for (const child of scope.children) pending.push([child, base]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
+      // A confirmation list still depends on rows created by a picker
+      // that is no longer mounted. Retain only reachable selection paths.
+      if (inherited.has(prefix)) {
+        paths.add(prefix);
+        selections.add(prefix);
+      }
       // Local rows are client-owned. A single representative preserves
       // absolute bindings without guessing their current count.
       if (prefix === '/$local' || prefix.startsWith('/$local/')) {
@@ -148,7 +156,7 @@ function inputPaths(
       }
     }
   }
-  return { paths, submitted };
+  return { paths, submitted, selections };
 }
 
 function ancestorsOf(path: string) {
@@ -160,15 +168,23 @@ function ancestorsOf(path: string) {
 
 function draftParents(
   previous: SurfaceSnapshot,
-  current: ReturnType<typeof inputPaths>,
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
   data: JsonObject,
   submittedDrafts: Set<string>,
+  selections: Set<string>,
 ) {
-  const { paths: old } = inputPaths(
+  const { paths: old, selections: prior } = inputPaths(
     previous.components,
     previous.scopes,
     previous.data,
+    previous.selections,
   );
+  for (const path of prior)
+    if (!equal(lookup(previous.data, path), lookup(data, path)))
+      prior.delete(path);
+  const current = inputPaths(components, scopes, data, prior);
+  for (const path of current.selections) selections.add(path);
   for (const path of previous.submittedDrafts) old.add(path);
   const candidates = new Set(old);
   // Builder inputs can also be consumed directly by action contexts.
@@ -220,15 +236,20 @@ function dataDiff(
     Array.isArray(after) &&
     before.length === after.length
   )
-    return before.flatMap((item, index) =>
-      dataDiff(
+    return before.flatMap((item, index) => {
+      if (index > 10000) {
+        if (!equal(item, after[index]))
+          throw new DeclarationError('array index limit exceeded');
+        return [];
+      }
+      return dataDiff(
         item,
         after[index]!,
         protectedParents,
         modern,
         `${path}/${index}`,
-      ),
-    );
+      );
+    });
   const beforeObject =
     before !== null && typeof before === 'object' && !Array.isArray(before);
   const afterObject =
@@ -312,6 +333,7 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     const submittedDrafts = new Set<string>();
+    const selections = new Set<string>();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -337,9 +359,11 @@ export class Reconciler {
         this.version === '1.0'
           ? draftParents(
               previous,
-              inputPaths(components, scopes, declaration.data),
+              components,
+              scopes,
               declaration.data,
               submittedDrafts,
+              selections,
             )
           : new Set<string>();
       for (const change of dataDiff(
@@ -377,6 +401,7 @@ export class Reconciler {
       components,
       scopes,
       submittedDrafts,
+      selections,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });
