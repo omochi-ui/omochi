@@ -37,6 +37,96 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
 }
 
 void main() {
+  for (final nested in [true, false]) {
+    testWidgets('drafts use every original array row (nested=$nested)', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await tester.pumpWidget(
+        MobileApp(links: const Stream.empty(), session: hub),
+      );
+      await tester.pumpAndSettle();
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'new' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': {
+                  'componentId': nested ? 'inner' : 'row',
+                  'path': '/groups',
+                },
+              },
+              if (nested)
+                {
+                  'id': 'inner',
+                  'component': 'Column',
+                  'children': {'componentId': 'row', 'path': 'rows'},
+                },
+              {
+                'id': 'row',
+                'component': 'Column',
+                'children': ['note', 'title'],
+              },
+              for (final name in ['note', 'title'])
+                {
+                  'id': name,
+                  'component': 'TextField',
+                  'label': name,
+                  'value': {'@path': name},
+                },
+            ],
+            data: {
+              'groups': [
+                if (nested)
+                  for (final id in fresh ? ['B', 'A'] : ['A', 'B'])
+                    {
+                      'id': id,
+                      'rows': {
+                        'x': {'note': 'before', 'title': 'original'},
+                      },
+                    }
+                else
+                  {'note': 'before', 'title': 'original'},
+              ],
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('counter'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(modern.TextField);
+      await tester.enterText(fields.at(0), 'unsaved');
+      await tester.pumpAndSettle();
+      await tester.enterText(fields.at(1), 'edited title');
+      await tester.pumpAndSettle();
+      client.onRetract(channelOf(counterId));
+      await tester.pumpAndSettle();
+      replay(true);
+      await tester.pumpAndSettle();
+      final base = nested ? '/groups/0/rows/x' : '/groups/0';
+      expect(
+        hub.skippedDrafts(counterId),
+        nested ? ['$base/note', '$base/title'] : isEmpty,
+      );
+      expect(hub.canRestore(counterId), !nested);
+      await tester.tap(
+        find.text(nested ? 'Use current values' : 'Restore edits'),
+      );
+      await tester.pumpAndSettle();
+      final data = hub.contextForSurface(counterId).dataModel;
+      expect(data.get('$base/note'), nested ? 'before' : 'unsaved');
+      expect(data.get('$base/title'), nested ? 'original' : 'edited title');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final scenario in [
     'split',
     'relative',
@@ -204,76 +294,83 @@ void main() {
     });
   }
 
-  testWidgets(
-    'datetime confirmation preserves the original seconds and offset',
-    (tester) async {
-      final client = TestClient();
-      final hub = session(client);
-      await hub.startNative();
-      client.scope = TestScope('date');
-      const date = '2026-10-20T01:30:45+09:00';
-      hub.receive(
-        _create(
-          [
-            {
-              'id': 'root',
-              'component': 'Column',
-              'children': ['field', 'go'],
-            },
-            {
-              'id': 'field',
-              'component': 'DateTimeInput',
-              'label': 'Appointment',
-              'value': {'@path': '/date'},
-              'enableDate': true,
-              'enableTime': true,
-            },
-            {
-              'id': 'go',
-              'component': 'Button',
-              'child': 'label',
-              'action': {
-                'event': {
-                  'name': 'save',
-                  'context': {
-                    'input': {'@path': '/date'},
+  for (final date in [
+    '2026-10-20T01:30:45+09:00',
+    '2026-03-08T02:30:45+09:00',
+  ]) {
+    testWidgets(
+      'datetime confirmation preserves the original seconds and offset for $date',
+      (tester) async {
+        final client = TestClient();
+        final hub = session(client);
+        await hub.startNative();
+        client.scope = TestScope('date');
+        hub.receive(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['field', 'go'],
+              },
+              {
+                'id': 'field',
+                'component': 'DateTimeInput',
+                'label': 'Appointment',
+                'value': {'@path': '/date'},
+                'enableDate': true,
+                'enableTime': true,
+              },
+              {
+                'id': 'go',
+                'component': 'Button',
+                'child': 'label',
+                'action': {
+                  'event': {
+                    'name': 'save',
+                    'context': {
+                      'input': {'@path': '/date'},
+                    },
                   },
                 },
               },
-            },
-            {'id': 'label', 'component': 'Text', 'text': 'Submit'},
-          ],
-          data: {'date': date},
-        ),
-      );
-      await _mount(tester, hub);
-      for (final change in [false, true]) {
-        await tester.tap(find.byIcon(modern.Icons.calendar_today));
-        await tester.pumpAndSettle();
-        final picker = tester.element(find.byType(modern.DatePickerDialog));
-        final ok = modern.MaterialLocalizations.of(picker).okButtonLabel;
-        if (change) await tester.tap(find.text('21'));
-        await tester.tap(find.text(ok));
-        await tester.pumpAndSettle();
-        final time = tester.widget<modern.TimePickerDialog>(
-          find.byType(modern.TimePickerDialog),
+              {'id': 'label', 'component': 'Text', 'text': 'Submit'},
+            ],
+            data: {'date': date},
+          ),
         );
-        expect(time.initialTime.hour, 1);
-        expect(time.initialTime.minute, 30);
-        await tester.tap(find.text(ok));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Submit'));
-        await tester.pumpAndSettle();
-        expect(
-          client.scope!.actions.last['action']['context']['input'],
-          change ? '2026-10-21T01:30:45+09:00' : date,
-        );
-      }
-      await tester.pumpWidget(const SizedBox());
-      await hub.stopNative();
-      hub.dispose();
-    },
-  );
+        await _mount(tester, hub);
+        for (final change in [false, true]) {
+          await tester.tap(find.byIcon(modern.Icons.calendar_today));
+          await tester.pumpAndSettle();
+          final picker = tester.element(find.byType(modern.DatePickerDialog));
+          final ok = modern.MaterialLocalizations.of(picker).okButtonLabel;
+          if (change) await tester.tap(find.text('21'));
+          await tester.tap(find.text(ok));
+          await tester.pumpAndSettle();
+          final time = tester.widget<modern.TimePickerDialog>(
+            find.byType(modern.TimePickerDialog),
+          );
+          expect(
+            time.initialTime.hour,
+            DateTime.parse(date.substring(0, 19)).hour,
+          );
+          expect(time.initialTime.minute, 30);
+          await tester.tap(find.text(ok));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Submit'));
+          await tester.pumpAndSettle();
+          expect(
+            client.scope!.actions.last['action']['context']['input'],
+            change ? date.replaceRange(8, 10, '21') : date,
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+        await hub.stopNative();
+        hub.dispose();
+      },
+    );
+  }
   testWidgets('client edits cannot over-expand an object template', (
     tester,
   ) async {

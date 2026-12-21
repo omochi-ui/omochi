@@ -33,10 +33,20 @@ ComponentProps dateTimeProps(ComponentProps props) {
 
   final min = bound('min');
   final max = bound('max');
+  // Dart can advance a wall time through a gap in the device's DST rules
+  // even though the original fixed offset has no gap. Compare each field
+  // with what the corresponding picker actually displayed.
+  final initial = DateTime.parse(local).toIso8601String().substring(0, 16);
   void write(Object? picked) {
     if (picked is! String || picked.length < 16) return;
     final minute = picked.substring(0, 16);
-    final updated = '$minute$seconds';
+    final day = minute.substring(0, 10) == initial.substring(0, 10)
+        ? local.substring(0, 10)
+        : minute.substring(0, 10);
+    final time = minute.substring(11) == initial.substring(11)
+        ? local.substring(11, 16)
+        : minute.substring(11);
+    final updated = '${day}T$time$seconds';
     final next = DateTime.parse('${updated}Z');
     if (min == null || max == null || !min.isAfter(max)) {
       if (min != null && next.isBefore(min)) {
@@ -48,9 +58,7 @@ ComponentProps dateTimeProps(ComponentProps props) {
         return;
       }
     }
-    binding.set(
-      minute == match[1]!.replaceFirst(' ', 'T') ? raw : '$updated$zone',
-    );
+    binding.set(minute == initial ? raw : '$updated$zone');
   }
 
   return ComponentProps({
