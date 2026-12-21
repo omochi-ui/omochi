@@ -95,6 +95,32 @@ test('1.0 Basic Catalog maps headings, template references and checks', () => {
   }
 });
 
+test('validation result calls are accepted only for suitable Basic functions', () => {
+  const build = (call: string) => {
+    const ui = new UI('main', BASIC_CATALOG);
+    ui.textField('name', {
+      label: 'Name',
+      checks: [
+        {
+          condition: {
+            call,
+            args: { value: { path: '/inputs/name' } },
+            returnType: 'validationResult',
+          },
+        },
+      ],
+    });
+    return ui.build();
+  };
+  const reconciler = new Reconciler([], '1.0');
+  reconciler.render(build('required'));
+  assert.throws(
+    () => reconciler.render(build('formatString')),
+    /invalid check/,
+  );
+  assert.deepEqual(reconciler.render(build('required')), []);
+});
+
 test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };

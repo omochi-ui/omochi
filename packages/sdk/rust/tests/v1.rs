@@ -92,6 +92,28 @@ fn reconcile_v1() {
 }
 
 #[test]
+fn custom_check_calls_use_their_own_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.catalog_id = "urn:test:catalog".into();
+    declaration.root = serde_json::from_value(json!({
+        "key":"root","component":"Panel","props":{
+            "@checks":[{"condition":{"call":"formatString","args":{},"returnType":"boolean"}}]
+        }
+    }))
+    .unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(declaration)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][0]["@checks"][0]["condition"],
+        json!({"@call":"formatString","args":{}})
+    );
+}
+
+#[test]
 fn v1_catalog() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();

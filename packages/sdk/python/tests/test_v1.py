@@ -2,7 +2,7 @@ import json
 import unittest
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from omochi_ui import BASIC_CATALOG, UI
 from omochi_ui.errors import DeclarationError
@@ -106,6 +106,22 @@ class WireTests(unittest.TestCase):
         self.assertEqual(
             reconciler.close("main"),
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
+        )
+
+    def test_structured_validation_binding(self) -> None:
+        class Status(TypedDict):
+            valid: bool
+            message: str
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        initial: Status = {"valid": False, "message": "Invalid"}
+        status = ui.local("status", initial)
+        ui.text_field("name", label="Name", checks=[{"condition": status.bind()}])
+        messages = Reconciler(version="1.0").render(ui.build())
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(field["@checks"], [{"condition": {"@path": "/$local/status"}}])
+        self.assertEqual(
+            messages[2]["updateDataModel"]["value"]["$local"]["status"], initial
         )
 
     def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:

@@ -71,6 +71,78 @@
         "value": {
           "path": "/name"
         },
+        "checks": [
+          {
+            "condition": {
+              "call": "required",
+              "args": {
+                "value": {
+                  "call": "formatString",
+                  "args": {
+                    "value": "false"
+                  },
+                  "returnType": "string"
+                }
+              },
+              "returnType": "validationResult"
+            }
+          },
+          {
+            "condition": {
+              "call": "not",
+              "args": {
+                "value": false
+              },
+              "returnType": "boolean"
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/name"
+        },
+        "label": "Name",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "required",
+              "args": {
+                "value": {
+                  "@call": "formatString",
+                  "args": {
+                    "value": "false"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "condition": {
+              "@call": "not",
+              "args": {
+                "value": false
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": {
+          "path": "/name"
+        },
         "validationRegexp": "^[a-z]+$"
       }
     },

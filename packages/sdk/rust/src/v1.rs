@@ -136,6 +136,32 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
+fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
+    if has_void_call(value, catalog) {
+        return Err(Error::Declaration("void call in check condition".into()));
+    }
+    // Basic formatters and @index may supply arguments, but the condition
+    // itself must return a boolean or validation result regardless of IR hints.
+    if catalog == BASIC_V1
+        && matches!(
+            value["call"].as_str(),
+            Some(
+                "formatString"
+                    | "formatNumber"
+                    | "formatCurrency"
+                    | "formatDate"
+                    | "pluralize"
+                    | "@index"
+            )
+        )
+    {
+        return Err(Error::Declaration(
+            "invalid check condition return type".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
@@ -203,10 +229,8 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if matches!(path, "checks.*.condition" | "@checks.*.condition")
-            && has_void_call(value, catalog)
-        {
-            return Err(Error::Declaration("void call in check condition".into()));
+        if matches!(path, "checks.*.condition" | "@checks.*.condition") {
+            validate_check_call(value, catalog)?;
         }
         *value = expression(value);
         return validate_calls(value, catalog, scope);

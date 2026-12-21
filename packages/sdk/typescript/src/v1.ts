@@ -186,6 +186,30 @@ function validateCalls(
     scope.usesIndex = true;
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
+
+// Basic formatters and @index may supply arguments, but the condition itself
+// must return a boolean or validation result regardless of IR hints.
+const nonConditionCalls = new Set([
+  'formatString',
+  'formatNumber',
+  'formatCurrency',
+  'formatDate',
+  'pluralize',
+  '@index',
+]);
+
+function validateCheckCall(value: JsonValue, catalog: string): void {
+  if (hasVoidCall(value, catalog))
+    throw new DeclarationError('void call in check condition');
+  if (
+    catalog === BASIC_V1 &&
+    record(value) &&
+    typeof value.call === 'string' &&
+    nonConditionCalls.has(value.call)
+  )
+    throw new DeclarationError('invalid check condition return type');
+}
+
 export function properties(
   props: JsonObject,
   component: string,
@@ -236,11 +260,8 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (
-        (path === 'checks.*.condition' || path === '@checks.*.condition') &&
-        hasVoidCall(value, catalog)
-      )
-        throw new DeclarationError('void call in check condition');
+      if (path === 'checks.*.condition' || path === '@checks.*.condition')
+        validateCheckCall(value, catalog);
       const result = expression(value);
       validateCalls(result, catalog, scope);
       return result;
