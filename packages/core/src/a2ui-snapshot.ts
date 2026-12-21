@@ -4,6 +4,7 @@ import {
 } from './surface-message.js';
 import { identifier } from './xid.js';
 import { updateAtPointer } from './data-model.js';
+import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH } from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -31,10 +32,12 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-// Include the service frame and the two update envelope levels.
-export function validateReplayDepth(value: unknown, depth = 3): void {
+export function validateReplayDepth(
+  value: unknown,
+  depth = REPLAY_BODY_DEPTH,
+): void {
   if (value && typeof value === 'object') {
-    if (depth >= 127) throw new Error('replay depth exceeded');
+    if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
     for (const child of Object.values(value))
       validateReplayDepth(child, depth + 1);
   }
@@ -430,7 +433,7 @@ export function parseSurfaceMessage(value: unknown): Message {
     const ids = new Set<string>();
     for (const node of payload.components) {
       // Account for the service frame, message, body and components array.
-      validateReplayDepth(node, 4);
+      validateReplayDepth(node, REPLAY_BODY_DEPTH + 1);
       if (
         !record(node) ||
         typeof node.id !== 'string' ||
@@ -461,9 +464,9 @@ interface SurfaceSnapshot {
 }
 
 // Duplicate shared references just as encoding and decoding the wire JSON does.
-function modelCopy(value: unknown, depth = 3): unknown {
+function modelCopy(value: unknown, depth = REPLAY_BODY_DEPTH): unknown {
   if (!value || typeof value !== 'object') return value;
-  if (depth >= 127) throw new Error('replay depth exceeded');
+  if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
     const copy: unknown[] = [];
