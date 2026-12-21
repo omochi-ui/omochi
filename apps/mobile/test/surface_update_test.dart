@@ -18,6 +18,50 @@ Json _create(List<Json> components, {Json data = const {}}) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('Unicode 18 extension names survive both validation layers', (
+    tester,
+  ) async {
+    final hub = HubSession();
+    addTearDown(hub.dispose);
+    final keys = [
+      '\u0558',
+      '\u058b',
+      '\u058c',
+      '\u{16ea0}',
+      '\u{323b0}',
+      '_omochiXid_0558',
+      'a\u0301',
+    ];
+    final metadata = {
+      'extensions': {for (final key in keys) key: key},
+    };
+    final create = _create([
+      {
+        'id': 'root',
+        'component': 'Text',
+        'text': 'Ready',
+        '@metadata': metadata,
+      },
+    ]);
+    create['createSurface']['metadata'] = metadata;
+    hub.receive(create);
+    expect(hub.error, isNull);
+    expect(hub.surfaceErrors, isEmpty);
+    final model = hub.contextForSurface('main');
+    expect(model.extensions!.values, unorderedEquals(keys));
+    expect(
+      model.componentsModel.get('root')!.extensions!.values,
+      unorderedEquals(keys),
+    );
+    for (final key in ['\u0557', '\u058a', '\u058d', '\u0301', 'a-b']) {
+      expect(
+        () => metadataForCore({
+          'extensions': {key: true},
+        }),
+        throwsFormatException,
+      );
+    }
+  });
   test('the replay envelope leaves 124 model levels for a scalar leaf', () {
     final accepted = patchedModel({}, {'path': '/a' * 124, 'value': 1});
     expect(

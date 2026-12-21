@@ -81,7 +81,7 @@ button.weight = Some(1.0);
 
 A2UI 1.0 component IDs, component names and metadata extension names use
 Unicode 18.0 XID_Start (or underscore) followed by XID_Continue characters.
-The Python and TypeScript alphabets are generated from the Rust SDK's pinned
+The Python, TypeScript and Flutter alphabets are generated from the Rust SDK's pinned
 `unicode-ident` data. To update them together after changing that pin, run
 `UPDATE_A2UI_XID=1 cargo test --manifest-path packages/sdk/rust/Cargo.toml --test xid`.
 See the [Unicode data license](UNICODE-LICENSE.txt).

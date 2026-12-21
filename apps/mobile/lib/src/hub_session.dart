@@ -288,6 +288,15 @@ class HubSession extends ChangeNotifier {
       }
       final renderId = renderMessage[key]['surfaceId'] as String;
       if (j['version'] == '1.0') {
+        if (key == 'createSurface' && body.containsKey('metadata')) {
+          renderMessage = {
+            ...renderMessage,
+            key: {
+              ...renderMessage[key],
+              'metadata': metadataForCore(body['metadata']),
+            },
+          };
+        }
         if (key == 'createSurface' && existing?.id == renderId) {
           throw FormatException(messages.errorInvalidServerMessage);
         }
