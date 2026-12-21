@@ -244,6 +244,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     expectedInputs,
     binding,
     root,
+    viaRoot,
     afterRoot,
     locals,
     expectedKey = 'inputs',
@@ -278,6 +279,12 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
       }
       assert.throws(() => r.render(invalid));
       assert.deepEqual(r.render({ ...declaration, data: before }), []);
+      if (viaRoot) {
+        const intermediate = { ...declaration, root: viaRoot, data: before };
+        for (const message of r.render(intermediate)) client.apply(message);
+        assert.throws(() => r.render(invalid));
+        assert.deepEqual(r.render(intermediate), []);
+      }
     }
     if (afterRoot) declaration.root = afterRoot;
     const changes = r.render({ ...declaration, data: after });

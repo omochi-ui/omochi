@@ -1,4 +1,3 @@
-import { validMetadata } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -30,7 +29,7 @@ function formatPaths(value: JsonValue | undefined): string[] {
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
-    if (end < 0 || !/^[\p{L}\p{N}_$./~-]+$/u.test(path)) return ['/'];
+    if (end < 0 || !/^[\p{XID_Continue}./-]+$/u.test(path)) return ['/'];
     paths.push(path);
   }
   return paths;
@@ -270,6 +269,7 @@ export function properties(
       const result = expression(
         value,
         site === 'Button.action.event.context.*' ||
+          site === 'Button.action.functionCall' ||
           path.endsWith('.event.userMessage')
           ? scope.submitted
           : undefined,

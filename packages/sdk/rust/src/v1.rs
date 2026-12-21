@@ -53,7 +53,7 @@ fn format_paths(value: &Value) -> Vec<String> {
         if path.is_empty()
             || !path
                 .chars()
-                .all(|c| c.is_alphanumeric() || "_$./~-".contains(c))
+                .all(|c| unicode_ident::is_xid_continue(c) || "./-".contains(c))
         {
             return vec!["/".into()];
         }
@@ -248,8 +248,11 @@ fn encode(
         }
         *value = expression(
             value,
-            (site == "Button.action.event.context.*" || path.ends_with(".event.userMessage"))
-                .then_some(&mut scope.submitted),
+            (matches!(
+                site.as_str(),
+                "Button.action.event.context.*" | "Button.action.functionCall"
+            ) || path.ends_with(".event.userMessage"))
+            .then_some(&mut scope.submitted),
         );
         if path == "value" {
             scope.binding = value["@path"].as_str().map(str::to_owned);

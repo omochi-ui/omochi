@@ -121,16 +121,21 @@ impl Reconciler {
                     &previous.selections,
                 );
                 old.paths.extend(previous.submitted_drafts);
+                // A confirmation action can retain a selection without its picker or list.
+                old.selections.extend(previous.selections);
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
                 selections = std::mem::take(&mut current.selections);
-                draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)
+                let parents =
+                    draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts);
+                selections.extend(submitted_drafts.intersection(&old.selections).cloned());
+                parents
             } else {
                 BTreeSet::new()
             };
             for change in data_diff(
-                &before,
+                Some(&before),
                 &after,
                 "",
                 &protected,
@@ -407,18 +412,18 @@ fn draft_parents(
 }
 
 fn data_diff(
-    before: &Value,
+    before: Option<&Value>,
     after: &Value,
     path: &str,
     protected: &BTreeSet<String>,
     modern: bool,
 ) -> Result<Vec<Change>> {
-    if json_equal(before, after) {
+    if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);
     }
     // Keep array positions stable when patching siblings of a live input.
     if protected.contains(path)
-        && let (Some(left), Some(right)) = (before.as_array(), after.as_array())
+        && let (Some(left), Some(right)) = (before.and_then(Value::as_array), after.as_array())
         && left.len() == right.len()
     {
         let mut changes = Vec::new();
@@ -430,7 +435,7 @@ fn data_diff(
                 continue;
             }
             changes.extend(data_diff(
-                a,
+                Some(a),
                 b,
                 &format!("{path}/{index}"),
                 protected,
@@ -439,7 +444,11 @@ fn data_diff(
         }
         return Ok(changes);
     }
-    if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
+    let empty = JsonObject::new();
+    let left = before
+        .and_then(Value::as_object)
+        .or_else(|| (before.is_none() && protected.contains(path)).then_some(&empty));
+    if let (Some(left), Some(right)) = (left, after.as_object()) {
         if modern
             && !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
@@ -454,22 +463,33 @@ fn data_diff(
                 value: Some(after.clone()),
             }]);
         }
-        let keys: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
+        let mut keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
+        let first = if before.is_none() {
+            // A numeric first write would create an array on a client with no draft.
+            let key = keys
+                .iter()
+                .copied()
+                .find(|key| !crate::snapshot::is_array_index(key))
+                .ok_or_else(|| Error::Declaration("cannot create a protected object".into()))?;
+            keys.take(key)
+        } else {
+            None
+        };
         let mut changes = Vec::new();
-        for key in keys {
+        for key in first.into_iter().chain(keys) {
             let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-            match (left.get(&key), right.get(&key)) {
-                (_, None) => changes.push(Change {
+            match right.get(key) {
+                None => changes.push(Change {
                     path: child_path,
                     value: None,
                 }),
-                (None, Some(value)) => changes.push(Change {
-                    path: child_path,
-                    value: Some(value.clone()),
-                }),
-                (Some(a), Some(b)) => {
-                    changes.extend(data_diff(a, b, &child_path, protected, modern)?)
-                }
+                Some(value) => changes.extend(data_diff(
+                    left.get(key),
+                    value,
+                    &child_path,
+                    protected,
+                    modern,
+                )?),
             }
         }
         return Ok(changes);

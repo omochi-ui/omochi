@@ -1,3 +1,4 @@
+import { isArrayIndex } from '@omochi-ui/core/browser';
 import {
   assertDeclarationSurfaceId,
   CapabilityError,
@@ -180,6 +181,8 @@ function draftParents(
     previous.data,
     previous.selections,
   );
+  // A confirmation action can retain a selection without mounting its picker or list.
+  for (const path of previous.selections) prior.add(path);
   for (const path of prior)
     if (!equal(lookup(previous.data, path), lookup(data, path)))
       prior.delete(path);
@@ -214,6 +217,7 @@ function draftParents(
         )
           continue;
         submittedDrafts.add(path);
+        if (prior.has(path)) selections.add(path);
       }
       for (const parent of ancestors) parents.add(parent);
     }
@@ -222,7 +226,7 @@ function draftParents(
 }
 
 function dataDiff(
-  before: JsonValue,
+  before: JsonValue | undefined,
   after: JsonValue,
   protectedParents: Set<string>,
   modern: boolean,
@@ -250,13 +254,10 @@ function dataDiff(
         `${path}/${index}`,
       );
     });
-  const beforeObject =
-    before !== null && typeof before === 'object' && !Array.isArray(before);
-  const afterObject =
-    after !== null && typeof after === 'object' && !Array.isArray(after);
-  if (beforeObject && afterObject) {
-    const left = before as JsonObject;
-    const right = after as JsonObject;
+  const creating = before === undefined && protectedParents.has(path);
+  if (object(after) && (creating || object(before))) {
+    const left = before ?? {};
+    const right = after;
     // A null patch deletes a field. Keep nullable fields by replacing only
     // their server-owned parent, never the root containing client drafts.
     if (
@@ -274,14 +275,19 @@ function dataDiff(
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
     ].sort();
+    if (creating) {
+      // A numeric first write would create an array on a client with no draft.
+      const first = keys.findIndex((key) => !isArrayIndex(key));
+      if (first < 0)
+        throw new DeclarationError('cannot create a protected object');
+      if (first > 0) keys.unshift(...keys.splice(first, 1));
+    }
     return keys.flatMap((key) => {
       const escaped = key.replaceAll('~', '~0').replaceAll('/', '~1');
       const childPath = `${path}/${escaped}`;
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
-      if (!Object.hasOwn(left, key))
-        return [{ path: childPath, value: clone(right[key]!) }];
       return dataDiff(
-        left[key]!,
+        Object.hasOwn(left, key) ? left[key] : undefined,
         right[key]!,
         protectedParents,
         modern,

@@ -37,7 +37,7 @@ pub struct SnapshotCursor {
     phase: u8,
 }
 
-fn is_array_index(value: &str) -> bool {
+pub(crate) fn is_array_index(value: &str) -> bool {
     !value.is_empty()
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && (value == "0" || !value.starts_with('0'))

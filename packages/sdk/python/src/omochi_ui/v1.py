@@ -28,7 +28,13 @@ def _format_paths(value: Any) -> list[str]:
     for part in value.replace(r"\${", "").split("${")[1:]:
         token, end, _ = part.partition("}")
         path = token.strip()
-        if not end or not re.fullmatch(r"[\w$./~-]+", path):
+        # Prefix a valid start so the pinned identifier table checks every
+        # non-separator as XID_Continue, including combining marks.
+        if (
+            not end
+            or not path
+            or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path))
+        ):
             return ["/"]
         paths.append(path)
     return paths
@@ -435,13 +441,11 @@ def properties(
                 value, catalog
             ):
                 raise DeclarationError("void call in check condition")
-            encoded = expression(
-                value,
-                scope.submitted
-                if site == "Button.action.event.context.*"
-                or path.endswith(".event.userMessage")
-                else None,
-            )
+            on_press = site in (
+                "Button.action.event.context.*",
+                "Button.action.functionCall",
+            ) or path.endswith(".event.userMessage")
+            encoded = expression(value, scope.submitted if on_press else None)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]
             _validate_calls(encoded, catalog, scope)

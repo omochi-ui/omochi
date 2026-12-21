@@ -313,8 +313,17 @@ fn v1_data() {
                 synced.sync_data("main", declaration.data.clone());
                 assert!(synced.render(bad.clone()).is_err());
             }
-            assert!(r.render(bad).is_err());
+            assert!(r.render(bad.clone()).is_err());
             assert!(r.render(declaration.clone()).unwrap().is_empty());
+            if let Some(root) = case.get("viaRoot") {
+                let mut intermediate = declaration.clone();
+                intermediate.root = serde_json::from_value(root.clone()).unwrap();
+                for message in r.render(intermediate.clone()).unwrap() {
+                    client.apply(&message).unwrap();
+                }
+                assert!(r.render(bad).is_err());
+                assert!(r.render(intermediate).unwrap().is_empty());
+            }
         }
         if let Some(root) = case.get("afterRoot") {
             declaration.root = serde_json::from_value(root.clone()).unwrap();

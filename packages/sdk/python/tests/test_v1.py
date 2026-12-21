@@ -487,6 +487,13 @@ class WireTests(unittest.TestCase):
                     reconciler.render(rejected)
                 declaration.data = case["before"]
                 self.assertEqual(reconciler.render(declaration), [])
+                if "viaRoot" in case:
+                    intermediate = replace(declaration, root=node(case["viaRoot"]))
+                    for message in reconciler.render(intermediate):
+                        client.apply(message)
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(intermediate), [])
             if "afterRoot" in case:
                 declaration.root = node(case["afterRoot"])
             declaration.data = case["after"]
