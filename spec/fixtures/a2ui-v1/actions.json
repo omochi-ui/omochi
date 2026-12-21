@@ -1,0 +1,16 @@
+[
+  {
+    "version": "1.0",
+    "action": {
+      "surfaceId": "main",
+      "name": "run",
+      "sourceComponentId": "x616374696f6e3a72756e",
+      "timestamp": "2026-12-17T01:00:00Z",
+      "context": {
+        "input": {
+          "temperature": 75
+        }
+      }
+    }
+  }
+]
