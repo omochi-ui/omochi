@@ -1,4 +1,8 @@
-import { validateReplayDepth, validateCatalog } from '@omochi-ui/core/browser';
+import {
+  validateReplayDepth,
+  validateCatalog,
+  validateBasicTree,
+} from '@omochi-ui/core/browser';
 import * as v1 from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
@@ -55,8 +59,10 @@ export class SurfaceWire {
         throw new DeclarationError('unrepresentable data patch');
       try {
         validateReplayDepth(value, 3 + (path === '/' ? 0 : parts.length));
-      } catch {
-        throw new DeclarationError('unrepresentable data patch depth');
+      } catch (cause) {
+        throw new DeclarationError(
+          'unrepresentable data patch: ' + String(cause),
+        );
       }
     }
     if (value !== undefined || this.version === '1.0')
@@ -185,5 +191,12 @@ export function flatten(
   };
   visit(root);
   if (modern) v1.validateIndexScopes(scopes);
+  if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId)) {
+    try {
+      validateBasicTree(result);
+    } catch (cause) {
+      throw new DeclarationError(String(cause));
+    }
+  }
   return { components: result, scopes };
 }

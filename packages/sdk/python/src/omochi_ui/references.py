@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from typing import Any, Generic, TypeVar, overload
 
 from ._context import RenderScope
@@ -10,6 +11,7 @@ from .expression import Expr
 from .schema import Field, Schema, _known_kind, from_type
 
 T = TypeVar("T")
+T_co = TypeVar("T_co", covariant=True)
 F = TypeVar("F")
 MISSING = object()
 
@@ -63,7 +65,15 @@ def compatible_type(left: Schema[Any], right: Schema[Any]) -> bool:
     return _compatible_kind(_kind(left.kind), _kind(right.kind))
 
 
-class ModelBinding(dict[str, str], Generic[T]):
+class ReadBinding(ABC, Generic[T_co]):
+    """A binding used only to read model data, so more specific values are safe."""
+
+    @property
+    @abstractmethod
+    def path(self) -> str: ...
+
+
+class ModelBinding(dict[str, str], ReadBinding[T]):
     def __init__(
         self,
         path: str,

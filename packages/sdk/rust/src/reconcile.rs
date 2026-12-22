@@ -87,6 +87,11 @@ impl Reconciler {
                     return Err(Error::Declaration("invalid component".into()));
                 }
             }
+            if catalog == crate::v1::BASIC_V1
+                && !crate::snapshot::acyclic_basic_tree(components.values())
+            {
+                return Err(Error::Declaration("cyclic Basic child reference".into()));
+            }
         }
         let after = Value::Object(declaration.data.clone());
         let mut previous = self.surfaces.get(&surface_id).cloned();
