@@ -717,7 +717,7 @@ export class A2uiSnapshot {
         validateCatalog(component, surface.create.createSurface.catalogId);
         return [component.id, clone(component)] as const;
       });
-      if (modern && surface.create.createSurface.catalogId === basicCatalog) {
+      if (surface.create.createSurface.catalogId === basicCatalog) {
         const candidate = new Map(surface.components);
         for (const [id, component] of updates) candidate.set(id, component);
         validateBasicTree(candidate);
