@@ -264,10 +264,7 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
-              final clock =
-                  v1 &&
-                  component.name == 'DateTimeInput' &&
-                  props.boolean('enableTime') == true;
+              final clock = v1 && component.name == 'DateTimeInput';
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)

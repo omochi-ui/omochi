@@ -2,8 +2,7 @@ import 'dart:convert';
 
 import 'package:a2ui_core/a2ui_core.dart' as core;
 
-import 'package:flutter/foundation.dart';
-
+import 'models.dart';
 import 'surface_update.dart';
 
 typedef _Edit = ({
@@ -21,6 +20,31 @@ typedef DraftBinding = ({
   Map<String, DraftRow>? rows,
   bool present,
 });
+
+bool _same(Object? a, Object? b) {
+  if (a is List && b is List) {
+    return a.length == b.length &&
+        a.indexed.every((item) => _same(item.$2, b[item.$1]));
+  }
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((key) => b.containsKey(key) && _same(a[key], b[key]));
+  }
+  return a == b;
+}
+
+// JSON object property order is not part of a row's identity. Compare
+// decoded snapshots only if the compact representations differ.
+bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
+  if (a == null || b == null || a.length != b.length) return false;
+  return a.entries.every((entry) {
+    final row = b[entry.key];
+    return row == entry.value ||
+        row != null &&
+            row.snapshot == entry.value.snapshot &&
+            _same(jsonDecode(row.identity), jsonDecode(entry.value.identity));
+  });
+}
 
 // Capture before the first write: null and an absent property are different
 // defaults. A map key identifies its row. For positional arrays, also check
@@ -79,9 +103,6 @@ class FormDrafts {
     ]);
     return signature.length <= 65536 ? signature : null;
   }
-
-  bool _same(Object? a, Object? b) =>
-      a is List && b is List ? listEquals(a, b) : a == b;
 
   String? _options(core.ComponentModel component) {
     final options = component.properties['options'];
@@ -178,9 +199,20 @@ class FormDrafts {
       binding['@path'] is String &&
       core.DataModel.resolvePath(binding['@path'] as String, base) == path;
 
-  void reset(String id, String path, {required bool repeated}) {
+  // Plan the server write and any stale-row rollbacks as one candidate.
+  // Keep the draft intact if validation or delivery of that candidate fails.
+  ({Json data, void Function() commit}) planUpdate(
+    String id,
+    core.DataModel model,
+    Json body,
+  ) {
+    var data = patchedModel(model.get('/'), body);
+    final edits = _active[id]?.edits;
+    if (edits == null) return (data: data, commit: () {});
+
     String normalized(String pointer) =>
         pointer.split('/').where((s) => s.isNotEmpty).join('/');
+    final path = body['path'] as String? ?? '/';
     final update = normalized(path);
     bool affects(String pointer) {
       final target = normalized(pointer);
@@ -190,18 +222,54 @@ class FormDrafts {
           target.isNotEmpty && update.startsWith('$target/');
     }
 
-    _active[id]?.edits.removeWhere((key, edit) {
-      if (affects(key)) return true;
-      if (repeated) return false;
-      // A patch can replace the identity of a positional row without
-      // touching the field. Never reuse that edit's original value or row
-      // snapshot for a later edit at the same index.
-      return edit.binding.rows?.entries.any(
-            (row) => affects(row.value.snapshot ? row.key : '${row.key}/id'),
-          ) ??
+    final value = body['value'];
+    // A null patch deletes a property, so deleting an explicit null changes
+    // the row, whereas deleting a missing property leaves it untouched.
+    final repeated = value == null
+        ? !model.hasPath(path)
+        : _same(model.get(path), value);
+    final reset = edits.entries
+        .where((item) => normalized(item.key) == update)
+        .firstOrNull
+        ?.value;
+    final restoring =
+        reset != null &&
+        reset.value != null &&
+        value != null &&
+        _same(reset.original, value);
+    final removed = <String>{};
+    for (final entry in edits.entries) {
+      final key = entry.key;
+      final edit = entry.value;
+      if (affects(key)) {
+        removed.add(key);
+        continue;
+      }
+      if (repeated) continue;
+      final changed =
+          edit.binding.rows?.entries.any((row) {
+            if (!affects(row.value.snapshot ? row.key : '${row.key}/id')) {
+              return false;
+            }
+            // Resetting one edited field to its original value is not a
+            // replacement of the unkeyed row shared with a sibling draft.
+            return !(restoring && reset.binding.rows?[row.key] == row.value);
+          }) ??
           false;
-    });
-    if (_active[id]?.edits.isEmpty == true) _active.remove(id);
+      if (!changed) continue;
+      removed.add(key);
+      data = patchedModel(data, {
+        'path': key,
+        'value': edit.original,
+      }, legacyNull: edit.binding.present);
+    }
+    return (
+      data: data,
+      commit: () {
+        edits.removeWhere((key, _) => removed.contains(key));
+        if (edits.isEmpty) _active.remove(id);
+      },
+    );
   }
 
   void checkForm(String id, core.SurfaceModel surface) {
@@ -244,7 +312,7 @@ class FormDrafts {
           component == null ||
           !_matches(binding, edit.binding.base, entry.key) ||
           !current.present ||
-          !mapEquals(current.rows, edit.binding.rows) ||
+          !sameDraftRows(current.rows, edit.binding.rows) ||
           !_same(surface.dataModel.get(entry.key), edit.original)) {
         continue;
       }
