@@ -482,6 +482,7 @@ void main() {
     'large ID',
     'large unkeyed row',
     'shared path',
+    'server restores edited ID',
     'missing note',
     'null note',
   ]) {
@@ -498,6 +499,9 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
       }
       final alias = scenario == 'shared path';
+      final resetId = scenario == 'server restores edited ID';
+      final rowId = resetId ? 'A' : 'B';
+      final inputs = ['note', if (alias) 'alias', if (resetId) 'identity'];
       const note = '/items/0/note';
       final original = {
         if (scenario != 'missing note')
@@ -508,14 +512,20 @@ void main() {
           {
             'id': 'root',
             'component': 'Column',
-            'children': ['note', if (alias) 'alias', 'send', ...extra],
+            'children': [...inputs, 'send', ...extra],
           },
-          for (final name in ['note', if (alias) 'alias', ...extra])
+          for (final name in [...inputs, ...extra])
             {
               'id': name,
               'component': 'TextField',
               'label': name,
-              'value': {'@path': extra.contains(name) ? '/$name' : note},
+              'value': {
+                '@path': name == 'identity'
+                    ? '/items/0/id'
+                    : extra.contains(name)
+                    ? '/$name'
+                    : note,
+              },
             },
           buttonComponent(
             'send',
@@ -533,7 +543,7 @@ void main() {
             {
               ...original,
               if (fresh)
-                'id': 'B'
+                'id': rowId
               else if (scenario == 'large ID')
                 'id': 'A' * 32768
               else if (scenario != 'large unkeyed row')
@@ -550,17 +560,20 @@ void main() {
       for (var i = 0; i < extra.length; i++) {
         await tester.enterText(fields.at(i + 1), 'edited');
       }
-      await tester.enterText(fields.first, 'for A');
+      if (resetId) await tester.enterText(fields.at(1), 'B');
+      final draft = resetId ? 'for B' : 'for A';
+      await tester.enterText(fields.first, draft);
       if (alias) await tester.enterText(fields.at(1), 'still for A');
       await tester.pumpAndSettle();
       final model = hub.contextForSurface(counterId).dataModel;
-      expect(model.get(note), alias ? 'still for A' : 'for A');
+      expect(model.get(note), alias ? 'still for A' : draft);
+      if (resetId) expect(model.get('/items/0/id'), 'B');
       client.onMessage({
         'version': '1.0',
         'updateDataModel': {
           'surfaceId': counterId,
           'path': '/items/0/id',
-          'value': 'B',
+          'value': rowId,
         },
       });
       await tester.pumpAndSettle();

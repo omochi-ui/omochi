@@ -348,9 +348,20 @@ export function createV1Catalog(policy: ImagePolicy) {
           const day = date ? date + (clock?.separator ?? 'T') : '';
           const suffix =
             clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
-          props.setValue?.(
-            limitClock(day + time.slice(0, 5) + suffix, props.min, props.max),
+          const next = limitClock(
+            day + time.slice(0, 5) + suffix,
+            props.min,
+            props.max,
           );
+          if (next === undefined) {
+            // The model stays unchanged, so no render will reset these fields.
+            for (const input of host.querySelectorAll('input')) {
+              if (input.type === 'date') input.value = clock?.date ?? '';
+              if (input.type === 'time') input.value = clock?.time ?? '';
+            }
+            return;
+          }
+          props.setValue?.(next);
         }
         return (
           <BasicView

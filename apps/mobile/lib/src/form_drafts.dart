@@ -304,8 +304,9 @@ class FormDrafts {
       if (repeated) continue;
       final changed = original.guards.any((guard) {
         if (!affects(guard)) return false;
-        // Resetting one edited field to its original value is not a
-        // replacement of the unkeyed row shared with a sibling draft.
+        // Restoring a sibling field can preserve an unkeyed row. Changing
+        // the row ID itself always invalidates edits made under the old ID.
+        if (normalized(guard) == update) return true;
         return !(restoring && reset.guards.contains(guard));
       });
       if (!changed) continue;
