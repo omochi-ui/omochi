@@ -763,6 +763,7 @@ test('generated Action calls protect arguments after the editor closes', () => {
   const render = (root: Declaration['root'], data: Declaration['data']) =>
     r.render({ ...declaration, root, data }, [
       ['Form', 'value', 'expression'],
+      ['Form', 'summary.functionCall', 'expression'],
       ['Form', 'onSave', 'literal'],
       ['Form', 'onSave.functionCall', 'expression'],
       ['Form', 'onSave.event', 'literal'],
@@ -773,4 +774,5 @@ test('generated Action calls protect arguments after the editor closes', () => {
   assert.throws(() => render(action.confirm, action.rejected));
   assert.deepEqual(render(action.confirm, action.after), action.messages);
   assert.throws(() => render(action.confirm, action.rejected));
+  render(action.display, action.rejected);
 });

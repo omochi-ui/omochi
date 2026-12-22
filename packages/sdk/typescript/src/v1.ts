@@ -301,7 +301,7 @@ export function properties(
       const result = expression(
         value,
         site === 'Button.action.event.context.*' ||
-          path.endsWith('.functionCall') ||
+          action ||
           path.endsWith('.event.userMessage')
           ? scope.submitted
           : undefined,

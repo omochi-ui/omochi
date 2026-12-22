@@ -623,6 +623,7 @@ class WireTests(unittest.TestCase):
         action = fixture("basic")["customAction"]
         sites = (
             ("Form", "value", "expression"),
+            ("Form", "summary.functionCall", "expression"),
             ("Form", "onSave", "literal"),
             ("Form", "onSave.functionCall", "expression"),
             ("Form", "onSave.event", "literal"),
@@ -643,6 +644,7 @@ class WireTests(unittest.TestCase):
         self.assertEqual(render("confirm", "after"), action["messages"])
         with self.assertRaises(DeclarationError):
             render("confirm", "rejected")
+        render("display", "rejected")
 
     def test_data(self) -> None:
         for case in fixture("data-model"):

@@ -605,6 +605,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         "Form",
         &[
             ("value", "expression"),
+            ("summary.functionCall", "expression"),
             ("onSave", "literal"),
             ("onSave.functionCall", "expression"),
             ("onSave.event", "literal"),
@@ -628,4 +629,5 @@ fn generated_action_protects_arguments_after_editor_closes() {
         action["messages"]
     );
     assert!(render("confirm", "rejected").is_err());
+    render("display", "rejected").unwrap();
 }
