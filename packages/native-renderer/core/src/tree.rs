@@ -222,7 +222,7 @@ impl Surface {
 }
 
 struct Builder<'a> {
-    defs: &'a HashMap<String, Value>,
+    defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
     settings: &'a Settings,
     local: &'a HashMap<String, (String, Value)>,
@@ -264,9 +264,15 @@ impl Builder<'_> {
             errors: Vec::new(),
             notices: Vec::new(),
         };
-        let Some(wire) = self.defs.get(id) else {
+        let Some(definition) = self.defs.get(id) else {
             return Ok(node);
         };
+        // A parent-only update can move an existing child out of a
+        // template. Validate every reachable occurrence before committing.
+        if index.is_none() && definition.uses_index {
+            return Err(format!("@index outside a template in component {id}"));
+        }
+        let wire = &definition.fields;
         if !self.ancestors.insert(id.into()) {
             return Err(format!("cycle in component tree: {id}"));
         }
@@ -415,9 +421,9 @@ impl Builder<'_> {
                             // call is an evaluation error, just as in context.
                             let summary = &event["userMessage"];
                             let user_message = match ctx.eval(summary) {
-                                Some(value) => {
-                                    dynamic_string(&value).map(std::borrow::Cow::into_owned)
-                                }
+                                Some(value) => dynamic_string(&value)
+                                    .filter(|text| !text.is_empty())
+                                    .map(std::borrow::Cow::into_owned),
                                 None if summary.get("call").is_some() => return None,
                                 None => None,
                             };

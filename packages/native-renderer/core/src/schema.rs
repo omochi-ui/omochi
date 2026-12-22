@@ -198,7 +198,7 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
         return Err(("/value".into(), "TextField requires value".into()));
     }
     let normalized = normalized_props(component.clone());
-    let component = &normalized;
+    let component = &normalized.fields;
     let kind = component["component"].as_str().unwrap_or("");
     let validator = VALIDATORS.get(kind).ok_or_else(|| {
         (
@@ -212,13 +212,19 @@ pub(super) fn validate(component: &Value) -> Result<(), (String, String)> {
     validate_paths(component).map_err(|message| (String::new(), message))
 }
 
+pub(super) struct ViewProps {
+    pub fields: Value,
+    pub uses_index: bool,
+}
+
 /// Translate wire expressions to the native view model. The snapshot retains
 /// the original 1.0 keys for replay and validation.
-fn normalized_props(mut node: Value) -> Value {
-    fn expression(value: &mut Value) {
+fn normalized_props(mut node: Value) -> ViewProps {
+    fn expression(value: &mut Value, uses_index: &mut bool) {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(expression),
+            Value::Array(items) => items.iter_mut().for_each(|v| expression(v, uses_index)),
             Value::Object(fields) => {
+                *uses_index |= fields.get("@call").and_then(Value::as_str) == Some("@index");
                 // The offline function schemas have no catalogId field. Only
                 // elide an explicit reference to the active Basic catalog.
                 if fields.get("@call").is_some_and(Value::is_string)
@@ -231,7 +237,7 @@ fn normalized_props(mut node: Value) -> Value {
                 // Protect literal path/call keys from the legacy view evaluator.
                 // Decode these and doubled @ keys only when producing the result.
                 for (key, mut child) in std::mem::take(fields) {
-                    expression(&mut child);
+                    expression(&mut child, uses_index);
                     let name = match key.as_str() {
                         "@path" | "@call" => key[1..].to_owned(),
                         "path" | "call" => format!("@{key}"),
@@ -243,6 +249,7 @@ fn normalized_props(mut node: Value) -> Value {
             _ => {}
         }
     }
+    let mut uses_index = false;
     if let Some(props) = node.as_object_mut() {
         props.remove("@catalogId");
         props.remove("@metadata");
@@ -261,23 +268,29 @@ fn normalized_props(mut node: Value) -> Value {
                 && let Some(event) = value.get_mut("event")
             {
                 if let Some(fields) = event.get_mut("context").and_then(Value::as_object_mut) {
-                    fields.values_mut().for_each(expression);
+                    fields
+                        .values_mut()
+                        .for_each(|v| expression(v, &mut uses_index));
                 }
                 if let Some(message) = event.get_mut("userMessage") {
-                    expression(message);
+                    expression(message, &mut uses_index);
                 }
             } else {
-                expression(value);
+                expression(value, &mut uses_index);
             }
         }
     }
-    node
+    ViewProps {
+        fields: node,
+        uses_index,
+    }
 }
 
 /// Apply Omochi presentation hints only after validating the wire fields.
-pub(super) fn view_props(mut node: Value) -> Value {
+pub(super) fn view_props(mut node: Value) -> ViewProps {
     let metadata = node["@metadata"].take();
-    let mut view = normalized_props(node);
+    let mut normalized = normalized_props(node);
+    let view = &mut normalized.fields;
     let extensions = &metadata["extensions"];
     match view["component"].as_str() {
         Some("List") => {
@@ -299,5 +312,5 @@ pub(super) fn view_props(mut node: Value) -> Value {
         }
         _ => {}
     }
-    view
+    normalized
 }

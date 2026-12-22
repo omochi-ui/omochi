@@ -1,5 +1,5 @@
 //! Locale-sensitive Basic Catalog functions use CLDR data on every backend.
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, SecondsFormat, Timelike};
 use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::Gregorian;
 use icu_datetime::{
@@ -21,6 +21,13 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
     let value = &args["value"];
     if name == "formatDate" {
         return date(value, args["format"].as_str()?, locale);
+    }
+    // A cleared numeric field is a resolved, empty display value. Missing
+    // bindings and failed nested calls never reach this formatter.
+    if matches!(name, "formatNumber" | "formatCurrency")
+        && value.as_str().is_some_and(|s| s.trim().is_empty())
+    {
+        return Some(String::new());
     }
     let mut number: Decimal = if let Some(n) = value.as_number() {
         n.to_string()
@@ -45,7 +52,7 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
             .or_else(|| args["other"].as_str())
             .map(str::to_owned);
     }
-    let grouped = args["grouping"].as_bool() != Some(false);
+    let grouped = args.get("grouping").is_none_or(crate::expressions::boolean);
     let grouping = if grouped {
         GroupingStrategy::Auto
     } else {
@@ -108,14 +115,24 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
 }
 
 fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
+    // Web Core treats unzoned timestamps as UTC. ISO describes the instant,
+    // whereas ordinary TR35 patterns format the written wall-clock fields.
+    let iso = pattern == "ISO";
     let dt = if let Some(millis) = value.as_i64() {
-        DateTime::from_timestamp_millis(millis)?
-            .with_timezone(&Local)
-            .naive_local()
+        let instant = DateTime::from_timestamp_millis(millis)?;
+        if iso {
+            instant.naive_utc()
+        } else {
+            instant.with_timezone(&Local).naive_local()
+        }
     } else {
         let s = value.as_str()?;
         if let Some(dt) = crate::parse_zoned_datetime(s) {
-            dt.naive_local()
+            if iso {
+                dt.naive_utc()
+            } else {
+                dt.naive_local()
+            }
         } else if let Ok(dt) = s
             .parse::<NaiveDateTime>()
             .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M"))
@@ -127,6 +144,9 @@ fn date(value: &Value, pattern: &str, locale: &Locale) -> Option<String> {
                 .and_hms_opt(0, 0, 0)?
         }
     };
+    if iso {
+        return Some(dt.and_utc().to_rfc3339_opts(SecondsFormat::Millis, true));
+    }
     let date = Date::try_new_gregorian(dt.year(), dt.month() as u8, dt.day() as u8).ok()?;
     let time = Time::try_new(
         dt.hour() as u8,

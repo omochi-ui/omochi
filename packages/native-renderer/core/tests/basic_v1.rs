@@ -437,6 +437,109 @@ fn required_propagates_nested_evaluation_errors_and_accepts_resolved_empty_value
 }
 
 #[test]
+fn index_use_follows_the_updated_graph_even_for_unchanged_buttons() {
+    let mut panel = Panel::default();
+    let list = |children: Value| json!({"id":"root","component":"List","children":children});
+    let template = list(json!({"componentId":"go","path":"/items"}));
+    let button = json!({"id":"go","component":"Button","child":"text","action":{"event":{
+        "name":"pick","context":{"input":{"@call":"@index"}}
+    }}});
+    let label = json!({"id":"text","component":"Text","text":"Pick"});
+    panel
+        .apply(&create(
+            json!([template, button, label]),
+            json!({"items":[{}]}),
+        ))
+        .unwrap();
+    let key = &panel.tree("main").unwrap().children[0].key;
+    let direct = list(json!(["go"]));
+    assert!(panel.apply(&update(json!([direct]))).is_err());
+    let event = panel.activate_instance("main", key).unwrap().unwrap();
+    assert_eq!(event["action"]["context"]["input"], 0);
+    // Validate the final batch. Literal context field names are not calls.
+    let mut fixed = button;
+    fixed["action"]["event"]["context"] = json!({"call":"@index","input":4});
+    panel.apply(&update(json!([direct, fixed]))).unwrap();
+    assert_eq!(
+        panel.action("main", "go").unwrap()["action"]["context"]["input"],
+        4
+    );
+}
+
+#[test]
+fn blank_numeric_summary_is_optional_but_unresolved_arguments_block_actions() {
+    let mut panel = Panel::default();
+    let amount = json!({"@path":"/amount"});
+    let summary = json!({"@call":"formatNumber","args":{"value":amount}});
+    panel
+        .apply(&create(
+            json!([
+                {"id":"root","component":"Button","child":"label","action":{"event":{
+                    "name":"go","userMessage":summary,"context":{"input":42}
+                }}},
+                {"id":"label","component":"Text","text":"go"}
+            ]),
+            json!({}),
+        ))
+        .unwrap();
+    assert!(panel.action("main", "root").is_none());
+    for (value, expected) in [(json!(""), None), (json!(123), Some(json!("123")))] {
+        panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/amount","value":value}})).unwrap();
+        let event = panel.action("main", "root").unwrap();
+        assert_eq!(event["action"]["context"]["input"], 42);
+        assert_eq!(event["action"].get("userMessage"), expected.as_ref());
+    }
+}
+
+#[test]
+fn grouping_consumes_structured_checks_and_defaults_to_enabled() {
+    let mut panel = Panel::default();
+    panel.set_locale("en-US").unwrap();
+    let grouping = json!({"@call":"required","args":{"value":{"@path":"/name"}}});
+    panel.apply(&create(json!([
+        {"id":"root","component":"Button","child":"label","action":{"event":{"name":"go","context":{
+            "input":{"@call":"formatNumber","args":{"value":1234,"grouping":grouping}},
+            "fallback":{"@call":"formatNumber","args":{"value":1234}}
+        }}}},
+        {"id":"label","component":"Text","text":"go"}
+    ]),json!({"name":""}))).unwrap();
+    let event = panel.action("main", "root").unwrap();
+    assert_eq!(
+        event["action"]["context"],
+        json!({"input":"1234","fallback":"1,234"})
+    );
+    panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/name","value":"Alice"}})).unwrap();
+    assert_eq!(
+        panel.action("main", "root").unwrap()["action"]["context"]["input"],
+        "1,234"
+    );
+}
+
+#[test]
+fn iso_summary_uses_the_instant_in_utc_with_milliseconds() {
+    let mut panel = Panel::default();
+    panel.apply(&create(json!([
+        {"id":"root","component":"Button","child":"label","action":{"event":{
+            "name":"go","userMessage":{"@call":"formatDate","args":{"value":{"@path":"/stamp"},"format":"ISO"}},
+            "context":{"input":42}
+        }}},
+        {"id":"label","component":"Text","text":"go"}
+    ]),json!({}))).unwrap();
+    assert!(panel.action("main", "root").is_none());
+    for (raw, expected) in [
+        ("2026-12-22T12:00:00+09:00", "2026-12-22T03:00:00.000Z"),
+        ("2026-12-22T23:30:45.9876-02:00", "2026-12-23T01:30:45.987Z"),
+        ("2026-12-22T12:00", "2026-12-22T12:00:00.000Z"),
+        ("2026-12-22", "2026-12-22T00:00:00.000Z"),
+    ] {
+        panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/stamp","value":raw}})).unwrap();
+        let event = panel.action("main", "root").unwrap();
+        assert_eq!(event["action"]["context"]["input"], 42);
+        assert_eq!(event["action"]["userMessage"], expected);
+    }
+}
+
+#[test]
 fn text_amounts_round_ties_away_from_zero_for_currency_and_numbers() {
     let mut panel = Panel::default();
     panel.set_locale("en-US").unwrap();
