@@ -477,13 +477,13 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
         _ => true,
     }
 }
-fn calls(value: &Value, catalog: &Value) -> bool {
+fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
     match value {
         Value::Object(o) => {
             (catalog != BASIC_V1
-                || value["@call"]
-                    .as_str()
-                    .is_none_or(|name| valid_basic_arguments(&value["args"], name)))
+                || value["@call"].as_str().is_none_or(|name| {
+                    (action || name != "openUrl") && valid_basic_arguments(&value["args"], name)
+                }))
                 && (if o.contains_key("@call") || o.contains_key("@path") {
                     expression(value)
                 } else {
@@ -496,9 +496,9 @@ fn calls(value: &Value, catalog: &Value) -> bool {
                     o
                 })
                 .values()
-                .all(|v| calls(v, catalog))
+                .all(|v| calls(v, catalog, false))
         }
-        Value::Array(a) => a.iter().all(|v| calls(v, catalog)),
+        Value::Array(a) => a.iter().all(|v| calls(v, catalog, false)),
         _ => true,
     }
 }
@@ -651,6 +651,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !checks.as_array().is_some_and(|items| {
                 items.iter().all(|c| {
                     expression(&c["condition"])
+                        && c["condition"]["@call"] != "@index"
                         && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]["@call"]))
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
@@ -670,19 +671,19 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             .unwrap()
             .iter()
             .all(|(k, v)| match k.as_str() {
-                "@accessibility" | "@checks" => calls(v, catalog),
+                "@accessibility" | "@checks" => calls(v, catalog, false),
                 "action" if basic => {
-                    calls(&v["functionCall"], catalog)
-                        && calls(&v["event"]["userMessage"], catalog)
+                    calls(&v["functionCall"], catalog, true)
+                        && calls(&v["event"]["userMessage"], catalog, false)
                         && v["event"]["context"].as_object().is_none_or(|entries| {
-                            entries.values().all(|entry| calls(entry, catalog))
+                            entries.values().all(|entry| calls(entry, catalog, false))
                         })
                 }
                 "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label"
                 | "value" | "placeholder" | "options" | "min" | "max"
                     if basic =>
                 {
-                    calls(v, catalog)
+                    calls(v, catalog, false)
                 }
                 _ => true,
             })
@@ -736,15 +737,23 @@ pub(crate) fn acyclic_basic_tree<'a>(nodes: impl Iterator<Item = &'a Map<String,
     true
 }
 
-fn validate_nodes(nodes: &[Value], catalog: &Value, retained: &[(String, Value)]) -> Result<()> {
+fn validate_nodes(
+    nodes: &[Value],
+    catalog: &Value,
+    retained: &[(String, Value)],
+    mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+) -> Result<()> {
     let invalid = || Error::Protocol("invalid components".into());
     let mut seen = std::collections::HashSet::new();
     if nodes.is_empty() {
         return Err(invalid());
     }
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         // Account for the service frame, message, body and components array.
         depth(node, 4)?;
+        // Preserve the renderer's field-specific error path before the generic
+        // catalog check rejects the same definition.
+        validate(index, node).map_err(Error::Protocol)?;
         let id = node["id"].as_str().ok_or_else(invalid)?;
         if !seen.insert(id) || !valid_common(node, catalog) {
             return Err(invalid());
@@ -1109,7 +1118,7 @@ impl A2uiSnapshot {
                     }
                     if let Some(nodes) = create.remove("components") {
                         let nodes = nodes.as_array().ok_or_else(invalid)?;
-                        validate_nodes(nodes, &create["catalogId"], &[])?;
+                        validate_nodes(nodes, &create["catalogId"], &[], |_, _| Ok(()))?;
                         surface.components = nodes
                             .iter()
                             .map(|v| (v["id"].as_str().unwrap().to_owned(), v.clone()))
@@ -1230,7 +1239,13 @@ impl SurfaceSnapshot {
                 batch,
                 &self.create["createSurface"]["catalogId"],
                 &self.components,
+                validate,
             )?;
+            // Each 1.0 definition has a unique ID and an explicit type.
+            return Ok(batch
+                .iter()
+                .map(|node| (node["id"].as_str().unwrap().to_owned(), node.clone()))
+                .collect());
         }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.

@@ -40,7 +40,7 @@ type Clock = NonNullable<ReturnType<typeof parseClock>>;
 // floating limit is in that offset, never in the browser's local timezone.
 export function clockLimit(raw: unknown, source: Clock) {
   const bound = parseClock(raw);
-  if (!bound || !!bound.date !== !!source.date) return;
+  if (!bound || (bound.date && !source.date)) return;
   if (!bound.zone || bound.zone === source.zone) return bound;
   const date = bound.date || '1970-01-01';
   const stamp = Date.parse(
@@ -59,9 +59,26 @@ export function clockLimit(raw: unknown, source: Clock) {
 
 // ISO fields in one offset compare lexically. Keep the entire fractional
 // part instead of rounding to JavaScript's millisecond precision.
-function comparable(clock: Clock) {
+function comparable(clock: Clock, selectedDate = '') {
   const fraction = clock.fraction.slice(1).replace(/0+$/, '');
-  return clock.date + clock.time + (clock.seconds || ':00') + fraction;
+  return (
+    (clock.date || selectedDate) +
+    clock.time +
+    (clock.seconds || ':00') +
+    fraction
+  );
+}
+
+// Used only to choose the closer endpoint once the exact comparison fails.
+function secondsOfDay(clock: Clock) {
+  const [hours, minutes] = clock.time.split(':').map(Number);
+  const seconds = Number(clock.seconds.slice(1));
+  return (
+    hours * 3600 +
+    minutes * 60 +
+    seconds +
+    Number('0.' + clock.fraction.slice(1))
+  );
 }
 
 export function limitClock(value: string, min: unknown, max: unknown) {
@@ -69,16 +86,26 @@ export function limitClock(value: string, min: unknown, max: unknown) {
   if (!clock || (!min && !max)) return value;
   const lower = clockLimit(min, clock);
   const upper = clockLimit(max, clock);
-  if (lower && upper && comparable(lower) > comparable(upper)) return value;
   const current = comparable(clock);
-  const limit =
-    lower && current < comparable(lower)
-      ? lower
-      : upper && current > comparable(upper)
-        ? upper
-        : undefined;
+  const start = lower ? comparable(lower, clock.date) : '';
+  const end = upper ? comparable(upper, clock.date) : '';
+  let limit: Clock | undefined;
+  if (lower && upper && start > end) {
+    // A reversed pair of time-only bounds spans midnight. The open gap
+    // between max and min is the only part of the day outside that range.
+    if (lower.date || upper.date || current <= end || current >= start)
+      return value;
+    const now = secondsOfDay(clock);
+    limit =
+      secondsOfDay(lower) - now < now - secondsOfDay(upper) ? lower : upper;
+  } else if (lower && current < start) {
+    limit = lower;
+  } else if (upper && current > end) {
+    limit = upper;
+  }
   if (!limit) return value;
-  const day = limit.date ? limit.date + clock.separator : '';
+  const date = limit.date || clock.date;
+  const day = date ? date + clock.separator : '';
   return (
     day + limit.time + (limit.seconds || ':00') + limit.fraction + clock.zone
   );
