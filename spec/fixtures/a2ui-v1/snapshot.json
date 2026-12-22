@@ -93,7 +93,43 @@
       }
     }
   ],
+  "invalidRoots": [
+    { "key": "root", "component": "Card", "props": { "child": 23 } },
+    { "key": "root", "component": "Text", "props": { "text": "A", "fontSize": 12 } },
+    { "key": "root", "component": "Card", "props": { "child": "root" } },
+    { "key": "root", "component": "Column", "props": {}, "slots": [{
+      "kind": "template", "path": "/children", "dataPath": "/items", "nodes": [
+        { "key": "row", "component": "Card", "props": { "child": "root" } }
+      ]
+    }] },
+    { "key": "root", "component": "Button", "props": {
+      "action": { "functionCall": { "call": "openUrl", "args": { "url": "https://example.com/a b" }, "returnType": "void" } }
+    }, "slots": [{ "kind": "single", "path": "/child", "nodes": [
+      { "key": "ok", "component": "Text", "props": { "text": "Open" } }
+    ] }] }
+  ],
+  "graph": {
+    "initial": [
+      { "id": "root", "component": "Row", "children": ["a", "b"] },
+      { "id": "a", "component": "Card", "child": "b" },
+      { "id": "b", "component": "Text", "text": "B" }
+    ],
+    "cycle": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] }
+    ],
+    "reversed": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] },
+      { "id": "a", "component": "Text", "text": "A" }
+    ]
+  },
   "invalidComponents": [
+    { "id": "root", "component": "Text", "text": "A", "fontSize": 12 },
+    { "id": "root", "component": "Column", "children": [], "direction": "vertical" },
+    { "id": "root", "component": "Card", "child": "root" },
+    { "id": "root", "component": "List", "children": { "componentId": "root", "path": "/rows" } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "https://example.com/a b" } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "  " } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "save", "context": { "input": { "@call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } } } } } },
     { "id": "root", "component": "List", "children": { "componentId": "item" } },
     { "id": "root", "component": "Row", "children": { "path": "/items" } },
     { "id": "root", "component": "Column", "children": { "componentId": "item", "path": 1 } },
@@ -328,6 +364,9 @@
     }
   },
   "invalidInputs": [
+    { "call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } },
+    { "call": "omochiMergeObjects", "args": { "objects": {} } },
+    { "call": "omochiMergeObjects", "args": { "objects": [], "extra": true } },
     {
       "temperature": {
         "call": "formatNumber",
@@ -360,6 +399,7 @@
     }
   ],
   "retryInput": {
+    "merged": { "call": "omochiMergeObjects", "args": { "objects": [{ "x": 1 }] } },
     "text": { "call": "formatString", "args": { "value": "ok" } },
     "size": { "call": "length", "args": { "value": "abc", "min": 0 } },
     "range": { "call": "numeric", "args": { "value": 42, "max": 42 } },

@@ -34,14 +34,15 @@ def _is_call(value: dict[str, Any]) -> bool:
     )
 
 
-def _has_void_call(value: Any, catalog: str) -> bool:
+def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
     if isinstance(value, list):
         return any(_has_void_call(item, catalog) for item in value)
     if not isinstance(value, dict):
         return False
     if _is_call(value):
-        if value.get("returnType") == "void" or (
-            catalog == BASIC_V1 and value["call"] == "openUrl"
+        if not action and (
+            value.get("returnType") == "void"
+            or (catalog == BASIC_V1 and value["call"] == "openUrl")
         ):
             return True
         value = value["args"]
@@ -371,12 +372,11 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 
 
 def _validate_check_call(value: Any, catalog: str) -> None:
-    if _has_void_call(value, catalog):
-        raise DeclarationError("void call in check condition")
-    if (
-        catalog == BASIC_V1
-        and isinstance(value, dict)
-        and value.get("call") in NON_CONDITION_CALLS
+    if not isinstance(value, dict):
+        return
+    call = value.get("call")
+    if call == "@index" or (
+        catalog == BASIC_V1 and call in NON_CONDITION_CALLS
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -426,6 +426,8 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
+            if any(_has_void_call(item, catalog) for item in value.values()):
+                raise DeclarationError("void call in action context")
             result = {k: expression(v) for k, v in value.items()}
             for field_value in result.values():
                 _validate_calls(field_value, catalog, scope)
@@ -438,6 +440,16 @@ def properties(
         ):
             if path in ("checks.*.condition", "@checks.*.condition"):
                 _validate_check_call(value, catalog)
+            # Generated Action sites pair functionCall with an event context.
+            action = (
+                site == "Button.action.functionCall"
+                if catalog == BASIC_V1
+                else path.endswith(".functionCall")
+                and custom.get(path.removesuffix(".functionCall") + ".event.context")
+                == "fields"
+            )
+            if _has_void_call(value, catalog, action=action):
+                raise DeclarationError("void call outside Action.functionCall")
             encoded = expression(value)
             _validate_calls(encoded, catalog, scope)
             return encoded

@@ -7,7 +7,7 @@ from typing import Any, Literal
 from . import v1
 from .errors import DeclarationError
 from .ir import Node
-from .snapshot import _clone, _common
+from .snapshot import _clone, _common, _validate_basic_tree
 
 WireVersion = Literal["v0.9", "1.0"]
 PROTOCOL_VERSION = "v0.9"
@@ -62,9 +62,13 @@ class SurfaceWire:
             ):
                 raise DeclarationError("unrepresentable data patch")
             try:
-                value = _clone(value, 3 + (0 if path == "/" else len(parts)))
+                value = _clone(
+                    value, 3 + (0 if path == "/" else len(parts)), finite=True
+                )
             except ValueError as error:
-                raise DeclarationError("unrepresentable data patch depth") from error
+                raise DeclarationError(
+                    f"unrepresentable data patch: {error}"
+                ) from error
         if present or self.version == "1.0":
             update["value"] = value
         return {"version": self.version, "updateDataModel": update}
@@ -164,7 +168,7 @@ def flatten(
             raise DeclarationError(f"duplicate component key {node.key}")
         if modern:
             try:
-                value = _clone(value, 4)
+                value = _clone(value, 4, finite=True)
                 _common(
                     value, v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id
                 )
@@ -177,4 +181,9 @@ def flatten(
     visit(root)
     if modern:
         v1.validate_index_scopes(scopes)
+        if catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
+            try:
+                _validate_basic_tree(result)
+            except ValueError as error:
+                raise DeclarationError("cyclic Basic child reference") from error
     return result
