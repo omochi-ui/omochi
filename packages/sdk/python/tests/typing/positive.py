@@ -24,6 +24,10 @@ class Status(TypedDict):
     message: str
 
 
+class CodedStatus(Status):
+    code: str
+
+
 inputs = InputSchema(RunInput, RunExpr)
 temperature = inputs.field("temperature", schema.number())
 app: App[State, UI] = App(State())
@@ -45,8 +49,11 @@ def view(ui: UI, state: State) -> None:
     ui.slider("temperature", 0, 100, bind=form.field(temperature).bind())
     ui.button("Run", run.call({"temperature": form.field(temperature).value()}))
     ok = ui.local("ok", True)
+    ui.text("Hello", accessibility={"hidden": ok.bind()})
     initial: Status = {"valid": False, "message": "Invalid"}
     status = ui.local("status", initial)
+    coded: CodedStatus = {"valid": False, "message": "Invalid", "code": "INVALID"}
+    coded_status = ui.local("coded", coded)
     result: ValidationResult = {"valid": True}
     validation = ui.local("validation", result)
     ui.text_field(
@@ -55,6 +62,7 @@ def view(ui: UI, state: State) -> None:
         checks=[
             {"condition": ok.bind(), "message": "Invalid"},
             {"condition": status.bind()},
+            {"condition": coded_status.bind()},
             {"condition": validation.bind()},
             {
                 "condition": {

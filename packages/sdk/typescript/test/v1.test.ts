@@ -48,6 +48,29 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   assert.deepEqual(update.components[1], custom.expected);
 });
 
+test('custom templates keep @index in arguments and void calls in actions', () => {
+  const { declaration, customTemplate } = fixture('basic');
+  declaration.catalogId = 'urn:test:catalog';
+  declaration.root = customTemplate.root;
+  const reconciler = new Reconciler([], '1.0');
+  const render = () =>
+    reconciler.render(declaration, [
+      ['Badge', 'label', 'expression'],
+      ['Badge', 'tap.functionCall', 'expression'],
+      ['Badge', 'tap.event.context', 'fields'],
+    ]);
+  const update = render()[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(update.components[0], customTemplate.expected);
+  const item = declaration.root.slots[0].nodes[0];
+  const good = item.props;
+  for (const props of customTemplate.invalidProps) {
+    item.props = props;
+    assert.throws(render);
+    item.props = good;
+    assert.deepEqual(render(), []);
+  }
+});
+
 test('1.0 reconciles a complete declaration and rejects duplicate keys atomically', () => {
   const { declaration, initialMessages } = fixture('basic') as {
     declaration: Declaration;
@@ -94,6 +117,40 @@ test('1.0 Basic Catalog maps headings, template references and checks', () => {
       components: expected,
     });
   }
+});
+
+test('check bindings accept raw paths, booleans and structured validation results', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const ok = ui.local('ok', true);
+  const status = ui.local('status', {
+    valid: false,
+    message: 'Invalid',
+    code: 'INVALID',
+  });
+  const text = ui.local('text', 'false');
+  ui.textField('name', {
+    label: 'Name',
+    checks: [
+      { condition: { path: '/ok' } },
+      { condition: ok.bind() },
+      { condition: status.bind() },
+    ],
+  });
+  const result = new Reconciler([], '1.0').render(ui.build());
+  const update = result[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(
+    (update.components[0] as Record<string, JsonValue>)['@checks'],
+    [
+      { condition: { '@path': '/ok' } },
+      { condition: { '@path': '/$local/ok' } },
+      { condition: { '@path': '/$local/status' } },
+    ],
+  );
+  ui.textField('other', {
+    label: 'Other',
+    // @ts-expect-error A string binding cannot serve as a validation result.
+    checks: [{ condition: text.bind() }],
+  });
 });
 
 test('validation result calls are accepted only for suitable Basic functions', () => {

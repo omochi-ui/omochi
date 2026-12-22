@@ -28,8 +28,13 @@ export interface Accessibility {
   label?: DynamicString;
   description?: DynamicString;
 }
+// Raw paths have no type information. For a ModelBinding, only read its
+// value type here, leaving the binding invariant for writable inputs.
+interface CheckBinding extends DataBinding {
+  readonly __value?: (value: never) => boolean | { valid: boolean };
+}
 export interface CheckRule {
-  condition: DataBinding | FunctionCall;
+  condition: CheckBinding | FunctionCall;
   message?: string;
 }
 export interface Checkable {
