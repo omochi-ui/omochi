@@ -91,6 +91,8 @@ export function limitClock(value: string, min: unknown, max: unknown) {
   const end = upper ? comparable(upper, clock.date) : '';
   let limit: Clock | undefined;
   if (lower && upper && start > end) {
+    // A daily limit may leave no selectable time on a dated boundary.
+    if (!!lower.date !== !!upper.date) return;
     // A reversed pair of time-only bounds spans midnight. The open gap
     // between max and min is the only part of the day outside that range.
     if (lower.date || upper.date || current <= end || current >= start)

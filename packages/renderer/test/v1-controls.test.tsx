@@ -305,6 +305,22 @@ test('time-only bounds keep the selected date when clamping hidden seconds', asy
   await view.submit('2026-12-23T15:30:00Z');
 });
 
+test('a date with no time inside mixed limits restores both fields', async (t) => {
+  const initial = '2026-12-21T13:20:35Z';
+  for (const [min, max, invalid] of [
+    ['2026-12-20T16:00:00Z', '15:30:00Z', '2026-12-20'],
+    ['12:00:00Z', '2026-12-22T11:30:00Z', '2026-12-22'],
+  ] as const) {
+    const view = clockView(initial, { min, max });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('date', invalid);
+    expect(view.field('date').value).toBe('2026-12-21');
+    expect(view.field('time').value).toBe('13:20');
+    await view.submit(initial);
+  }
+});
+
 test('time-only bounds can cross midnight in the displayed offset', async (t) => {
   for (const day of ['', '2026-12-21T']) {
     const view = clockView(day + '23:50:35+09:00', {
