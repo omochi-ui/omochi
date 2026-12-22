@@ -16,6 +16,8 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
+// Scoped transports reserve room for sequence, handle and binding metadata.
+pub(crate) const MAX_EVENT_BYTES: usize = MAX_BATCH_BYTES - 256;
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Scope {
@@ -329,7 +331,7 @@ impl ScopedSubscription {
             // Plain /ws sends only the original message. Scoped transports
             // include origin metadata and reserve space for the binding envelope.
             let oversized = if enveloped {
-                serde_json::to_vec(event.as_ref())?.len() + 256 > MAX_BATCH_BYTES
+                serde_json::to_vec(event.as_ref())?.len() > MAX_EVENT_BYTES
             } else {
                 serde_json::to_vec(event.message.as_ref())?.len() > omochi_protocol::MAX_FRAME_BYTES
             };
