@@ -37,7 +37,11 @@ function isCall(
   );
 }
 
-function hasVoidCall(value: JsonValue, catalog: string): boolean {
+function hasVoidCall(
+  value: JsonValue,
+  catalog: string,
+  action = false,
+): boolean {
   if (!value || typeof value !== 'object') return false;
   if (
     !Array.isArray(value) &&
@@ -47,8 +51,9 @@ function hasVoidCall(value: JsonValue, catalog: string): boolean {
     )
   ) {
     if (
-      value.returnType === 'void' ||
-      (catalog === BASIC_V1 && value.call === 'openUrl')
+      !action &&
+      (value.returnType === 'void' ||
+        (catalog === BASIC_V1 && value.call === 'openUrl'))
     )
       return true;
     value = value.args;
@@ -189,9 +194,11 @@ function validateCalls(
 }
 
 function validateCheckCall(value: JsonValue, catalog: string): void {
-  if (hasVoidCall(value, catalog))
-    throw new DeclarationError('void call in check condition');
-  if (catalog === BASIC_V1 && record(value) && isNonConditionCall(value.call))
+  if (
+    record(value) &&
+    (value.call === '@index' ||
+      (catalog === BASIC_V1 && isNonConditionCall(value.call)))
+  )
     throw new DeclarationError('invalid check condition return type');
 }
 
@@ -234,6 +241,8 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
+      if (Object.values(value).some((item) => hasVoidCall(item, catalog)))
+        throw new DeclarationError('void call in action context');
       const result = fields(value);
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
@@ -247,6 +256,16 @@ export function properties(
     ) {
       if (path === 'checks.*.condition' || path === '@checks.*.condition')
         validateCheckCall(value, catalog);
+      // Generated Action sites pair functionCall with an event context.
+      const action =
+        catalog === BASIC_V1
+          ? site === 'Button.action.functionCall'
+          : path.endsWith('.functionCall') &&
+            custom.get(
+              path.slice(0, -'.functionCall'.length) + '.event.context',
+            ) === 'fields';
+      if (hasVoidCall(value, catalog, action))
+        throw new DeclarationError('void call outside Action.functionCall');
       const result = expression(value);
       validateCalls(result, catalog, scope);
       return result;

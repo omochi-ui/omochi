@@ -23,6 +23,7 @@ export {
   A2uiSnapshot,
   parseSurfaceMessage,
   validateCatalog,
+  validateBasicTree,
   isNonConditionCall,
   validMetadata,
   validateReplayDepth,
