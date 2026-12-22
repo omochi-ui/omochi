@@ -78,7 +78,8 @@ fn public_builder_preserves_literal_json_keys() {
 
 #[test]
 fn flattens_shared_literal_slot_pointers() {
-    let fixture = fixture();
+    let mut fixture = fixture();
+    fixture["catalogId"] = fixture["customCatalogId"].clone();
     let value = declaration(
         &fixture,
         &fixture["flatten"]["root"],

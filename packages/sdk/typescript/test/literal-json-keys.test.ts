@@ -27,6 +27,7 @@ const fixture = JSON.parse(
   ),
 ) as {
   catalogId: string;
+  customCatalogId: string;
   keys: string[];
   builder: {
     defaults: Record<string, string>;
@@ -112,9 +113,10 @@ test('public builder retains prototype names as local and default input keys', (
 
 test('slot pointers create own properties without changing object prototypes', () => {
   const prototype = Object.getOwnPropertyDescriptors(Object.prototype);
-  const messages = new Reconciler([], '1.0').render(
-    declaration(fixture.flatten.root, { data: {}, locals: {} }),
-  );
+  const messages = new Reconciler([], '1.0').render({
+    ...declaration(fixture.flatten.root, { data: {}, locals: {} }),
+    catalogId: fixture.customCatalogId,
+  });
   assert.deepEqual(
     Object.getOwnPropertyDescriptors(Object.prototype),
     prototype,

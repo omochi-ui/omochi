@@ -1,4 +1,5 @@
 {
+  "customCatalogId": "https://example.com/literal-keys.json",
   "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
   "keys": ["__proto__", "constructor", "toString"],
   "builder": {

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from omochi_ui import UI
-from omochi_ui.catalog import BASIC_CATALOG
+from omochi_ui.catalog import BASIC_CATALOG, Catalog
 from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -35,7 +35,8 @@ def declaration(root, state):
 
 class LiteralJsonKeyTests(unittest.TestCase):
     def test_component_preserves_self_property(self):
-        ui = UI("main", BASIC_CATALOG, lambda *args: "unused")
+        catalog = Catalog(FIXTURE["customCatalogId"], "LiteralKeys")
+        ui = UI("main", catalog, lambda *args: "unused")
         ui.component("Named", key="positional", self="positional")
         ui.component(component="Named", key="keyword", self="keyword")
         result = ui.build()
@@ -105,7 +106,9 @@ class LiteralJsonKeyTests(unittest.TestCase):
 
     def test_shared_slot_pointers(self):
         messages = Reconciler(version="1.0").render(
-            declaration(FIXTURE["flatten"]["root"], {"data": {}, "locals": {}})
+            Declaration(
+                "main", FIXTURE["customCatalogId"], node(FIXTURE["flatten"]["root"]), {}
+            )
         )
         self.assertEqual(
             messages[1]["updateComponents"],
