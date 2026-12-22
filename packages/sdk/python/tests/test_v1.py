@@ -69,6 +69,28 @@ class WireTests(unittest.TestCase):
             messages[1]["updateComponents"]["components"][1], custom["expected"]
         )
 
+    def test_custom_template_call_positions(self) -> None:
+        case = fixture("basic")["customTemplate"]
+        declaration = Declaration("main", "urn:test:catalog", node(case["root"]), {})
+        sites = (
+            ("Badge", "label", "expression"),
+            ("Badge", "tap.functionCall", "expression"),
+            ("Badge", "tap.event.context", "fields"),
+        )
+        reconciler = Reconciler(version="1.0")
+        messages = reconciler.render(declaration, sites)
+        self.assertEqual(
+            messages[1]["updateComponents"]["components"][0], case["expected"]
+        )
+        item = declaration.root.slots[0].nodes[0]
+        good = item.props
+        for props in case["invalidProps"]:
+            item.props = props
+            with self.assertRaises(DeclarationError):
+                reconciler.render(declaration, sites)
+            item.props = good
+            self.assertEqual(reconciler.render(declaration, sites), [])
+
     def test_reconcile(self) -> None:
         basic = fixture("basic")
         ir = basic["declaration"]
@@ -115,14 +137,19 @@ class WireTests(unittest.TestCase):
         class Status(TypedDict):
             valid: bool
             message: str
+            code: str
 
         ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
-        initial: Status = {"valid": False, "message": "Invalid"}
+        initial: Status = {"valid": False, "message": "Invalid", "code": "INVALID"}
         status = ui.local("status", initial)
         ui.text_field("name", label="Name", checks=[{"condition": status.bind()}])
+        ok = ui.local("ok", True)
+        ui.text("Hello", accessibility={"hidden": ok.bind()})
         messages = Reconciler(version="1.0").render(ui.build())
         field = messages[1]["updateComponents"]["components"][0]
         self.assertEqual(field["@checks"], [{"condition": {"@path": "/$local/status"}}])
+        text = messages[1]["updateComponents"]["components"][1]
+        self.assertEqual(text["@accessibility"], {"hidden": {"@path": "/$local/ok"}})
         self.assertEqual(
             messages[2]["updateDataModel"]["value"]["$local"]["status"], initial
         )
