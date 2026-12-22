@@ -517,6 +517,31 @@ class WireTests(unittest.TestCase):
         )
         client.apply(changes[0])
 
+    def test_generated_action_protects_arguments_after_editor_closes(self) -> None:
+        action = fixture("basic")["customAction"]
+        sites = (
+            ("Form", "value", "expression"),
+            ("Form", "onSave", "literal"),
+            ("Form", "onSave.functionCall", "expression"),
+            ("Form", "onSave.event", "literal"),
+            ("Form", "onSave.event.userMessage", "expression"),
+            ("Form", "onSave.event.context", "fields"),
+        )
+        reconciler = Reconciler(version="1.0")
+
+        def render(root: str, data: str) -> list[dict[str, Any]]:
+            declaration = Declaration(
+                "main", "urn:test:form", node(action[root]), action[data]
+            )
+            return reconciler.render(declaration, sites)
+
+        render("editor", "before")
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+        self.assertEqual(render("confirm", "after"), action["messages"])
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]

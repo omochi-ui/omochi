@@ -462,10 +462,9 @@ def properties(
         ):
             if path in ("checks.*.condition", "@checks.*.condition"):
                 _validate_check_call(value, catalog)
-            on_press = site in (
-                "Button.action.event.context.*",
-                "Button.action.functionCall",
-            ) or path.endswith(".event.userMessage")
+            on_press = site == "Button.action.event.context.*" or path.endswith(
+                (".functionCall", ".event.userMessage")
+            )
             encoded = expression(value, scope.submitted if on_press else None)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]

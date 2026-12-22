@@ -629,3 +629,22 @@ test('each common-field negative case admits its corrected control', () => {
     snapshot.apply(message);
   }
 });
+
+test('generated Action calls protect arguments after the editor closes', () => {
+  const { declaration, customAction: action } = fixture('basic');
+  declaration.catalogId = 'urn:test:form';
+  const r = new Reconciler([], '1.0');
+  const render = (root: Declaration['root'], data: Declaration['data']) =>
+    r.render({ ...declaration, root, data }, [
+      ['Form', 'value', 'expression'],
+      ['Form', 'onSave', 'literal'],
+      ['Form', 'onSave.functionCall', 'expression'],
+      ['Form', 'onSave.event', 'literal'],
+      ['Form', 'onSave.event.userMessage', 'expression'],
+      ['Form', 'onSave.event.context', 'fields'],
+    ]);
+  render(action.editor, action.before);
+  assert.throws(() => render(action.confirm, action.rejected));
+  assert.deepEqual(render(action.confirm, action.after), action.messages);
+  assert.throws(() => render(action.confirm, action.rejected));
+});

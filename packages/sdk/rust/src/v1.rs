@@ -255,10 +255,9 @@ fn encode(
         }
         *value = expression(
             value,
-            (matches!(
-                site.as_str(),
-                "Button.action.event.context.*" | "Button.action.functionCall"
-            ) || path.ends_with(".event.userMessage"))
+            (site == "Button.action.event.context.*"
+                || path.ends_with(".functionCall")
+                || path.ends_with(".event.userMessage"))
             .then_some(&mut scope.submitted),
         );
         if path == "value" {

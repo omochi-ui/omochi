@@ -510,3 +510,38 @@ fn combined_depth_rejection_keeps_sibling_diffs() {
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
 }
+
+#[test]
+fn generated_action_protects_arguments_after_editor_closes() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let action = &basic["customAction"];
+    let mut sites = omochi_ui::CatalogSites::new();
+    sites.insert(
+        "Form",
+        &[
+            ("value", "expression"),
+            ("onSave", "literal"),
+            ("onSave.functionCall", "expression"),
+            ("onSave.event", "literal"),
+            ("onSave.event.userMessage", "expression"),
+            ("onSave.event.context", "fields"),
+        ],
+    );
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut render = |root: &str, data: &str| {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration.catalog_id = "urn:test:form".into();
+        declaration.root = serde_json::from_value(action[root].clone()).unwrap();
+        declaration.data = action[data].as_object().unwrap().clone();
+        reconciler.render_with_sites(declaration, &sites)
+    };
+    render("editor", "before").unwrap();
+    assert!(render("confirm", "rejected").is_err());
+    assert_eq!(
+        Value::Array(render("confirm", "after").unwrap()),
+        action["messages"]
+    );
+    assert!(render("confirm", "rejected").is_err());
+}

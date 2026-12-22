@@ -99,6 +99,10 @@ function resolve(base: string, path: string): string {
   );
 }
 
+function indexedBelow(path: string, parent: string) {
+  return isArrayIndex(path.slice(parent.length + 1).split('/', 1)[0]!);
+}
+
 function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
@@ -107,13 +111,19 @@ function inputPaths(
 ) {
   const paths = new Set<string>();
   const submitted = new Set<string>();
-  // A picker can populate an empty collection. Discover its templates in
-  // either order, including when both are relative to another template row.
+  // A picker or an indexed write can populate an empty collection. Visit
+  // its templates whether we found the template or the input first.
   const selections = new Set<string>();
   const waiting = new Map<string, string[]>();
   // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
+  function markCollection(path: string) {
+    selections.add(path);
+    for (const target of waiting.get(path) ?? [])
+      pending.push([target, '/$local']);
+    waiting.delete(path);
+  }
   while (pending.length) {
     const [id, base] = pending.pop()!;
     const node = components.get(id);
@@ -127,19 +137,20 @@ function inputPaths(
     if (scope.binding !== undefined) {
       const bound = resolve(base, scope.binding);
       paths.add(bound);
-      if (node.component === 'ChoicePicker') {
-        selections.add(bound);
-        for (const target of waiting.get(bound) ?? [])
-          pending.push([target, '/$local']);
-        waiting.delete(bound);
+      if (node.component === 'ChoicePicker') markCollection(bound);
+      for (const parent of ancestorsOf(bound)) {
+        if (!indexedBelow(bound, parent)) continue;
+        const rows = lookup(data, parent);
+        if (rows == null || (Array.isArray(rows) && !rows.length))
+          markCollection(parent);
       }
     }
     for (const field of scope.submitted) submitted.add(resolve(base, field));
     for (const child of scope.children) pending.push([child, base]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
-      // A confirmation list still depends on rows created by a picker
-      // that is no longer mounted. Retain only reachable selection paths.
+      // A confirmation list can still depend on rows created by an
+      // input that is no longer mounted.
       if (inherited.has(prefix)) {
         paths.add(prefix);
         selections.add(prefix);
@@ -232,11 +243,10 @@ function draftParents(
         if (prior.has(path)) selections.add(path);
       }
       for (const parent of ancestors) {
-        // A draft written through an index creates a missing parent as an array.
-        const next = path.slice(parent.length + 1).split('/', 1)[0]!;
+        // An indexed draft creates a missing or null parent as an array.
         if (
-          isArrayIndex(next) &&
-          lookup(previous.data, parent) === undefined &&
+          indexedBelow(path, parent) &&
+          lookup(previous.data, parent) == null &&
           object(lookup(data, parent))
         )
           throw new DeclarationError('draft parent may already be an array');
@@ -245,6 +255,10 @@ function draftParents(
     }
   }
   return parents;
+}
+
+function rowId(value: JsonValue): JsonValue | undefined {
+  return object(value) && Object.hasOwn(value, 'id') ? value.id : undefined;
 }
 
 function dataDiff(
@@ -268,15 +282,14 @@ function dataDiff(
           throw new DeclarationError('array index limit exceeded');
         return [];
       }
-      return dataDiff(
-        item,
-        after[index]!,
-        protectedParents,
-        modern,
-        `${path}/${index}`,
-      );
+      const rowPath = `${path}/${index}`;
+      const next = after[index]!;
+      // Patching just the ID would attach an unsent edit to another row.
+      if (protectedParents.has(rowPath) && !equal(rowId(item), rowId(next)))
+        throw new DeclarationError('edited row identity changed');
+      return dataDiff(item, next, protectedParents, modern, rowPath);
     });
-  const creating = before === undefined && protectedParents.has(path);
+  const creating = before == null && protectedParents.has(path);
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;

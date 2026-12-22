@@ -3113,5 +3113,291 @@
       "😀": 1,
       "\ue000": 2
     }
+  },
+  {
+    "name": "keep edits on the same row id",
+    "root": {
+      "key": "root",
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "kind": "template",
+          "path": "/children",
+          "dataPath": "/rows/",
+          "nodes": [
+            {
+              "key": "editor",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "name"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "rows": [
+        {
+          "id": "A",
+          "name": ""
+        },
+        {
+          "id": "B",
+          "name": ""
+        }
+      ]
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/rows/0/name",
+        "value": "for A"
+      }
+    },
+    "rejected": {
+      "rows": [
+        {
+          "id": "B",
+          "name": ""
+        },
+        {
+          "id": "A",
+          "name": ""
+        }
+      ]
+    },
+    "after": {
+      "rows": [
+        {
+          "id": "A",
+          "name": "",
+          "score": 1
+        },
+        {
+          "id": "B",
+          "name": ""
+        }
+      ]
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/rows/0/score",
+          "value": 1
+        }
+      }
+    ],
+    "expectedKey": "rows",
+    "expectedInputs": [
+      {
+        "id": "A",
+        "name": "for A",
+        "score": 1
+      },
+      {
+        "id": "B",
+        "name": ""
+      }
+    ]
+  },
+  {
+    "name": "discover a template populated through an indexed input",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "input",
+              "component": "TextField",
+              "props": {
+                "label": "Name",
+                "value": {
+                  "path": "/rows/0/name"
+                }
+              }
+            },
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/rows",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "/profile/name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "rows": [],
+      "profile": {
+        "name": "Alice"
+      }
+    },
+    "locals": {},
+    "edit": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/rows/0/name",
+          "value": "New row"
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/name",
+          "value": "Edited"
+        }
+      }
+    ],
+    "rejected": {
+      "rows": [],
+      "profile": {
+        "name": "Alice",
+        "optional": null
+      }
+    },
+    "after": {
+      "rows": [],
+      "profile": {
+        "name": "Alice",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": null,
+    "expectedInputs": {
+      "rows": [
+        {
+          "name": "New row"
+        }
+      ],
+      "profile": {
+        "name": "Edited",
+        "optional": "Added"
+      },
+      "$local": {}
+    }
+  },
+  {
+    "name": "add a sibling of a draft under a null parent",
+    "binding": "/profile/name",
+    "before": {
+      "profile": null
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "status": "ready"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/status",
+          "value": "ready"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "name": "Alice",
+      "status": "ready"
+    }
+  },
+  {
+    "name": "a null parent may already be an array on the client",
+    "binding": "/profile/0/name",
+    "before": {
+      "profile": null
+    },
+    "edit": {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "main",
+        "path": "/profile/0/name",
+        "value": "Alice"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "status": "ready"
+      }
+    },
+    "after": {
+      "profile": null,
+      "status": "ready"
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/status",
+          "value": "ready"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": [
+      {
+        "name": "Alice"
+      }
+    ]
   }
 ]

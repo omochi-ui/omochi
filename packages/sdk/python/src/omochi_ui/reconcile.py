@@ -73,6 +73,10 @@ def _resolve(base: str, path: str) -> str:
     return prefix + "".join("/" + part for part in path.split("/") if part)
 
 
+def _indexed_below(path: str, parent: str) -> bool:
+    return _is_array_index(path[len(parent) + 1 :].partition("/")[0])
+
+
 def _bindings(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
@@ -81,13 +85,18 @@ def _bindings(
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
-    # A picker can populate an empty collection. Discover its templates in
-    # either order, including when both are relative to another template row.
+    # A picker or an indexed write can populate an empty collection. Visit
+    # its templates whether we found the template or the input first.
     selections: set[str] = set()
     waiting: dict[str, list[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
+
+    def mark_collection(path: str) -> None:
+        selections.add(path)
+        pending.extend((target, "/$local") for target in waiting.pop(path, []))
+
     while pending:
         key, base = pending.pop()
         if (key, base) in visited or key not in components:
@@ -101,15 +110,22 @@ def _bindings(
             binding = _resolve(base, scope.binding)
             paths.add(binding)
             if component["component"] == "ChoicePicker":
-                selections.add(binding)
-                pending.extend(
-                    (target, "/$local") for target in waiting.pop(binding, [])
-                )
+                mark_collection(binding)
+            for parent in _ancestors(binding):
+                if not _indexed_below(binding, parent):
+                    continue
+                rows = _lookup(data, parent)
+                if (
+                    rows is ...
+                    or rows is None
+                    or (isinstance(rows, (list, tuple)) and not rows)
+                ):
+                    mark_collection(parent)
         submitted.update(_resolve(base, field) for field in scope.submitted)
         pending.extend((child, base) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            # Keep reachable rows created by a picker that has since closed.
+            # Keep reachable rows created by an input that has since closed.
             if prefix in inherited:
                 paths.add(prefix)
                 selections.add(prefix)
@@ -186,16 +202,19 @@ def _draft_parents(
                 if path in inherited:
                     selections.add(path)
             for parent in ancestors:
-                # A draft written through an index creates a missing parent as an array.
-                segment = path[len(parent) + 1 :].partition("/")[0]
+                # An indexed draft creates a missing or null parent as an array.
                 if (
-                    _is_array_index(segment)
-                    and _lookup(previous.data, parent) is ...
+                    _indexed_below(path, parent)
+                    and _lookup(previous.data, parent) in (..., None)
                     and isinstance(_lookup(data, parent), dict)
                 ):
                     raise DeclarationError("draft parent may already be an array")
                 parents.add(parent)
     return parents
+
+
+def _row_id(value: Any) -> Any:
+    return value.get("id", ...) if isinstance(value, dict) else ...
 
 
 def _data_diff(
@@ -216,11 +235,13 @@ def _data_diff(
                 if not _json_equal(left, right):
                     raise DeclarationError("array index limit exceeded")
                 continue
-            patches.extend(
-                _data_diff(left, right, protected, modern, f"{path}/{index}")
-            )
+            row_path = f"{path}/{index}"
+            # Patching just the ID would attach an unsent edit to another row.
+            if row_path in protected and not _json_equal(_row_id(left), _row_id(right)):
+                raise DeclarationError("edited row identity changed")
+            patches.extend(_data_diff(left, right, protected, modern, row_path))
         return patches
-    creating = before is ... and path in protected
+    creating = (before is ... or before is None) and path in protected
     if creating:
         before = {}
     if isinstance(before, dict) and isinstance(after, dict):
