@@ -58,15 +58,14 @@ class _WallClock {
     );
   }
 
+  DateTime _clamp(DateTime value) {
+    if (min != null && value.isBefore(min!)) return min!;
+    if (max != null && value.isAfter(max!)) return max!;
+    return value;
+  }
+
   String combine(DateTime day, TimeOfDay? time) {
-    if (time == null) {
-      final bound = min != null && day.isBefore(min!)
-          ? min!
-          : max != null && day.isAfter(max!)
-          ? max!
-          : day;
-      return bound.toIso8601String().substring(0, 10);
-    }
+    if (time == null) return _clamp(day).toIso8601String().substring(0, 10);
     final calendar = date
         ? day.toIso8601String().substring(0, 10)
         : '1970-01-01';
@@ -74,11 +73,7 @@ class _WallClock {
         '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
     final stamp = '${calendar}T$clock$seconds';
     final picked = DateTime.parse('${stamp}Z');
-    final bounded = min != null && picked.isBefore(min!)
-        ? min!
-        : max != null && picked.isAfter(max!)
-        ? max!
-        : picked;
+    final bounded = _clamp(picked);
     if (bounded == initial) return props.string('value')!;
     final result = bounded == picked
         ? stamp

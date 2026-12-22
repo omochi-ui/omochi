@@ -161,6 +161,29 @@ test('direct Button declarations require an action', () => {
   assert.deepEqual(update.components.at(-1)?.action, { event });
 });
 
+test('accessibility hidden accepts booleans, raw paths and boolean bindings', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const hidden = ui.local('hidden', false);
+  ui.text('Literal', { accessibility: { hidden: true } });
+  ui.text('Path', { accessibility: { hidden: { path: '/hidden' } } });
+  ui.text('Bound', { accessibility: { hidden: hidden.bind() } });
+  const result = new Reconciler([], '1.0').render(ui.build());
+  const update = result[1]!.updateComponents as {
+    components: Record<string, JsonValue>[];
+  };
+  assert.deepEqual(
+    update.components.slice(0, 3).map((item) => item['@accessibility']),
+    [
+      { hidden: true },
+      { hidden: { '@path': '/hidden' } },
+      { hidden: { '@path': '/$local/hidden' } },
+    ],
+  );
+  const text = ui.local('text', 'false');
+  // @ts-expect-error A string binding cannot control visibility.
+  ui.text('Invalid', { accessibility: { hidden: text.bind() } });
+});
+
 test('check bindings accept raw paths, booleans and structured validation results', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const ok = ui.local('ok', true);
@@ -348,6 +371,8 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     path: '/',
     value: expectedData,
   });
+  assert.throws(() => snapshot.apply(fixture('snapshot').invalidCustomCheck));
+  assert.deepEqual(snapshot.messages(), replay);
   for (const node of fixture('snapshot').invalidComponents) {
     assert.throws(
       () =>

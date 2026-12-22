@@ -158,9 +158,10 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
           (check) =>
             record(check) &&
             expression(check.condition) &&
+            record(check.condition) &&
+            check.condition['@call'] !== '@index' &&
             (catalog !== basicCatalog ||
-              (record(check.condition) &&
-                !isNonConditionCall(check.condition['@call']))) &&
+              !isNonConditionCall(check.condition['@call'])) &&
             (!('message' in check) || typeof check.message === 'string') &&
             Object.keys(check).every(
               (k) => k === 'condition' || k === 'message',
@@ -457,8 +458,8 @@ export function validateCatalog(
   if (!validCommon(node, catalog)) throw new Error('invalid component');
   if ('@catalogId' in node && node['@catalogId'] !== catalog)
     throw new Error('component catalog mismatch');
-  function calls(v: unknown): void {
-    if (Array.isArray(v)) v.forEach(calls);
+  function calls(v: unknown, action = false): void {
+    if (Array.isArray(v)) v.forEach((item) => calls(item));
     else if (record(v)) {
       if (
         '@path' in v || '@call' in v
@@ -469,12 +470,15 @@ export function validateCatalog(
       if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
         throw new Error('function catalog mismatch');
       if (catalog === basicCatalog && typeof v['@call'] === 'string') {
+        if (!action && v['@call'] === 'openUrl')
+          throw new Error('void call outside Action.functionCall');
         if (!validBasicArguments(v['@call'], record(v.args) ? v.args : {}))
           throw new Error('invalid Basic function argument');
       }
       // Argument names and event context keys are data, even when named @call.
-      if ('@call' in v && record(v.args)) Object.values(v.args).forEach(calls);
-      else Object.values(v).forEach(calls);
+      if ('@call' in v && record(v.args))
+        Object.values(v.args).forEach((item) => calls(item));
+      else Object.values(v).forEach((item) => calls(item));
     }
   }
   calls(node['@accessibility']);
@@ -497,11 +501,12 @@ export function validateCatalog(
   )
     throw new Error('invalid Basic component');
   if (record(node.action)) {
-    calls(node.action.functionCall);
+    calls(node.action.functionCall, true);
     const event = node.action.event;
     if (record(event)) {
       calls(event.userMessage);
-      if (record(event.context)) Object.values(event.context).forEach(calls);
+      if (record(event.context))
+        Object.values(event.context).forEach((item) => calls(item));
     }
   }
   for (const k of [
