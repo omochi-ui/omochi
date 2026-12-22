@@ -735,15 +735,23 @@ pub(crate) fn acyclic_basic_tree<'a>(nodes: impl Iterator<Item = &'a Map<String,
     true
 }
 
-fn validate_nodes(nodes: &[Value], catalog: &Value, retained: &[(String, Value)]) -> Result<()> {
+fn validate_nodes(
+    nodes: &[Value],
+    catalog: &Value,
+    retained: &[(String, Value)],
+    mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+) -> Result<()> {
     let invalid = || Error::Protocol("invalid components".into());
     let mut seen = std::collections::HashSet::new();
     if nodes.is_empty() {
         return Err(invalid());
     }
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         // Account for the service frame, message, body and components array.
         depth(node, 4)?;
+        // Preserve the renderer's field-specific error path before the generic
+        // catalog check rejects the same definition.
+        validate(index, node).map_err(Error::Protocol)?;
         let id = node["id"].as_str().ok_or_else(invalid)?;
         if !seen.insert(id) || !valid_common(node, catalog) {
             return Err(invalid());
@@ -892,7 +900,7 @@ impl A2uiSnapshot {
                     }
                     if let Some(nodes) = create.remove("components") {
                         let nodes = nodes.as_array().ok_or_else(invalid)?;
-                        validate_nodes(nodes, &create["catalogId"], &[])?;
+                        validate_nodes(nodes, &create["catalogId"], &[], |_, _| Ok(()))?;
                         surface.components = nodes
                             .iter()
                             .map(|v| (v["id"].as_str().unwrap().to_owned(), v.clone()))
@@ -1012,7 +1020,13 @@ impl SurfaceSnapshot {
                 batch,
                 &self.create["createSurface"]["catalogId"],
                 &self.components,
+                validate,
             )?;
+            // Each 1.0 definition has a unique ID and an explicit type.
+            return Ok(batch
+                .iter()
+                .map(|node| (node["id"].as_str().unwrap().to_owned(), node.clone()))
+                .collect());
         }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.
