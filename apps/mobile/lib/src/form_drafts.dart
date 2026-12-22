@@ -261,7 +261,7 @@ class FormDrafts {
       data = patchedModel(data, {
         'path': key,
         'value': edit.original,
-      }, legacyNull: edit.binding.present);
+      }, preserveNull: edit.binding.present);
     }
     return (
       data: data,
