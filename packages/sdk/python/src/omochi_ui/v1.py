@@ -375,9 +375,7 @@ def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
     call = value.get("call")
-    if call == "@index" or (
-        catalog == BASIC_V1 and call in NON_CONDITION_CALLS
-    ):
+    if call == "@index" or (catalog == BASIC_V1 and call in NON_CONDITION_CALLS):
         raise DeclarationError("invalid check condition return type")
 
 
