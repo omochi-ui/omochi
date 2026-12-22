@@ -510,6 +510,9 @@ class WireTests(unittest.TestCase):
         snapshot.apply(case["contextMap"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        with self.assertRaises(ValueError):
+            snapshot.apply(case["invalidCustomCheck"])
+        self.assertEqual(snapshot.messages(), replay)
         for component in case["invalidComponents"]:
             with self.subTest(component=component), self.assertRaises(ValueError):
                 snapshot.apply(

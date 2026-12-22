@@ -50,6 +50,8 @@ def view(ui: UI, state: State) -> None:
     ui.button("Run", run.call({"temperature": form.field(temperature).value()}))
     ok = ui.local("ok", True)
     ui.text("Hello", accessibility={"hidden": ok.bind()})
+    ui.component("Video", key="video", url="clip.mp4")
+    ui.component("AudioPlayer", key="audio", url="song.mp3", description="Song")
     initial: Status = {"valid": False, "message": "Invalid"}
     status = ui.local("status", initial)
     coded: CodedStatus = {"valid": False, "message": "Invalid", "code": "INVALID"}
