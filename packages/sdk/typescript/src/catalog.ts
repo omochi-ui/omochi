@@ -3,6 +3,11 @@ import type { JsonObject, JsonValue } from './types.js';
 export interface DataBinding {
   path: string;
 }
+// Raw paths have no type information. For a ModelBinding, only read its
+// value type here, leaving the binding invariant for writable inputs.
+interface ReadBinding<T> extends DataBinding {
+  readonly __value?: (value: never) => T;
+}
 export interface FunctionCall {
   call: string;
   args: JsonObject;
@@ -24,17 +29,12 @@ export type DynamicValue =
   string | number | boolean | JsonValue[] | DataBinding | FunctionCall;
 export interface Accessibility {
   live?: 'polite' | 'assertive' | 'off';
-  hidden?: DynamicBoolean;
+  hidden?: boolean | ReadBinding<boolean> | FunctionCall;
   label?: DynamicString;
   description?: DynamicString;
 }
-// Raw paths have no type information. For a ModelBinding, only read its
-// value type here, leaving the binding invariant for writable inputs.
-interface CheckBinding extends DataBinding {
-  readonly __value?: (value: never) => boolean | { valid: boolean };
-}
 export interface CheckRule {
-  condition: CheckBinding | FunctionCall;
+  condition: ReadBinding<boolean | { valid: boolean }> | FunctionCall;
   message?: string;
 }
 export interface Checkable {
