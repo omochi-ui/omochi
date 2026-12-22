@@ -284,6 +284,7 @@ class HubSession extends ChangeNotifier {
         throw FormatException(messages.errorInvalidServerMessage);
       }
       var renderMessage = j;
+      ({Json data, void Function() commit})? update;
       GatewaySurface? scope;
       if (_native?.usesScopedSurfaces == true) {
         scope = _native!.surfaceFor(id);
@@ -341,11 +342,10 @@ class HubSession extends ChangeNotifier {
           };
         }
         final create = key == 'createSurface';
-        final root = key == 'updateDataModel'
-            ? patchedModel(existing!.dataModel.get('/'), body)
-            : create
-            ? body['dataModel']
-            : null;
+        if (key == 'updateDataModel') {
+          update = _drafts.planUpdate(id, existing!.dataModel, body);
+        }
+        final root = create ? body['dataModel'] : update?.data;
         if (key == 'updateDataModel') {
           renderMessage = {
             ...j,
@@ -370,16 +370,8 @@ class HubSession extends ChangeNotifier {
           (key == 'deleteSurface' || key == 'createSurface')) {
         _drafts.retract(id, existing);
       }
-      // Repeating an ID (or another scalar in an unkeyed row) leaves
-      // sibling drafts bound to the same row. A null patch can delete a key.
-      final path = key == 'updateDataModel'
-          ? body['path'] as String? ?? '/'
-          : null;
-      final repeated =
-          path != null &&
-          body['value'] != null &&
-          existing?.dataModel.get(path) == body['value'];
       renderer.processMessages(renderMessage);
+      update?.commit();
       // Snapshot replay sends create, definitions, and the root model as
       // separate frames. An empty initial model still counts as received.
       if (key == 'createSurface' && body.containsKey('dataModel') ||
@@ -389,9 +381,6 @@ class HubSession extends ChangeNotifier {
       }
       if (key == 'updateComponents') {
         _drafts.checkForm(id, renderer.model.getSurface(renderId)!);
-      }
-      if (path != null) {
-        _drafts.reset(id, path, repeated: repeated);
       }
       if (key == 'createSurface') {
         // Install the complete validated root before mounting any widgets.

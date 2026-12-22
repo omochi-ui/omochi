@@ -187,11 +187,22 @@ fn resolve(
     let Some(object) = value.as_object() else {
         return Ok(value.clone());
     };
-    if let Some(reference) = value["$ref"]
-        .as_str()
-        .filter(|r| !r.starts_with("http:") && !r.starts_with("https:"))
-    {
-        let (filename, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    // An absolute self-reference names the current document even when its
+    // definition has the same name as a symbolic common type.
+    let local_reference = value["$ref"].as_str().and_then(|reference| {
+        let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        let file = if document["$id"]
+            .as_str()
+            .is_some_and(|id| id.trim_end_matches('#') == file)
+        {
+            ""
+        } else {
+            file
+        };
+        (!file.starts_with("http:") && !file.starts_with("https:"))
+            .then_some((reference, file, fragment))
+    });
+    if let Some((reference, filename, fragment)) = local_reference {
         let path = if filename.is_empty() {
             None
         } else {
@@ -226,20 +237,6 @@ fn resolve(
         resolved
             .as_object()
             .context("schema reference must resolve to an object")?;
-        // A vendored common type has the same identity as its official URL.
-        // Check the actual target first, and leave unrelated local definitions
-        // (including ones also named Child) to the ordinary resolver.
-        let target = if let Some(
-            id @ ("https://a2ui.org/specification/v1_0/common_types.json"
-            | "https://a2ui.org/specification/v0_9/common_types.json"),
-        ) = doc["$id"].as_str()
-            && let Some(name) = fragment.strip_prefix("/$defs/")
-            && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable"))
-        {
-            json!({"$ref":format!("{id}#{fragment}")})
-        } else {
-            resolve(resolved, doc, target_path, &target_stack, depth + 1)?
-        };
         // Siblings belong to the referring document, including relative refs.
         let siblings = Value::Object(
             object
@@ -249,6 +246,24 @@ fn resolve(
                 .collect(),
         );
         let siblings = resolve(&siblings, document, document_path, stack, depth + 1)?;
+        // A vendored common type has the same identity as its official URL.
+        // Check the actual target first, and leave unrelated local definitions
+        // (including ones also named Child) to the ordinary resolver.
+        if let Some(
+            id @ ("https://a2ui.org/specification/v1_0/common_types.json"
+            | "https://a2ui.org/specification/v0_9/common_types.json"),
+        ) = doc["$id"].as_str()
+            && let Some(name) = fragment.strip_prefix("/$defs/")
+            && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable"))
+        {
+            // Keep the declared type for partial properties/items siblings.
+            let siblings = normalize_conjunction(siblings, known_type(resolved));
+            return Ok(compose_reference(
+                json!({"$ref":format!("{id}#{fragment}")}),
+                siblings,
+            ));
+        }
+        let target = resolve(resolved, doc, target_path, &target_stack, depth + 1)?;
         return Ok(compose_reference(target, siblings));
     }
     object
@@ -792,6 +807,7 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
             .iter()
             .any(|layer| layer["properties"].get("id").is_some());
         for layer in layers {
+            validate_wire_positions(layer, component)?;
             if let Some(extra) = layer.get("additionalProperties").filter(|v| v.is_object()) {
                 for (key, property) in properties.iter_mut() {
                     if layer["properties"].get(key).is_none() {
@@ -799,13 +815,6 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
                             .as_object()
                             .is_some_and(|p| !p.is_empty())
                         {
-                            let mut sites = Sites::new();
-                            wire_sites(extra, key, &mut sites)?;
-                            if sites.values().any(|role| *role != "literal") {
-                                bail!(
-                                    "component {component:?}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
-                                );
-                            }
                             continue;
                         }
                         intersect_schemas(property, extra.clone());
@@ -1041,6 +1050,35 @@ fn union_layers<'a>(
     path: &str,
     layers: &[&'a Value],
 ) -> Result<Option<Vec<&'a Value>>> {
+    // Array items and object fields occupy disjoint paths in every SDK.
+    // Compare branches of the same shape before combining their sites.
+    if alternatives
+        .iter()
+        .all(|branch| matches!(known_type(branch), Some("array" | "object")))
+    {
+        let (arrays, objects): (Vec<_>, Vec<_>) = alternatives
+            .iter()
+            .copied()
+            .partition(|branch| known_type(branch) == Some("array"));
+        if !arrays.is_empty() && !objects.is_empty() {
+            let mut combined = layers.to_vec();
+            for (array, group) in [(true, arrays), (false, objects)] {
+                if let Some(candidate) = union_layers(&group, keyword, path, layers)? {
+                    let added = &candidate[layers.len()..];
+                    // A conversion at the root (e.g. DataBinding) would
+                    // consume both shapes before the SDK visits their fields.
+                    for site in conversion_sites(added, path)?.keys() {
+                        let suffix = &site[path.len()..];
+                        if suffix.is_empty() || suffix.starts_with(".*") != array {
+                            bail!("{path}: ambiguous {keyword} wire roles");
+                        }
+                    }
+                    combined.extend_from_slice(added);
+                }
+            }
+            return Ok(Some(combined));
+        }
+    }
     let mut selected = None;
     let mut literal_string = false;
     for branch in alternatives {
@@ -1080,11 +1118,41 @@ fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     layer_sites(&layers, path, out)
 }
 
+// Generated paths support all array elements and unmatched dictionary keys,
+// but cannot distinguish tuple offsets or regex matches from their fallbacks.
+fn validate_wire_positions(schema: &Value, path: &str) -> Result<()> {
+    let reject_typed = |keyword: &str, child: &Value| -> Result<()> {
+        let mut sites = Sites::new();
+        wire_sites(child, path, &mut sites).with_context(|| format!("{path}: {keyword}"))?;
+        if sites.values().any(|role| *role != "literal") {
+            bail!(
+                "{path}: {keyword} cannot represent typed wire conversions in generated bindings"
+            );
+        }
+        Ok(())
+    };
+    if let Some(patterns) = schema["patternProperties"]
+        .as_object()
+        .filter(|p| !p.is_empty())
+    {
+        for sub in patterns.values().chain(schema.get("additionalProperties")) {
+            reject_typed("patternProperties", sub)?;
+        }
+    }
+    if let Some(prefix) = schema["prefixItems"].as_array().filter(|p| !p.is_empty()) {
+        for sub in prefix.iter().chain(schema.get("items")) {
+            reject_typed("prefixItems", sub)?;
+        }
+    }
+    Ok(())
+}
+
 fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     let mut properties = BTreeSet::new();
     let mut items = Vec::new();
     let mut extras = Vec::new();
     for schema in layers {
+        validate_wire_positions(schema, path)?;
         if let Some(role) = wire_role(schema) {
             add_site(out, path.into(), role)?;
         }
@@ -1104,18 +1172,6 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
             _ => {}
         }
         if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
-            if schema["patternProperties"]
-                .as_object()
-                .is_some_and(|p| !p.is_empty())
-            {
-                let mut fallback = Sites::new();
-                wire_sites(extra, path, &mut fallback)?;
-                if fallback.values().any(|role| *role != "literal") {
-                    bail!(
-                        "{path}: patternProperties cannot be combined with typed additionalProperties in generated bindings"
-                    );
-                }
-            }
             extras.push(extra);
         }
         if let Some(props) = schema["properties"].as_object() {
@@ -1477,21 +1533,107 @@ mod tests {
             "DataBinding":{"type":"object"}
         }});
         std::fs::write(dir.path().join("vendored.json"), common.to_string()).unwrap();
-        let catalog = json!({"$defs":{"Child":{"type":"string"}},"components":{
+        let catalog = json!({"$id":"https://example.com/products.json","$defs":{"Child":{"type":"string"}},"components":{
             "Panel":{"properties":{
                 "target":{"$ref":"vendored.json#/$defs/Child"},
                 "mode":{"oneOf":[{"enum":["on","off"]},{"$ref":"vendored.json#/$defs/DataBinding"}]},
+                "caption":{"$ref":"vendored.json#/$defs/DataBinding","properties":{"@path":{"enum":["/title","/name"]}}},
+                "absolute":{"$ref":"https://example.com/products.json#/$defs/Child"},
                 "plain":{"$ref":"#/$defs/Child"}
             }}
         }});
         let path = dir.path().join("catalog.json");
         let resolved = resolve(&catalog, &catalog, &path, &BTreeSet::new(), 0).unwrap();
+        let props = &resolved["components"]["Panel"]["properties"];
+        assert_eq!(props["absolute"], props["plain"]);
+        assert_eq!(
+            ty(&props["caption"], Language::Ts).unwrap(),
+            r#"DataBinding & ({ "@path"?: "/title" | "/name" })"#
+        );
         let m = model(resolved, None, String::new()).unwrap();
         for lang in [Language::Ts, Language::Py, Language::Rs] {
             let code = render(&m, lang).unwrap();
             assert!(code.contains(r#""target", "child""#), "{code}");
             assert!(code.contains(r#""mode", "expression""#), "{code}");
+            assert!(code.contains(r#""caption", "expression""#), "{code}");
             assert!(!code.contains(r#""plain", "child""#), "{code}");
+            assert!(!code.contains(r#""absolute", "child""#), "{code}");
+        }
+    }
+
+    #[test]
+    fn unions_can_dispatch_by_array_or_object_shape() {
+        let child =
+            json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"});
+        let array = json!({"type":"array","items":child});
+        let object = json!({"type":"object","properties":{"componentId":child,"path":{"type":"string"}},"required":["componentId","path"]});
+        for keyword in ["oneOf", "anyOf"] {
+            for branches in [json!([array, object]), json!([object, array])] {
+                let m = model(
+                    json!({"components":{"Card":{"properties":{"value":{keyword:branches}}}}}),
+                    None,
+                    String::new(),
+                )
+                .unwrap();
+                for lang in [Language::Ts, Language::Py, Language::Rs] {
+                    let code = render(&m, lang).unwrap();
+                    assert!(code.contains(r#""value.*", "child""#), "{code}");
+                    assert!(code.contains(r#""value.componentId", "child""#), "{code}");
+                    assert!(!code.contains(r#""value.path", "child""#), "{code}");
+                }
+            }
+            let ambiguous =
+                json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
+            assert!(wire_sites(&ambiguous, "value", &mut Sites::new()).is_err());
+            let root = json!({keyword:[array,{"type":"object","$ref":"#/$defs/DataBinding"}]});
+            assert!(wire_sites(&root, "value", &mut Sites::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn unsupported_tuple_and_pattern_conversions_leave_all_outputs_untouched() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("input.json");
+        let outputs = ["ts", "py", "rs"].map(|ext| temp.path().join(format!("out.{ext}")));
+        let child =
+            json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"});
+        for (keyword, schema) in [
+            (
+                "prefixItems",
+                json!({"type":"array","prefixItems":[{"type":"string"}],"items":child}),
+            ),
+            ("prefixItems", json!({"type":"array","prefixItems":[child]})),
+            (
+                "patternProperties",
+                json!({"type":"object","patternProperties":{"^target_":child}}),
+            ),
+            (
+                "patternProperties",
+                json!({"type":"object","patternProperties":{"^target_":{"type":"array","items":child}}}),
+            ),
+        ] {
+            let catalog = json!({"components":{"Card":{"properties":{"value":schema}}}});
+            std::fs::write(&input, catalog.to_string()).unwrap();
+            for path in &outputs {
+                std::fs::write(path, "existing").unwrap();
+            }
+            let error = generate(Options {
+                catalog: input.clone(),
+                name: None,
+                typescript: Some(outputs[0].clone()),
+                python: Some(outputs[1].clone()),
+                rust: Some(outputs[2].clone()),
+                check: false,
+            })
+            .unwrap_err();
+            let error = format!("{error:#}");
+            assert!(
+                error.contains("Card") && error.contains("value") && error.contains(keyword),
+                "{error}"
+            );
+            for path in &outputs {
+                assert_eq!(std::fs::read_to_string(path).unwrap(), "existing");
+            }
         }
     }
 

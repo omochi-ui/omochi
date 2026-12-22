@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
 
-from .references import ModelBinding
+from .references import ReadBinding
 
 DataBinding = TypedDict("DataBinding", {"path": str})
 FunctionCall = TypedDict(
@@ -18,7 +18,7 @@ DynamicStringList = list[str] | DataBinding | FunctionCall
 class Accessibility(TypedDict, total=False):
     label: DynamicString
     description: DynamicString
-    hidden: DynamicBoolean
+    hidden: DynamicBoolean | ReadBinding[bool]
     live: Literal["off", "polite", "assertive"]
 
 
@@ -31,10 +31,6 @@ class _ValidationStatus(TypedDict):
     valid: bool
 
 
-class _ValidationMessage(_ValidationStatus):
-    message: str
-
-
 class ValidationResult(_ValidationStatus, total=False):
     message: str
     code: str
@@ -42,16 +38,8 @@ class ValidationResult(_ValidationStatus, total=False):
 
 
 class CheckRule(TypedDict, total=False):
-    # ModelBinding is invariant. Include the common narrower TypedDict shapes
-    # so callers can omit optional fields or require a message.
     condition: Required[
-        DataBinding
-        | ModelBinding[bool]
-        | ModelBinding[ValidationResult]
-        | ModelBinding[_ValidationStatus]
-        | ModelBinding[_ValidationMessage]
-        | FunctionCall
-        | _CheckCall
+        DataBinding | ReadBinding[bool | _ValidationStatus] | FunctionCall | _CheckCall
     ]
     message: str
 

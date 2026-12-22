@@ -18,6 +18,7 @@ import {
   useRef,
   type CSSProperties,
 } from 'react';
+import { clockLimit, limitClock, parseClock } from './clock.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -33,30 +34,48 @@ function BasicView({
   implementation,
   context,
   captureChange,
-  alternateDateTime,
+  clockValue,
+  clockMin,
+  clockMax,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
   captureChange?: (event: Event) => void;
-  alternateDateTime?: string;
+  clockValue?: string;
+  clockMin?: unknown;
+  clockMax?: unknown;
 }) {
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
   useLayoutEffect(() => {
     const element = host.current;
-    if (!element || !alternateDateTime) return;
-    // Lit recognizes only an uppercase T. Supply the missing wall time
-    // after its controls mount, without rewriting the model on display.
+    if (!element || clockValue === undefined) return;
+    // Lit compares HH:mm and the date separately. A server reset that only
+    // changes the hidden seconds must also replace incomplete local edits.
+    const clock = parseClock(clockValue);
+    if (clockValue !== '' && !clock) return;
     let active = true;
     void element.updateComplete?.then(() => {
-      const input = element.querySelector<HTMLInputElement>('input[type=time]');
-      if (active && input) input.value = alternateDateTime.slice(11, 16);
+      if (!active) return;
+      const date = element.querySelector<HTMLInputElement>('input[type=date]');
+      const time = element.querySelector<HTMLInputElement>('input[type=time]');
+      if (clock) {
+        for (const side of ['min', 'max'] as const) {
+          const bound = clockLimit(side === 'min' ? clockMin : clockMax, clock);
+          if (!bound) continue;
+          if (date && bound.date) date[side] = bound.date;
+          if (time)
+            time[side] = !date || bound.date === clock.date ? bound.time : '';
+        }
+      }
+      if (date) date.value = clock?.date ?? '';
+      if (time) time.value = clock?.time ?? '';
     });
     return () => {
       active = false;
     };
-  }, [context, alternateDateTime]);
+  }, [context, clockValue, clockMin, clockMax]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -292,17 +311,16 @@ export function createV1Catalog(policy: ImagePolicy) {
     createComponentImplementation(
       v1.A2uiDateTimeInput,
       ({ props, context }) => {
-        // The controls expose only the calendar date, hour and minute.
-        // Keep the original seconds and zone verbatim, without converting
-        // the wall clock through the browser's local time zone.
-        const clock =
-          typeof props.value === 'string'
-            ? /^(?:\d{4}-\d{2}-\d{2}([Tt ]))?\d{2}:\d{2}((?::\d{2}(?:[.,]\d+)?)?(?:[Zz]|[+-]\d{2}(?::?\d{2})?)?)$/.exec(
-                props.value,
-              )
-            : undefined;
-        const separator = clock?.[1] ?? 'T';
-        const suffix = clock?.[2];
+        const clock = parseClock(props.value);
+        const cleared = useRef<string | undefined>(undefined);
+        const binding = context.componentModel.properties.value;
+        useLayoutEffect(() => {
+          cleared.current = undefined;
+        }, [context, binding, props.enableDate, props.enableTime]);
+        useLayoutEffect(() => {
+          if (props.value !== '') cleared.current = undefined;
+        }, [props.value]);
+
         function editClock(event: Event) {
           const field = event.target;
           if (
@@ -310,31 +328,39 @@ export function createV1Catalog(policy: ImagePolicy) {
             (field.type !== 'time' && field.type !== 'date')
           )
             return;
-          if (!props.enableDate) {
-            if (!field.value || suffix === undefined) return;
-            event.stopPropagation();
-            props.setValue?.(field.value.slice(0, 5) + suffix);
-            return;
-          }
-          // Either half can be cleared while editing. Commit only once
-          // both controls contain a value, in either order.
           event.stopPropagation();
           const host = event.currentTarget as HTMLElement;
           const date =
             host.querySelector<HTMLInputElement>('input[type=date]')?.value;
           const time =
             host.querySelector<HTMLInputElement>('input[type=time]')?.value;
-          if (date && time)
-            props.setValue?.(
-              date + separator + time.slice(0, 5) + (suffix ?? ':00'),
-            );
+          if (!date && !time) {
+            // A clear is a real edit. Only this mounted time field may reuse
+            // its hidden suffix if the user starts typing a new time.
+            if (!props.enableDate && clock) cleared.current = clock.suffix;
+            props.setValue?.('');
+            return;
+          }
+          if (!time || (props.enableDate && !date)) return;
+          const day = date ? date + (clock?.separator ?? 'T') : '';
+          const suffix =
+            clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
+          props.setValue?.(
+            limitClock(day + time.slice(0, 5) + suffix, props.min, props.max),
+          );
         }
         return (
           <BasicView
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={props.enableTime ? editClock : undefined}
-            alternateDateTime={separator !== 'T' ? clock?.[0] : undefined}
+            clockMin={props.min}
+            clockMax={props.max}
+            clockValue={
+              props.enableTime && typeof props.value === 'string'
+                ? props.value
+                : undefined
+            }
           />
         );
       },

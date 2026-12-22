@@ -31,7 +31,10 @@ class ActionInputFunction {
           throw StateError('@index requires a template instance');
         }
         if (args.isEmpty) return context.index;
-        final offset = await resolve(args['offset'], depth + 1);
+        // Numeric TextFields also write strings. Parse only this argument
+        // with the decimal grammar, leaving other references untouched.
+        final raw = await resolve(args['offset'], depth + 1);
+        final offset = raw is String ? double.tryParse(raw) : raw;
         if (args.length != 1 || offset is! num || !offset.isFinite) {
           throw StateError('@index requires a finite offset');
         }

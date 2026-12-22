@@ -287,11 +287,25 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
     });
     wait_for(&hub, |services| services.len() == 6).await;
     let mut browser = hub.subscribe_browser().await.unwrap();
-    for inline in [true, false] {
+    for case in ["inline", "merged", "images"] {
         let send = |target: &str, value| {
             updates.send((target.to_owned(), Arc::new(value))).unwrap();
         };
-        if inline {
+        if case == "images" {
+            // Fits both the Gateway and the routed /ws body. It is the
+            // additional scope of an image subscription that overflows.
+            let update = json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"large","path":"/","value":{"a":"x".repeat(4_194_087)}
+            }});
+            omochi_protocol::session::validate_service_message_frame(&update).unwrap();
+            let routed = routing::prefix(&route, update.clone()).unwrap();
+            assert!(serde_json::to_vec(&routed).unwrap().len() < omochi_protocol::MAX_FRAME_BYTES);
+            send(
+                &route,
+                json!({"version":"1.0","createSurface":{"surfaceId":"large","catalogId":"test"}}),
+            );
+            send(&route, update);
+        } else if case == "inline" {
             let mut message = json!({"version":"1.0","createSurface":{
                 "surfaceId":"large","catalogId":"test",
                 "components":[{"id":"root","component":"Text","text":"x".repeat(2 * 1024 * 1024)}],
@@ -324,7 +338,11 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
             let mut recovered = false;
             let mut sibling_received = false;
             while !recovered || !sibling_received {
-                let batch = browser.next_plain_frame().await.unwrap();
+                let batch = if case == "images" {
+                    browser.next_batch().await.unwrap()
+                } else {
+                    browser.next_plain_frame().await.unwrap()
+                };
                 browser.acknowledge(batch.sequence).unwrap();
                 if batch.snapshot {
                     continue;
@@ -335,7 +353,7 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
                     send(
                         &other,
                         json!({"version":"1.0","createSurface":{
-                            "surfaceId":format!("sibling-{inline}"),"catalogId":"test"
+                            "surfaceId":format!("sibling-{case}"),"catalogId":"test"
                         }}),
                     );
                 }
@@ -343,7 +361,7 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
                     assert!(retracted);
                     recovered = true;
                 }
-                if message["createSurface"]["surfaceId"] == format!("{other}/sibling-{inline}") {
+                if message["createSurface"]["surfaceId"] == format!("{other}/sibling-{case}") {
                     sibling_received = true;
                 }
             }
@@ -355,7 +373,7 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
         })
         .await;
         let fresh = hub.subscribe().await;
-        for expected in [format!("{route}/main"), format!("{other}/sibling-{inline}")] {
+        for expected in [format!("{route}/main"), format!("{other}/sibling-{case}")] {
             assert!(
                 fresh
                     .snapshot
@@ -365,7 +383,7 @@ async fn plain_hub_retries_only_the_route_that_exceeded_live_or_replay_capacity(
         }
     }
     let opened = opens.lock().await.clone();
-    assert_eq!(opened.iter().filter(|s| **s == route).count(), 3);
+    assert_eq!(opened.iter().filter(|s| **s == route).count(), 4);
     assert_eq!(opened.iter().filter(|s| **s == other).count(), 1);
     hub.shutdown();
     attached.await.unwrap().unwrap();

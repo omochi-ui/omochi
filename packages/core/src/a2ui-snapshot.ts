@@ -30,6 +30,8 @@ export function validateReplayDepth(
   value: unknown,
   depth = REPLAY_BODY_DEPTH,
 ): void {
+  if (typeof value === 'number' && !Number.isFinite(value))
+    throw new Error('non-finite replay number');
   if (value && typeof value === 'object') {
     if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
     for (const child of Object.values(value))
@@ -160,27 +162,47 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
         )))
   );
 }
-// Required fields of the pinned Basic 1.0 catalog, before any view adaptation.
-const basicRequired = new Map<string, string[]>(
+// Only the Basic catalog has a fixed set of component properties.
+const basicCommon = new Set([
+  'id',
+  'component',
+  '@catalogId',
+  '@metadata',
+  '@accessibility',
+  'weight',
+]);
+const basicFields = new Map<string, { required: string[]; optional: string[] }>(
   Object.entries({
-    Text: ['text'],
-    Image: ['url'],
-    Icon: ['name'],
-    Video: ['url'],
-    AudioPlayer: ['url'],
-    Row: ['children'],
-    Column: ['children'],
-    List: ['children'],
-    Card: ['child'],
-    Tabs: ['tabs'],
-    Modal: ['trigger', 'content'],
-    Divider: [],
-    Button: ['child', 'action'],
-    TextField: ['label', 'value'],
-    CheckBox: ['label', 'value'],
-    ChoicePicker: ['options', 'value'],
-    Slider: ['value', 'max'],
-    DateTimeInput: ['value'],
+    Text: { required: ['text'], optional: ['variant'] },
+    Image: { required: ['url'], optional: ['description', 'fit', 'variant'] },
+    Icon: { required: ['name'], optional: [] },
+    Video: { required: ['url'], optional: ['posterUrl'] },
+    AudioPlayer: { required: ['url'], optional: ['description'] },
+    Row: { required: ['children'], optional: ['align', 'justify'] },
+    Column: { required: ['children'], optional: ['align', 'justify'] },
+    List: { required: ['children'], optional: ['align', 'direction'] },
+    Card: { required: ['child'], optional: [] },
+    Tabs: { required: ['tabs'], optional: [] },
+    Modal: { required: ['trigger', 'content'], optional: [] },
+    Divider: { required: [], optional: ['axis'] },
+    Button: { required: ['child', 'action'], optional: ['variant', '@checks'] },
+    TextField: {
+      required: ['label', 'value'],
+      optional: ['placeholder', 'variant', '@checks'],
+    },
+    CheckBox: { required: ['label', 'value'], optional: ['@checks'] },
+    ChoicePicker: {
+      required: ['options', 'value'],
+      optional: ['label', 'variant', 'displayStyle', 'filterable', '@checks'],
+    },
+    Slider: {
+      required: ['value', 'max'],
+      optional: ['label', 'min', 'steps', '@checks'],
+    },
+    DateTimeInput: {
+      required: ['value'],
+      optional: ['label', 'enableDate', 'enableTime', 'min', 'max', '@checks'],
+    },
   }),
 );
 const basicCatalog =
@@ -251,7 +273,14 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
         )
       );
     case 'openUrl':
-      return only('url') && stringValue(args.url);
+      return (
+        only('url') &&
+        (typeof args.url === 'string'
+          ? /^\S+$/u.test(args.url.trim())
+          : expression(args.url))
+      );
+    case 'omochiMergeObjects':
+      return only('objects') && Array.isArray(args.objects);
     case 'and':
     case 'or':
       return (
@@ -447,20 +476,16 @@ export function validateCatalog(
   // Custom catalog payloads are opaque here. Their producer validates typed sites.
   if (catalog !== basicCatalog) return;
   const kind = String(node.component);
+  const allowed = basicFields.get(kind);
   if (
-    ['checks', 'catalogId', 'accessibility', 'metadata'].some((key) =>
-      Object.hasOwn(node, key),
+    !allowed ||
+    allowed.required.some((key) => node[key] == null) ||
+    Object.keys(node).some(
+      (key) =>
+        !basicCommon.has(key) &&
+        !allowed.required.includes(key) &&
+        !allowed.optional.includes(key),
     ) ||
-    basicRequired.get(kind)?.some((key) => node[key] == null) ||
-    ('@checks' in node &&
-      ![
-        'Button',
-        'TextField',
-        'CheckBox',
-        'ChoicePicker',
-        'Slider',
-        'DateTimeInput',
-      ].includes(kind)) ||
     !validBasicProperties(kind, node) ||
     (kind === 'Button' && !validAction(node.action))
   )
@@ -489,6 +514,42 @@ export function validateCatalog(
   ])
     calls(node[k]);
 }
+// Inspect only child sites in validated Basic nodes. An unreferenced
+// definition may later become reachable, so visit every connected component.
+export function validateBasicTree(
+  nodes: ReadonlyMap<string, Record<string, unknown>>,
+) {
+  const done = new Set<string>();
+  const active = new Set<string>();
+  const pending: [string, boolean][] = [];
+  for (const root of nodes.keys()) {
+    pending.push([root, false]);
+    while (pending.length) {
+      const [id, leaving] = pending.pop()!;
+      if (leaving) {
+        active.delete(id);
+        done.add(id);
+        continue;
+      }
+      const node = nodes.get(id);
+      if (!node || done.has(id)) continue;
+      if (active.has(id)) throw new Error('cyclic Basic child reference');
+      active.add(id);
+      pending.push([id, true]);
+      const visit = (child: unknown) => {
+        if (typeof child === 'string') pending.push([child, false]);
+      };
+      visit(node.child);
+      visit(node.trigger);
+      visit(node.content);
+      if (Array.isArray(node.children)) node.children.forEach(visit);
+      else if (record(node.children)) visit(node.children.componentId);
+      if (Array.isArray(node.tabs))
+        for (const tab of node.tabs) visit(tab.child);
+    }
+  }
+}
+
 const fields = new Map([
   [
     'createSurface',
@@ -530,7 +591,10 @@ export function parseSurfaceMessage(value: unknown): Message {
       ('dataModel' in payload && !record(payload.dataModel)))
   )
     throw new Error('invalid createSurface');
-  if (kind === 'createSurface') validateReplayDepth(payload.metadata);
+  if (kind === 'createSurface') {
+    validateReplayDepth(payload.metadata);
+    validateReplayDepth(payload.dataModel);
+  }
   if (kind === 'updateComponents' || 'components' in payload) {
     if (!Array.isArray(payload.components) || !payload.components.length)
       throw new Error('expected components');
@@ -632,6 +696,7 @@ export class A2uiSnapshot {
       );
       const data = modelCopy(initial?.dataModel);
       if (initial) {
+        if (initial.catalogId === basicCatalog) validateBasicTree(components);
         delete initial.components;
         delete initial.dataModel;
       }
@@ -652,6 +717,13 @@ export class A2uiSnapshot {
         validateCatalog(component, surface.create.createSurface.catalogId);
         return [component.id, clone(component)] as const;
       });
+      if (modern && surface.create.createSurface.catalogId === basicCatalog) {
+        const candidate = new Map(surface.components);
+        for (const [id, component] of updates) candidate.set(id, component);
+        validateBasicTree(candidate);
+        surface.components = candidate;
+        return message;
+      }
       for (const [id, component] of updates)
         surface.components.set(
           id,

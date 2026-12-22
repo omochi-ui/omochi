@@ -122,7 +122,8 @@ entries and numeric object keys do not consume this budget. In v0.9, the
 combined numeric path indices must not exceed 100,000.
 
 The browser Hub checks both live and replay messages after adding the route
-prefix. If a message exceeds the frame limit, the Hub withdraws that service
+prefix and the scope and envelope required by `/ws?images=1`. If a message
+exceeds the frame limit, the Hub withdraws that service
 and retries its subscription with backoff, even for the same generation.
 Reusing a withdrawn Surface ID still requires plain WebSocket clients to
 reconnect to avoid routing stale actions to the new instance.

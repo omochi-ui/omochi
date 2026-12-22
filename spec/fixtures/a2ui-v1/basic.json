@@ -475,6 +475,132 @@
       ]
     }
   },
+  "customTemplate": {
+    "root": {
+      "key": "root",
+      "component": "Gallery",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Badge",
+              "props": {
+                "@checks": [
+                  {
+                    "condition": {
+                      "call": "validRow",
+                      "args": {
+                        "index": {
+                          "call": "@index",
+                          "args": {},
+                          "returnType": "number"
+                        }
+                      },
+                      "returnType": "boolean"
+                    }
+                  }
+                ],
+                "tap": {
+                  "functionCall": {
+                    "call": "launch",
+                    "args": {},
+                    "returnType": "void"
+                  }
+                },
+                "literal": {
+                  "call": "launch",
+                  "args": {},
+                  "returnType": "void"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "component": "Badge",
+      "id": "x61",
+      "@checks": [
+        {
+          "condition": {
+            "@call": "validRow",
+            "args": {
+              "index": {
+                "@call": "@index",
+                "args": {}
+              }
+            }
+          }
+        }
+      ],
+      "tap": {
+        "functionCall": {
+          "@call": "launch",
+          "args": {}
+        }
+      },
+      "literal": {
+        "call": "launch",
+        "args": {},
+        "returnType": "void"
+      }
+    },
+    "invalidProps": [
+      {
+        "@checks": [
+          {
+            "condition": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          }
+        ]
+      },
+      {
+        "label": {
+          "call": "launch",
+          "args": {},
+          "returnType": "void"
+        }
+      },
+      {
+        "tap": {
+          "event": {
+            "name": "tap",
+            "context": {
+              "input": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            }
+          }
+        }
+      },
+      {
+        "tap": {
+          "functionCall": {
+            "call": "launch",
+            "args": {
+              "nested": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      }
+    ]
+  },
   "voidAction": {
     "root": {
       "key": "root",
@@ -523,6 +649,83 @@
               "url": "https://example.com"
             }
           }
+        }
+      }
+    ]
+  },
+  "customAction": {
+    "editor": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "value": {
+          "path": "/profile/url"
+        }
+      }
+    },
+    "confirm": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "onSave": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": {
+                "path": "/profile/url"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      }
+    },
+    "before": {
+      "profile": {
+        "url": "https://example.org/old"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "root",
+              "component": "Form",
+              "onSave": {
+                "functionCall": {
+                  "@call": "openUrl",
+                  "args": {
+                    "url": {
+                      "@path": "/profile/url"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
         }
       }
     ]

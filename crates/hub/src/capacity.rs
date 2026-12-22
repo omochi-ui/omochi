@@ -221,13 +221,16 @@ fn render_bytes(message: &Value, native: bool) -> anyhow::Result<usize> {
     if size > message_limit {
         return Err(CapacityError::MessageLimit.into());
     }
-    if native && let Some(surface) = crate::scoped::surface_id(message) {
+    // The same retained snapshot feeds /ws?images=1 even when there is
+    // no native lease. Bound the complete HubEvent that next_batch reads.
+    if let Some(surface) = crate::scoped::surface_id(message) {
         let route = surface.split_once('/').map_or("", |(route, _)| route);
-        let origin = serde_json::json!({"route":route,"surface":surface,"instance":u64::MAX,"generation":u64::MAX});
-        // Surface IDs are service data too. Account for escaped origin
-        // metadata before accepting this service, so one very long ID cannot
-        // later overflow (and invalidate) the entire render subscription.
-        if size + serde_json::to_vec(&origin)?.len() + 256 > crate::scoped::MAX_BATCH_BYTES {
+        // Reserve both counters at full width before assigning the scope.
+        // Subtract the single-byte placeholder, not the escaped surface ID.
+        let envelope = serde_json::json!({"message":0,"scope":{
+            "route":route,"surface":surface,"instance":u64::MAX,"generation":u64::MAX
+        }});
+        if size + serde_json::to_vec(&envelope)?.len() - 1 > crate::scoped::MAX_EVENT_BYTES {
             return Err(CapacityError::MessageLimit.into());
         }
     }
@@ -286,12 +289,42 @@ mod tests {
         );
         let mut oversized = A2uiSnapshot::new();
         oversized.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":format!("node~app/{}", "x".repeat(2 * 1024 * 1024)),"catalogId":"test"}})).unwrap();
-        assert!(snapshot_bytes(&oversized, false).is_ok());
-        assert_eq!(
-            snapshot_bytes(&oversized, true)
-                .unwrap_err()
-                .downcast_ref::<CapacityError>(),
-            Some(&CapacityError::MessageLimit)
+        for native in [false, true] {
+            assert_eq!(
+                snapshot_bytes(&oversized, native)
+                    .unwrap_err()
+                    .downcast_ref::<CapacityError>(),
+                Some(&CapacityError::MessageLimit)
+            );
+        }
+    }
+
+    #[test]
+    fn image_subscriptions_must_fit_even_without_a_native_lease() {
+        let surface = format!("{}~demo/main", "a".repeat(64));
+        let mut snapshot = Arc::new(A2uiSnapshot::new());
+        let create = serde_json::json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test"}});
+        apply_retained(&mut snapshot, &mut None, &create).unwrap();
+        let update = |path: &str, n| {
+            serde_json::json!({"version":"1.0","updateDataModel":{
+                "surfaceId":surface,"path":path,"value":"x".repeat(n)
+            }})
+        };
+        let live = update("/a", 4_194_087);
+        assert!(serde_json::to_vec(&live).unwrap().len() < omochi_protocol::MAX_FRAME_BYTES);
+        assert!(matches!(apply_retained(&mut snapshot, &mut None, &live),
+            Err(e) if e.downcast_ref() == Some(&CapacityError::MessageLimit)));
+        // Individually small edits also have to fit as one replayed root.
+        apply_retained(&mut snapshot, &mut None, &update("/a", 2_097_040)).unwrap();
+        assert!(
+            matches!(apply_retained(&mut snapshot, &mut None, &update("/b", 2_097_040)),
+            Err(e) if e.downcast_ref() == Some(&CapacityError::MessageLimit))
+        );
+        assert!(
+            snapshot
+                .messages()
+                .iter()
+                .all(|m| serde_json::to_vec(m).unwrap().len() < omochi_protocol::MAX_FRAME_BYTES)
         );
     }
 

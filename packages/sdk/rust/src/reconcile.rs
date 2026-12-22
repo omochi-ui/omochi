@@ -85,6 +85,11 @@ impl Reconciler {
                     return Err(Error::Declaration("invalid component".into()));
                 }
             }
+            if catalog == crate::v1::BASIC_V1
+                && !crate::snapshot::acyclic_basic_tree(components.values())
+            {
+                return Err(Error::Declaration("cyclic Basic child reference".into()));
+            }
         }
         let after = Value::Object(declaration.data.clone());
         let mut previous = self.surfaces.get(&surface_id).cloned();
@@ -275,6 +280,15 @@ struct Bindings {
     selections: BTreeSet<String>,
 }
 
+fn indexed_below(path: &str, parent: &str) -> bool {
+    crate::snapshot::is_array_index(
+        path[parent.len() + 1..]
+            .split('/')
+            .next()
+            .unwrap_or_default(),
+    )
+}
+
 fn input_paths(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
@@ -282,8 +296,8 @@ fn input_paths(
     inherited: &BTreeSet<String>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
-    // A picker can populate an empty collection. Discover its templates in
-    // either order, including when both are relative to another template row.
+    // A picker or an indexed write can populate an empty collection. Visit
+    // its templates whether we found the template or the input first.
     let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
@@ -300,10 +314,25 @@ fn input_paths(
         };
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
-            if node["component"] == "ChoicePicker" {
-                bindings.selections.insert(binding.clone());
-                if let Some(targets) = waiting.remove(&binding) {
+            let mut mark_collection = |path: &str| {
+                bindings.selections.insert(path.to_owned());
+                if let Some(targets) = waiting.remove(path) {
                     pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
+                }
+            };
+            if node["component"] == "ChoicePicker" {
+                mark_collection(&binding);
+            }
+            for (i, _) in binding.match_indices('/').skip(1) {
+                let parent = &binding[..i];
+                if !indexed_below(&binding, parent) {
+                    continue;
+                }
+                let rows = data.pointer(parent);
+                if rows.is_none_or(Value::is_null)
+                    || rows.and_then(Value::as_array).is_some_and(Vec::is_empty)
+                {
+                    mark_collection(parent);
                 }
             }
             bindings.paths.insert(binding);
@@ -319,7 +348,7 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
-            // Keep reachable rows created by a picker that has since closed.
+            // Keep reachable rows created by an input that has since closed.
             if inherited.contains(&prefix) {
                 bindings.paths.insert(prefix.clone());
                 bindings.selections.insert(prefix.clone());
@@ -398,13 +427,9 @@ fn draft_parents(
                 submitted_drafts.insert(path.clone());
             }
             for parent in ancestors {
-                // A draft written through an index creates a missing parent as an array.
-                let next = path[parent.len() + 1..]
-                    .split('/')
-                    .next()
-                    .unwrap_or_default();
-                if crate::snapshot::is_array_index(next)
-                    && before.pointer(parent).is_none()
+                // An indexed draft creates a missing or null parent as an array.
+                if indexed_below(&path, parent)
+                    && before.pointer(parent).is_none_or(Value::is_null)
                     && after.pointer(parent).is_some_and(Value::is_object)
                 {
                     return Err(Error::Declaration(
@@ -440,19 +465,20 @@ fn data_diff(
                 }
                 continue;
             }
-            changes.extend(data_diff(
-                Some(a),
-                b,
-                &format!("{path}/{index}"),
-                protected,
-            )?);
+            let row_path = format!("{path}/{index}");
+            // Patching just the ID would attach an unsent edit to another row.
+            if protected.contains(&row_path) && !optional_equal(a.get("id"), b.get("id")) {
+                return Err(Error::Declaration("edited row identity changed".into()));
+            }
+            changes.extend(data_diff(Some(a), b, &row_path, protected)?);
         }
         return Ok(changes);
     }
     let empty = JsonObject::new();
+    let creating = before.is_none_or(Value::is_null) && protected.contains(path);
     let left = before
         .and_then(Value::as_object)
-        .or_else(|| (before.is_none() && protected.contains(path)).then_some(&empty));
+        .or(creating.then_some(&empty));
     if let (Some(left), Some(right)) = (left, after.as_object()) {
         if !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
@@ -468,7 +494,7 @@ fn data_diff(
             }]);
         }
         let mut keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
-        let first = if before.is_none() {
+        let first = if creating {
             // A numeric first write would create an array on a client with no draft.
             let key = keys
                 .iter()

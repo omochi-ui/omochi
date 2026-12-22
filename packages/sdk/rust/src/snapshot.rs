@@ -313,7 +313,17 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                     .iter()
                     .all(|k| args.get(*k).is_none_or(string_value))
         }
-        "openUrl" => only(&["url"]) && string_value(&args["url"]),
+        "openUrl" => {
+            // Match Web Core's trim and whitespace test (ECMAScript WhiteSpace).
+            let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+            only(&["url"])
+                && (expression(&args["url"])
+                    || args["url"].as_str().is_some_and(|s| {
+                        let url = s.trim_matches(space);
+                        !url.is_empty() && !url.contains(space)
+                    }))
+        }
+        "omochiMergeObjects" => only(&["objects"]) && args["objects"].is_array(),
         "and" | "or" => {
             only(&["values"])
                 && args["values"]
@@ -555,36 +565,48 @@ fn valid_action(action: &Value) -> bool {
 
 fn valid_basic(node: &Value) -> bool {
     let kind = node["component"].as_str().unwrap_or_default();
-    let required: &[&str] = match kind {
-        "Text" => &["text"],
-        "Image" => &["url"],
-        "Icon" => &["name"],
-        "Video" => &["url"],
-        "AudioPlayer" => &["url"],
-        "Row" => &["children"],
-        "Column" => &["children"],
-        "List" => &["children"],
-        "Card" => &["child"],
-        "Tabs" => &["tabs"],
-        "Modal" => &["trigger", "content"],
-        "Button" => &["child", "action"],
-        "TextField" => &["label", "value"],
-        "CheckBox" => &["label", "value"],
-        "ChoicePicker" => &["options", "value"],
-        "Slider" => &["value", "max"],
-        "DateTimeInput" => &["value"],
-
-        _ => &[],
+    const COMMON: &[&str] = &[
+        "id",
+        "component",
+        "@catalogId",
+        "@metadata",
+        "@accessibility",
+        "weight",
+    ];
+    let (required, optional): (&[&str], &[&str]) = match kind {
+        "Text" => (&["text"], &["variant"]),
+        "Image" => (&["url"], &["description", "fit", "variant"]),
+        "Icon" => (&["name"], &[]),
+        "Video" => (&["url"], &["posterUrl"]),
+        "AudioPlayer" => (&["url"], &["description"]),
+        "Row" => (&["children"], &["align", "justify"]),
+        "Column" => (&["children"], &["align", "justify"]),
+        "List" => (&["children"], &["align", "direction"]),
+        "Card" => (&["child"], &[]),
+        "Tabs" => (&["tabs"], &[]),
+        "Modal" => (&["trigger", "content"], &[]),
+        "Divider" => (&[], &["axis"]),
+        "Button" => (&["child", "action"], &["variant", "@checks"]),
+        "TextField" => (&["label", "value"], &["placeholder", "variant", "@checks"]),
+        "CheckBox" => (&["label", "value"], &["@checks"]),
+        "ChoicePicker" => (
+            &["options", "value"],
+            &["label", "variant", "displayStyle", "filterable", "@checks"],
+        ),
+        "Slider" => (&["value", "max"], &["label", "min", "steps", "@checks"]),
+        "DateTimeInput" => (
+            &["value"],
+            &["label", "enableDate", "enableTime", "min", "max", "@checks"],
+        ),
+        _ => return false,
     };
     required.iter().all(|key| !node[*key].is_null())
-        && !["checks", "catalogId", "accessibility", "metadata"]
-            .iter()
-            .any(|key| node.get(*key).is_some())
-        && (node.get("@checks").is_none()
-            || matches!(
-                kind,
-                "Button" | "TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput"
-            ))
+        && node.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                let key = &key.as_str();
+                COMMON.contains(key) || required.contains(key) || optional.contains(key)
+            })
+        })
         && valid_basic_properties(kind, node)
         && (kind != "Button" || valid_action(&node["action"]))
 }
@@ -666,7 +688,55 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             })
 }
 
-fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
+// Last definition wins across batches. Only traverse validated Basic child
+// sites, including definitions that could become reachable in a later update.
+pub(crate) fn acyclic_basic_tree<'a>(nodes: impl Iterator<Item = &'a Map<String, Value>>) -> bool {
+    let nodes: HashMap<_, _> = nodes
+        .map(|node| (node["id"].as_str().unwrap(), node))
+        .collect();
+    let mut active = HashSet::new();
+    let mut done = HashSet::new();
+    let mut pending = Vec::new();
+    for &root in nodes.keys() {
+        pending.push((root, false));
+        while let Some((id, leaving)) = pending.pop() {
+            if leaving {
+                active.remove(id);
+                done.insert(id);
+                continue;
+            }
+            let Some(node) = nodes.get(id) else { continue };
+            if done.contains(id) {
+                continue;
+            }
+            if !active.insert(id) {
+                return false;
+            }
+            pending.push((id, true));
+            let mut visit = |child: &'a Value| pending.push((child.as_str().unwrap(), false));
+            for key in ["child", "trigger", "content"] {
+                if let Some(child) = node.get(key) {
+                    visit(child);
+                }
+            }
+            if let Some(children) = node.get("children") {
+                if let Some(ids) = children.as_array() {
+                    ids.iter().for_each(&mut visit);
+                } else {
+                    visit(&children["componentId"]);
+                }
+            }
+            if let Some(tabs) = node.get("tabs").and_then(Value::as_array) {
+                for tab in tabs {
+                    visit(&tab["child"]);
+                }
+            }
+        }
+    }
+    true
+}
+
+fn validate_nodes(nodes: &[Value], catalog: &Value, retained: &[(String, Value)]) -> Result<()> {
     let invalid = || Error::Protocol("invalid components".into());
     let mut seen = std::collections::HashSet::new();
     if nodes.is_empty() {
@@ -679,6 +749,17 @@ fn validate_nodes(nodes: &[Value], catalog: &Value) -> Result<()> {
         if !seen.insert(id) || !valid_common(node, catalog) {
             return Err(invalid());
         }
+    }
+    if catalog == BASIC_V1
+        && !acyclic_basic_tree(
+            retained
+                .iter()
+                .map(|(_, node)| node)
+                .chain(nodes)
+                .filter_map(Value::as_object),
+        )
+    {
+        return Err(Error::Protocol("cyclic Basic child reference".into()));
     }
     Ok(())
 }
@@ -1001,7 +1082,7 @@ impl A2uiSnapshot {
                     }
                     if let Some(nodes) = create.remove("components") {
                         let nodes = nodes.as_array().ok_or_else(invalid)?;
-                        validate_nodes(nodes, &create["catalogId"])?;
+                        validate_nodes(nodes, &create["catalogId"], &[])?;
                         surface.components = nodes
                             .iter()
                             .map(|v| (v["id"].as_str().unwrap().to_owned(), v.clone()))
@@ -1118,7 +1199,11 @@ impl SurfaceSnapshot {
         mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
     ) -> Result<Vec<(String, Value)>> {
         if self.create["version"] == "1.0" {
-            validate_nodes(batch, &self.create["createSurface"]["catalogId"])?;
+            validate_nodes(
+                batch,
+                &self.create["createSurface"]["catalogId"],
+                &self.components,
+            )?;
         }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.

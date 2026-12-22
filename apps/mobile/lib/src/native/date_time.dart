@@ -1,6 +1,5 @@
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../form_drafts.dart';
@@ -16,7 +15,9 @@ class _WallClock {
   _WallClock(this.props) {
     final raw = props.string('value') ?? '';
     final match = _isoClock.firstMatch(raw);
-    if (match != null && (match[1] != null) == date) {
+    if (!time) {
+      initial = DateTime.tryParse(raw)?.toLocal();
+    } else if (match != null && (match[1] != null) == date) {
       final local = '${match[1] ?? '1970-01-01'}T${match[2]}${match[3] ?? ''}';
       initial = DateTime.tryParse('${local}Z');
       if (date) separator = raw[10];
@@ -32,7 +33,8 @@ class _WallClock {
   }
 
   final ComponentProps props;
-  bool get date => props.boolean('enableDate') == true;
+  bool get time => props.boolean('enableTime') == true;
+  bool get date => !time || props.boolean('enableDate') == true;
   DateTime? initial, min, max;
   String seconds = ':00', zone = '', separator = 'T';
   Duration offset = Duration.zero;
@@ -40,6 +42,7 @@ class _WallClock {
   DateTime? _bound(String key) {
     final value = props.string(key);
     if (value == null) return null;
+    if (!time) return DateTime.tryParse(value)?.toLocal();
     // DateTime.parse also accepts an hour alone, and silently carries
     // values like 42 into the following day.
     if (!date) {
@@ -55,7 +58,15 @@ class _WallClock {
     );
   }
 
-  String combine(DateTime day, TimeOfDay time) {
+  String combine(DateTime day, TimeOfDay? time) {
+    if (time == null) {
+      final bound = min != null && day.isBefore(min!)
+          ? min!
+          : max != null && day.isAfter(max!)
+          ? max!
+          : day;
+      return bound.toIso8601String().substring(0, 10);
+    }
     final calendar = date
         ? day.toIso8601String().substring(0, 10)
         : '1970-01-01';
@@ -86,6 +97,7 @@ class WallTimeInput extends StatefulWidget {
           props.writable('value')?.path,
           props.string('value'),
           props.boolean('enableDate'),
+          props.boolean('enableTime'),
         )),
       );
   final ComponentProps props;
@@ -148,7 +160,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
       if (initial.rows == null) return identical(root, model.get('/'));
       final next = draftBinding(model, base, path);
       return next.present == initial.present &&
-          mapEquals(next.rows, initial.rows);
+          sameDraftRows(next.rows, initial.rows);
     }
 
     final clock = _WallClock(widget.props);
@@ -172,10 +184,13 @@ class _WallTimeInputState extends State<WallTimeInput> {
       if (selected == null || !stillCurrent()) return;
       day = selected;
     }
-    final time = await _show<TimeOfDay>(
-      TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
-    );
-    if (time == null || !stillCurrent()) return;
+    TimeOfDay? time;
+    if (clock.time) {
+      time = await _show<TimeOfDay>(
+        TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
+      );
+      if (time == null || !stillCurrent()) return;
+    }
     try {
       widget.props
           .writable('value')
@@ -203,12 +218,13 @@ class _WallTimeInputState extends State<WallTimeInput> {
         ? props.string('value') ?? ''
         : [
             if (clock.date) labels.formatShortDate(moment),
-            labels.formatTimeOfDay(
-              TimeOfDay.fromDateTime(moment),
-              alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
-                context,
+            if (clock.time)
+              labels.formatTimeOfDay(
+                TimeOfDay.fromDateTime(moment),
+                alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
+                  context,
+                ),
               ),
-            ),
           ].join(' ');
     return LimitedBox(
       maxWidth: MediaQuery.maybeSizeOf(context)?.width ?? 400,

@@ -2,19 +2,27 @@ from __future__ import annotations
 
 import math
 import re
+from graphlib import TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
 from .v1 import BASIC_V1, NON_CONDITION_CALLS, valid_metadata
 
 
-def _clone(value: Any, depth: int = 0) -> Any:
+def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
+    if (
+        finite
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and not _finite_number(value)
+    ):
+        raise ValueError("non-finite replay number")
     if isinstance(value, (list, tuple, dict)) and depth >= 127:
         raise ValueError("replay depth exceeded")
     if isinstance(value, (list, tuple)):
-        return [_clone(v, depth + 1) for v in value]
+        return [_clone(v, depth + 1, finite=finite) for v in value]
     if isinstance(value, dict):
-        return {k: _clone(v, depth + 1) for k, v in value.items()}
+        return {k: _clone(v, depth + 1, finite=finite) for k, v in value.items()}
     return value
 
 
@@ -38,6 +46,10 @@ def _number(v: Any) -> bool:
 
 def _boolean(v: Any) -> bool:
     return isinstance(v, bool) or _expression(v)
+
+
+_JS_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_URI_LITERAL = re.compile(rf"[{_JS_SPACE}]*[^{_JS_SPACE}]+[{_JS_SPACE}]*")
 
 
 def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
@@ -101,7 +113,13 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
                 )
             )
         case "openUrl":
-            return keys == {"url"} and _string(args["url"])
+            url = args.get("url")
+            if isinstance(url, str):
+                # Match Web Core's trimmed, nonempty URI with no inner JS whitespace.
+                return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
+            return keys == {"url"} and _expression(url)
+        case "omochiMergeObjects":
+            return keys == {"objects"} and isinstance(args["objects"], (list, tuple))
         case "and" | "or":
             values = args.get("values")
             return (
@@ -550,25 +568,40 @@ def _valid_action(action: Any) -> bool:
     )
 
 
-_BASIC_REQUIRED = {
-    "Text": ["text"],
-    "Image": ["url"],
-    "Icon": ["name"],
-    "Video": ["url"],
-    "AudioPlayer": ["url"],
-    "Row": ["children"],
-    "Column": ["children"],
-    "List": ["children"],
-    "Card": ["child"],
-    "Tabs": ["tabs"],
-    "Modal": ["trigger", "content"],
-    "Divider": [],
-    "Button": ["child", "action"],
-    "TextField": ["label", "value"],
-    "CheckBox": ["label", "value"],
-    "ChoicePicker": ["options", "value"],
-    "Slider": ["value", "max"],
-    "DateTimeInput": ["value"],
+_BASIC_COMMON = {
+    "id",
+    "component",
+    "@catalogId",
+    "@metadata",
+    "@accessibility",
+    "weight",
+}
+# Required and optional component properties of the pinned Basic catalog.
+_BASIC_FIELDS = {
+    "Text": (["text"], ["variant"]),
+    "Image": (["url"], ["description", "fit", "variant"]),
+    "Icon": (["name"], []),
+    "Video": (["url"], ["posterUrl"]),
+    "AudioPlayer": (["url"], ["description"]),
+    "Row": (["children"], ["align", "justify"]),
+    "Column": (["children"], ["align", "justify"]),
+    "List": (["children"], ["align", "direction"]),
+    "Card": (["child"], []),
+    "Tabs": (["tabs"], []),
+    "Modal": (["trigger", "content"], []),
+    "Divider": ([], ["axis"]),
+    "Button": (["child", "action"], ["variant", "@checks"]),
+    "TextField": (["label", "value"], ["placeholder", "variant", "@checks"]),
+    "CheckBox": (["label", "value"], ["@checks"]),
+    "ChoicePicker": (
+        ["options", "value"],
+        ["label", "variant", "displayStyle", "filterable", "@checks"],
+    ),
+    "Slider": (["value", "max"], ["label", "min", "steps", "@checks"]),
+    "DateTimeInput": (
+        ["value"],
+        ["label", "enableDate", "enableTime", "min", "max", "@checks"],
+    ),
 }
 
 
@@ -611,19 +644,12 @@ def _common(node: dict[str, Any], catalog: str) -> None:
     if catalog == BASIC_V1:
         kind = node["component"]
         action = node.get("action")
+        if kind not in _BASIC_FIELDS:
+            raise ValueError("invalid Basic component")
+        required, optional = _BASIC_FIELDS[kind]
         if (
-            node.keys() & {"checks", "catalogId", "accessibility", "metadata"}
-            or any(node.get(field) is None for field in _BASIC_REQUIRED.get(kind, []))
-            or "@checks" in node
-            and kind
-            not in [
-                "Button",
-                "TextField",
-                "CheckBox",
-                "ChoicePicker",
-                "Slider",
-                "DateTimeInput",
-            ]
+            not node.keys() <= _BASIC_COMMON.union(required, optional)
+            or any(node.get(key) is None for key in required)
             or not _valid_basic_properties(kind, node)
             or kind == "Button"
             and not _valid_action(action)
@@ -655,6 +681,27 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
+def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
+    # Only inspect child sites after validating the Basic properties. Check
+    # disconnected definitions too, since they may become reachable later.
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for key, node in nodes.items():
+        children = node.get("children", ())
+        if isinstance(children, dict):
+            children = [children["componentId"]]
+        graph.add(
+            key,
+            *children,
+            *(
+                node[field]
+                for field in ("child", "trigger", "content")
+                if field in node
+            ),
+            *(tab["child"] for tab in node.get("tabs", ())),
+        )
+    graph.prepare()
+
+
 def _components(
     nodes: Any, modern: bool, surface: _SurfaceSnapshot
 ) -> dict[str, dict[str, Any]]:
@@ -668,11 +715,13 @@ def _components(
         if modern:
             _common(node, surface.create["createSurface"]["catalogId"])
         # Account for the service frame, message, body and components array.
-        replacement = _clone(node, 4 if modern else 0)
+        replacement = _clone(node, 4 if modern else 0, finite=modern)
         previous = components.get(key, surface.components.get(key))
         if "component" not in replacement and previous and "component" in previous:
             replacement["component"] = previous["component"]
         components[key] = replacement
+    if modern and surface.create["createSurface"]["catalogId"] == BASIC_V1:
+        _validate_basic_tree(surface.components | components)
     return components
 
 
@@ -713,7 +762,9 @@ class A2uiSnapshot:
         if kind == "createSurface":
             if surface_id in self._surfaces:
                 raise ValueError(f"surface already exists: {surface_id!r}")
-            surface = _SurfaceSnapshot(_clone(message, 1 if modern else 0))
+            surface = _SurfaceSnapshot(
+                _clone(message, 1 if modern else 0, finite=modern)
+            )
             if modern:
                 create = surface.create[kind]
                 if (
@@ -746,7 +797,7 @@ class A2uiSnapshot:
                 update.get("value"),
                 modern,
             )
-            surface.data = _clone(candidate, 3) if modern else candidate
+            surface.data = _clone(candidate, 3, finite=True) if modern else candidate
             surface.has_data = True
         else:
             self._surfaces.pop(surface_id, None)

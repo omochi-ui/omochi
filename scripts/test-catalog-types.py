@@ -212,6 +212,36 @@ def main() -> None:
                         "properties": {
                             "@metadata": {"type": "object"},
                             "@catalogId": {"type": "string"},
+                            "plain": {
+                                "$ref": "https://example.com/products.json#/$defs/Child"
+                            },
+                            "caption": {
+                                "$ref": "common_types.json#/$defs/DataBinding",
+                                "properties": {"@path": {"enum": ["/title", "/name"]}},
+                            },
+                            "groups": {
+                                "type": "array",
+                                "items": {
+                                    "oneOf": [
+                                        {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "common_types.json#/$defs/Child"
+                                            },
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "componentId": {
+                                                    "$ref": "common_types.json#/$defs/Child"
+                                                },
+                                                "path": {"type": "string"},
+                                            },
+                                            "required": ["componentId", "path"],
+                                        },
+                                    ]
+                                },
+                            },
                             "targets": {
                                 "type": "array",
                                 "items": {
@@ -275,7 +305,10 @@ def main() -> None:
                 json.dumps(
                     {
                         "$id": "https://a2ui.org/specification/v1_0/common_types.json",
-                        "$defs": {"Child": {"type": "string"}},
+                        "$defs": {
+                            "Child": {"type": "string"},
+                            "DataBinding": {"type": "object"},
+                        },
                     }
                 )
             )
@@ -291,6 +324,8 @@ def main() -> None:
             (directory / "input.json").write_text(
                 json.dumps(
                     {
+                        "$id": "https://example.com/products.json",
+                        "$defs": {"Child": {"type": "string"}},
                         "protocolVersion": "1.0",
                         "catalogId": "urn:test:typing",
                         "title": title,
@@ -354,6 +389,7 @@ other.component("RequiredOnly",key="c", metadata="display", catalogId="private",
 other.component("Target",key="d", target="x61",another="x61")
 from catalog import ProductProps, MixedProps
 product: ProductProps = {"@accessibility":{"label":"Hi"}, "binding":{"path":"/input"},
+    "plain":"a", "caption":{"path":"/title"}, "groups":[["a"], {"componentId":"a","path":"a"}],
     "@metadata":{"extensions":{"sample":True}}, "@catalogId":TESTCATALOG.id, "targets":[False, "a"],
     "interaction":{"event":{"name":"go","context":{"@call":"@index","input":{"path":"/state"}}, "userMessage":{"path":"/name"}}}}
 other.component("Product",key="e", **product)
@@ -377,6 +413,8 @@ assert encoded["@accessibility"]["label"] == "Hi"
 assert encoded["@metadata"] == {"extensions":{"sample":True}}
 assert encoded["@catalogId"] == TESTCATALOG.id
 assert encoded["targets"] == [False, "x61"]
+assert encoded["plain"] == "a" and encoded["caption"] == {"@path":"/title"}
+assert encoded["groups"] == [["x61"], {"componentId":"x61","path":"a"}]
 assert encoded["binding"] == {"@path":"/input"}
 assert encoded["interaction"]["event"]["context"] == {"@call":"@index","input":{"@path":"/state"}}
 assert encoded["interaction"]["event"]["userMessage"] == {"@path":"/name"}

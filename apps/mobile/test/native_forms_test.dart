@@ -37,8 +37,16 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
 }
 
 void main() {
-  for (final nested in [true, false]) {
-    testWidgets('drafts use every original array row (nested=$nested)', (
+  for (final (nested, change) in [
+    (true, 'none'),
+    (false, 'none'),
+    (false, 'title'),
+    (false, 'list'),
+    (false, 'map'),
+    (false, 'absent'),
+    (false, 'nullable'),
+  ]) {
+    testWidgets('array row drafts (nested=$nested, change=$change)', (
       tester,
     ) async {
       final client = TestClient();
@@ -90,7 +98,20 @@ void main() {
                       },
                     }
                 else
-                  {'note': 'before', 'title': 'original'},
+                  {
+                    'note': 'before',
+                    'title': 'original',
+                    'list': [
+                      'red',
+                      {'color': 'green'},
+                    ],
+                    if (change == 'nullable' && !fresh) 'nullable': null,
+                    'map': {
+                      if (change == 'map' && fresh) 'b': null,
+                      'a': ['red'],
+                      if (change != 'map' || !fresh) 'b': null,
+                    },
+                  },
               ],
             },
           ),
@@ -106,10 +127,41 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(fields.at(1), 'edited title');
       await tester.pumpAndSettle();
+      if (change != 'none') {
+        client.onMessage({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/groups/0/$change',
+            'value': switch (change) {
+              'title' => 'original',
+              'list' => [
+                'red',
+                {'color': 'green'},
+              ],
+              'map' => {
+                'b': null,
+                'a': ['red'],
+              },
+              _ => null,
+            },
+          },
+        });
+        await tester.pumpAndSettle();
+        expect(
+          hub.contextForSurface(counterId).dataModel.get('/groups/0/note'),
+          change == 'nullable' ? 'before' : 'unsaved',
+        );
+      }
       client.onRetract(channelOf(counterId));
       await tester.pumpAndSettle();
       replay(true);
       await tester.pumpAndSettle();
+      if (change == 'nullable') {
+        expect(hub.needsReview(counterId), isFalse);
+        await tester.pumpWidget(const SizedBox());
+        return;
+      }
       final base = nested ? '/groups/0/rows/x' : '/groups/0';
       expect(
         hub.skippedDrafts(counterId),
@@ -122,7 +174,10 @@ void main() {
       await tester.pumpAndSettle();
       final data = hub.contextForSurface(counterId).dataModel;
       expect(data.get('$base/note'), nested ? 'before' : 'unsaved');
-      expect(data.get('$base/title'), nested ? 'original' : 'edited title');
+      expect(
+        data.get('$base/title'),
+        nested || change == 'title' ? 'original' : 'edited title',
+      );
       await tester.pumpWidget(const SizedBox());
     });
   }
@@ -142,6 +197,7 @@ void main() {
     ('swapped', false, true, 'id', null),
     ('direct', true, false, 'id', null),
     ('direct swapped', true, true, 'id', null),
+    ('reconnect B', true, false, 'id', true),
     for (final key in ['id', 'name'])
       for (final change in [true, false])
         (
@@ -162,6 +218,7 @@ void main() {
       final map = scenario == 'map';
       final array = swapped && !direct;
       final reassign = patch == true;
+      final reconnectB = scenario == 'reconnect B';
       final progress = scenario == 'progress';
       final relative = map || array || scenario == 'relative';
       final path = direct
@@ -210,6 +267,10 @@ void main() {
             'action': {
               'event': {
                 'name': fresh && scenario == 'destination' ? 'other' : 'save',
+                if (direct)
+                  'context': {
+                    'input': {'@path': '/items/0'},
+                  },
               },
             },
           },
@@ -222,8 +283,14 @@ void main() {
             },
           if (array || direct)
             'items': [
-              {identity: fresh && swapped ? 2 : 1, 'note': 'before'},
-              {identity: fresh && swapped ? 1 : 2, 'note': 'before'},
+              {
+                identity: fresh && (swapped || reconnectB) ? 2 : 1,
+                'note': 'before',
+              },
+              {
+                identity: fresh && (swapped || reconnectB) ? 1 : 2,
+                'note': 'before',
+              },
             ],
           if (progress) r'$local': {'note': 'before'},
           if (!map &&
@@ -267,6 +334,23 @@ void main() {
           });
         }
         await tester.pumpAndSettle();
+      }
+      if (patch != null) {
+        final expected = reassign ? 'before' : 'unsaved';
+        final field = tester.widget<modern.TextField>(
+          find.byType(modern.TextField).first,
+        );
+        expect(field.controller!.text, expected);
+        expect(
+          hub.contextForSurface(counterId).dataModel.get(absolute),
+          expected,
+        );
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(client.scope!.actions.last['action']['context']['input'], {
+          identity: reassign ? 2 : 1,
+          'note': expected,
+        });
       }
       if (reassign) {
         await tester.enterText(find.byType(modern.TextField).first, 'for B');
@@ -351,7 +435,9 @@ void main() {
         expect(initial.isDisposed, isTrue);
       }
       final skipped =
-          reassign || swapped || ['removed', 'destination'].contains(scenario);
+          reassign && !reconnectB ||
+          swapped ||
+          ['removed', 'destination'].contains(scenario);
       expect(hub.skippedDrafts(counterId), skipped ? [absolute] : isEmpty);
       expect(hub.canRestore(counterId), !skipped);
       await tester.tap(
@@ -364,90 +450,110 @@ void main() {
             ? scenario == 'removed'
                   ? null
                   : 'before'
+            : reconnectB
+            ? 'for B'
             : 'unsaved',
       );
       if (direct) {
         final data = hub.contextForSurface(counterId).dataModel;
-        expect(data.get('/items/0/$identity'), swapped ? 2 : 1);
+        expect(data.get('/items/0/$identity'), swapped || reconnectB ? 2 : 1);
         expect(data.get('/items/1/note'), 'before');
       }
       await tester.pumpWidget(const SizedBox());
     });
   }
 
-  testWidgets(
-    'an open time picker cannot edit a replacement row with the same time',
-    (tester) async {
-      final client = TestClient();
-      final hub = session(client);
-      await hub.startNative();
-      client.scope = TestScope('time');
-      const value = '08:00:33+09:00';
-      hub.receive(
-        _create(
-          [
-            {
-              'id': 'root',
-              'component': 'DateTimeInput',
-              'value': {'@path': '/items/0/time'},
-              'enableTime': true,
+  for (final dateOnly in [true, false]) {
+    testWidgets(
+      'a picker cannot edit a replacement row with the same value (dateOnly=$dateOnly)',
+      (tester) async {
+        final client = TestClient();
+        final hub = session(client);
+        await hub.startNative();
+        client.scope = TestScope('time');
+        final value = dateOnly ? '2026-10-20' : '08:00:33+09:00';
+        hub.receive(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/items/0/time'},
+                'enableTime': !dateOnly,
+                'enableDate': dateOnly,
+              },
+            ],
+            data: {
+              'items': [
+                {'id': 'A', 'time': value},
+                {'id': 'B', 'time': value},
+              ],
             },
-          ],
-          data: {
-            'items': [
-              {'id': 'A', 'time': value},
+          ),
+        );
+        await _mount(tester, hub);
+        final icon = find.byIcon(
+          dateOnly ? modern.Icons.calendar_today : modern.Icons.access_time,
+        );
+        await tester.tap(icon);
+        await tester.pumpAndSettle();
+        final picker = find.byType(
+          dateOnly ? modern.DatePickerDialog : modern.TimePickerDialog,
+        );
+        void confirm() {
+          if (dateOnly) {
+            Navigator.of(tester.element(picker)).pop(DateTime(2026, 10, 21));
+          } else {
+            Navigator.of(tester.element(picker))
+                .pop(const modern.TimeOfDay(hour: 11, minute: 55));
+          }
+        }
+
+        expect(picker, findsOneWidget);
+        hub.receive({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/items',
+            'value': [
               {'id': 'B', 'time': value},
+              {'id': 'A', 'time': value},
             ],
           },
-        ),
-      );
-      await _mount(tester, hub);
-      await tester.tap(find.byIcon(modern.Icons.access_time));
-      await tester.pumpAndSettle();
-      final picker = find.byType(modern.TimePickerDialog);
-      expect(picker, findsOneWidget);
-      hub.receive({
-        'version': '1.0',
-        'updateDataModel': {
-          'surfaceId': counterId,
-          'path': '/items',
-          'value': [
-            {'id': 'B', 'time': value},
-            {'id': 'A', 'time': value},
-          ],
-        },
-      });
-      await tester.pumpAndSettle();
-      if (picker.evaluate().isNotEmpty) {
-        Navigator.of(tester.element(picker))
-            .pop(const modern.TimeOfDay(hour: 11, minute: 55));
+        });
         await tester.pumpAndSettle();
-      }
-      final data = hub.contextForSurface(counterId).dataModel;
-      expect(data.get('/items/0/id'), 'B');
-      expect(data.get('/items/0/time'), value);
-      expect(data.get('/items/1/time'), value);
-      // A fresh picker on B still accepts the edit if only A changes.
-      await tester.tap(find.byIcon(modern.Icons.access_time));
-      await tester.pumpAndSettle();
-      hub.receive({
-        'version': '1.0',
-        'updateDataModel': {
-          'surfaceId': counterId,
-          'path': '/items/1/id',
-          'value': 'C',
-        },
-      });
-      await tester.pumpAndSettle();
-      Navigator.of(tester.element(picker))
-          .pop(const modern.TimeOfDay(hour: 11, minute: 55));
-      await tester.pumpAndSettle();
-      expect(data.get('/items/0/time'), '11:55:33+09:00');
-      await tester.pumpWidget(const SizedBox());
-      await hub.stopNative();
-      hub.dispose();
-    },
-  );
+        if (picker.evaluate().isNotEmpty) {
+          confirm();
+          await tester.pumpAndSettle();
+        }
+        final data = hub.contextForSurface(counterId).dataModel;
+        expect(data.get('/items/0/id'), 'B');
+        expect(data.get('/items/0/time'), value);
+        expect(data.get('/items/1/time'), value);
+        // A fresh picker on B still accepts the edit if only A changes.
+        await tester.tap(icon);
+        await tester.pumpAndSettle();
+        hub.receive({
+          'version': '1.0',
+          'updateDataModel': {
+            'surfaceId': counterId,
+            'path': '/items/1/id',
+            'value': 'C',
+          },
+        });
+        await tester.pumpAndSettle();
+        confirm();
+        await tester.pumpAndSettle();
+        expect(
+          data.get('/items/0/time'),
+          dateOnly ? '2026-10-21' : '11:55:33+09:00',
+        );
+        await tester.pumpWidget(const SizedBox());
+        await hub.stopNative();
+        hub.dispose();
+      },
+    );
+  }
 
   for (final (value, max) in [
     ('01:30', null),
@@ -817,6 +923,104 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'index accepts decimal field edits without changing the typed input',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('index');
+      const field = {'@path': 'offset'};
+      hub.receive(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': {'componentId': 'row', 'path': '/items'},
+            },
+            {
+              'id': 'row',
+              'component': 'Column',
+              'children': ['offset', 'go'],
+            },
+            {
+              'id': 'offset',
+              'component': 'TextField',
+              'variant': 'number',
+              'label': 'Offset',
+              'value': field,
+            },
+            buttonComponent(
+              'go',
+              'label',
+              'send',
+              context: {
+                'input': {
+                  '@call': '@index',
+                  'args': {'offset': field},
+                },
+                'raw': field,
+              },
+            ),
+            {'id': 'label', 'component': 'Text', 'text': 'Send'},
+          ],
+          data: {
+            'items': [
+              {'offset': 0},
+              {'offset': 2.5},
+            ],
+          },
+        ),
+      );
+      await _mount(tester, hub);
+      final actions = client.scope!.actions;
+      for (final value in [
+        2.5,
+        '2.5',
+        ' -.5 ',
+        '+4.2e-1',
+        '',
+        '  ',
+        'Infinity',
+        'NaN',
+        '0x10',
+        '2x',
+      ]) {
+        if (value == '2.5') {
+          final input = find.byType(modern.TextField).last;
+          await tester.enterText(input, '2');
+          await tester.pumpAndSettle();
+          await tester.enterText(input, '2.5');
+          await tester.pumpAndSettle();
+        } else if (value is String) {
+          // The numeric keyboard filters malformed text. A server can
+          // still supply such a string at the same binding.
+          hub
+              .contextForSurface(counterId)
+              .dataModel
+              .set('/items/1/offset', value);
+          await tester.pumpAndSettle();
+        }
+        final before = actions.length;
+        await tester.tap(find.text('Send').last);
+        await tester.pumpAndSettle();
+        if ([2.5, '2.5', ' -.5 ', '+4.2e-1'].contains(value)) {
+          expect(actions, hasLength(before + 1));
+          expect(actions.last['action']['context'], {
+            'input': 1 + double.parse('$value'),
+            'raw': value,
+          });
+        } else {
+          expect(actions, hasLength(before));
+        }
+      }
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
 
   testWidgets('index outside a template never dispatches an action', (
     tester,
