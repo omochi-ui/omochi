@@ -472,8 +472,10 @@ def properties(
             )
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
-            on_press = site == "Button.action.event.context.*" or path.endswith(
-                (".functionCall", ".event.userMessage")
+            on_press = (
+                site == "Button.action.event.context.*"
+                or action
+                or path.endswith(".event.userMessage")
             )
             encoded = expression(value, scope.submitted if on_press else None)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:

@@ -663,6 +663,17 @@
         }
       }
     },
+    "display": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "summary": {
+          "functionCall": {
+            "path": "/profile/url"
+          }
+        }
+      }
+    },
     "confirm": {
       "key": "root",
       "component": "Form",

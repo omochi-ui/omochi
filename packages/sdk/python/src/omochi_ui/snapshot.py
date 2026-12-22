@@ -339,7 +339,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
             return True
 
 
-def _calls(value: Any, catalog: str) -> None:
+def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
     if isinstance(value, dict):
         if "@path" in value or "@call" in value:
             if not _expression(value):
@@ -348,6 +348,8 @@ def _calls(value: Any, catalog: str) -> None:
             raise ValueError("invalid expression")
         if "@call" in value and value.get("catalogId", catalog) != catalog:
             raise ValueError("wrong function catalog")
+        if catalog == BASIC_V1 and not action and value.get("@call") == "openUrl":
+            raise ValueError("void call outside Action.functionCall")
         if (
             catalog == BASIC_V1
             and "@call" in value
@@ -629,6 +631,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         or any(
             not isinstance(c, dict)
             or not _expression(c.get("condition"))
+            or c["condition"].get("@call") == "@index"
             or (
                 catalog == BASIC_V1
                 and c["condition"].get("@call") in NON_CONDITION_CALLS
@@ -656,7 +659,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         ):
             raise ValueError("invalid Basic component")
         if isinstance(action, dict):
-            _calls(action.get("functionCall"), catalog)
+            _calls(action.get("functionCall"), catalog, action=True)
             event = action.get("event")
             if isinstance(event, dict):
                 _calls(event.get("userMessage"), catalog)

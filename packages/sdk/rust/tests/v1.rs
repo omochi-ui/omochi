@@ -337,6 +337,8 @@ fn v1_replay() {
     snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    assert!(snapshot.apply(&case["invalidCustomCheck"]).is_err());
+    assert_eq!(snapshot.messages(), replay);
     for node in case["invalidComponents"].as_array().unwrap() {
         let message = json!({
             "version": "1.0",
@@ -606,6 +608,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         "Form",
         &[
             ("value", "expression"),
+            ("summary.functionCall", "expression"),
             ("onSave", "literal"),
             ("onSave.functionCall", "expression"),
             ("onSave.event", "literal"),
@@ -629,4 +632,5 @@ fn generated_action_protects_arguments_after_editor_closes() {
         action["messages"]
     );
     assert!(render("confirm", "rejected").is_err());
+    render("display", "rejected").unwrap();
 }

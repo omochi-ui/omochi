@@ -64,9 +64,12 @@ function BasicView({
         for (const side of ['min', 'max'] as const) {
           const bound = clockLimit(side === 'min' ? clockMin : clockMax, clock);
           if (!bound) continue;
-          if (date && bound.date) date[side] = bound.date;
+          if (date) date[side] = bound.date;
           if (time)
-            time[side] = !date || bound.date === clock.date ? bound.time : '';
+            time[side] =
+              !date || !bound.date || bound.date === clock.date
+                ? bound.time
+                : '';
         }
       }
       if (date) date.value = clock?.date ?? '';

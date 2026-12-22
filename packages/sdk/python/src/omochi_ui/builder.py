@@ -48,6 +48,7 @@ from .catalog import (
     TextFieldProps,
     TextOptions,
     TextProps,
+    VideoProps,
 )
 from .errors import DeclarationError, ProtocolError
 from .expression import MERGE_OBJECTS_CAPABILITY, Expr, encode_input, uses_object_merge
@@ -218,9 +219,13 @@ class UI:
     ) -> None: ...
     @overload
     def component(
+        self, /, component: Literal["Video"], *, key: str, **props: Unpack[VideoProps]
+    ) -> None: ...
+    @overload
+    def component(
         self,
         /,
-        component: Literal["Video", "AudioPlayer"],
+        component: Literal["AudioPlayer"],
         *,
         key: str,
         **props: Unpack[MediaProps],

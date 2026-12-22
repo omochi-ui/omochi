@@ -185,18 +185,18 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
-          onEdit: (node, path, location, before, after) {
+          onEdit: (node, path, write) {
             final owner = node.context!;
             final scope = _renderScopes[owner.surface.id];
-            if (scope == null || owner.surface.isDisposed) return;
+            if (owner.surface.isDisposed) return;
+            if (scope == null) return write();
             _drafts.edit(
               scope.surfaceId,
               owner.surface,
               owner.componentModel,
               path,
-              location,
-              before,
-              after,
+              owner.dataContext.resolvePath('.'),
+              write,
             );
           },
         ),

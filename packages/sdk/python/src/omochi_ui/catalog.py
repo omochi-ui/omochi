@@ -68,8 +68,11 @@ class IconProps(CommonProps, total=False):
     name: Required[str | dict[str, str]]
 
 
-class MediaProps(CommonProps, total=False):
-    url: Required[DynamicString]
+class VideoProps(CommonProps):
+    url: DynamicString
+
+
+class MediaProps(VideoProps, total=False):
     description: DynamicString
 
 

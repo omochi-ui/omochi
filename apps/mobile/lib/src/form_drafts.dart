@@ -12,7 +12,7 @@ typedef _Edit = ({
   String? options,
   DraftBinding binding,
 });
-typedef _Draft = ({String? form, Map<String, _Edit> edits});
+typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 
 typedef DraftRow = ({bool snapshot, String identity});
 typedef DraftBinding = ({
@@ -20,6 +20,52 @@ typedef DraftBinding = ({
   Map<String, DraftRow>? rows,
   bool present,
 });
+
+// The server can reassign a row while it is visible, including fields that
+// will never be offered on reconnect. Keep just one original per live path
+// and the pointers whose replacement would change its row.
+typedef _Original = ({
+  Object? value,
+  bool present,
+  Set<String> guards,
+  int size,
+});
+
+class _LiveForm {
+  _LiveForm(this.form);
+  String? form;
+  final edits = <String, _Edit>{};
+  final originals = <String, _Original>{};
+  int _size = 0;
+
+  _Original capture(
+    String path,
+    Object? value,
+    bool present,
+    Set<String> guards,
+  ) {
+    final size =
+        path.length +
+        jsonEncode(value).length +
+        guards.fold<int>(0, (n, key) => n + key.length);
+    // Bound even a long-lived surface that continually changes bindings.
+    // Reject before writing if the next edit could not be rolled back.
+    if (originals.length >= 10000 || _size + size > 4 * 1024 * 1024) {
+      throw core.A2uiDataError('Form edit limit exceeded', path: path);
+    }
+    return (value: value, present: present, guards: guards, size: size);
+  }
+
+  void add(String path, _Original original) {
+    _size += original.size;
+    originals[path] = original;
+  }
+
+  void remove(String path) {
+    _size -= originals.remove(path)?.size ?? 0;
+    edits.remove(path);
+  }
+}
 
 bool _same(Object? a, Object? b) {
   if (a is List && b is List) {
@@ -46,10 +92,17 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
+String _rowGuard(String path, bool snapshot) => snapshot ? path : '$path/id';
+
 // Capture before the first write: null and an absent property are different
 // defaults. A map key identifies its row. For positional arrays, also check
 // the row's ID, or the original row when no ID is provided.
-DraftBinding draftBinding(core.DataModel model, String base, String path) {
+DraftBinding draftBinding(
+  core.DataModel model,
+  String base,
+  String path, {
+  Set<String>? guards,
+}) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   var size = 0;
@@ -66,19 +119,23 @@ DraftBinding draftBinding(core.DataModel model, String base, String path) {
       final row = model.get(prefix);
       final key = row is Map ? row['id'] : null;
       final snapshot = parent is List && key is! String && key is! num;
+      // Live updates only need the path. Keep finding nested rows even
+      // after a snapshot has exceeded the reconnect budget.
+      guards?.add(_rowGuard(prefix, snapshot));
+      if (size > 32768) continue;
       final identity = jsonEncode([parent is List, snapshot ? row : key]);
       size += prefix.length + identity.length;
-      if (size > 32768) return (base: base, rows: null, present: present);
+      if (size > 32768) continue;
       rows[prefix] = (snapshot: snapshot, identity: identity);
     }
   }
-  return (base: base, rows: rows, present: present);
+  return (base: base, rows: size > 32768 ? null : rows, present: present);
 }
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
 /// service and Surface. No action, renderer or old capability is retained.
 class FormDrafts {
-  final _active = <String, _Draft>{};
+  final _active = <String, _LiveForm>{};
   final _pending = <String, _Draft>{};
 
   // Include parent edges and their order. A field can keep its ID and
@@ -121,44 +178,45 @@ class FormDrafts {
     core.SurfaceModel surface,
     core.ComponentModel component,
     String path,
-    DraftBinding location,
-    Object? before,
-    Object? value,
+    String base,
+    void Function() write,
   ) {
     if (pending(id)) return;
-    final fields = _active
-        .putIfAbsent(id, () => (form: _form(surface), edits: <String, _Edit>{}))
-        .edits;
+    final active = _active[id] ?? _LiveForm(_form(surface));
+    final fields = active.edits;
     final old = fields[path];
-    final original = old == null ? before : old.original;
-    if (_same(value, original)) {
-      fields.remove(path);
-      if (fields.isEmpty) _active.remove(id);
+    final first = active.originals[path];
+    final model = surface.dataModel;
+    final guards = <String>{};
+    final initial = first == null
+        ? draftBinding(model, base, path, guards: guards)
+        : old?.binding;
+    final saved =
+        first ??
+        active.capture(path, model.get(path), initial!.present, guards);
+    write();
+    final value = model.get(path);
+    final original = saved.value;
+    if (_same(value, original) && model.hasPath(path) == saved.present) {
+      active.remove(path);
+      if (active.originals.isEmpty) _active.remove(id);
       return;
     }
-    if (fields.length >= 32 && old == null) {
-      // Warn about omitted entries without evicting the first 32 edits.
-      fields[''] ??= (
-        original: null,
-        value: null,
-        component: '',
-        options: null,
-        binding: (base: '/', rows: null, present: false),
-      );
-      return;
-    }
+    _active[id] = active;
+    if (first == null) active.add(path, saved);
+    // A path omitted at its first write has no pre-edit row snapshot.
+    if (initial == null || old == null && fields.length >= 32) return;
     final picker = component.type == 'ChoicePicker';
     final options = picker ? _options(component) : null;
     bool supported(Object? v) => picker
         ? options != null && v is List && v.every((item) => item is String)
         : v is String || v is num || v is bool;
     final binding = component.properties['value'];
-    final initial = old?.binding ?? location;
     // A second edit in the same positional row sees the first edit in
     // the live model. Compare each shared ancestor with its first snapshot.
-    final rows = location.rows;
-    if (old == null && rows != null) {
-      rows.updateAll((prefix, row) {
+    final snapshots = initial.rows;
+    if (old == null && snapshots != null) {
+      snapshots.updateAll((prefix, row) {
         if (!row.snapshot) return row;
         for (final edit in fields.values) {
           final first = edit.binding.rows?[prefix];
@@ -170,7 +228,7 @@ class FormDrafts {
     final safe =
         initial.present &&
         initial.rows != null &&
-        initial.base == location.base &&
+        initial.base == base &&
         (original == null || supported(original)) &&
         supported(value) &&
         (old == null ||
@@ -207,8 +265,8 @@ class FormDrafts {
     Json body,
   ) {
     var data = patchedModel(model.get('/'), body);
-    final edits = _active[id]?.edits;
-    if (edits == null) return (data: data, commit: () {});
+    final active = _active[id];
+    if (active == null) return (data: data, commit: () {});
 
     String normalized(String pointer) =>
         pointer.split('/').where((s) => s.isNotEmpty).join('/');
@@ -228,46 +286,40 @@ class FormDrafts {
     final repeated = value == null
         ? !model.hasPath(path)
         : _same(model.get(path), value);
-    final reset = edits.entries
+    final reset = active.originals.entries
         .where((item) => normalized(item.key) == update)
         .firstOrNull
         ?.value;
     final restoring =
         reset != null &&
-        reset.value != null &&
-        value != null &&
-        _same(reset.original, value);
+        (value == null ? !reset.present : _same(reset.value, value));
     final removed = <String>{};
-    for (final entry in edits.entries) {
+    for (final entry in active.originals.entries) {
       final key = entry.key;
-      final edit = entry.value;
+      final original = entry.value;
       if (affects(key)) {
         removed.add(key);
         continue;
       }
       if (repeated) continue;
-      final changed =
-          edit.binding.rows?.entries.any((row) {
-            if (!affects(row.value.snapshot ? row.key : '${row.key}/id')) {
-              return false;
-            }
-            // Resetting one edited field to its original value is not a
-            // replacement of the unkeyed row shared with a sibling draft.
-            return !(restoring && reset.binding.rows?[row.key] == row.value);
-          }) ??
-          false;
+      final changed = original.guards.any((guard) {
+        if (!affects(guard)) return false;
+        // Resetting one edited field to its original value is not a
+        // replacement of the unkeyed row shared with a sibling draft.
+        return !(restoring && reset.guards.contains(guard));
+      });
       if (!changed) continue;
       removed.add(key);
       data = patchedModel(data, {
         'path': key,
-        'value': edit.original,
-      }, preserveNull: edit.binding.present);
+        'value': original.value,
+      }, preserveNull: original.present);
     }
     return (
       data: data,
       commit: () {
-        edits.removeWhere((key, _) => removed.contains(key));
-        if (edits.isEmpty) _active.remove(id);
+        removed.forEach(active.remove);
+        if (active.originals.isEmpty) _active.remove(id);
       },
     );
   }
@@ -275,16 +327,20 @@ class FormDrafts {
   void checkForm(String id, core.SurfaceModel surface) {
     final draft = _active[id];
     if (draft != null && draft.form != null && draft.form != _form(surface)) {
-      _active[id] = (form: null, edits: draft.edits);
+      draft.form = null;
     }
   }
 
   void retract(String id, core.SurfaceModel surface) {
     checkForm(id, surface);
     final draft = _active.remove(id);
-    if (draft == null || draft.edits.isEmpty || pending(id)) return;
+    if (draft == null || draft.originals.isEmpty || pending(id)) return;
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
-    _pending[id] = draft;
+    _pending[id] = (
+      form: draft.form,
+      edits: draft.edits,
+      omitted: draft.originals.length > draft.edits.length,
+    );
   }
 
   bool pending(String id) => _pending.containsKey(id);
@@ -348,9 +404,9 @@ class FormDrafts {
   List<String> skipped(String id, core.SurfaceModel surface) {
     final kept = _restorable(id, surface).fields;
     return [
-      for (final item
-          in _pending[id]?.edits.entries ?? <MapEntry<String, _Edit>>[])
-        if (!kept.containsKey(item.key)) item.key.isEmpty ? '…' : item.key,
+      for (final path in _pending[id]?.edits.keys ?? const <String>[])
+        if (!kept.containsKey(path)) path,
+      if (_pending[id]?.omitted == true) '…',
     ];
   }
 
@@ -358,8 +414,22 @@ class FormDrafts {
     if (restore) {
       final (:fields, :data) = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
+      final active = _LiveForm(_pending[id]!.form);
+      for (final entry in fields.entries) {
+        final edit = entry.value;
+        final original = active.capture(
+          entry.key,
+          edit.original,
+          edit.binding.present,
+          {
+            for (final row in edit.binding.rows!.entries)
+              _rowGuard(row.key, row.value.snapshot),
+          },
+        );
+        active.add(entry.key, original);
+      }
       surface.dataModel.set('/', data);
-      _active[id] = (form: _pending[id]!.form, edits: fields);
+      _active[id] = active..edits.addAll(fields);
     }
     _pending.remove(id);
   }

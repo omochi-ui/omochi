@@ -182,8 +182,18 @@ function clockView(value: string, options: Record<string, unknown> = {}) {
     },
     async change(type: 'date' | 'time', next: string) {
       flushSync(() => {
-        field(type).value = next;
-        field(type).dispatchEvent(new Event('change', { bubbles: true }));
+        const input = field(type);
+        const { min, max } = input;
+        if (type === 'time' && max && min > max) {
+          // Happy DOM discards every assignment in an overnight range.
+          input.min = input.max = '';
+          input.value = next;
+          input.min = min;
+          input.max = max;
+        } else {
+          input.value = next;
+        }
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await settle();
     },
@@ -281,6 +291,39 @@ test('the final clock value respects exact boundaries in the original zone', asy
     await view.submit(upper);
     await view.change('time', '13:00');
     await view.submit(lower);
+  }
+});
+
+test('time-only bounds keep the selected date when clamping hidden seconds', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z', { max: '15:30:00Z' });
+  t.after(view.dispose);
+  await view.settle();
+  expect(view.field('time').max).toBe('15:30');
+  await view.change('time', '15:30');
+  await view.submit('2026-12-21T15:30:00Z');
+  await view.change('date', '2026-12-23');
+  await view.submit('2026-12-23T15:30:00Z');
+});
+
+test('time-only bounds can cross midnight in the displayed offset', async (t) => {
+  for (const day of ['', '2026-12-21T']) {
+    const view = clockView(day + '23:50:35+09:00', {
+      enableDate: !!day,
+      min: '14:30:50.123456Z',
+      max: '15:30:00Z',
+    });
+    t.after(view.dispose);
+    await view.settle();
+    expect(view.field('time').min).toBe('23:30');
+    expect(view.field('time').max).toBe('00:30');
+    await view.change('time', '00:15');
+    await view.submit(day + '00:15:35+09:00');
+    await view.change('time', '00:30');
+    await view.submit(day + '00:30:00+09:00');
+    await view.change('time', '23:30');
+    await view.submit(day + '23:30:50.123456+09:00');
+    await view.change('time', '23:45');
+    await view.submit(day + '23:45:50.123456+09:00');
   }
 });
 

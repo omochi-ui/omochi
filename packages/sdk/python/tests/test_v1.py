@@ -512,6 +512,9 @@ class WireTests(unittest.TestCase):
         snapshot.apply(case["contextMap"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
+        with self.assertRaises(ValueError):
+            snapshot.apply(case["invalidCustomCheck"])
+        self.assertEqual(snapshot.messages(), replay)
         for component in case["invalidComponents"]:
             with self.subTest(component=component), self.assertRaises(ValueError):
                 snapshot.apply(
@@ -624,6 +627,7 @@ class WireTests(unittest.TestCase):
         action = fixture("basic")["customAction"]
         sites = (
             ("Form", "value", "expression"),
+            ("Form", "summary.functionCall", "expression"),
             ("Form", "onSave", "literal"),
             ("Form", "onSave.functionCall", "expression"),
             ("Form", "onSave.event", "literal"),
@@ -644,6 +648,7 @@ class WireTests(unittest.TestCase):
         self.assertEqual(render("confirm", "after"), action["messages"])
         with self.assertRaises(DeclarationError):
             render("confirm", "rejected")
+        render("display", "rejected")
 
     def test_data(self) -> None:
         for case in fixture("data-model"):

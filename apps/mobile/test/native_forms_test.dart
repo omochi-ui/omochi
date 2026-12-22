@@ -1,8 +1,10 @@
+import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as modern;
 import 'package:omochi_mobile/src/app.dart';
+import 'package:omochi_mobile/src/form_drafts.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
 
@@ -458,10 +460,192 @@ void main() {
         final data = hub.contextForSurface(counterId).dataModel;
         expect(data.get('/items/0/$identity'), swapped || reconnectB ? 2 : 1);
         expect(data.get('/items/1/note'), 'before');
+        if (reconnectB) {
+          client.onMessage({
+            'version': '1.0',
+            'updateDataModel': {
+              'surfaceId': counterId,
+              'path': '/items/0/id',
+              'value': 3,
+            },
+          });
+          await tester.pumpAndSettle();
+          expect(data.get(absolute), 'before');
+        }
       }
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  for (final scenario in [
+    '33rd field',
+    'large ID',
+    'large unkeyed row',
+    'shared path',
+    'missing note',
+    'null note',
+  ]) {
+    testWidgets('live row rollback for $scenario', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final extra = [
+        if (scenario == '33rd field')
+          for (var i = 0; i < 32; i++) 'field$i',
+      ];
+      if (extra.isNotEmpty) {
+        tester.view.physicalSize = const Size(2400, 14000);
+        addTearDown(tester.view.resetPhysicalSize);
+      }
+      final alias = scenario == 'shared path';
+      const note = '/items/0/note';
+      final original = {
+        if (scenario != 'missing note')
+          'note': scenario == 'null note' ? null : 'before',
+      };
+      Json form(bool fresh) => _create(
+        [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['note', if (alias) 'alias', 'send', ...extra],
+          },
+          for (final name in ['note', if (alias) 'alias', ...extra])
+            {
+              'id': name,
+              'component': 'TextField',
+              'label': name,
+              'value': {'@path': extra.contains(name) ? '/$name' : note},
+            },
+          buttonComponent(
+            'send',
+            'label',
+            'save',
+            context: {
+              'input': {'@path': '/items/0'},
+            },
+          ),
+          textComponent('label', 'Save'),
+        ],
+        data: {
+          for (final name in extra) name: 'original',
+          'items': [
+            {
+              ...original,
+              if (fresh)
+                'id': 'B'
+              else if (scenario == 'large ID')
+                'id': 'A' * 32768
+              else if (scenario != 'large unkeyed row')
+                'id': 'A',
+              if (scenario == 'large unkeyed row') 'padding': 'x' * 32768,
+            },
+          ],
+        },
+      );
+      client.scope = TestScope('old');
+      client.onMessage(form(false));
+      await _mount(tester, hub);
+      final fields = find.byType(modern.TextField);
+      for (var i = 0; i < extra.length; i++) {
+        await tester.enterText(fields.at(i + 1), 'edited');
+      }
+      await tester.enterText(fields.first, 'for A');
+      if (alias) await tester.enterText(fields.at(1), 'still for A');
+      await tester.pumpAndSettle();
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get(note), alias ? 'still for A' : 'for A');
+      client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/items/0/id',
+          'value': 'B',
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(model.get(note), original['note']);
+      expect(model.hasPath(note), original.containsKey('note'));
+      expect(
+        tester.widget<modern.TextField>(fields.first).controller!.text,
+        original['note'] ?? '',
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final input = client.scope!.actions.single['action']['context']['input'];
+      expect(input, form(true)['createSurface']['dataModel']['items'][0]);
+      if (extra.isNotEmpty) {
+        await tester.enterText(fields.first, 'for B');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('new');
+        client.onMessage(form(true));
+        expect(hub.skippedDrafts(counterId), ['…']);
+        hub.reviewInput(counterId, restore: true);
+        final restored = hub.contextForSurface(counterId).dataModel;
+        expect(restored.get(note), 'before');
+        for (final name in extra) {
+          expect(restored.get('/$name'), 'edited');
+        }
+      }
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  test(
+    'rollback storage is bounded before a write and released on reset',
+    () async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('large');
+      client.onMessage(
+        _create([
+          {
+            'id': 'root',
+            'component': 'TextField',
+            'label': 'Note',
+            'value': {'@path': 'note'},
+          },
+        ]),
+      );
+      final surface = hub.contextForSurface(counterId);
+      final model = surface.dataModel;
+      final large = 'x' * (2 * 1024 * 1024);
+      model.set('/items', [
+        for (final id in ['A', 'B']) {'id': id, 'note': large},
+      ]);
+      final drafts = FormDrafts();
+      void edit(int index) {
+        final base = '/items/$index';
+        drafts.edit(
+          counterId,
+          surface,
+          surface.componentsModel.get('root')!,
+          '$base/note',
+          base,
+          () => model.set('$base/note', 'edited'),
+        );
+      }
+
+      edit(0);
+      expect(() => edit(1), throwsA(isA<core.A2uiDataError>()));
+      expect(model.get('/items/1/note'), same(large));
+      final update = drafts.planUpdate(counterId, model, {
+        'path': '/items/0/id',
+        'value': 'C',
+      });
+      model.set('/', update.data);
+      update.commit();
+      expect(model.get('/items/0/note'), same(large));
+      edit(1);
+      expect(model.get('/items/1/note'), 'edited');
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
 
   for (final dateOnly in [true, false]) {
     testWidgets(

@@ -12,6 +12,8 @@ use std::{
 pub struct Options {
     /// Local catalog JSON; component names must be supported ASCII identifiers.
     /// Component-level anyOf and oneOf are unsupported.
+    /// Use uniform items or named properties for child IDs and expressions.
+    /// Bindings cannot select conversions by prefixItems or patternProperties.
     #[arg(long)]
     pub catalog: PathBuf,
     #[arg(long)]

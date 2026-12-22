@@ -274,7 +274,7 @@ fn encode(
         *value = expression(
             value,
             (site == "Button.action.event.context.*"
-                || path.ends_with(".functionCall")
+                || action
                 || path.ends_with(".event.userMessage"))
             .then_some(&mut scope.submitted),
         );
