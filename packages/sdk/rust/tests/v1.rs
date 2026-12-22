@@ -312,6 +312,8 @@ fn v1_replay() {
     snapshot.apply(&case["contextMap"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    assert!(snapshot.apply(&case["invalidCustomCheck"]).is_err());
+    assert_eq!(snapshot.messages(), replay);
     for node in case["invalidComponents"].as_array().unwrap() {
         let message = json!({
             "version": "1.0",

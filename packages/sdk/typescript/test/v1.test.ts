@@ -347,6 +347,8 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     path: '/',
     value: expectedData,
   });
+  assert.throws(() => snapshot.apply(fixture('snapshot').invalidCustomCheck));
+  assert.deepEqual(snapshot.messages(), replay);
   for (const node of fixture('snapshot').invalidComponents) {
     assert.throws(
       () =>

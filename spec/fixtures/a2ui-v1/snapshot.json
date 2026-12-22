@@ -98,7 +98,19 @@
       { "id": "a", "component": "Text", "text": "A" }
     ]
   },
+  "invalidCustomCheck": {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "custom",
+      "catalogId": "urn:test:form",
+      "components": [
+        { "id": "root", "component": "Form", "@checks": [{ "condition": { "@call": "@index", "args": {} } }] }
+      ]
+    }
+  },
   "invalidComponents": [
+    { "id": "root", "component": "Text", "text": { "@call": "openUrl", "args": { "url": "https://example.org/" } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": { "@call": "openUrl", "args": { "url": "https://example.org/" } } } } } },
     { "id": "root", "component": "Text", "text": "A", "fontSize": 12 },
     { "id": "root", "component": "Column", "children": [], "direction": "vertical" },
     { "id": "root", "component": "Card", "child": "root" },
