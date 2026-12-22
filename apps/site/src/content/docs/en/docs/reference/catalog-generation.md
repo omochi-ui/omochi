@@ -100,6 +100,14 @@ layers and resolved local references. Generation reports the component and union
 keyword before modifying any output. Unions within property schemas, including
 array items and nested object properties, remain supported.
 
+A property can accept either an array of child IDs or an object with a
+`componentId` child and a `path`. The generator distinguishes those shapes.
+Use uniform `items` for a list of children, or named `properties` for a mix
+of child IDs and labels. If a nonempty `prefixItems` or `patternProperties`
+appears, the generator rejects conversions in those entries or their
+`items` or `additionalProperties` fallback before writing any files. This
+prevents a literal label from being encoded as a child ID.
+
 Python has no intersection type operator for property-level `allOf`. If all
 remaining layers generate the same Python type, that type is used (including
 `dict[str, Any]` for object layers); a single layer keeps its type. Other
