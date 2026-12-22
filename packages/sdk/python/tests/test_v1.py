@@ -296,15 +296,16 @@ class WireTests(unittest.TestCase):
             snapshot.apply(message)
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
-    def test_rejected_child_preserves_unsent_data(self) -> None:
+    def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
         r = Reconciler(version="1.0")
         root = Node("root", "Text", {"text": "A"})
         d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
         r.render(d)
         d.data["n"] = 1
-        d.root = Node("root", "Card", {"child": 23})
-        with self.assertRaises(DeclarationError):
-            r.render(d)
+        for invalid in fixture("snapshot")["invalidRoots"]:
+            d.root = node(invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                r.render(d)
         d.root = root
         self.assertEqual(
             r.render(d),
@@ -343,11 +344,85 @@ class WireTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
                 render(invalid)
 
+    def test_basic_cycles_use_the_entire_batch(self) -> None:
+        case = fixture("snapshot")
+        graph = case["graph"]
+        snapshot = A2uiSnapshot()
+        create = case["messages"][0]["createSurface"]
+
+        def apply(nodes: list[Any], *, inline: bool = False) -> None:
+            kind = "createSurface" if inline else "updateComponents"
+            body = create if inline else {"surfaceId": "main"}
+            snapshot.apply({"version": "1.0", kind: {**body, "components": nodes}})
+
+        with self.assertRaises(ValueError):
+            apply([graph["initial"][1], *graph["cycle"]], inline=True)
+        apply(graph["initial"], inline=True)
+        replay = snapshot.messages()
+        with self.assertRaises(ValueError):
+            apply(graph["cycle"])
+        self.assertEqual(snapshot.messages(), replay)
+        apply(graph["reversed"])
+        self.assertEqual(
+            snapshot.messages()[1]["updateComponents"]["components"],
+            [graph["initial"][0], *reversed(graph["reversed"])],
+        )
+
+    def test_nonfinite_data_does_not_commit_a_local_reset(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration(
+            "main", STANDARD_CATALOG, Node("root", "Text", {"text": "A"}), {}
+        )
+        snapshot = A2uiSnapshot()
+
+        def render(initial: Any, reset: int) -> list[dict[str, Any]]:
+            d.locals = {"amount": {"initial": initial, "resetKey": reset}}
+            return r.render(d)
+
+        with self.assertRaises(DeclarationError):
+            render([float("inf")], 0)
+        for m in render(1, 0):
+            snapshot.apply(m)
+        replay = snapshot.messages()
+        for initial in (
+            float("inf"),
+            -float("inf"),
+            float("nan"),
+            {"nested": [float("inf")]},
+        ):
+            with self.assertRaises(DeclarationError):
+                render(initial, 1)
+            with self.assertRaises(ValueError):
+                snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "updateDataModel": {
+                            "surfaceId": "main",
+                            "path": "/$local/amount",
+                            "value": initial,
+                        },
+                    }
+                )
+            self.assertEqual(snapshot.messages(), replay)
+        self.assertEqual(
+            render(2, 1),
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/$local/amount",
+                        "value": 2,
+                    },
+                }
+            ],
+        )
+
     def test_invalid_call_preserves_unsent_data(self) -> None:
         case = fixture("snapshot")
         ir = fixture("basic")["declaration"]
         root = node(ir["root"])
-        r = Reconciler(version="1.0")
+        r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
         d = Declaration("main", ir["catalogId"], root, {"counter": 0})
         snapshot = A2uiSnapshot()
         for message in r.render(d):

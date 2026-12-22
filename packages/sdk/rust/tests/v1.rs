@@ -147,7 +147,7 @@ fn v1_catalog() {
 }
 
 #[test]
-fn rejected_child_preserves_unsent_data() {
+fn rejected_basic_declaration_preserves_unsent_data() {
     let mut r = Reconciler::with_version([], WireVersion::V1);
     let mut d: Declaration = serde_json::from_value(json!({
         "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
@@ -158,18 +158,59 @@ fn rejected_child_preserves_unsent_data() {
     .unwrap();
     r.render(d.clone()).unwrap();
     d.data.insert("n".into(), json!(1));
-    let mut invalid = d.clone();
-    invalid.root = serde_json::from_value(json!({
-        "key": "root", "component": "Card", "props": {"child": 23}
-    }))
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
     .unwrap();
-    assert!(r.render(invalid).is_err());
+    for root in case["invalidRoots"].as_array().unwrap() {
+        let mut invalid = d.clone();
+        invalid.root = serde_json::from_value(root.clone()).unwrap();
+        assert!(r.render(invalid).is_err(), "{root}");
+    }
     assert_eq!(
         r.render(d).unwrap(),
         vec![json!({
             "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
         })]
     );
+}
+
+#[test]
+fn basic_cycles_use_the_entire_batch() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let graph = &case["graph"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = json!([graph["initial"][1], graph["cycle"][0]]);
+    assert!(snapshot.apply(&create).is_err());
+    create["createSurface"]["components"] = graph["initial"].clone();
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    assert!(snapshot.apply(&update(&graph["cycle"])).is_err());
+    assert_eq!(snapshot.messages(), replay);
+    snapshot.apply(&update(&graph["reversed"])).unwrap();
+    assert_eq!(
+        snapshot.messages()[1]["updateComponents"]["components"],
+        json!([
+            graph["initial"][0],
+            graph["reversed"][1],
+            graph["reversed"][0]
+        ])
+    );
+}
+
+#[test]
+fn reject_nonfinite_local_before_encoding() {
+    let mut ui = omochi_ui::Ui::new("main", omochi_ui::STANDARD_CATALOG);
+    assert!(
+        ui.local_with("amount", vec![f64::INFINITY], Some(json!(1)))
+            .is_err()
+    );
+    ui.local_with("amount", vec![2.0], Some(json!(1))).unwrap();
 }
 
 #[test]
@@ -181,7 +222,8 @@ fn invalid_call_preserves_unsent_data() {
     ))
     .unwrap();
     let mut declaration = basic["declaration"].clone();
-    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut reconciler =
+        Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
     let mut snapshot = omochi_ui::A2uiSnapshot::new();
     let mut render = |d: &Value| reconciler.render(serde_json::from_value(d.clone()).unwrap());
     declaration["data"]["counter"] = json!(0);

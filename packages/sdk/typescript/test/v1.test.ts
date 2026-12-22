@@ -169,15 +169,18 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
-test('a rejected child ID leaves the pending data change for retry', () => {
+test('a rejected Basic declaration leaves the pending data change for retry', () => {
   const { declaration } = fixture('basic');
   const r = new Reconciler([], '1.0');
   declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
   declaration.data = { n: 0 };
   r.render(declaration);
   declaration.data.n = 1;
-  const root = { key: 'root', component: 'Card', props: { child: 23 } };
-  assert.throws(() => r.render({ ...declaration, root }));
+  for (const root of fixture('snapshot').invalidRoots)
+    assert.throws(
+      () => r.render({ ...declaration, root }),
+      JSON.stringify(root),
+    );
   assert.deepEqual(r.render(declaration), [
     {
       version: '1.0',
@@ -186,10 +189,76 @@ test('a rejected child ID leaves the pending data change for retry', () => {
   ]);
 });
 
+test('validate cycles after overlaying the full Basic batch', () => {
+  const { messages, graph } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  const createSurface = {
+    ...messages[0].createSurface,
+    components: graph.initial,
+  };
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  assert.throws(() =>
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        ...createSurface,
+        components: [graph.initial[1], ...graph.cycle],
+      },
+    }),
+  );
+  snapshot.apply({ version: '1.0', createSurface });
+  const replay = snapshot.messages();
+  assert.throws(() => update(graph.cycle));
+  assert.deepEqual(snapshot.messages(), replay);
+  update(graph.reversed);
+  assert.deepEqual(snapshot.messages()[1]!.updateComponents, {
+    surfaceId: 'main',
+    components: [graph.initial[0], ...graph.reversed.toReversed()],
+  });
+});
+
+test('non-finite data never commits a local reset or its replay', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const s = new A2uiSnapshot();
+  const render = (initial: JsonValue, resetKey: number) =>
+    r.render({
+      ...declaration,
+      locals: { amount: { initial, resetKey } },
+    });
+  assert.throws(() => render([Infinity], 0));
+  for (const message of render(1, 0)) s.apply(message);
+  const replay = s.messages();
+  for (const initial of [Infinity, -Infinity, NaN, { nested: [Infinity] }]) {
+    assert.throws(() => render(initial, 1));
+    assert.throws(() =>
+      s.apply({
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'main',
+          path: '/$local/amount',
+          value: initial,
+        },
+      }),
+    );
+    assert.deepEqual(s.messages(), replay);
+  }
+  assert.deepEqual(render(2, 1), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/$local/amount', value: 2 },
+    },
+  ]);
+});
+
 test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   const { declaration } = fixture('basic');
   const { invalidInputs, retryInput } = fixture('snapshot');
-  const r = new Reconciler([], '1.0');
+  const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
   const snapshot = new A2uiSnapshot();
   declaration.locals = {};
   declaration.data.counter = 0;
