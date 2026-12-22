@@ -51,6 +51,29 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
   assert.deepEqual(update.components[1], custom.expected);
 });
 
+test('custom templates keep @index in arguments and void calls in actions', () => {
+  const { declaration, customTemplate } = fixture('basic');
+  declaration.catalogId = 'urn:test:catalog';
+  declaration.root = customTemplate.root;
+  const reconciler = new Reconciler([], '1.0');
+  const render = () =>
+    reconciler.render(declaration, [
+      ['Badge', 'label', 'expression'],
+      ['Badge', 'tap.functionCall', 'expression'],
+      ['Badge', 'tap.event.context', 'fields'],
+    ]);
+  const update = render()[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(update.components[0], customTemplate.expected);
+  const item = declaration.root.slots[0].nodes[0];
+  const good = item.props;
+  for (const props of customTemplate.invalidProps) {
+    item.props = props;
+    assert.throws(render);
+    item.props = good;
+    assert.deepEqual(render(), []);
+  }
+});
+
 test('1.0 reconciles a complete declaration and rejects duplicate keys atomically', () => {
   const { declaration, initialMessages } = fixture('basic') as {
     declaration: Declaration;
@@ -138,6 +161,40 @@ test('direct Button declarations require an action', () => {
   assert.deepEqual(update.components.at(-1)?.action, { event });
 });
 
+test('check bindings accept raw paths, booleans and structured validation results', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const ok = ui.local('ok', true);
+  const status = ui.local('status', {
+    valid: false,
+    message: 'Invalid',
+    code: 'INVALID',
+  });
+  const text = ui.local('text', 'false');
+  ui.textField('name', {
+    label: 'Name',
+    checks: [
+      { condition: { path: '/ok' } },
+      { condition: ok.bind() },
+      { condition: status.bind() },
+    ],
+  });
+  const result = new Reconciler([], '1.0').render(ui.build());
+  const update = result[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(
+    (update.components[0] as Record<string, JsonValue>)['@checks'],
+    [
+      { condition: { '@path': '/ok' } },
+      { condition: { '@path': '/$local/ok' } },
+      { condition: { '@path': '/$local/status' } },
+    ],
+  );
+  ui.textField('other', {
+    label: 'Other',
+    // @ts-expect-error A string binding cannot serve as a validation result.
+    checks: [{ condition: text.bind() }],
+  });
+});
+
 test('validation result calls are accepted only for suitable Basic functions', () => {
   const build = (call: string) => {
     const ui = new UI('main', BASIC_CATALOG);
@@ -170,15 +227,18 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
-test('a rejected child ID leaves the pending data change for retry', () => {
+test('a rejected Basic declaration leaves the pending data change for retry', () => {
   const { declaration } = fixture('basic');
   const r = new Reconciler([], '1.0');
   declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
   declaration.data = { n: 0 };
   r.render(declaration);
   declaration.data.n = 1;
-  const root = { key: 'root', component: 'Card', props: { child: 23 } };
-  assert.throws(() => r.render({ ...declaration, root }));
+  for (const root of fixture('snapshot').invalidRoots)
+    assert.throws(
+      () => r.render({ ...declaration, root }),
+      JSON.stringify(root),
+    );
   assert.deepEqual(r.render(declaration), [
     {
       version: '1.0',
@@ -187,10 +247,76 @@ test('a rejected child ID leaves the pending data change for retry', () => {
   ]);
 });
 
+test('validate cycles after overlaying the full Basic batch', () => {
+  const { messages, graph } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  const createSurface = {
+    ...messages[0].createSurface,
+    components: graph.initial,
+  };
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  assert.throws(() =>
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        ...createSurface,
+        components: [graph.initial[1], ...graph.cycle],
+      },
+    }),
+  );
+  snapshot.apply({ version: '1.0', createSurface });
+  const replay = snapshot.messages();
+  assert.throws(() => update(graph.cycle));
+  assert.deepEqual(snapshot.messages(), replay);
+  update(graph.reversed);
+  assert.deepEqual(snapshot.messages()[1]!.updateComponents, {
+    surfaceId: 'main',
+    components: [graph.initial[0], ...graph.reversed.toReversed()],
+  });
+});
+
+test('non-finite data never commits a local reset or its replay', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const s = new A2uiSnapshot();
+  const render = (initial: JsonValue, resetKey: number) =>
+    r.render({
+      ...declaration,
+      locals: { amount: { initial, resetKey } },
+    });
+  assert.throws(() => render([Infinity], 0));
+  for (const message of render(1, 0)) s.apply(message);
+  const replay = s.messages();
+  for (const initial of [Infinity, -Infinity, NaN, { nested: [Infinity] }]) {
+    assert.throws(() => render(initial, 1));
+    assert.throws(() =>
+      s.apply({
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'main',
+          path: '/$local/amount',
+          value: initial,
+        },
+      }),
+    );
+    assert.deepEqual(s.messages(), replay);
+  }
+  assert.deepEqual(render(2, 1), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/$local/amount', value: 2 },
+    },
+  ]);
+});
+
 test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   const { declaration } = fixture('basic');
   const { invalidInputs, retryInput } = fixture('snapshot');
-  const r = new Reconciler([], '1.0');
+  const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
   const snapshot = new A2uiSnapshot();
   declaration.locals = {};
   declaration.data.counter = 0;

@@ -36,6 +36,16 @@ function render(
   return {
     container,
     sent,
+    update(path: string, value: unknown) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateDataModel: { surfaceId: 'main', path, value },
+          },
+        ]),
+      );
+    },
     model: renderer.processor.model.getSurface('main')!.dataModel,
     dispose() {
       flushSync(() => root.unmount());
@@ -127,6 +137,153 @@ test('native media elements participate in weighted rows and columns', (t) => {
   }
 });
 
+function clockView(value: string, options: Record<string, unknown> = {}) {
+  const path = '/$local/book';
+  const view = render(
+    [
+      { id: 'root', component: 'Column', children: ['when', 'save'] },
+      {
+        id: 'when',
+        component: 'DateTimeInput',
+        enableDate: true,
+        enableTime: true,
+        value: { '@path': path },
+        ...options,
+      },
+      {
+        id: 'save',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: { name: 'save', context: { input: { '@path': path } } },
+        },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+    ],
+    { $local: { book: value } },
+  );
+  const field = (type: 'date' | 'time') =>
+    view.container.querySelector<HTMLInputElement>(`input[type=${type}]`)!;
+  const settle = () =>
+    Promise.all(
+      [
+        ...view.container.querySelectorAll<
+          HTMLElement & { updateComplete?: Promise<unknown> }
+        >('*'),
+      ].map((node) => node.updateComplete),
+    );
+  return {
+    ...view,
+    field,
+    settle,
+    async reset(next: string) {
+      view.update(path, next);
+      await settle();
+    },
+    async change(type: 'date' | 'time', next: string) {
+      flushSync(() => {
+        field(type).value = next;
+        field(type).dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await settle();
+    },
+    async submit(expected: string) {
+      expect(view.model.get(path)).toBe(expected);
+      const count = view.sent.length;
+      view.container.querySelector('button')!.click();
+      await Promise.resolve();
+      expect(view.sent).toHaveLength(count + 1);
+      expect(view.sent.at(-1)).toMatchObject({
+        action: { context: { input: expected } },
+      });
+    },
+  };
+}
+
+test('a time-only field can clear and recover hidden seconds and zone on re-entry', async (t) => {
+  for (const suffix of [':35.987+09:00', ':00Z']) {
+    const view = clockView('17:20' + suffix, { enableDate: false });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '');
+    await view.submit('');
+    await view.change('time', '17:50');
+    await view.submit('17:50' + suffix);
+    await view.reset('18:20:13-03:00');
+    await view.change('time', '18:21');
+    await view.submit('18:21:13-03:00');
+  }
+});
+
+test('a server reset replaces both incomplete controls even when one displayed part is unchanged', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z');
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('date', '');
+  await view.change('time', '15:45');
+  await view.reset('2026-12-22T14:20:59Z');
+  expect(view.field('date').value).toBe('2026-12-22');
+  expect(view.field('time').value).toBe('14:20');
+  await view.change('date', '2026-12-23');
+  await view.submit('2026-12-23T14:20:59Z');
+  await view.change('time', '');
+  await view.change('date', '2026-12-25');
+  await view.reset('2026-12-23T14:20:00Z');
+  expect(view.field('date').value).toBe('2026-12-23');
+  expect(view.field('time').value).toBe('14:20');
+});
+
+test('clearing both date and time commits the empty value in either order', async (t) => {
+  const value = '2026-12-21T14:20:35Z';
+  for (const first of ['date', 'time'] as const) {
+    const view = clockView(value);
+    t.after(view.dispose);
+    await view.settle();
+    await view.change(first, '');
+    await view.submit(value);
+    await view.change(first === 'date' ? 'time' : 'date', '');
+    await view.submit('');
+  }
+});
+
+test('the final clock value respects exact boundaries in the original zone', async (t) => {
+  for (const [value, min, max, upper, lower] of [
+    [
+      '2026-12-21T14:20:35Z',
+      '2026-12-21T13:00:50Z',
+      '2026-12-21T15:30:00Z',
+      '2026-12-21T15:30:00Z',
+      '2026-12-21T13:00:50Z',
+    ],
+    [
+      '2026-12-21T14:20:35.999+09:00',
+      '2026-12-21T04:00:51.25Z',
+      '2026-12-21T06:30:35.998Z',
+      '2026-12-21T15:30:35.998+09:00',
+      '2026-12-21T13:00:51.25+09:00',
+    ],
+    [
+      '14:20:35+09:00',
+      '13:00:50',
+      '15:30:00',
+      '15:30:00+09:00',
+      '13:00:50+09:00',
+    ],
+  ] as const) {
+    const view = clockView(value, {
+      min,
+      max,
+      enableDate: value.includes('T'),
+    });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '15:30');
+    await view.submit(upper);
+    await view.change('time', '13:00');
+    await view.submit(lower);
+  }
+});
+
 test('editing the clock preserves seconds and the offset through submission', async (t) => {
   for (const [date, suffix] of [
     ['2026-12-20T', ':35.9+09:00'],
@@ -143,98 +300,34 @@ test('editing the clock preserves seconds and the offset through submission', as
     ['', ''],
   ] as const) {
     const original = date + '17:20' + suffix;
-    const view = render(
-      [
-        { id: 'root', component: 'Column', children: ['when', 'save'] },
-        {
-          id: 'when',
-          component: 'DateTimeInput',
-          enableDate: !!date,
-          enableTime: true,
-          value: { '@path': '/date' },
-        },
-        {
-          id: 'save',
-          component: 'Button',
-          child: 'label',
-          action: {
-            event: { name: 'save', context: { input: { '@path': '/date' } } },
-          },
-        },
-        { id: 'label', component: 'Text', text: 'Save' },
-      ],
-      { date: original },
-    );
+    const view = clockView(original, { enableDate: !!date });
     t.after(view.dispose);
-    const settle = () =>
-      Promise.all(
-        [
-          ...view.container.querySelectorAll<
-            HTMLElement & { updateComplete?: Promise<unknown> }
-          >('*'),
-        ].map((node) => node.updateComplete),
-      );
-    await settle();
-    const change = (input: HTMLInputElement, value: string) =>
-      flushSync(() => {
-        input.value = value;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-    const time =
-      view.container.querySelector<HTMLInputElement>('input[type=time]')!;
-    expect(time.value).toBe('17:20');
+    await view.settle();
+    expect(view.field('time').value).toBe('17:20');
     if (date) {
-      expect(
-        view.container.querySelector<HTMLInputElement>('input[type=date]')!
-          .value,
-      ).toBe('2026-12-20');
-      change(time, '');
-      await settle();
-      expect(time.value).toBe('');
-      expect(view.model.get('/date')).toBe(original);
+      expect(view.field('date').value).toBe('2026-12-20');
+      await view.change('time', '');
+      expect(view.field('time').value).toBe('');
+      await view.submit(original);
     }
-    change(time, '17:42');
-    await settle();
-    expect(time.value).toBe('17:42');
+    await view.change('time', '17:42');
+    expect(view.field('time').value).toBe('17:42');
     const edited = date + '17:42' + suffix;
-    expect(view.model.get('/date')).toBe(edited);
-    view.container.querySelector('button')!.click();
-    await Promise.resolve();
-    expect(view.sent).toHaveLength(1);
-    expect(view.sent[0]).toMatchObject({
-      action: { context: { input: edited } },
-    });
+    await view.submit(edited);
     if (!date) continue;
-    const calendar =
-      view.container.querySelector<HTMLInputElement>('input[type=date]')!;
-    change(calendar, '');
-    await settle();
-    expect(calendar.value).toBe('');
-    expect(view.model.get('/date')).toBe(edited);
-    change(time, '17:43');
-    await settle();
-    expect(view.model.get('/date')).toBe(edited);
-    view.container.querySelector('button')!.click();
-    await Promise.resolve();
-    expect(view.sent[1]).toMatchObject({
-      action: { context: { input: edited } },
-    });
-    change(calendar, '2026-12-21');
-    await settle();
-    expect(view.model.get('/date')).toBe(
-      '2026-12-21' + date.at(-1) + '17:43' + suffix,
-    );
-    flushSync(() => view.model.set('/date', original));
-    await settle();
-    expect(calendar.value).toBe('2026-12-20');
-    expect(time.value).toBe('17:20');
+    await view.change('date', '');
+    expect(view.field('date').value).toBe('');
+    await view.change('time', '17:43');
+    await view.submit(edited);
+    await view.change('date', '2026-12-21');
+    await view.submit('2026-12-21' + date.at(-1) + '17:43' + suffix);
+    await view.reset(original);
+    expect(view.field('date').value).toBe('2026-12-20');
+    expect(view.field('time').value).toBe('17:20');
     for (const day of ['2027-01-10', '2027-01-11']) {
-      change(calendar, day);
-      await settle();
-      expect(time.value).toBe('17:20');
-      expect(view.model.get('/date')).toBe(
-        day + date.at(-1) + '17:20' + suffix,
-      );
+      await view.change('date', day);
+      expect(view.field('time').value).toBe('17:20');
+      await view.submit(day + date.at(-1) + '17:20' + suffix);
     }
   }
 });

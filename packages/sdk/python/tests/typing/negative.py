@@ -7,6 +7,7 @@ run.call({"temperature": "wrong"})  # error: wrong value type
 
 def view(ui: UI, state: State) -> None:
     local = ui.local("name", "text")
+    ui.text("Hello", accessibility={"hidden": local.bind()})  # error: needs a boolean
     ui.text_field(
         "name", label="Name", checks=[{"condition": local.bind()}]
     )  # error: a string is not a validation result

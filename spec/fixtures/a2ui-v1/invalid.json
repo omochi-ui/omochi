@@ -2660,6 +2660,81 @@
         "validationRegexp": "^\\d+-{00,1}\\d+$"
       },
       "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "openUrl",
+          "args": {
+            "url": "https://example.com/"
+          }
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "launch",
+          "args": {},
+          "returnType": "void"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Text",
+      "props": {
+        "text": {
+          "call": "formatString",
+          "args": {
+            "value": {
+              "call": "openUrl",
+              "args": {
+                "url": "https://example.com/"
+              }
+            }
+          },
+          "returnType": "string"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": {
+                "call": "openUrl",
+                "args": {
+                  "url": "https://example.com/"
+                }
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Open"
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "timestamps": [

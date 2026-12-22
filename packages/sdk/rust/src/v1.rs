@@ -24,17 +24,19 @@ fn is_call(obj: &JsonObject) -> bool {
             .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
-fn has_void_call(value: &Value, catalog: &str) -> bool {
+fn has_void_call(value: &Value, catalog: &str, action: bool) -> bool {
     match value {
         Value::Object(obj) if is_call(obj) => {
-            value["returnType"] == "void"
-                || (catalog == BASIC_V1 && value["call"] == "openUrl")
-                || value["args"]
-                    .as_object()
-                    .is_some_and(|args| args.values().any(|item| has_void_call(item, catalog)))
+            (!action
+                && (value["returnType"] == "void"
+                    || (catalog == BASIC_V1 && value["call"] == "openUrl")))
+                || value["args"].as_object().is_some_and(|args| {
+                    args.values()
+                        .any(|item| has_void_call(item, catalog, false))
+                })
         }
-        Value::Object(obj) => obj.values().any(|item| has_void_call(item, catalog)),
-        Value::Array(items) => items.iter().any(|item| has_void_call(item, catalog)),
+        Value::Object(obj) => obj.values().any(|item| has_void_call(item, catalog, false)),
+        Value::Array(items) => items.iter().any(|item| has_void_call(item, catalog, false)),
         _ => false,
     }
 }
@@ -134,10 +136,9 @@ fn segment(key: &str) -> String {
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
-    if has_void_call(value, catalog) {
-        return Err(Error::Declaration("void call in check condition".into()));
-    }
-    if catalog == BASIC_V1 && crate::snapshot::non_condition_call(&value["call"]) {
+    if value["call"] == "@index"
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(&value["call"])
+    {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
         ));
@@ -160,6 +161,9 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
+                if has_void_call(argument, catalog, false) {
+                    return Err(Error::Declaration("void call in action context".into()));
+                }
                 *argument = expression(argument);
                 validate_calls(argument, catalog, scope)?;
             }
@@ -214,6 +218,20 @@ fn encode(
     {
         if matches!(path, "checks.*.condition" | "@checks.*.condition") {
             validate_check_call(value, catalog)?;
+        }
+        // Generated Action sites pair functionCall with an event context.
+        let action = if catalog == BASIC_V1 {
+            site == "Button.action.functionCall"
+        } else {
+            path.strip_suffix(".functionCall").is_some_and(|base| {
+                let context = format!("{base}.event.context");
+                roles.contains(&(context.as_str(), "fields"))
+            })
+        };
+        if has_void_call(value, catalog, action) {
+            return Err(Error::Declaration(
+                "void call outside Action.functionCall".into(),
+            ));
         }
         *value = expression(value);
         return validate_calls(value, catalog, scope);
