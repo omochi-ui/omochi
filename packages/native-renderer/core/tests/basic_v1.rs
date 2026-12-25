@@ -1016,3 +1016,37 @@ fn parent_and_child_errors_keep_the_requested_path() {
         );
     }
 }
+
+#[test]
+fn formatting_actions_match_web_for_resolved_values_only() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/native-renderer-1.0.json"
+    ))
+    .unwrap();
+    for case in fixture["formatActions"].as_array().unwrap() {
+        let mut panel = Panel::default();
+        panel.set_locale("en-US").unwrap();
+        panel.apply(&create(json!([
+            {"id":"root","component":"Button","child":"label","action":{"event":case["event"]}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]),json!({}))).unwrap();
+        assert!(panel.action("main", "root").is_none());
+        for example in case["examples"].as_array().unwrap() {
+            panel
+                .apply(&json!({"version":"1.0","updateDataModel":{
+                    "surfaceId":"main","path":"/","value":{"value":example["value"]}
+                }}))
+                .unwrap();
+            if example["blocked"] == true {
+                assert!(panel.action("main", "root").is_none());
+                continue;
+            }
+            let message = panel
+                .action("main", "root")
+                .unwrap_or_else(|| panic!("{case} {example}"));
+            let action = &message["action"];
+            assert_eq!(action["context"], example["context"], "{example}");
+            assert!(action.get("userMessage").is_none());
+        }
+    }
+}

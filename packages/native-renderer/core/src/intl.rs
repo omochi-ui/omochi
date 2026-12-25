@@ -18,14 +18,18 @@ const HALF_EXPAND: SignedRoundingMode =
     SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand);
 
 pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String> {
-    let value = &args["value"];
+    let value = args.get("value")?;
+    // The Web number formatters accept null, but the date argument schema
+    // only accepts a cleared string. Unresolved bindings fail before this call.
     if name == "formatDate" {
-        return date(value, args["format"].as_str()?, locale);
+        let pattern = args["format"].as_str()?;
+        if value == "" {
+            return Some(String::new());
+        }
+        return date(value, pattern, locale);
     }
-    // A cleared numeric field is a resolved, empty display value. Missing
-    // bindings and failed nested calls never reach this formatter.
     if matches!(name, "formatNumber" | "formatCurrency")
-        && value.as_str().is_some_and(|s| s.trim().is_empty())
+        && (value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty()))
     {
         return Some(String::new());
     }
@@ -38,6 +42,16 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
     .ok()?;
     number.trim_end();
     if name == "pluralize" {
+        // Explicit forms for these counts take precedence over CLDR.
+        let explicit = match crate::expressions::number(value)? {
+            0.0 => args["zero"].as_str(),
+            1.0 => args["one"].as_str(),
+            2.0 => args["two"].as_str(),
+            _ => None,
+        };
+        if let Some(form) = explicit {
+            return Some(form.to_owned());
+        }
         let rules = PluralRules::try_new_cardinal(locale.clone().into()).ok()?;
         let category = match rules.category_for(&number) {
             PluralCategory::Zero => "zero",
@@ -87,23 +101,11 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
         CurrencyFormatter::try_new_symbol(locale.clone().into(), currency, Default::default())
             .ok()?;
     let mut formatted = money.format_fixed_decimal(&number).to_string();
-    if decimals.is_none() && grouped {
-        return Some(formatted);
-    }
-    // ICU currency formatting supplies placement, sign and the currency's native
-    // minor-unit precision. Replace only the numeric field for explicit overrides.
+    // Keep ICU placement and sign, but use Web Core's two decimal places
+    // by default even for currencies with different minor-unit precision.
     let first = formatted.find(char::is_numeric)?;
     let (last, ch) = formatted.char_indices().rfind(|(_, c)| c.is_numeric())?;
-    let default_digits = || {
-        money
-            .format_fixed_decimal(&0.into())
-            .to_string()
-            .chars()
-            .filter(|c| c.is_numeric())
-            .count()
-            .saturating_sub(1) as i16
-    };
-    let digits = decimals.unwrap_or_else(default_digits);
+    let digits = decimals.unwrap_or(2);
     number.round_with_mode(-digits, HALF_EXPAND);
     number.pad_end(-digits);
     number.sign = fixed_decimal::Sign::None;

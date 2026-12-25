@@ -289,5 +289,46 @@
         }
       }
     }
+  ],
+  "formatActions": [
+    {
+      "event": {"name": "formatNumber", "userMessage": {"@call": "formatNumber", "args": {"value": {"@path": "/value"}}}, "context": {"input": 42}},
+      "examples": [
+        {"value": null, "context": {"input": 42}},
+        {"value": "", "context": {"input": 42}}
+      ]
+    },
+    {
+      "event": {"name": "formatDate", "userMessage": {"@call": "formatDate", "args": {"value": {"@path": "/value"}, "format": "ISO"}}, "context": {"input": 42}},
+      "examples": [
+        {"value": null, "blocked": true},
+        {"value": "", "context": {"input": 42}}
+      ]
+    },
+    {
+      "event": {"name": "formatCurrency", "userMessage": {"@call": "formatCurrency", "args": {"value": {"@path": "/value"}, "currency": "USD"}}, "context": {"input": 42}},
+      "examples": [
+        {"value": null, "context": {"input": 42}},
+        {"value": "", "context": {"input": 42}}
+      ]
+    },
+    {
+      "event": {"name": "pluralize", "context": {"input": {"@call": "pluralize", "args": {"value": {"@path": "/value"}, "zero": "Empty", "one": "Single", "two": "Pair", "other": "Full"}}, "fallback": {"@call": "pluralize", "args": {"value": {"@path": "/value"}, "one": "Single", "other": "Full"}}}},
+      "examples": [
+        {"value": "0", "context": {"input": "Empty", "fallback": "Full"}},
+        {"value": "1", "context": {"input": "Single", "fallback": "Single"}},
+        {"value": "2", "context": {"input": "Pair", "fallback": "Full"}},
+        {"value": 0, "context": {"input": "Empty", "fallback": "Full"}},
+        {"value": 2, "context": {"input": "Pair", "fallback": "Full"}},
+        {"value": "3", "context": {"input": "Full", "fallback": "Full"}}
+      ]
+    },
+    {
+      "event": {"name": "money", "context": {"input": {"@call": "formatCurrency", "args": {"value": {"@path": "/value"}, "currency": "JPY"}}, "usd": {"@call": "formatCurrency", "args": {"value": {"@path": "/value"}, "currency": "USD"}}, "rounded": {"@call": "formatCurrency", "args": {"value": {"@path": "/value"}, "currency": "JPY", "decimals": 0, "grouping": false}}}},
+      "examples": [
+        {"value": "123.45", "context": {"input": "¥123.45", "usd": "$123.45", "rounded": "¥123"}},
+        {"value": -1234.5, "context": {"input": "-¥1,234.50", "usd": "-$1,234.50", "rounded": "-¥1235"}}
+      ]
+    }
   ]
 }

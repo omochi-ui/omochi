@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { A2uiSnapshot } from '@omochi-ui/core/browser';
@@ -1270,4 +1271,64 @@ test('1.0 expression depth follows the invoked action even with identical event 
   expect(errors).toHaveLength(2);
   for (const message of errors)
     expect(message).toContain('maximum expression depth');
+});
+
+test('formatting actions match the native renderer for resolved values', async (t) => {
+  const { formatActions } = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../spec/fixtures/native-renderer-1.0.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  for (const { event, examples } of formatActions) {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      onMessage: (message) => sent.push(message),
+    });
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          ...main,
+          components: [
+            {
+              id: 'root',
+              component: 'Button',
+              child: 'label',
+              action: { event },
+            },
+            text,
+          ],
+        },
+      },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    for (const { value, context, blocked } of examples) {
+      renderer.apply([
+        {
+          version,
+          updateDataModel: { surfaceId: 'main', path: '/', value: { value } },
+        },
+      ]);
+      await binder.snapshot.action();
+      if (blocked) {
+        expect(sent).toHaveLength(0);
+        continue;
+      }
+      expect(sent).toHaveLength(1);
+      const action = (sent.pop() as { action: unknown }).action;
+      expect(action).toMatchObject({ name: event.name, context });
+      expect(action).not.toHaveProperty('userMessage');
+    }
+  }
 });
