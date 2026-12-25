@@ -221,35 +221,52 @@ fn schemas(key: &str, value: &Value) -> Schemas {
     }
 }
 
+// Resolve relative resource names against the containing schema's URI.
+// A URI is only an index key here; file reads still use the original path.
+fn resource_id(base: &str, name: &str) -> String {
+    let name = name.trim_end_matches('#');
+    if url::Url::parse(name).is_ok() {
+        return name.to_owned();
+    }
+    url::Url::parse(base)
+        .and_then(|base| base.join(name))
+        .map(String::from)
+        .unwrap_or_else(|_| name.to_owned())
+}
+
 struct Document<'a> {
     path: &'a Path,
-    resources: BTreeMap<&'a str, &'a Value>,
+    root_id: &'a str,
+    resources: BTreeMap<String, &'a Value>,
 }
 
 impl<'a> Document<'a> {
     fn new(path: &'a Path, root: &'a Value) -> Result<Self> {
+        let root_id = root["$id"].as_str().unwrap_or("").trim_end_matches('#');
         let mut doc = Self {
             path,
-            resources: BTreeMap::new(),
+            root_id,
+            resources: BTreeMap::from([(root_id.to_owned(), root)]),
         };
-        let mut pending = vec![root];
-        while let Some(schema) = pending.pop() {
+        let mut pending = vec![(root, root_id.to_owned())];
+        while let Some((schema, mut base)) = pending.pop() {
             let Some(object) = schema.as_object() else {
                 continue;
             };
-            if let Some(id) = schema["$id"].as_str()
-                && doc
-                    .resources
-                    .insert(id.trim_end_matches('#'), schema)
-                    .is_some()
+            if !std::ptr::eq(schema, root)
+                && let Some(id) = schema["$id"].as_str()
             {
-                bail!("duplicate schema resource: {id}");
+                base = resource_id(&base, id);
+                if doc.resources.insert(base.clone(), schema).is_some() {
+                    bail!("duplicate schema resource: {base}");
+                }
             }
+            let child = |value| (value, base.clone());
             for (key, value) in object {
                 match schemas(key, value) {
-                    Schemas::Map => pending.extend(value.as_object().unwrap().values()),
-                    Schemas::Array => pending.extend(value.as_array().unwrap()),
-                    Schemas::Single => pending.push(value),
+                    Schemas::Map => pending.extend(value.as_object().unwrap().values().map(child)),
+                    Schemas::Array => pending.extend(value.as_array().unwrap().iter().map(child)),
+                    Schemas::Single => pending.push(child(value)),
                     Schemas::None => {}
                 }
             }
@@ -257,10 +274,38 @@ impl<'a> Document<'a> {
         Ok(doc)
     }
 
+    // A pointer may enter a bundled resource and continue into one of its
+    // children. Both nested refs and common-type roles use that inner scope.
+    fn target(&self, mut id: String, fragment: &str) -> Result<(&Value, String, String)> {
+        let mut value = *self.resources.get(&id).context("missing schema resource")?;
+        let mut local = fragment;
+        let mut rest = fragment;
+        for token in fragment.split('/').skip(1) {
+            let (step, tail) = rest.split_at(token.len() + 1);
+            value = value
+                .pointer(step)
+                .with_context(|| format!("unresolved JSON Schema fragment: #{fragment}"))?;
+            if let Some(name) = value["$id"].as_str() {
+                let nested = resource_id(&id, name);
+                if self
+                    .resources
+                    .get(&nested)
+                    .is_some_and(|root| std::ptr::eq(*root, value))
+                {
+                    id = nested;
+                    local = tail;
+                }
+            }
+            rest = tail;
+        }
+        let identity = format!("{id}#{local}");
+        Ok((value, id, identity))
+    }
+
     fn resolve(
         &self,
         value: &Value,
-        resource: &Value,
+        resource: &str,
         stack: &BTreeSet<(PathBuf, String)>,
         depth: usize,
     ) -> Result<Value> {
@@ -269,11 +314,6 @@ impl<'a> Document<'a> {
         }
         let Some(object) = value.as_object() else {
             return Ok(value.clone());
-        };
-        let resource = if value["$id"].is_string() {
-            value
-        } else {
-            resource
         };
         if let Some(reference) = value["$ref"].as_str() {
             let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
@@ -287,10 +327,13 @@ impl<'a> Document<'a> {
             let path;
             let external;
             let source;
-            let (doc, root) = if file.is_empty() {
-                (self, resource)
-            } else if let Some(root) = self.resources.get(file) {
-                (self, *root)
+            let id = if file.is_empty() {
+                resource.to_owned()
+            } else {
+                resource_id(resource, file)
+            };
+            let (doc, id) = if self.resources.contains_key(&id) {
+                (self, id)
             } else if common_name(reference).is_some() {
                 return Ok(compose_reference(json!({"$ref": reference}), siblings));
             } else {
@@ -306,17 +349,13 @@ impl<'a> Document<'a> {
                     .with_context(|| format!("unresolved schema reference {reference}"))?;
                 external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
                 source = Document::new(&path, &external)?;
-                (&source, &external)
+                (&source, source.root_id.to_owned())
             };
-            let id = root["$id"].as_str().unwrap_or("").trim_end_matches('#');
-            let identity = format!("{id}#{fragment}");
+            let (resolved, id, identity) = doc.target(id, fragment)?;
             let mut target_stack = stack.clone();
             if !target_stack.insert((doc.path.to_path_buf(), identity.clone())) {
                 bail!("circular schema reference: {reference}");
             }
-            let resolved = root
-                .pointer(fragment)
-                .with_context(|| format!("unresolved JSON Schema fragment: #{fragment}"))?;
             resolved
                 .as_object()
                 .context("schema reference must resolve to an object")?;
@@ -326,10 +365,14 @@ impl<'a> Document<'a> {
                     normalize_conjunction(siblings, known_type(resolved)),
                 ));
             }
-            let target = doc.resolve(resolved, root, &target_stack, depth + 1)?;
+            let target = doc.resolve(resolved, &id, &target_stack, depth + 1)?;
             return Ok(compose_reference(target, siblings));
         }
-        let child = |schema: &Value| self.resolve(schema, resource, stack, depth + 2);
+        let nested = |schema: &Value, depth| {
+            let id = schema["$id"].as_str().map(|id| resource_id(resource, id));
+            self.resolve(schema, id.as_deref().unwrap_or(resource), stack, depth)
+        };
+        let child = |schema: &Value| nested(schema, depth + 2);
         object
             .iter()
             .map(|(key, value)| {
@@ -350,7 +393,7 @@ impl<'a> Document<'a> {
                             .map(child)
                             .collect::<Result<_>>()?,
                     ),
-                    Schemas::Single => self.resolve(value, resource, stack, depth + 1)?,
+                    Schemas::Single => nested(value, depth + 1)?,
                     Schemas::None => value.clone(),
                 };
                 Ok((key.clone(), result))
@@ -361,7 +404,8 @@ impl<'a> Document<'a> {
 }
 
 fn resolve(document: &Value, path: &Path) -> Result<Value> {
-    Document::new(path, document)?.resolve(document, document, &BTreeSet::new(), 0)
+    let doc = Document::new(path, document)?;
+    doc.resolve(document, doc.root_id, &BTreeSet::new(), 0)
 }
 
 fn annotations_only(schema: &Value) -> bool {
@@ -1134,9 +1178,7 @@ fn expression_fields(schema: &Value, sites: &Sites, path: &str) -> bool {
         return false;
     };
     schema["type"] == "object"
-        && schema
-            .get("additionalProperties")
-            .is_none_or(|extra| extra == false)
+        && schema["additionalProperties"] == false
         && schema.get("patternProperties").is_none()
         && schema["required"].as_array().is_some_and(|keys| {
             keys.iter().any(|key| {
@@ -1640,6 +1682,54 @@ mod tests {
     }
 
     #[test]
+    fn pointer_and_uri_references_use_the_target_resource_scope() {
+        let mut catalog = json!({
+            "$id": "https://example.com/catalog.json",
+            "$defs": {
+                "library": {
+                    "$id": "https://example.com/library.json",
+                    "$defs": {
+                        "Text": {"type":"string"},
+                        "DynamicString": {"properties":{"path":{"$ref":"#/$defs/Text"}}}
+                    }
+                }
+            },
+            "properties": {"label":{"$ref":"#/$defs/library/$defs/DynamicString"}}
+        });
+        let path = Path::new("input.json");
+        let check = |catalog: &Value| {
+            let resolved = resolve(catalog, path).unwrap();
+            assert_eq!(
+                resolved["properties"]["label"]["properties"]["path"]["type"],
+                "string"
+            );
+        };
+        check(&catalog);
+        catalog["$defs"]["Text"] = json!({"type":"number"});
+        check(&catalog);
+        catalog["properties"]["label"]["$ref"] = json!("library.json#/$defs/DynamicString");
+        check(&catalog);
+        catalog["$defs"]["library"]["$id"] = json!("schemas/library.json");
+        catalog["properties"]["label"]["$ref"] =
+            json!("https://example.com/schemas/library.json#/$defs/DynamicString");
+        check(&catalog);
+        catalog["$id"] = json!("https://example.com");
+        catalog["properties"]["label"]["$ref"] =
+            json!("https://example.com#/$defs/library/$defs/DynamicString");
+        check(&catalog);
+    }
+
+    #[test]
+    fn pointer_into_bundled_common_types_uses_the_resource_fragment() {
+        let input = json!({
+            "$defs": {"common":{"$id": COMMON_1, "$defs":{"Child":{"type":"string"}}}},
+            "properties": {"target":{"$ref":"#/$defs/common/$defs/Child"}}
+        });
+        let resolved = resolve(&input, Path::new("input.json")).unwrap();
+        assert_eq!(resolved["properties"]["target"], common_ref("Child"));
+    }
+
+    #[test]
     fn vendored_common_types_keep_their_symbolic_roles() {
         let dir = tempfile::tempdir().unwrap();
         let id = "https://a2ui.org/specification/v1_0/common_types.json";
@@ -1719,15 +1809,17 @@ mod tests {
     fn binding_unions_can_share_conversion_only_with_expression_records() {
         let value = common_ref("DynamicString");
         let binding = common_ref("DataBinding");
-        let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value}});
+        let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":false});
         for pair in [json!([binding, record]), json!([record, binding])] {
             let mut sites = Sites::new();
             wire_sites(&json!({"oneOf":pair}), "name", &mut sites).unwrap();
             assert_eq!(sites, Sites::from([("name".into(), "expression")]));
         }
         for ambiguous in [
-            json!({"type":"object","required":["path"],"properties":{"path":value}}),
-            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value,"data":{"type":"object"}}}),
+            json!({"type":"object","required":["path"],"properties":{"path":value},"additionalProperties":false}),
+            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value,"data":{"type":"object"}},"additionalProperties":false}),
+            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value}}),
+            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":true}),
             json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":{"type":"object"}}),
         ] {
             assert!(
