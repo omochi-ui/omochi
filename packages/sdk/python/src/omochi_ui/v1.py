@@ -462,20 +462,24 @@ def properties(
         ):
             if path in ("checks.*.condition", "@checks.*.condition"):
                 _validate_check_call(value, catalog)
-            # Generated Action sites pair functionCall with an event context.
-            action = (
-                site == "Button.action.functionCall"
-                if catalog == BASIC_V1
-                else path.endswith(".functionCall")
-                and custom.get(path.removesuffix(".functionCall") + ".event.context")
-                == "fields"
-            )
+
+            # Only generated Action sites pair these names with a context.
+            def in_action(suffix: str) -> bool:
+                if catalog == BASIC_V1:
+                    return site == "Button.action" + suffix
+                return (
+                    path.endswith(suffix)
+                    and custom.get(path.removesuffix(suffix) + ".event.context")
+                    == "fields"
+                )
+
+            action = in_action(".functionCall")
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
             on_press = (
-                site == "Button.action.event.context.*"
+                (catalog == BASIC_V1 and site == "Button.action.event.context.*")
                 or action
-                or path.endswith(".event.userMessage")
+                or in_action(".event.userMessage")
             )
             encoded = expression(value, scope.submitted if on_press else None)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:

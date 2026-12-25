@@ -789,6 +789,7 @@ test('generated Action calls protect arguments after the editor closes', () => {
     r.render({ ...declaration, root, data }, [
       ['Form', 'value', 'expression'],
       ['Form', 'summary.functionCall', 'expression'],
+      ['Form', 'summary.event.userMessage', 'expression'],
       ['Form', 'onSave', 'literal'],
       ['Form', 'onSave.functionCall', 'expression'],
       ['Form', 'onSave.event', 'literal'],
@@ -796,6 +797,7 @@ test('generated Action calls protect arguments after the editor closes', () => {
       ['Form', 'onSave.event.context', 'fields'],
     ]);
   render(action.editor, action.before);
+  assert.throws(() => render(action.confirmMessage, action.rejected));
   assert.throws(() => render(action.confirm, action.rejected));
   assert.deepEqual(render(action.confirm, action.after), action.messages);
   assert.throws(() => render(action.confirm, action.rejected));

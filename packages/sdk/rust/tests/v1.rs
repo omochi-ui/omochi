@@ -608,6 +608,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         &[
             ("value", "expression"),
             ("summary.functionCall", "expression"),
+            ("summary.event.userMessage", "expression"),
             ("onSave", "literal"),
             ("onSave.functionCall", "expression"),
             ("onSave.event", "literal"),
@@ -625,6 +626,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         reconciler.render_with_sites(declaration, &sites)
     };
     render("editor", "before").unwrap();
+    assert!(render("confirmMessage", "rejected").is_err());
     assert!(render("confirm", "rejected").is_err());
     assert_eq!(
         Value::Array(render("confirm", "after").unwrap()),

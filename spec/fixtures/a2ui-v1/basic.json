@@ -656,6 +656,11 @@
         "summary": {
           "functionCall": {
             "path": "/profile/url"
+          },
+          "event": {
+            "userMessage": {
+              "path": "/profile/url"
+            }
           }
         }
       }
@@ -725,6 +730,20 @@
           "value": "Added"
         }
       }
-    ]
+    ],
+    "confirmMessage": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "onSave": {
+          "event": {
+            "name": "save",
+            "userMessage": {
+              "path": "/profile/url"
+            }
+          }
+        }
+      }
+    }
   }
 }

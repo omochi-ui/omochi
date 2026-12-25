@@ -627,6 +627,7 @@ class WireTests(unittest.TestCase):
         sites = (
             ("Form", "value", "expression"),
             ("Form", "summary.functionCall", "expression"),
+            ("Form", "summary.event.userMessage", "expression"),
             ("Form", "onSave", "literal"),
             ("Form", "onSave.functionCall", "expression"),
             ("Form", "onSave.event", "literal"),
@@ -642,6 +643,8 @@ class WireTests(unittest.TestCase):
             return reconciler.render(declaration, sites)
 
         render("editor", "before")
+        with self.assertRaises(DeclarationError):
+            render("confirmMessage", "rejected")
         with self.assertRaises(DeclarationError):
             render("confirm", "rejected")
         self.assertEqual(render("confirm", "after"), action["messages"])
