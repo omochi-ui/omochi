@@ -853,6 +853,232 @@ void main() {
     );
   }
 
+  Future<void> pickTime(
+    WidgetTester tester, {
+    required int hour,
+    required int minute,
+    bool date = false,
+  }) async {
+    await tester.tap(
+      find.byIcon(
+        date ? modern.Icons.calendar_today : modern.Icons.access_time,
+      ),
+    );
+    await tester.pumpAndSettle();
+    if (date) {
+      final calendar = tester.element(find.byType(modern.DatePickerDialog));
+      await tester.tap(
+        find.text(modern.MaterialLocalizations.of(calendar).okButtonLabel),
+      );
+      await tester.pumpAndSettle();
+    }
+    final clock = tester.element(find.byType(modern.TimePickerDialog));
+    Navigator.of(clock).pop(modern.TimeOfDay(hour: hour, minute: minute));
+    await tester.pumpAndSettle();
+  }
+
+  for (final (initial, min, max, hour, minute, expected) in [
+    ('2026-12-21T14:20:35Z', null, '15:30:00Z', 15, 30, '2026-12-21T15:30:00Z'),
+    (
+      '2026-12-21T14:20:35Z',
+      null,
+      '2026-12-21',
+      15,
+      30,
+      '2026-12-21T15:30:35Z',
+    ),
+    ('2026-12-21T14:20:35Z', '13:00:50Z', null, 13, 0, '2026-12-21T13:00:50Z'),
+    (
+      '2026-12-21T14:20:35Z',
+      '2026-12-21T12:30:45Z',
+      '2026-12-21',
+      12,
+      0,
+      '2026-12-21T12:30:45Z',
+    ),
+    (
+      '2026-12-21T14:20:35Z',
+      '2026-12-21',
+      '16:30:00Z',
+      17,
+      0,
+      '2026-12-21T16:30:00Z',
+    ),
+    for (final day in ['', '2026-12-21T'])
+      for (final (hour, minute, time) in [
+        (0, 15, '00:15:35'),
+        (0, 30, '00:30:00'),
+        (23, 30, '23:30:50.123456'),
+      ])
+        (
+          '${day}23:50:35+09:00',
+          '14:30:50.123456Z',
+          '15:30:00Z',
+          hour,
+          minute,
+          '$day$time+09:00',
+        ),
+  ]) {
+    testWidgets('wall time bounds preserve day and offset for $expected', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('clock');
+      final date = initial.contains('T');
+      client.onMessage(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['time', 'save'],
+            },
+            {
+              'id': 'time',
+              'component': 'DateTimeInput',
+              'value': {'@path': '/time'},
+              'enableDate': date,
+              'enableTime': true,
+              'min': ?min,
+              'max': ?max,
+            },
+            buttonComponent(
+              'save',
+              'label',
+              'save',
+              context: {
+                'input': {'@path': '/time'},
+              },
+            ),
+            textComponent('label', 'Save'),
+          ],
+          data: {'time': initial},
+        ),
+      );
+      await _mount(tester, hub);
+      await pickTime(tester, hour: hour, minute: minute, date: date);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        expected,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  for (final change in [
+    'none',
+    'lower max',
+    'restored max',
+    'raise min',
+    'computed max',
+  ]) {
+    testWidgets('check restored times against dynamic limits ($change)', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['time', 'note', 'upper', 'save'],
+              },
+              {
+                'id': 'time',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/time'},
+                'enableDate': false,
+                'enableTime': true,
+                'min': {'@path': '/lower'},
+                'max': change == 'computed max'
+                    ? {
+                        '@call': 'formatString',
+                        'args': {'value': r'${/upper}'},
+                      }
+                    : {'@path': '/upper'},
+              },
+              for (final name in ['note', 'upper'])
+                {
+                  'id': name,
+                  'component': 'TextField',
+                  'label': name,
+                  'value': {'@path': '/$name'},
+                },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': '/time'},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'time': '09:00:00Z',
+              'note': 'before',
+              'lower': fresh && change == 'raise min'
+                  ? '08:45:00Z'
+                  : '08:00:00Z',
+              'upper':
+                  fresh && (change == 'lower max' || change == 'computed max')
+                  ? '12:00:00Z'
+                  : '18:00:00Z',
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      final early = change == 'raise min';
+      await pickTime(tester, hour: early ? 8 : 17, minute: early ? 30 : 0);
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/time'),
+        early ? '08:30:00Z' : '17:00:00Z',
+      );
+      final fields = find.byType(modern.TextField);
+      await tester.enterText(fields.first, 'memo');
+      if (change == 'restored max') {
+        await tester.enterText(fields.last, '12:00:00Z');
+      }
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      expect(hub.canRestore(counterId), isTrue);
+      expect(
+        hub.skippedDrafts(counterId),
+        change == 'none' ? isEmpty : ['/time'],
+      );
+      hub.reviewInput(counterId, restore: true);
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/note'), 'memo');
+      if (change == 'restored max') expect(model.get('/upper'), '12:00:00Z');
+      await _mount(tester, hub);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        change == 'none' ? '17:00:00Z' : '09:00:00Z',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
   for (final (value, max) in [
     ('01:30', null),
     ('01:30:45.9+09', null),

@@ -4,6 +4,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 
 import 'models.dart';
 import 'surface_update.dart';
+import 'wall_clock.dart';
 
 typedef _Edit = ({
   Object? original,
@@ -421,7 +422,67 @@ class FormDrafts {
         continue;
       }
     }
+    // A bound can itself be a restored input. Check the complete model
+    // and recheck dependencies after dropping a time. Each pass removes
+    // at least one of the (at most 32) edits or finishes.
+    final clocks = {
+      for (final entry in result.entries)
+        if (surface.componentsModel.get(entry.value.component)?.type ==
+            'DateTimeInput')
+          entry.key,
+    };
+    while (clocks.isNotEmpty) {
+      final candidate = core.DataModel(model);
+      final rejected = <String>[];
+      try {
+        for (final path in clocks) {
+          if (!_validTime(surface, candidate, result[path]!)) {
+            rejected.add(path);
+          }
+        }
+      } finally {
+        candidate.dispose();
+      }
+      if (rejected.isEmpty) break;
+      for (final path in rejected) {
+        clocks.remove(path);
+        final edit = result.remove(path)!;
+        model = patchedModel(model, {
+          'path': path,
+          'value': edit.original,
+        }, legacyNull: true);
+      }
+    }
     return (fields: result, data: model);
+  }
+
+  bool _validTime(core.SurfaceModel surface, core.DataModel model, _Edit edit) {
+    final props = surface.componentsModel.get(edit.component)!.properties;
+    final context = core.DataContext(
+      model,
+      surface.resolveCatalog(null).invoke,
+      edit.binding.base,
+      protocolVersion: core.A2uiProtocolVersion.v1_0,
+      invokerForCatalog: (id) => surface.resolveCatalog(id).invoke,
+    );
+    try {
+      final min = context.resolveDynamicValue(props['min']);
+      final max = context.resolveDynamicValue(props['max']);
+      if (props.containsKey('min') && min is! String ||
+          props.containsKey('max') && max is! String) {
+        return false;
+      }
+      return edit.value is String &&
+          WallClock(
+            edit.value as String,
+            enableDate: props['enableDate'] == true,
+            time: props['enableTime'] == true,
+            min: min as String?,
+            max: max as String?,
+          ).inRange;
+    } on core.A2uiError {
+      return false;
+    }
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
