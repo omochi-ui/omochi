@@ -1050,3 +1050,20 @@ fn formatting_actions_match_web_for_resolved_values_only() {
         }
     }
 }
+
+#[test]
+fn pluralize_uses_the_locale_when_the_explicit_count_is_omitted() {
+    let mut panel = Panel::default();
+    panel.set_locale("fr-FR").unwrap();
+    panel.apply(&create(json!([
+        {"id":"root","component":"Button","child":"label","action":{"event":{"name":"save","context":{
+            "explicit":{"@call":"pluralize","args":{"value":0,"zero":"Empty","one":"Single","other":"Full"}},
+            "fallback":{"@call":"pluralize","args":{"value":0,"one":"Single","other":"Full"}}
+        }}}},
+        {"id":"label","component":"Text","text":"Save"}
+    ]),json!({}))).unwrap();
+    assert_eq!(
+        panel.action("main", "root").unwrap()["action"]["context"],
+        json!({"explicit":"Empty","fallback":"Single"})
+    );
+}
