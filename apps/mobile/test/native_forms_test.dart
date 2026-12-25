@@ -7,6 +7,7 @@ import 'package:omochi_mobile/src/app.dart';
 import 'package:omochi_mobile/src/form_drafts.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
+import 'package:omochi_mobile/src/wall_clock.dart';
 
 import 'mobile_rendering_test.dart' show session;
 import 'scoped_renderer_test.dart' show TestClient, TestScope;
@@ -483,6 +484,7 @@ void main() {
     'large unkeyed row',
     'shared path',
     'server restores edited ID',
+    'server confirms edited ID',
     'missing note',
     'null note',
   ]) {
@@ -501,7 +503,12 @@ void main() {
       final alias = scenario == 'shared path';
       final resetId = scenario == 'server restores edited ID';
       final rowId = resetId ? 'A' : 'B';
-      final inputs = ['note', if (alias) 'alias', if (resetId) 'identity'];
+      final confirmId = scenario == 'server confirms edited ID';
+      final inputs = [
+        'note',
+        if (alias) 'alias',
+        if (resetId || confirmId) 'identity',
+      ];
       const note = '/items/0/note';
       final original = {
         if (scenario != 'missing note')
@@ -563,11 +570,12 @@ void main() {
       if (resetId) await tester.enterText(fields.at(1), 'B');
       final draft = resetId ? 'for B' : 'for A';
       await tester.enterText(fields.first, draft);
+      if (confirmId) await tester.enterText(fields.at(1), 'B');
       if (alias) await tester.enterText(fields.at(1), 'still for A');
       await tester.pumpAndSettle();
       final model = hub.contextForSurface(counterId).dataModel;
       expect(model.get(note), alias ? 'still for A' : draft);
-      if (resetId) expect(model.get('/items/0/id'), 'B');
+      if (resetId || confirmId) expect(model.get('/items/0/id'), 'B');
       client.onMessage({
         'version': '1.0',
         'updateDataModel': {
@@ -605,6 +613,173 @@ void main() {
       await hub.stopNative();
       hub.dispose();
     });
+  }
+
+  for (final (scenario, fields, initial, sibling) in [
+    ('appended item', ['extra/0'], {'extra': []}, null),
+    ('null parent', ['extra/desc'], {'extra': null}, null),
+    ('missing parent', ['extra/desc'], <String, dynamic>{}, null),
+    (
+      'two writes',
+      ['extra/1', 'extra/3/value'],
+      {
+        'extra': [null],
+      },
+      null,
+    ),
+    ('new map with sibling', ['extra/desc'], {'extra': null}, 'extra/server'),
+    ('new list with sibling', ['extra/0'], {'extra': []}, 'extra/1'),
+  ]) {
+    testWidgets('restore the row structure after $scenario', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('old');
+      client.onMessage(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': [
+                for (var i = 0; i < fields.length; i++) 'field$i',
+                'send',
+              ],
+            },
+            for (final (i, field) in fields.indexed)
+              {
+                'id': 'field$i',
+                'component': 'TextField',
+                'label': 'Note',
+                'value': {'@path': '/items/0/$field'},
+              },
+            buttonComponent(
+              'send',
+              'label',
+              'save',
+              context: {
+                'input': {'@path': '/items/0'},
+              },
+            ),
+            textComponent('label', 'Save'),
+          ],
+          data: {
+            'items': [
+              {'id': 'A', ...initial},
+              {'id': 'C', 'note': 'unchanged'},
+            ],
+          },
+        ),
+      );
+      await _mount(tester, hub);
+      for (final (i, field) in fields.indexed) {
+        await tester.enterText(find.byType(modern.TextField).at(i), 'for A');
+        await tester.pumpAndSettle();
+        expect(
+          hub.contextForSurface(counterId).dataModel.get('/items/0/$field'),
+          'for A',
+        );
+      }
+      void update(String field, String value) => client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/items/0/$field',
+          'value': value,
+        },
+      });
+      if (sibling != null) update(sibling, 'new');
+      update('id', 'B');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(client.scope!.actions.single['action']['context']['input'], {
+        'id': 'B',
+        ...initial,
+        if (sibling == 'extra/server') 'extra': {'server': 'new'},
+        if (sibling == 'extra/1') 'extra': [null, 'new'],
+      });
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/items/1/note'),
+        'unchanged',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  for (final (a, b, original) in [
+    ('a', 'b', null),
+    ('0', '1', <Object?>[]),
+    ('2', '0', <Object?>[]),
+    ('1', '2', <Object?>[null]),
+  ]) {
+    for (final sibling in [false, true]) {
+      test(
+        'partial rollback of $a then $b with server sibling=$sibling',
+        () async {
+          final client = TestClient();
+          final hub = session(client);
+          await hub.startNative();
+          client.scope = TestScope('partial');
+          client.onMessage(
+            _create([
+              {
+                'id': 'root',
+                'component': 'TextField',
+                'label': 'Note',
+                'value': {'@path': 'note'},
+              },
+            ]),
+          );
+          final surface = hub.contextForSurface(counterId);
+          final model = surface.dataModel;
+          model.set('/items', [
+            {'id': 'A', 'extra': original},
+          ]);
+          final drafts = FormDrafts();
+          const base = '/items/0';
+          void edit(String key, String value) => drafts.edit(
+            counterId,
+            surface,
+            surface.componentsModel.get('root')!,
+            '$base/$key',
+            base,
+            () => model.set('$base/$key', value),
+          );
+          void update(String key, String value) {
+            final update = drafts.planUpdate(counterId, model, {
+              'path': '$base/$key',
+              'value': value,
+            });
+            model.set('/', update.data);
+            update.commit();
+          }
+
+          edit('extra/$a', 'for A');
+          edit('id', 'B');
+          edit('extra/$b', 'for B');
+          update('id', 'B');
+          expect(model.get('$base/extra/$a'), isNull);
+          expect(model.get('$base/extra/$b'), 'for B');
+          if (sibling) {
+            update(original == null ? 'extra/server' : 'extra/3', 'new');
+          }
+          update('id', 'C');
+          expect(model.get(base), {
+            'id': 'C',
+            'extra': !sibling
+                ? original
+                : original == null
+                ? {'server': 'new'}
+                : [null, null, null, 'new'],
+          });
+          await hub.stopNative();
+          hub.dispose();
+        },
+      );
+    }
   }
 
   test(
@@ -750,6 +925,264 @@ void main() {
         hub.dispose();
       },
     );
+  }
+
+  Future<void> pickTime(
+    WidgetTester tester, {
+    required int hour,
+    required int minute,
+    bool date = false,
+  }) async {
+    await tester.tap(
+      find.byIcon(
+        date ? modern.Icons.calendar_today : modern.Icons.access_time,
+      ),
+    );
+    await tester.pumpAndSettle();
+    if (date) {
+      final calendar = tester.element(find.byType(modern.DatePickerDialog));
+      await tester.tap(
+        find.text(modern.MaterialLocalizations.of(calendar).okButtonLabel),
+      );
+      await tester.pumpAndSettle();
+    }
+    final clock = tester.element(find.byType(modern.TimePickerDialog));
+    Navigator.of(clock).pop(modern.TimeOfDay(hour: hour, minute: minute));
+    await tester.pumpAndSettle();
+  }
+
+  test('sub-microsecond limits apply even when the displayed minute stays unchanged', () {
+    final day = DateTime.utc(2026, 12, 21);
+    for (final lower in [true, false]) {
+      const bound = '15:30:35.1234561Z';
+      final value = lower ? '15:30:35.12345609Z' : '15:30:35.1234569Z';
+      WallClock clock(String source) => WallClock(
+        source,
+        enableDate: false,
+        time: true,
+        min: lower ? bound : null,
+        max: lower ? null : bound,
+      );
+      expect(clock(value).inRange, isFalse);
+      expect(clock(value).combine(day, 15, 30), bound);
+      const equivalent = '15:30:35,1234561000Z';
+      expect(clock(equivalent).inRange, isTrue);
+      expect(clock(equivalent).combine(day, 15, 30), equivalent);
+    }
+  });
+
+  for (final (initial, min, max, hour, minute, expected) in [
+    (
+      '14:20:35.1234569Z',
+      null,
+      '15:30:35.1234561Z',
+      15,
+      30,
+      '15:30:35.1234561Z',
+    ),
+    ('2026-12-21T14:20:35Z', null, '15:30:00Z', 15, 30, '2026-12-21T15:30:00Z'),
+    (
+      '2026-12-21T14:20:35Z',
+      null,
+      '2026-12-21',
+      15,
+      30,
+      '2026-12-21T15:30:35Z',
+    ),
+    ('2026-12-21T14:20:35Z', '13:00:50Z', null, 13, 0, '2026-12-21T13:00:50Z'),
+    (
+      '2026-12-21T14:20:35Z',
+      '2026-12-21T12:30:45Z',
+      '2026-12-21',
+      12,
+      0,
+      '2026-12-21T12:30:45Z',
+    ),
+    (
+      '2026-12-21T14:20:35Z',
+      '2026-12-21',
+      '16:30:00Z',
+      17,
+      0,
+      '2026-12-21T16:30:00Z',
+    ),
+    for (final day in ['', '2026-12-21T'])
+      for (final (hour, minute, time) in [
+        (0, 15, '00:15:35'),
+        (0, 30, '00:30:00'),
+        (23, 30, '23:30:50.123456'),
+      ])
+        (
+          '${day}23:50:35+09:00',
+          '14:30:50.123456Z',
+          '15:30:00Z',
+          hour,
+          minute,
+          '$day$time+09:00',
+        ),
+  ]) {
+    testWidgets('wall time bounds preserve day and offset for $expected', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('clock');
+      final date = initial.contains('T');
+      client.onMessage(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['time', 'save'],
+            },
+            {
+              'id': 'time',
+              'component': 'DateTimeInput',
+              'value': {'@path': '/time'},
+              'enableDate': date,
+              'enableTime': true,
+              'min': ?min,
+              'max': ?max,
+            },
+            buttonComponent(
+              'save',
+              'label',
+              'save',
+              context: {
+                'input': {'@path': '/time'},
+              },
+            ),
+            textComponent('label', 'Save'),
+          ],
+          data: {'time': initial},
+        ),
+      );
+      await _mount(tester, hub);
+      await pickTime(tester, hour: hour, minute: minute, date: date);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        expected,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  for (final change in [
+    'none',
+    'lower max',
+    'restored max',
+    'raise min',
+    'computed max',
+    'fractional max',
+  ]) {
+    testWidgets('check restored times against dynamic limits ($change)', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final fractional = change == 'fractional max';
+      final original = fractional ? '09:00:35.1234569Z' : '09:00:00Z';
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['time', 'note', 'upper', 'save'],
+              },
+              {
+                'id': 'time',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/time'},
+                'enableDate': false,
+                'enableTime': true,
+                'min': {'@path': '/lower'},
+                'max': change == 'computed max'
+                    ? {
+                        '@call': 'formatString',
+                        'args': {'value': r'${/upper}'},
+                      }
+                    : {'@path': '/upper'},
+              },
+              for (final name in ['note', 'upper'])
+                {
+                  'id': name,
+                  'component': 'TextField',
+                  'label': name,
+                  'value': {'@path': '/$name'},
+                },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': '/time'},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'time': original,
+              'note': 'before',
+              'lower': fresh && change == 'raise min'
+                  ? '08:45:00Z'
+                  : '08:00:00Z',
+              'upper': switch (fresh ? change : null) {
+                'fractional max' => '17:00:35.1234561Z',
+                'lower max' || 'computed max' => '12:00:00Z',
+                _ => '18:00:00Z',
+              },
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      final early = change == 'raise min';
+      await pickTime(tester, hour: early ? 8 : 17, minute: early ? 30 : 0);
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/time'),
+        original.replaceRange(0, 5, early ? '08:30' : '17:00'),
+      );
+      final fields = find.byType(modern.TextField);
+      await tester.enterText(fields.first, 'memo');
+      if (change == 'restored max') {
+        await tester.enterText(fields.last, '12:00:00Z');
+      }
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      expect(hub.canRestore(counterId), isTrue);
+      expect(
+        hub.skippedDrafts(counterId),
+        change == 'none' ? isEmpty : ['/time'],
+      );
+      hub.reviewInput(counterId, restore: true);
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/note'), 'memo');
+      if (change == 'restored max') expect(model.get('/upper'), '12:00:00Z');
+      await _mount(tester, hub);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        change == 'none' ? '17:00:00Z' : original,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
   }
 
   for (final (value, max) in [

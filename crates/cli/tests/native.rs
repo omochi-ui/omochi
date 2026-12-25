@@ -882,6 +882,70 @@ async fn catalog_same_directory_reference_documents_resolve_and_compile() {
     assert_eq!(json!(props.into_props()), json!({"value": "label"}));
 }
 
+#[path = "fixtures/catalog-binding-roles/expected.rs"]
+#[rustfmt::skip]
+mod generated_binding_roles;
+
+#[tokio::test]
+async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids() {
+    use generated_binding_roles::{CATALOG_ID, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = command(root.path())
+        .args(["generate", "catalog", "--catalog"])
+        .arg(source.join("../../spec/fixtures/catalog-binding-roles.json"))
+        .arg("--rust")
+        .arg(root.path().join("catalog.rs"))
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("catalog.rs")).unwrap(),
+        include_bytes!("fixtures/catalog-binding-roles/expected.rs")
+    );
+    let mut ui = Ui::new("main", CATALOG_ID);
+    for (key, caption, name, targets) in [
+        ("a", "/title", json!("add"), json!(false)),
+        ("b", "/name", json!({"path":"/icon"}), json!(["a"])),
+        (
+            "c",
+            "/title",
+            json!({"svgPath":{"path":"/svg"}}),
+            json!({"componentId":"a","path":"/rows"}),
+        ),
+    ] {
+        ui.component(
+            key,
+            PanelProps {
+                caption: json!({"path":caption}),
+                label: json!({"path":"/literal"}),
+                name,
+                targets,
+            },
+        )
+        .unwrap();
+    }
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.expected.json"
+    ))
+    .unwrap();
+    assert_eq!(&components[..3], expected.as_slice());
+}
+
 #[allow(dead_code, unused_imports)]
 #[path = "fixtures/catalog-ref-siblings/expected.rs"]
 #[rustfmt::skip]

@@ -85,10 +85,9 @@ impl Reconciler {
                     return Err(Error::Declaration("invalid component".into()));
                 }
             }
-            if catalog == crate::v1::BASIC_V1
-                && !crate::snapshot::acyclic_basic_tree(components.values())
-            {
-                return Err(Error::Declaration("cyclic Basic child reference".into()));
+            if catalog == crate::v1::BASIC_V1 {
+                crate::snapshot::validate_basic_tree(components.values())
+                    .map_err(|reason| Error::Declaration(reason.into()))?;
             }
         }
         let after = Value::Object(declaration.data.clone());
@@ -131,6 +130,9 @@ impl Reconciler {
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
+                // A closed row creator leaves only its collection mounted in the list.
+                old.paths
+                    .extend(old.selections.intersection(&current.paths).cloned());
                 selections = std::mem::take(&mut current.selections);
                 let parents =
                     draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)?;
@@ -296,7 +298,7 @@ fn input_paths(
     inherited: &BTreeSet<String>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
-    // A picker or an indexed write can populate an empty collection. Visit
+    // A picker or a write below a collection can populate it. Visit
     // its templates whether we found the template or the input first.
     let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     // The encoder records ordinary and template edges, including custom slots.
@@ -317,6 +319,9 @@ fn input_paths(
             let mut mark_collection = |path: &str| {
                 bindings.selections.insert(path.to_owned());
                 if let Some(targets) = waiting.remove(path) {
+                    // Relative editors use a local placeholder. Keep their collection so
+                    // an action can submit a different field after the whole list closes.
+                    bindings.paths.insert(path.to_owned());
                     pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
                 }
             };
@@ -325,12 +330,13 @@ fn input_paths(
             }
             for (i, _) in binding.match_indices('/').skip(1) {
                 let parent = &binding[..i];
-                if !indexed_below(&binding, parent) {
-                    continue;
-                }
                 let rows = data.pointer(parent);
                 if rows.is_none_or(Value::is_null)
-                    || rows.and_then(Value::as_array).is_some_and(Vec::is_empty)
+                    || rows
+                        .and_then(Value::as_object)
+                        .is_some_and(JsonObject::is_empty)
+                    || (rows.and_then(Value::as_array).is_some_and(Vec::is_empty)
+                        && indexed_below(&binding, parent))
                 {
                     mark_collection(parent);
                 }
@@ -365,13 +371,14 @@ fn input_paths(
                         (0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))),
                     );
                 }
-                Some(Value::Object(rows)) => {
+                Some(Value::Object(rows)) if !rows.is_empty() => {
                     for name in rows.keys().filter(|key| !key.is_empty()) {
                         let segment = name.replace('~', "~0").replace('/', "~1");
                         pending.push((target.as_str(), format!("{prefix}/{segment}")));
                     }
                 }
                 _ if bindings.selections.contains(&prefix) => {
+                    bindings.paths.insert(prefix);
                     pending.push((target.as_str(), "/$local".to_owned()))
                 }
                 _ => waiting.entry(prefix).or_default().push(target),

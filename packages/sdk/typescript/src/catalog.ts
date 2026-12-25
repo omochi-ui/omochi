@@ -3,8 +3,8 @@ import type { JsonObject, JsonValue } from './types.js';
 export interface DataBinding {
   path: string;
 }
-// Raw paths have no type information. For a ModelBinding, only read its
-// value type here, leaving the binding invariant for writable inputs.
+// Read the result type of Expr and ModelBinding covariantly, keeping raw
+// paths untyped and writable ModelBinding inputs invariant.
 interface ReadBinding<T> extends DataBinding {
   readonly __value?: (value: never) => T;
 }

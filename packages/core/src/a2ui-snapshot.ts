@@ -70,7 +70,9 @@ function expression(value: unknown): boolean {
   return (
     typeof name === 'string' &&
     (identifier.test(name) || (name === '@index' && validIndex(value))) &&
-    (!('args' in value) || record(value.args)) &&
+    (!('args' in value) ||
+      (record(value.args) &&
+        Object.keys(value.args).every((k) => identifier.test(k)))) &&
     (!('catalogId' in value) || typeof value.catalogId === 'string') &&
     Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
   );
@@ -418,7 +420,11 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
         Array.isArray(node.tabs) &&
         node.tabs.length > 0 &&
         node.tabs.every(
-          (tab) => record(tab) && stringValue(tab.title) && childId(tab.child),
+          (tab) =>
+            record(tab) &&
+            Object.keys(tab).length === 2 &&
+            stringValue(tab.title) &&
+            childId(tab.child),
         )
       );
     case 'ChoicePicker':
@@ -431,14 +437,18 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
         Array.isArray(node.options) &&
         node.options.every(
           (o) =>
-            record(o) && stringValue(o.label) && typeof o.value === 'string',
+            record(o) &&
+            Object.keys(o).length === 2 &&
+            stringValue(o.label) &&
+            typeof o.value === 'string',
         )
       );
     case 'Icon':
       return (
         (typeof node.name === 'string' && basicIcons.has(node.name)) ||
         (record(node.name) &&
-          (stringValue(node.name.svgPath) ||
+          ((Object.keys(node.name).length === 1 &&
+            stringValue(node.name.svgPath)) ||
             ('@path' in node.name && expression(node.name))))
       );
     default:
@@ -469,7 +479,7 @@ export function validateCatalog(
         if (!validBasicArguments(v['@call'], record(v.args) ? v.args : {}))
           throw new Error('invalid Basic function argument');
       }
-      // Argument names and event context keys are data, even when named @call.
+      // Visit the argument values, not the argument map as an expression.
       if ('@call' in v && record(v.args))
         Object.values(v.args).forEach((item) => calls(item));
       else Object.values(v).forEach((item) => calls(item));
@@ -519,6 +529,40 @@ export function validateCatalog(
   ])
     calls(node[k]);
 }
+function basicChildren(
+  node: Record<string, unknown>,
+  includeTemplates: boolean,
+  visit: (id: string) => void,
+) {
+  for (const child of [node.child, node.trigger, node.content])
+    if (typeof child === 'string') visit(child);
+  if (Array.isArray(node.children)) node.children.forEach(visit);
+  else if (
+    includeTemplates &&
+    record(node.children) &&
+    typeof node.children.componentId === 'string'
+  )
+    visit(node.children.componentId);
+  if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
+}
+
+function usesIndex(node: Record<string, unknown>) {
+  // Metadata is opaque and the event context is a map of arbitrary keys.
+  const event = record(node.action) ? node.action.event : undefined;
+  const context = record(event) ? event.context : undefined;
+  function hasIndex(v: unknown): boolean {
+    if (Array.isArray(v)) return v.some(hasIndex);
+    return (
+      record(v) &&
+      ((v !== context && v['@call'] === '@index') ||
+        Object.values(v).some(hasIndex))
+    );
+  }
+  return Object.entries(node).some(
+    ([k, v]) => k !== '@metadata' && hasIndex(v),
+  );
+}
+
 // Inspect only child sites in validated Basic nodes. An unreferenced
 // definition may later become reachable, so visit every connected component.
 export function validateBasicTree(
@@ -541,17 +585,18 @@ export function validateBasicTree(
       if (active.has(id)) throw new Error('cyclic Basic child reference');
       active.add(id);
       pending.push([id, true]);
-      const visit = (child: unknown) => {
-        if (typeof child === 'string') pending.push([child, false]);
-      };
-      visit(node.child);
-      visit(node.trigger);
-      visit(node.content);
-      if (Array.isArray(node.children)) node.children.forEach(visit);
-      else if (record(node.children)) visit(node.children.componentId);
-      if (Array.isArray(node.tabs))
-        for (const tab of node.tabs) visit(tab.child);
+      basicChildren(node, true, (child) => pending.push([child, false]));
     }
+  }
+
+  // A shared node cannot use an index if any path from root reaches it
+  // without introducing a template. Ignore unmounted definitions.
+  const ordinary = new Set(['root']);
+  for (const id of ordinary) {
+    const node = nodes.get(id);
+    if (!node) continue;
+    if (usesIndex(node)) throw new Error('@index outside a template');
+    basicChildren(node, false, (child) => ordinary.add(child));
   }
 }
 

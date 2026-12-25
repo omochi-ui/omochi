@@ -1,0 +1,26 @@
+[
+  {
+    "component": "Panel",
+    "id": "x61",
+    "caption": { "@path": "/title" },
+    "label": { "path": "/literal" },
+    "name": "add",
+    "targets": false
+  },
+  {
+    "component": "Panel",
+    "id": "x62",
+    "caption": { "@path": "/name" },
+    "label": { "path": "/literal" },
+    "name": { "@path": "/icon" },
+    "targets": ["x61"]
+  },
+  {
+    "component": "Panel",
+    "id": "x63",
+    "caption": { "@path": "/title" },
+    "label": { "path": "/literal" },
+    "name": { "svgPath": { "@path": "/svg" } },
+    "targets": { "componentId": "x61", "path": "/rows" }
+  }
+]

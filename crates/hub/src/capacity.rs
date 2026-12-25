@@ -209,7 +209,7 @@ impl Drop for SnapshotLease {
 
 // Called on the prefixed live event and each materialized replay message.
 // An inline create may be larger than any of its individual replay frames.
-fn render_bytes(message: &Value, native: bool) -> anyhow::Result<usize> {
+fn render_bytes(message: &Value, route: &str, native: bool) -> anyhow::Result<usize> {
     // Plain /ws replays merged roots as one frame. Check the same frame
     // limit during admission, even when every incremental patch would fit.
     let message_limit = if native {
@@ -224,7 +224,6 @@ fn render_bytes(message: &Value, native: bool) -> anyhow::Result<usize> {
     // The same retained snapshot feeds /ws?images=1 even when there is
     // no native lease. Bound the complete HubEvent that next_batch reads.
     if let Some(surface) = crate::scoped::surface_id(message) {
-        let route = surface.split_once('/').map_or("", |(route, _)| route);
         // Reserve both counters at full width before assigning the scope.
         // Subtract the single-byte placeholder, not the escaped surface ID.
         let envelope = serde_json::json!({"message":0,"scope":{
@@ -237,14 +236,18 @@ fn render_bytes(message: &Value, native: bool) -> anyhow::Result<usize> {
     Ok(size)
 }
 
-pub(crate) fn snapshot_bytes(snapshot: &A2uiSnapshot, native: bool) -> anyhow::Result<usize> {
+pub(crate) fn snapshot_bytes(
+    snapshot: &A2uiSnapshot,
+    route: &str,
+    native: bool,
+) -> anyhow::Result<usize> {
     // Serialize/count one replay message at a time rather than materializing the
     // whole service into another Vec<Value> just to account it.
     let mut cursor = SnapshotCursor::default();
     let mut total = 2usize;
     let mut first = true;
     while let Some(message) = snapshot.next_message(&mut cursor) {
-        let size = render_bytes(&message, native)?;
+        let size = render_bytes(&message, route, native)?;
         total = total.saturating_add(size + usize::from(!first));
         first = false;
         if total > MAX_SERVICE_SNAPSHOT {
@@ -257,9 +260,10 @@ pub(crate) fn snapshot_bytes(snapshot: &A2uiSnapshot, native: bool) -> anyhow::R
 pub(crate) fn apply_retained(
     snapshot: &mut Arc<A2uiSnapshot>,
     charge: &mut Option<Arc<SnapshotLease>>,
+    route: &str,
     message: &Value,
 ) -> anyhow::Result<()> {
-    render_bytes(message, charge.is_some())?;
+    render_bytes(message, route, charge.is_some())?;
     if Arc::strong_count(snapshot) > 1
         && let Some(previous) = charge
     {
@@ -269,7 +273,7 @@ pub(crate) fn apply_retained(
     }
     omochi_protocol::data_path::validate(message)?;
     Arc::make_mut(snapshot).apply(message)?;
-    let bytes = snapshot_bytes(snapshot, charge.is_some())?;
+    let bytes = snapshot_bytes(snapshot, route, charge.is_some())?;
     if let Some(charge) = charge {
         charge.resize(bytes)?;
     }
@@ -284,14 +288,14 @@ mod tests {
         let mut snapshot = A2uiSnapshot::new();
         snapshot.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"node~app/main","catalogId":"test"}})).unwrap();
         assert_eq!(
-            snapshot_bytes(&snapshot, false).unwrap(),
+            snapshot_bytes(&snapshot, "node~app", false).unwrap(),
             serde_json::to_vec(&snapshot.messages()).unwrap().len()
         );
         let mut oversized = A2uiSnapshot::new();
         oversized.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":format!("node~app/{}", "x".repeat(2 * 1024 * 1024)),"catalogId":"test"}})).unwrap();
         for native in [false, true] {
             assert_eq!(
-                snapshot_bytes(&oversized, native)
+                snapshot_bytes(&oversized, "node~app", native)
                     .unwrap_err()
                     .downcast_ref::<CapacityError>(),
                 Some(&CapacityError::MessageLimit)
@@ -301,10 +305,11 @@ mod tests {
 
     #[test]
     fn image_subscriptions_must_fit_even_without_a_native_lease() {
-        let surface = format!("{}~demo/main", "a".repeat(64));
+        let route = format!("{}~demo", "a".repeat(64));
+        let surface = format!("{route}/main");
         let mut snapshot = Arc::new(A2uiSnapshot::new());
         let create = serde_json::json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test"}});
-        apply_retained(&mut snapshot, &mut None, &create).unwrap();
+        apply_retained(&mut snapshot, &mut None, &route, &create).unwrap();
         let update = |path: &str, n| {
             serde_json::json!({"version":"1.0","updateDataModel":{
                 "surfaceId":surface,"path":path,"value":"x".repeat(n)
@@ -312,12 +317,14 @@ mod tests {
         };
         let live = update("/a", 4_194_087);
         assert!(serde_json::to_vec(&live).unwrap().len() < omochi_protocol::MAX_FRAME_BYTES);
-        assert!(matches!(apply_retained(&mut snapshot, &mut None, &live),
-            Err(e) if e.downcast_ref() == Some(&CapacityError::MessageLimit)));
-        // Individually small edits also have to fit as one replayed root.
-        apply_retained(&mut snapshot, &mut None, &update("/a", 2_097_040)).unwrap();
         assert!(
-            matches!(apply_retained(&mut snapshot, &mut None, &update("/b", 2_097_040)),
+            matches!(apply_retained(&mut snapshot, &mut None, &route, &live),
+            Err(e) if e.downcast_ref() == Some(&CapacityError::MessageLimit))
+        );
+        // Individually small edits also have to fit as one replayed root.
+        apply_retained(&mut snapshot, &mut None, &route, &update("/a", 2_097_040)).unwrap();
+        assert!(
+            matches!(apply_retained(&mut snapshot, &mut None, &route, &update("/b", 2_097_040)),
             Err(e) if e.downcast_ref() == Some(&CapacityError::MessageLimit))
         );
         assert!(

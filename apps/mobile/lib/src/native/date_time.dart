@@ -3,84 +3,16 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../form_drafts.dart';
+import '../wall_clock.dart';
 import 'map_template.dart';
 
-final _isoClock = RegExp(
-  r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:[.,]\d+)?)?([zZ]|[+-]\d\d(?::?\d\d)?)?$',
+WallClock _clock(ComponentProps props) => WallClock(
+  props.string('value') ?? '',
+  enableDate: props.boolean('enableDate') == true,
+  time: props.boolean('enableTime') == true,
+  min: props.string('min'),
+  max: props.string('max'),
 );
-
-// UTC here is a calendar for wall-clock arithmetic, not the user's zone.
-// A device-local DateTime would normalize a valid 02:30 to 03:30 in a DST gap.
-class _WallClock {
-  _WallClock(this.props) {
-    final raw = props.string('value') ?? '';
-    final match = _isoClock.firstMatch(raw);
-    if (!time) {
-      initial = DateTime.tryParse(raw)?.toLocal();
-    } else if (match != null && (match[1] != null) == date) {
-      final local = '${match[1] ?? '1970-01-01'}T${match[2]}${match[3] ?? ''}';
-      initial = DateTime.tryParse('${local}Z');
-      if (date) separator = raw[10];
-      seconds = match[3] ?? '';
-      zone = match[4] ?? '';
-      if (zone.isNotEmpty && initial != null) {
-        offset = initial!.difference(DateTime.parse('$local$zone'));
-      }
-    }
-    min = _bound('min');
-    max = _bound('max');
-    if (min != null && max != null && min!.isAfter(max!)) min = max = null;
-  }
-
-  final ComponentProps props;
-  bool get time => props.boolean('enableTime') == true;
-  bool get date => !time || props.boolean('enableDate') == true;
-  DateTime? initial, min, max;
-  String seconds = ':00', zone = '', separator = 'T';
-  Duration offset = Duration.zero;
-
-  DateTime? _bound(String key) {
-    final value = props.string(key);
-    if (value == null) return null;
-    if (!time) return DateTime.tryParse(value)?.toLocal();
-    // DateTime.parse also accepts an hour alone, and silently carries
-    // values like 42 into the following day.
-    if (!date) {
-      final match = _isoClock.firstMatch(value);
-      if (match == null || match[1] != null) return null;
-    }
-    final stamp = date ? value.replaceFirst('t', 'T') : '1970-01-01T$value';
-    final parsed = DateTime.tryParse(stamp);
-    if (parsed == null) return null;
-    if (parsed.isUtc) return parsed.add(offset);
-    return DateTime.tryParse(
-      stamp.length == 10 ? '${stamp}T00:00Z' : '${stamp}Z',
-    );
-  }
-
-  DateTime _clamp(DateTime value) {
-    if (min != null && value.isBefore(min!)) return min!;
-    if (max != null && value.isAfter(max!)) return max!;
-    return value;
-  }
-
-  String combine(DateTime day, TimeOfDay? time) {
-    if (time == null) return _clamp(day).toIso8601String().substring(0, 10);
-    final calendar = date
-        ? day.toIso8601String().substring(0, 10)
-        : '1970-01-01';
-    final clock =
-        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
-    final stamp = '${calendar}T$clock$seconds';
-    final picked = DateTime.parse('${stamp}Z');
-    final bounded = _clamp(picked);
-    if (bounded == initial) return props.string('value')!;
-    final result = bounded == picked
-        ? stamp
-        : bounded.toIso8601String().split('Z').first;
-    return '${date ? result.replaceRange(10, 11, separator) : result.substring(11)}$zone';
-  }
-}
 
 /// The standard builder combines the selected hour and day in the device
 /// zone. Read TimeOfDay directly so the original wall time and offset survive.
@@ -158,12 +90,12 @@ class _WallTimeInputState extends State<WallTimeInput> {
           sameDraftRows(next.rows, initial.rows);
     }
 
-    final clock = _WallClock(widget.props);
+    final clock = _clock(widget.props);
     final current = clock.initial ?? DateTime.now();
     var day = current;
     if (clock.date) {
-      final first = DateUtils.dateOnly(clock.min ?? DateTime(1));
-      final last = DateUtils.dateOnly(clock.max ?? DateTime(9999, 12, 31));
+      final first = DateUtils.dateOnly(clock.firstDay ?? DateTime(1));
+      final last = DateUtils.dateOnly(clock.lastDay ?? DateTime(9999, 12, 31));
       final today = DateUtils.dateOnly(current);
       final selected = await _show<DateTime>(
         DatePickerDialog(
@@ -187,9 +119,9 @@ class _WallTimeInputState extends State<WallTimeInput> {
       if (time == null || !stillCurrent()) return;
     }
     try {
-      widget.props
-          .writable('value')
-          ?.set(_WallClock(widget.props).combine(day, time));
+      final value = _clock(widget.props)
+          .combine(day, time?.hour ?? 0, time?.minute ?? 0);
+      if (value != null) widget.props.writable('value')?.set(value);
     } on core.A2uiDataError catch (error) {
       await surface.dispatchError(
         core.A2uiRendererError(
@@ -205,7 +137,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
   @override
   Widget build(BuildContext context) {
     final props = widget.props;
-    final clock = _WallClock(props);
+    final clock = _clock(props);
     final moment = clock.initial;
     final labels = MaterialLocalizations.of(context);
     final enabled = props.writable('value') != null;

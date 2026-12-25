@@ -1,6 +1,6 @@
 //! Single-application bridge. Surface IDs and client draft metadata stay unchanged.
 use crate::{
-    OutboundAction, Subscription, apply_snapshot,
+    OutboundAction, Subscription, capacity,
     scoped::{HubEvent, Scope, surface_id},
 };
 use anyhow::{Context, Result, bail};
@@ -25,6 +25,8 @@ use tokio_util::{
     codec::{FramedRead, FramedWrite, LinesCodec},
     sync::CancellationToken,
 };
+const STDIO_ROUTE: &str = "_";
+
 enum Command {
     Action(OutboundAction),
     Resource(Value, oneshot::Sender<Value>),
@@ -88,11 +90,11 @@ impl Backend {
                             continue;
                         }
                         let mut state = shared.state.lock().await;
-                        // Admission measures the merged replay after applying the
-                        // patch. Preserve the last replayable state on failure.
-                        let mut candidate = (*state.snapshot).clone();
-                        apply_snapshot(&mut candidate, &value)?;
-                        state.snapshot = Arc::new(candidate);
+                        // Check both the live event and its materialized replay
+                        // before replacing the current snapshot or scope.
+                        let mut candidate = state.snapshot.clone();
+                        capacity::apply_retained(&mut candidate, &mut None, STDIO_ROUTE, &value)?;
+                        state.snapshot = candidate;
                         let surface = surface_id(&value).context("missing Surface")?.to_owned();
                         let scope = if value.get("deleteSurface").is_some() {
                             // Validation above still runs for a no-op delete. Do not
@@ -101,7 +103,7 @@ impl Backend {
                             old.stop.cancel();
                             None
                         } else if value.get("createSurface").is_some() {
-                            let scope = Scope { route: "_".into(), surface: surface.clone(), instance: 0,
+                            let scope = Scope { route: STDIO_ROUTE.into(), surface: surface.clone(), instance: 0,
                                 generation: shared.next.fetch_add(1, Ordering::Relaxed), stop: lifetime.child_token() };
                             if let Some(old) = state.scopes.insert(surface, scope.clone()) { old.stop.cancel(); }
                             Some(scope)
@@ -176,5 +178,59 @@ impl Backend {
             .try_send(Command::Resource(request, reply), bytes)
             .map_err(|_| anyhow::anyhow!("child unavailable or busy"))?;
         Ok(tokio::time::timeout(Duration::from_secs(15), response).await??)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capacity::CapacityError;
+
+    async fn replay(messages: &[Value]) -> (Result<()>, Vec<Value>) {
+        let mut stream = Vec::new();
+        for message in messages {
+            serde_json::to_writer(&mut stream, message).unwrap();
+            stream.push(b'\n');
+        }
+        let (backend, task) = Backend::attach(
+            std::io::Cursor::new(stream),
+            tokio::io::sink(),
+            CancellationToken::new(),
+        );
+        (task.await.unwrap(), backend.subscribe().await.snapshot)
+    }
+
+    #[tokio::test]
+    async fn slash_in_stdio_id_does_not_increase_the_route_charge() {
+        let surface = format!("{}/main", "a".repeat(1024));
+        let (result, messages) = replay(&[
+            json!({"version":"1.0","createSurface":{"surfaceId":surface,"catalogId":"test"}}),
+            json!({"version":"1.0","updateDataModel":{"surfaceId":surface,"path":"/","value":{"text":"x".repeat(4_191_650)}}}),
+        ]).await;
+        result.unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1]["updateDataModel"]["surfaceId"], surface);
+    }
+
+    #[tokio::test]
+    async fn oversized_live_create_does_not_replace_the_last_stdio_snapshot() {
+        let prior =
+            json!({"version":"1.0","createSurface":{"surfaceId":"prior","catalogId":"test"}});
+        let inline = |len| {
+            json!({"version":"1.0","createSurface":{
+                "surfaceId":"main","catalogId":"test",
+                "components":[{"id":"root","component":"Text","text":"x".repeat(2_097_152)}],
+                "dataModel":{"text":"y".repeat(len)}
+            }})
+        };
+        let (result, messages) = replay(&[prior.clone(), inline(2_096_793)]).await;
+        assert_eq!(
+            result.unwrap_err().downcast_ref::<CapacityError>(),
+            Some(&CapacityError::MessageLimit)
+        );
+        assert_eq!(messages, [prior]);
+        let (result, messages) = replay(&[inline(2_096_000)]).await;
+        result.unwrap();
+        assert_eq!(messages.len(), 3);
     }
 }

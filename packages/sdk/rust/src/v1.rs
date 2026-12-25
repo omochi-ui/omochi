@@ -254,18 +254,22 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if matches!(path, "checks.*.condition" | "@checks.*.condition") {
+        if path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
+        {
             validate_check_call(value, catalog)?;
         }
-        // Generated Action sites pair functionCall with an event context.
-        let action = if catalog == BASIC_V1 {
-            site == "Button.action.functionCall"
-        } else {
-            path.strip_suffix(".functionCall").is_some_and(|base| {
+        // Only generated Action sites pair these names with a context.
+        let in_action = |suffix: &str| {
+            path.strip_suffix(suffix).is_some_and(|base| {
+                if catalog == BASIC_V1 {
+                    return component == "Button" && base == "action";
+                }
                 let context = format!("{base}.event.context");
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
+        let action = in_action(".functionCall");
         if has_void_call(value, catalog, action) {
             return Err(Error::Declaration(
                 "void call outside Action.functionCall".into(),
@@ -273,9 +277,9 @@ fn encode(
         }
         *value = expression(
             value,
-            (site == "Button.action.event.context.*"
+            ((catalog == BASIC_V1 && site == "Button.action.event.context.*")
                 || action
-                || path.ends_with(".event.userMessage"))
+                || in_action(".event.userMessage"))
             .then_some(&mut scope.submitted),
         );
         if path == "value" {

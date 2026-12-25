@@ -286,23 +286,26 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (path === 'checks.*.condition' || path === '@checks.*.condition')
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
         validateCheckCall(value, catalog);
-      // Generated Action sites pair functionCall with an event context.
-      const action =
+      // Only generated Action sites pair these names with a context.
+      const inAction = (suffix: string) =>
         catalog === BASIC_V1
-          ? site === 'Button.action.functionCall'
-          : path.endsWith('.functionCall') &&
-            custom.get(
-              path.slice(0, -'.functionCall'.length) + '.event.context',
-            ) === 'fields';
+          ? site === 'Button.action' + suffix
+          : path.endsWith(suffix) &&
+            custom.get(path.slice(0, -suffix.length) + '.event.context') ===
+              'fields';
+      const action = inAction('.functionCall');
       if (hasVoidCall(value, catalog, action))
         throw new DeclarationError('void call outside Action.functionCall');
       const result = expression(
         value,
-        site === 'Button.action.event.context.*' ||
+        (catalog === BASIC_V1 && site === 'Button.action.event.context.*') ||
           action ||
-          path.endsWith('.event.userMessage')
+          inAction('.event.userMessage')
           ? scope.submitted
           : undefined,
       );

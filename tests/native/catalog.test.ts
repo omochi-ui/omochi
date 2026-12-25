@@ -29,6 +29,7 @@ for (const fixture of [
   'catalog-ref-siblings',
   'catalog-adjacent-constraints',
   'catalog-symbolic-siblings',
+  'catalog-binding-roles',
 ]) {
   test(
     `native ${fixture} bindings preserve JSON types`,
@@ -124,6 +125,7 @@ for (const fixture of [
         ]);
         expect(pythonStatus, pythonOut + pythonError).toBe(0);
         if (
+          fixture === 'catalog-binding-roles' ||
           fixture === 'catalog-nested-key' ||
           fixture === 'catalog-required-only' ||
           fixture === 'catalog-component-allof' ||
@@ -144,6 +146,22 @@ for (const fixture of [
             typescript.exited,
           ]);
           expect(tsStatus, tsError).toBe(0);
+          if (fixture === 'catalog-binding-roles') {
+            const expected = JSON.parse(
+              await readFile(
+                join(
+                  workspace,
+                  'spec/fixtures/catalog-binding-roles.expected.json',
+                ),
+                'utf8',
+              ),
+            );
+            expect(JSON.parse(tsOut).components.slice(0, 3)).toEqual(expected);
+            expect(JSON.parse(pythonOut).components.slice(0, 3)).toEqual(
+              expected,
+            );
+            return;
+          }
           const expected =
             fixture === 'catalog-nested-key'
               ? [

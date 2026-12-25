@@ -4,6 +4,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 
 import 'models.dart';
 import 'surface_update.dart';
+import 'wall_clock.dart';
 
 typedef _Edit = ({
   Object? original,
@@ -27,7 +28,8 @@ typedef DraftBinding = ({
 typedef _Original = ({
   Object? value,
   bool present,
-  Set<String> guards,
+  Map<String, Object?> guards,
+  FormCreation? creation,
   int size,
 });
 
@@ -36,33 +38,87 @@ class _LiveForm {
   String? form;
   final edits = <String, _Edit>{};
   final originals = <String, _Original>{};
+  final _created = <String, ({FormCreation slot, int count})>{};
   int _size = 0;
+
+  // Keep the original parent until the last edit under it goes away. A
+  // later edit can outlive the first one when the server confirms a new ID.
+  FormCreation? createdSlot(core.DataModel model, String path) {
+    if (model.get(path) != null) return null;
+    var prefix = '';
+    var depth = 0;
+    for (final part in path.split('/').where((part) => part.isNotEmpty)) {
+      final slot = _created[prefix]?.slot;
+      if (slot != null) {
+        // A sparse write also created the null slots between the old end
+        // and the new index. Earlier indices keep their own originals.
+        if (slot.length == null ||
+            slot.present ||
+            (int.tryParse(part) ?? -1) >= slot.length!) {
+          return slot;
+        }
+      }
+      final parent = model.get(prefix);
+      final child = '$prefix/$part';
+      if (model.get(child) == null) {
+        final present = model.hasPath(child);
+        if (present && child == path) return null;
+        return (
+          path: parent is List && !present ? prefix : child,
+          depth: depth,
+          present: present,
+          length: parent is List ? parent.length : null,
+        );
+      }
+      prefix = child;
+      depth++;
+    }
+    return null;
+  }
 
   _Original capture(
     String path,
     Object? value,
     bool present,
-    Set<String> guards,
-  ) {
+    Map<String, Object?> guards, [
+    FormCreation? creation,
+  ]) {
     final size =
-        path.length +
-        jsonEncode(value).length +
-        guards.fold<int>(0, (n, key) => n + key.length);
+        path.length + jsonEncode(value).length + jsonEncode(guards).length;
     // Bound even a long-lived surface that continually changes bindings.
     // Reject before writing if the next edit could not be rolled back.
     if (originals.length >= 10000 || _size + size > 4 * 1024 * 1024) {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
-    return (value: value, present: present, guards: guards, size: size);
+    return (
+      value: value,
+      present: present,
+      guards: guards,
+      creation: creation,
+      size: size,
+    );
   }
 
   void add(String path, _Original original) {
     _size += original.size;
     originals[path] = original;
+    if (original.creation case final slot?) {
+      final count = _created[slot.path]?.count ?? 0;
+      _created[slot.path] = (slot: slot, count: count + 1);
+    }
   }
 
   void remove(String path) {
-    _size -= originals.remove(path)?.size ?? 0;
+    final original = originals.remove(path);
+    _size -= original?.size ?? 0;
+    if (original?.creation case final slot?) {
+      final count = _created[slot.path]!.count;
+      if (count == 1) {
+        _created.remove(slot.path);
+      } else {
+        _created[slot.path] = (slot: slot, count: count - 1);
+      }
+    }
     edits.remove(path);
   }
 }
@@ -101,7 +157,7 @@ DraftBinding draftBinding(
   core.DataModel model,
   String base,
   String path, {
-  Set<String>? guards,
+  Map<String, Object?>? guards,
 }) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
@@ -119,9 +175,11 @@ DraftBinding draftBinding(
       final row = model.get(prefix);
       final key = row is Map ? row['id'] : null;
       final snapshot = parent is List && key is! String && key is! num;
-      // Live updates only need the path. Keep finding nested rows even
-      // after a snapshot has exceeded the reconnect budget.
-      guards?.add(_rowGuard(prefix, snapshot));
+      // An ID can itself be edited. Keep the identity at the first write
+      // even when this field exceeds the reconnect budget.
+      guards?[_rowGuard(prefix, snapshot)] = key is String || key is num
+          ? key
+          : null;
       if (size > 32768) continue;
       final identity = jsonEncode([parent is List, snapshot ? row : key]);
       size += prefix.length + identity.length;
@@ -187,13 +245,19 @@ class FormDrafts {
     final old = fields[path];
     final first = active.originals[path];
     final model = surface.dataModel;
-    final guards = <String>{};
+    final guards = <String, Object?>{};
     final initial = first == null
         ? draftBinding(model, base, path, guards: guards)
         : old?.binding;
     final saved =
         first ??
-        active.capture(path, model.get(path), initial!.present, guards);
+        active.capture(
+          path,
+          model.get(path),
+          initial!.present,
+          guards,
+          active.createdSlot(model, path),
+        );
     write();
     final value = model.get(path);
     final original = saved.value;
@@ -294,27 +358,38 @@ class FormDrafts {
         reset != null &&
         (value == null ? !reset.present : _same(reset.value, value));
     final removed = <String>{};
-    for (final entry in active.originals.entries) {
+    // Undo later additions under a shared parent before the edit that
+    // created that parent.
+    for (final entry in active.originals.entries.toList().reversed) {
       final key = entry.key;
       final original = entry.value;
       if (affects(key)) {
         removed.add(key);
         continue;
       }
-      if (repeated) continue;
-      final changed = original.guards.any((guard) {
-        if (!affects(guard)) return false;
-        // Restoring a sibling field can preserve an unkeyed row. Changing
-        // the row ID itself always invalidates edits made under the old ID.
-        if (normalized(guard) == update) return true;
-        return !(restoring && reset.guards.contains(guard));
+      final changed = original.guards.entries.any((guard) {
+        if (!affects(guard.key)) return false;
+        final target = normalized(guard.key);
+        // The live ID may already equal the server's new ID even though
+        // this draft belongs to its predecessor.
+        if (target == update && guard.value != null) {
+          return guard.value != value;
+        }
+        if (guard.value == null && update == '$target/id' && value != null) {
+          return true;
+        }
+        if (repeated) return false;
+        if (target == update) return true;
+        return !(restoring && reset.guards.containsKey(guard.key));
       });
       if (!changed) continue;
       removed.add(key);
-      data = patchedModel(data, {
-        'path': key,
-        'value': original.value,
-      }, preserveNull: original.present);
+      data = patchedModel(
+        data,
+        {'path': key, 'value': original.value},
+        preserveNull: original.present,
+        rollback: original.creation,
+      );
     }
     return (
       data: data,
@@ -396,7 +471,67 @@ class FormDrafts {
         continue;
       }
     }
+    // A bound can itself be a restored input. Check the complete model
+    // and recheck dependencies after dropping a time. Each pass removes
+    // at least one of the (at most 32) edits or finishes.
+    final clocks = {
+      for (final entry in result.entries)
+        if (surface.componentsModel.get(entry.value.component)?.type ==
+            'DateTimeInput')
+          entry.key,
+    };
+    while (clocks.isNotEmpty) {
+      final candidate = core.DataModel(model);
+      final rejected = <String>[];
+      try {
+        for (final path in clocks) {
+          if (!_validTime(surface, candidate, result[path]!)) {
+            rejected.add(path);
+          }
+        }
+      } finally {
+        candidate.dispose();
+      }
+      if (rejected.isEmpty) break;
+      for (final path in rejected) {
+        clocks.remove(path);
+        final edit = result.remove(path)!;
+        model = patchedModel(model, {
+          'path': path,
+          'value': edit.original,
+        }, preserveNull: true);
+      }
+    }
     return (fields: result, data: model);
+  }
+
+  bool _validTime(core.SurfaceModel surface, core.DataModel model, _Edit edit) {
+    final props = surface.componentsModel.get(edit.component)!.properties;
+    final context = core.DataContext(
+      model,
+      surface.resolveCatalog(null).invoke,
+      edit.binding.base,
+      protocolVersion: core.A2uiProtocolVersion.v1_0,
+      invokerForCatalog: (id) => surface.resolveCatalog(id).invoke,
+    );
+    try {
+      final min = context.resolveDynamicValue(props['min']);
+      final max = context.resolveDynamicValue(props['max']);
+      if (props.containsKey('min') && min is! String ||
+          props.containsKey('max') && max is! String) {
+        return false;
+      }
+      return edit.value is String &&
+          WallClock(
+            edit.value as String,
+            enableDate: props['enableDate'] == true,
+            time: props['enableTime'] == true,
+            min: min as String?,
+            max: max as String?,
+          ).inRange;
+    } on core.A2uiError {
+      return false;
+    }
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
@@ -424,7 +559,9 @@ class FormDrafts {
           edit.binding.present,
           {
             for (final row in edit.binding.rows!.entries)
-              _rowGuard(row.key, row.value.snapshot),
+              _rowGuard(row.key, row.value.snapshot): row.value.snapshot
+                  ? null
+                  : surface.dataModel.get('${row.key}/id'),
           },
         );
         active.add(entry.key, original);

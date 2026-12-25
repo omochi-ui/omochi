@@ -27,6 +27,13 @@ export function parseClock(value: unknown) {
   };
 }
 
+export function calendarDate(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+  const day = Date.parse(value);
+  if (Number.isFinite(day) && new Date(day).toISOString().startsWith(value))
+    return value;
+}
+
 function zoneMinutes(zone: string) {
   if (zone.length <= 1) return 0;
   const hours = Number(zone.slice(1, 3));
@@ -84,8 +91,20 @@ function secondsOfDay(clock: Clock) {
 export function limitClock(value: string, min: unknown, max: unknown) {
   const clock = parseClock(value);
   if (!clock || (!min && !max)) return value;
+  // A date without a clock includes the entire calendar day. Clamp only
+  // the day first, then enforce any time bound on that day.
   const lower = clockLimit(min, clock);
   const upper = clockLimit(max, clock);
+  if (clock.date) {
+    const first = calendarDate(min);
+    const last = calendarDate(max);
+    const firstDay = first ?? lower?.date;
+    const lastDay = last ?? upper?.date;
+    if (firstDay && lastDay && firstDay > lastDay) return;
+    if (first && clock.date < first) clock.date = first;
+    if (last && clock.date > last) clock.date = last;
+    value = clock.date + value.slice(10);
+  }
   const current = comparable(clock);
   const start = lower ? comparable(lower, clock.date) : '';
   const end = upper ? comparable(upper, clock.date) : '';

@@ -116,6 +116,8 @@ fn custom_template_call_positions() {
     sites.insert(
         "Badge",
         &[
+            ("checks", "literal"),
+            ("checks.*.condition", "expression"),
             ("label", "expression"),
             ("tap.functionCall", "expression"),
             ("tap.event.context", "fields"),
@@ -216,6 +218,32 @@ fn rejected_basic_declaration_preserves_unsent_data() {
             "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
         })]
     );
+}
+
+#[test]
+fn index_scope_follows_every_ordinary_path() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let scope = &case["indexScope"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = scope["initial"].clone();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    for node in scope["invalid"].as_array().unwrap() {
+        let mut invalid = create.clone();
+        let nodes = invalid["createSurface"]["components"]
+            .as_array_mut()
+            .unwrap();
+        *nodes.iter_mut().find(|v| v["id"] == node["id"]).unwrap() = node.clone();
+        assert!(omochi_ui::A2uiSnapshot::new().apply(&invalid).is_err());
+        assert!(snapshot.apply(&update(&json!([node]))).is_err());
+        assert_eq!(snapshot.messages(), replay);
+    }
+    snapshot.apply(&update(&scope["corrected"])).unwrap();
 }
 
 #[test]
@@ -609,6 +637,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         &[
             ("value", "expression"),
             ("summary.functionCall", "expression"),
+            ("summary.event.userMessage", "expression"),
             ("onSave", "literal"),
             ("onSave.functionCall", "expression"),
             ("onSave.event", "literal"),
@@ -626,6 +655,7 @@ fn generated_action_protects_arguments_after_editor_closes() {
         reconciler.render_with_sites(declaration, &sites)
     };
     render("editor", "before").unwrap();
+    assert!(render("confirmMessage", "rejected").is_err());
     assert!(render("confirm", "rejected").is_err());
     assert_eq!(
         Value::Array(render("confirm", "after").unwrap()),

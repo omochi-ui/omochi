@@ -10,19 +10,30 @@ pub fn validate(message: &Value) -> io::Result<()> {
     let path = path
         .as_str()
         .ok_or_else(|| invalid("data model path must be a string"))?;
-    if path.split('/').count() > 128 {
-        return Err(invalid("data model path too deep"));
+    let modern = message["version"] == "1.0";
+    // Limit the wire string before discarding empty 1.0 pointer segments.
+    if modern && path.len() > 8192 {
+        return Err(invalid("data model path too long"));
     }
+    let max_depth = if modern { 127 } else { 128 };
+    let mut depth = 0;
     let mut indices = 0u64;
     for segment in path.split('/') {
+        if modern && segment.is_empty() {
+            continue;
+        }
+        depth += 1;
+        if depth > max_depth {
+            return Err(invalid("data model path too deep"));
+        }
         let segment = segment.replace("~1", "/").replace("~0", "~");
+        if modern && segment.len() > 1024 {
+            return Err(invalid("data model path segment too long"));
+        }
         if matches!(segment.as_str(), "__proto__" | "constructor" | "prototype") {
             return Err(invalid("unsafe data model path"));
         }
-        if message["version"] != "1.0"
-            && !segment.is_empty()
-            && segment.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if !modern && !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit()) {
             indices = indices.saturating_add(segment.parse::<u64>().unwrap_or(u64::MAX));
             if indices > 100_000 {
                 return Err(invalid("data model array indices exceed allocation budget"));
@@ -64,5 +75,19 @@ mod tests {
             validate(&json!({"updateDataModel":{"path":path}})).unwrap();
         }
         validate(&json!({"updateDataModel":{"value":{}}})).unwrap();
+    }
+    #[test]
+    fn v1_counts_nonempty_segments_but_limits_the_original_path() {
+        let check =
+            |path: String| validate(&json!({"version":"1.0","updateDataModel":{"path":path}}));
+        check(format!("{}x", "/".repeat(128))).unwrap();
+        check("//x".repeat(64)).unwrap();
+        check("//x".repeat(127)).unwrap();
+        assert!(check("//x".repeat(128)).is_err());
+        check("/".repeat(8192)).unwrap();
+        assert!(check("/".repeat(8193)).is_err());
+        check(format!("/{}", "é".repeat(512))).unwrap();
+        assert!(check(format!("/{}", "é".repeat(513))).is_err());
+        assert!(check("//constructor".into()).is_err());
     }
 }
