@@ -269,6 +269,31 @@ test('a rejected Basic declaration leaves the pending data change for retry', ()
   ]);
 });
 
+test('index scope follows every ordinary path after a Basic batch', () => {
+  const { messages, indexScope } = fixture('snapshot');
+  const create = (components: JsonValue[]) => ({
+    version: '1.0' as const,
+    createSurface: { ...messages[0].createSurface, components },
+  });
+  const snapshot = new A2uiSnapshot();
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  snapshot.apply(create(indexScope.initial));
+  const replay = snapshot.messages();
+  for (const node of indexScope.invalid) {
+    const nodes = indexScope.initial.map((v: { id: string }) =>
+      v.id === node.id ? node : v,
+    );
+    assert.throws(() => new A2uiSnapshot().apply(create(nodes)));
+    assert.throws(() => update([node]));
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  update(indexScope.corrected);
+});
+
 test('validate cycles after overlaying the full Basic batch', () => {
   const { messages, graph } = fixture('snapshot');
   const snapshot = new A2uiSnapshot();

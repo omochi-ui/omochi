@@ -82,10 +82,9 @@ impl Reconciler {
                     return Err(Error::Declaration("invalid component".into()));
                 }
             }
-            if catalog == crate::v1::BASIC_V1
-                && !crate::snapshot::acyclic_basic_tree(components.values())
-            {
-                return Err(Error::Declaration("cyclic Basic child reference".into()));
+            if catalog == crate::v1::BASIC_V1 {
+                crate::snapshot::validate_basic_tree(components.values())
+                    .map_err(|reason| Error::Declaration(reason.into()))?;
             }
         }
         let mut previous = self.surfaces.get(&surface_id).cloned();
