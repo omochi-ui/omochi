@@ -709,6 +709,79 @@ void main() {
     });
   }
 
+  for (final (a, b, original) in [
+    ('a', 'b', null),
+    ('0', '1', <Object?>[]),
+    ('2', '0', <Object?>[]),
+    ('1', '2', <Object?>[null]),
+  ]) {
+    for (final sibling in [false, true]) {
+      test(
+        'partial rollback of $a then $b with server sibling=$sibling',
+        () async {
+          final client = TestClient();
+          final hub = session(client);
+          await hub.startNative();
+          client.scope = TestScope('partial');
+          client.onMessage(
+            _create([
+              {
+                'id': 'root',
+                'component': 'TextField',
+                'label': 'Note',
+                'value': {'@path': 'note'},
+              },
+            ]),
+          );
+          final surface = hub.contextForSurface(counterId);
+          final model = surface.dataModel;
+          model.set('/items', [
+            {'id': 'A', 'extra': original},
+          ]);
+          final drafts = FormDrafts();
+          const base = '/items/0';
+          void edit(String key, String value) => drafts.edit(
+            counterId,
+            surface,
+            surface.componentsModel.get('root')!,
+            '$base/$key',
+            base,
+            () => model.set('$base/$key', value),
+          );
+          void update(String key, String value) {
+            final update = drafts.planUpdate(counterId, model, {
+              'path': '$base/$key',
+              'value': value,
+            });
+            model.set('/', update.data);
+            update.commit();
+          }
+
+          edit('extra/$a', 'for A');
+          edit('id', 'B');
+          edit('extra/$b', 'for B');
+          update('id', 'B');
+          expect(model.get('$base/extra/$a'), isNull);
+          expect(model.get('$base/extra/$b'), 'for B');
+          if (sibling) {
+            update(original == null ? 'extra/server' : 'extra/3', 'new');
+          }
+          update('id', 'C');
+          expect(model.get(base), {
+            'id': 'C',
+            'extra': !sibling
+                ? original
+                : original == null
+                ? {'server': 'new'}
+                : [null, null, null, 'new'],
+          });
+          await hub.stopNative();
+          hub.dispose();
+        },
+      );
+    }
+  }
+
   test(
     'rollback storage is bounded before a write and released on reset',
     () async {

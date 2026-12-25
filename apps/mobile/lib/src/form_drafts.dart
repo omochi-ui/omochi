@@ -38,7 +38,43 @@ class _LiveForm {
   String? form;
   final edits = <String, _Edit>{};
   final originals = <String, _Original>{};
+  final _created = <String, ({FormCreation slot, int count})>{};
   int _size = 0;
+
+  // Keep the original parent until the last edit under it goes away. A
+  // later edit can outlive the first one when the server confirms a new ID.
+  FormCreation? createdSlot(core.DataModel model, String path) {
+    if (model.get(path) != null) return null;
+    var prefix = '';
+    var depth = 0;
+    for (final part in path.split('/').where((part) => part.isNotEmpty)) {
+      final slot = _created[prefix]?.slot;
+      if (slot != null) {
+        // A sparse write also created the null slots between the old end
+        // and the new index. Earlier indices keep their own originals.
+        if (slot.length == null ||
+            slot.present ||
+            (int.tryParse(part) ?? -1) >= slot.length!) {
+          return slot;
+        }
+      }
+      final parent = model.get(prefix);
+      final child = '$prefix/$part';
+      if (model.get(child) == null) {
+        final present = model.hasPath(child);
+        if (present && child == path) return null;
+        return (
+          path: parent is List && !present ? prefix : child,
+          depth: depth,
+          present: present,
+          length: parent is List ? parent.length : null,
+        );
+      }
+      prefix = child;
+      depth++;
+    }
+    return null;
+  }
 
   _Original capture(
     String path,
@@ -66,10 +102,23 @@ class _LiveForm {
   void add(String path, _Original original) {
     _size += original.size;
     originals[path] = original;
+    if (original.creation case final slot?) {
+      final count = _created[slot.path]?.count ?? 0;
+      _created[slot.path] = (slot: slot, count: count + 1);
+    }
   }
 
   void remove(String path) {
-    _size -= originals.remove(path)?.size ?? 0;
+    final original = originals.remove(path);
+    _size -= original?.size ?? 0;
+    if (original?.creation case final slot?) {
+      final count = _created[slot.path]!.count;
+      if (count == 1) {
+        _created.remove(slot.path);
+      } else {
+        _created[slot.path] = (slot: slot, count: count - 1);
+      }
+    }
     edits.remove(path);
   }
 }
@@ -207,7 +256,7 @@ class FormDrafts {
           model.get(path),
           initial!.present,
           guards,
-          initial.present ? null : firstCreatedSlot(model, path),
+          active.createdSlot(model, path),
         );
     write();
     final value = model.get(path);

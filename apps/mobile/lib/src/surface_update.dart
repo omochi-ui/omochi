@@ -264,28 +264,9 @@ void validateExpansion(
   }
 }
 
-// A form write may have turned a null/absent parent into a container, or
-// extended an array. Only the first such slot needs a before-image: every
-// remaining ancestor on that path was created by the same write.
-typedef FormCreation = ({int depth, bool present, int? length});
-
-FormCreation firstCreatedSlot(core.DataModel model, String path) {
-  var prefix = '';
-  var depth = 0;
-  for (final part in path.split('/').where((part) => part.isNotEmpty)) {
-    final parent = model.get(prefix);
-    prefix = '$prefix/$part';
-    if (model.get(prefix) == null) {
-      return (
-        depth: depth,
-        present: model.hasPath(prefix),
-        length: parent is List ? parent.length : null,
-      );
-    }
-    depth++;
-  }
-  throw StateError('No missing slot');
-}
+// The first absent or null slot turned into a container by a form write,
+// or the array that the write extended.
+typedef FormCreation = ({String path, int depth, bool present, int? length});
 
 // Core's patch semantics differ for object deletion and sparse arrays. Build a
 // replacement root without writing into the renderer's live data on failure.
