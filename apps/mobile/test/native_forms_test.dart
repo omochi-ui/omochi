@@ -709,54 +709,68 @@ void main() {
     });
   }
 
-  for (final (a, b, original) in [
-    ('a', 'b', null),
-    ('0', '1', <Object?>[]),
-    ('2', '0', <Object?>[]),
-    ('1', '2', <Object?>[null]),
-  ]) {
-    for (final sibling in [false, true]) {
-      test(
-        'partial rollback of $a then $b with server sibling=$sibling',
-        () async {
-          final client = TestClient();
-          final hub = session(client);
-          await hub.startNative();
-          client.scope = TestScope('partial');
-          client.onMessage(
-            _create([
-              {
-                'id': 'root',
-                'component': 'TextField',
-                'label': 'Note',
-                'value': {'@path': 'note'},
-              },
-            ]),
-          );
-          final surface = hub.contextForSurface(counterId);
-          final model = surface.dataModel;
-          model.set('/items', [
-            {'id': 'A', 'extra': original},
-          ]);
-          final drafts = FormDrafts();
-          const base = '/items/0';
-          void edit(String key, String value) => drafts.edit(
-            counterId,
-            surface,
-            surface.componentsModel.get('root')!,
-            '$base/$key',
-            base,
-            () => model.set('$base/$key', value),
-          );
-          void update(String key, String value) {
-            final update = drafts.planUpdate(counterId, model, {
-              'path': '$base/$key',
-              'value': value,
-            });
-            model.set('/', update.data);
-            update.commit();
-          }
+  group('partial rollback', () {
+    const base = '/items/0';
+    late HubSession hub;
+    late core.SurfaceModel surface;
+    late core.DataModel model;
+    late FormDrafts drafts;
 
+    setUp(() async {
+      final client = TestClient();
+      hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('partial');
+      client.onMessage(
+        _create([
+          {
+            'id': 'root',
+            'component': 'TextField',
+            'label': 'Note',
+            'value': {'@path': 'note'},
+          },
+        ]),
+      );
+      surface = hub.contextForSurface(counterId);
+      model = surface.dataModel;
+      drafts = FormDrafts();
+    });
+
+    tearDown(() async {
+      await hub.stopNative();
+      hub.dispose();
+    });
+
+    void begin(Object? extra) => model.set('/items', [
+      {'id': 'A', 'extra': extra},
+    ]);
+    void edit(String key, String value) => drafts.edit(
+      counterId,
+      surface,
+      surface.componentsModel.get('root')!,
+      '$base/$key',
+      base,
+      () => model.set('$base/$key', value),
+    );
+    void update(String key, Object? value) {
+      final update = drafts.planUpdate(counterId, model, {
+        'path': '$base/$key',
+        'value': value,
+      });
+      model.set('/', update.data);
+      update.commit();
+    }
+
+    for (final (a, b, original) in [
+      ('a', 'b', null),
+      ('nested/a', 'nested/b', null),
+      ('0', '1', <Object?>[]),
+      ('2', '0', <Object?>[]),
+      ('1', '2', <Object?>[null]),
+    ]) {
+      for (final sibling in [false, true]) {
+        test('of $a then $b with server sibling=$sibling', () {
+          begin(original);
           edit('extra/$a', 'for A');
           edit('id', 'B');
           edit('extra/$b', 'for B');
@@ -775,12 +789,32 @@ void main() {
                 ? {'server': 'new'}
                 : [null, null, null, 'new'],
           });
-          await hub.stopNative();
-          hub.dispose();
-        },
-      );
+        });
+      }
     }
-  }
+
+    for (final array in [false, true]) {
+      for (final server in <Json>[
+        {},
+        {'name': null, 'version': 1},
+      ]) {
+        test('preserves server object $server (array=$array)', () {
+          begin(array ? [] : null);
+          final first = array ? '0' : 'a';
+          final sibling = array ? '1' : 'server';
+          edit('extra/$first', 'for A');
+          update('extra/$sibling', {...server});
+          edit('extra/$sibling/name', 'for A');
+          edit('extra/$sibling/note', 'for A');
+          update('id', 'B');
+          expect(model.get(base), {
+            'id': 'B',
+            'extra': array ? [null, server] : {'server': server},
+          });
+        });
+      }
+    }
+  });
 
   test(
     'rollback storage is bounded before a write and released on reset',
