@@ -27,7 +27,8 @@ typedef DraftBinding = ({
 typedef _Original = ({
   Object? value,
   bool present,
-  Set<String> guards,
+  Map<String, Object?> guards,
+  FormCreation? creation,
   int size,
 });
 
@@ -42,18 +43,23 @@ class _LiveForm {
     String path,
     Object? value,
     bool present,
-    Set<String> guards,
-  ) {
+    Map<String, Object?> guards, [
+    FormCreation? creation,
+  ]) {
     final size =
-        path.length +
-        jsonEncode(value).length +
-        guards.fold<int>(0, (n, key) => n + key.length);
+        path.length + jsonEncode(value).length + jsonEncode(guards).length;
     // Bound even a long-lived surface that continually changes bindings.
     // Reject before writing if the next edit could not be rolled back.
     if (originals.length >= 10000 || _size + size > 4 * 1024 * 1024) {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
-    return (value: value, present: present, guards: guards, size: size);
+    return (
+      value: value,
+      present: present,
+      guards: guards,
+      creation: creation,
+      size: size,
+    );
   }
 
   void add(String path, _Original original) {
@@ -101,7 +107,7 @@ DraftBinding draftBinding(
   core.DataModel model,
   String base,
   String path, {
-  Set<String>? guards,
+  Map<String, Object?>? guards,
 }) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
@@ -119,9 +125,11 @@ DraftBinding draftBinding(
       final row = model.get(prefix);
       final key = row is Map ? row['id'] : null;
       final snapshot = parent is List && key is! String && key is! num;
-      // Live updates only need the path. Keep finding nested rows even
-      // after a snapshot has exceeded the reconnect budget.
-      guards?.add(_rowGuard(prefix, snapshot));
+      // An ID can itself be edited. Keep the identity at the first write
+      // even when this field exceeds the reconnect budget.
+      guards?[_rowGuard(prefix, snapshot)] = key is String || key is num
+          ? key
+          : null;
       if (size > 32768) continue;
       final identity = jsonEncode([parent is List, snapshot ? row : key]);
       size += prefix.length + identity.length;
@@ -187,13 +195,19 @@ class FormDrafts {
     final old = fields[path];
     final first = active.originals[path];
     final model = surface.dataModel;
-    final guards = <String>{};
+    final guards = <String, Object?>{};
     final initial = first == null
         ? draftBinding(model, base, path, guards: guards)
         : old?.binding;
     final saved =
         first ??
-        active.capture(path, model.get(path), initial!.present, guards);
+        active.capture(
+          path,
+          model.get(path),
+          initial!.present,
+          guards,
+          initial.present ? null : firstCreatedSlot(model, path),
+        );
     write();
     final value = model.get(path);
     final original = saved.value;
@@ -294,27 +308,38 @@ class FormDrafts {
         reset != null &&
         (value == null ? !reset.present : _same(reset.value, value));
     final removed = <String>{};
-    for (final entry in active.originals.entries) {
+    // Undo later additions under a shared parent before the edit that
+    // created that parent.
+    for (final entry in active.originals.entries.toList().reversed) {
       final key = entry.key;
       final original = entry.value;
       if (affects(key)) {
         removed.add(key);
         continue;
       }
-      if (repeated) continue;
-      final changed = original.guards.any((guard) {
-        if (!affects(guard)) return false;
-        // Restoring a sibling field can preserve an unkeyed row. Changing
-        // the row ID itself always invalidates edits made under the old ID.
-        if (normalized(guard) == update) return true;
-        return !(restoring && reset.guards.contains(guard));
+      final changed = original.guards.entries.any((guard) {
+        if (!affects(guard.key)) return false;
+        final target = normalized(guard.key);
+        // The live ID may already equal the server's new ID even though
+        // this draft belongs to its predecessor.
+        if (target == update && guard.value != null) {
+          return guard.value != value;
+        }
+        if (guard.value == null && update == '$target/id' && value != null) {
+          return true;
+        }
+        if (repeated) return false;
+        if (target == update) return true;
+        return !(restoring && reset.guards.containsKey(guard.key));
       });
       if (!changed) continue;
       removed.add(key);
-      data = patchedModel(data, {
-        'path': key,
-        'value': original.value,
-      }, legacyNull: original.present);
+      data = patchedModel(
+        data,
+        {'path': key, 'value': original.value},
+        legacyNull: original.present,
+        rollback: original.creation,
+      );
     }
     return (
       data: data,
@@ -424,7 +449,9 @@ class FormDrafts {
           edit.binding.present,
           {
             for (final row in edit.binding.rows!.entries)
-              _rowGuard(row.key, row.value.snapshot),
+              _rowGuard(row.key, row.value.snapshot): row.value.snapshot
+                  ? null
+                  : surface.dataModel.get('${row.key}/id'),
           },
         );
         active.add(entry.key, original);

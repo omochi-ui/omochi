@@ -483,6 +483,7 @@ void main() {
     'large unkeyed row',
     'shared path',
     'server restores edited ID',
+    'server confirms edited ID',
     'missing note',
     'null note',
   ]) {
@@ -501,7 +502,12 @@ void main() {
       final alias = scenario == 'shared path';
       final resetId = scenario == 'server restores edited ID';
       final rowId = resetId ? 'A' : 'B';
-      final inputs = ['note', if (alias) 'alias', if (resetId) 'identity'];
+      final confirmId = scenario == 'server confirms edited ID';
+      final inputs = [
+        'note',
+        if (alias) 'alias',
+        if (resetId || confirmId) 'identity',
+      ];
       const note = '/items/0/note';
       final original = {
         if (scenario != 'missing note')
@@ -563,11 +569,12 @@ void main() {
       if (resetId) await tester.enterText(fields.at(1), 'B');
       final draft = resetId ? 'for B' : 'for A';
       await tester.enterText(fields.first, draft);
+      if (confirmId) await tester.enterText(fields.at(1), 'B');
       if (alias) await tester.enterText(fields.at(1), 'still for A');
       await tester.pumpAndSettle();
       final model = hub.contextForSurface(counterId).dataModel;
       expect(model.get(note), alias ? 'still for A' : draft);
-      if (resetId) expect(model.get('/items/0/id'), 'B');
+      if (resetId || confirmId) expect(model.get('/items/0/id'), 'B');
       client.onMessage({
         'version': '1.0',
         'updateDataModel': {
@@ -601,6 +608,100 @@ void main() {
           expect(restored.get('/$name'), 'edited');
         }
       }
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  for (final (scenario, fields, initial, sibling) in [
+    ('appended item', ['extra/0'], {'extra': []}, null),
+    ('null parent', ['extra/desc'], {'extra': null}, null),
+    ('missing parent', ['extra/desc'], <String, dynamic>{}, null),
+    (
+      'two writes',
+      ['extra/1', 'extra/3/value'],
+      {
+        'extra': [null],
+      },
+      null,
+    ),
+    ('new map with sibling', ['extra/desc'], {'extra': null}, 'extra/server'),
+    ('new list with sibling', ['extra/0'], {'extra': []}, 'extra/1'),
+  ]) {
+    testWidgets('restore the row structure after $scenario', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      client.scope = TestScope('old');
+      client.onMessage(
+        _create(
+          [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': [
+                for (var i = 0; i < fields.length; i++) 'field$i',
+                'send',
+              ],
+            },
+            for (final (i, field) in fields.indexed)
+              {
+                'id': 'field$i',
+                'component': 'TextField',
+                'label': 'Note',
+                'value': {'@path': '/items/0/$field'},
+              },
+            buttonComponent(
+              'send',
+              'label',
+              'save',
+              context: {
+                'input': {'@path': '/items/0'},
+              },
+            ),
+            textComponent('label', 'Save'),
+          ],
+          data: {
+            'items': [
+              {'id': 'A', ...initial},
+              {'id': 'C', 'note': 'unchanged'},
+            ],
+          },
+        ),
+      );
+      await _mount(tester, hub);
+      for (final (i, field) in fields.indexed) {
+        await tester.enterText(find.byType(modern.TextField).at(i), 'for A');
+        await tester.pumpAndSettle();
+        expect(
+          hub.contextForSurface(counterId).dataModel.get('/items/0/$field'),
+          'for A',
+        );
+      }
+      void update(String field, String value) => client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/items/0/$field',
+          'value': value,
+        },
+      });
+      if (sibling != null) update(sibling, 'new');
+      update('id', 'B');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(client.scope!.actions.single['action']['context']['input'], {
+        'id': 'B',
+        ...initial,
+        if (sibling == 'extra/server') 'extra': {'server': 'new'},
+        if (sibling == 'extra/1') 'extra': [null, 'new'],
+      });
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/items/1/note'),
+        'unchanged',
+      );
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
       hub.dispose();

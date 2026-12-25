@@ -264,9 +264,37 @@ void validateExpansion(
   }
 }
 
+// A form write may have turned a null/absent parent into a container, or
+// extended an array. Only the first such slot needs a before-image: every
+// remaining ancestor on that path was created by the same write.
+typedef FormCreation = ({int depth, bool present, int? length});
+
+FormCreation firstCreatedSlot(core.DataModel model, String path) {
+  var prefix = '';
+  var depth = 0;
+  for (final part in path.split('/').where((part) => part.isNotEmpty)) {
+    final parent = model.get(prefix);
+    prefix = '$prefix/$part';
+    if (model.get(prefix) == null) {
+      return (
+        depth: depth,
+        present: model.hasPath(prefix),
+        length: parent is List ? parent.length : null,
+      );
+    }
+    depth++;
+  }
+  throw StateError('No missing slot');
+}
+
 // Core's patch semantics differ for object deletion and sparse arrays. Build a
 // replacement root without writing into the renderer's live data on failure.
-Json patchedModel(Object? current, Json body, {bool legacyNull = false}) {
+Json patchedModel(
+  Object? current,
+  Json body, {
+  bool legacyNull = false,
+  FormCreation? rollback,
+}) {
   final path = body['path'] ?? '/';
   final value = body['value'];
   final deleting = value == null && !legacyNull;
@@ -296,13 +324,25 @@ Json patchedModel(Object? current, Json body, {bool legacyNull = false}) {
     if (deleting && node == null) return null;
     final key = parts[depth];
     final last = depth + 1 == parts.length;
+    final created = rollback != null && depth >= rollback.depth;
+    // Collapse only empty containers introduced by this edit. A subsequent
+    // server write may have added siblings that must survive rollback.
+    Object? child(Object? current) {
+      final next = patch(current, depth + 1);
+      if (created &&
+          (next is List && next.isEmpty || next is Map && next.isEmpty)) {
+        return null;
+      }
+      return next;
+    }
+
     if (node is List || node == null && numeric.hasMatch(key)) {
       final list = node is List ? List<dynamic>.of(node) : <dynamic>[];
       final index = int.tryParse(key);
       if (!numeric.hasMatch(key) ||
           index == null ||
           index > 10000 ||
-          last && deleting) {
+          last && deleting && !created) {
         _invalid();
       }
       if (index >= list.length) {
@@ -311,7 +351,13 @@ Json patchedModel(Object? current, Json body, {bool legacyNull = false}) {
         if (gaps < 0) _invalid();
         list.length = index + 1;
       }
-      list[index] = patch(list[index], depth + 1);
+      list[index] = child(list[index]);
+      if (created) {
+        final length = depth == rollback.depth ? rollback.length ?? 0 : 0;
+        while (list.length > length && list.last == null) {
+          list.removeLast();
+        }
+      }
       return list;
     }
     if (node != null && node is! Map) {
@@ -321,10 +367,17 @@ Json patchedModel(Object? current, Json body, {bool legacyNull = false}) {
     final map = node is Map
         ? Map<String, dynamic>.from(node)
         : <String, dynamic>{};
-    if (deleting && last) {
+    if (created) {
+      final next = child(map[key]);
+      if (next != null || depth == rollback.depth && rollback.present) {
+        map[key] = next;
+      } else {
+        map.remove(key);
+      }
+    } else if (deleting && last) {
       map.remove(key);
     } else if (!deleting || map[key] != null) {
-      map[key] = patch(map[key], depth + 1);
+      map[key] = child(map[key]);
     }
     return map;
   }
