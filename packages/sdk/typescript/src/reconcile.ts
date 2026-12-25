@@ -111,10 +111,21 @@ function inputPaths(
 ) {
   const paths = new Set<string>();
   const submitted = new Set<string>();
-  // A picker or an indexed write can populate an empty collection. Visit
+  // A picker or a write below a collection can populate it. Visit
   // its templates whether we found the template or the input first.
   const selections = new Set<string>();
   const waiting = new Map<string, string[]>();
+  // Every editor in a map checks the same ancestor for emptiness.
+  // Enumerate its keys once per traversal, not once per row.
+  const maps = new WeakMap<JsonObject, string[]>();
+  function rowKeys(rows: JsonObject) {
+    let keys = maps.get(rows);
+    if (!keys) {
+      keys = Object.keys(rows);
+      maps.set(rows, keys);
+    }
+    return keys;
+  }
   // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
@@ -139,9 +150,12 @@ function inputPaths(
       paths.add(bound);
       if (node.component === 'ChoicePicker') markCollection(bound);
       for (const parent of ancestorsOf(bound)) {
-        if (!indexedBelow(bound, parent)) continue;
         const rows = lookup(data, parent);
-        if (rows == null || (Array.isArray(rows) && !rows.length))
+        if (
+          rows == null ||
+          (object(rows) && !rowKeys(rows).length) ||
+          (Array.isArray(rows) && !rows.length && indexedBelow(bound, parent))
+        )
           markCollection(parent);
       }
     }
@@ -165,8 +179,8 @@ function inputPaths(
       if (Array.isArray(rows) && rows.length) {
         for (let i = 0; i < rows.length; i++)
           pending.push([target, prefix + '/' + i]);
-      } else if (object(rows)) {
-        for (const key of Object.keys(rows)) {
+      } else if (object(rows) && rowKeys(rows).length) {
+        for (const key of rowKeys(rows)) {
           if (!key) continue;
           const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
           pending.push([target, prefix + '/' + segment]);
@@ -213,6 +227,8 @@ function draftParents(
   for (const path of current.selections) selections.add(path);
   for (const path of previous.submittedDrafts) old.add(path);
   const candidates = new Set(old);
+  // A closed row creator leaves only its collection mounted in the list.
+  for (const path of prior) if (current.paths.has(path)) candidates.add(path);
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs)) {
     for (const key of Object.keys(previous.data.inputs)) {

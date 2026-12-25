@@ -85,7 +85,7 @@ def _bindings(
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
-    # A picker or an indexed write can populate an empty collection. Visit
+    # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
     selections: set[str] = set()
     waiting: dict[str, list[str]] = {}
@@ -112,13 +112,16 @@ def _bindings(
             if component["component"] == "ChoicePicker":
                 mark_collection(binding)
             for parent in _ancestors(binding):
-                if not _indexed_below(binding, parent):
-                    continue
                 rows = _lookup(data, parent)
                 if (
                     rows is ...
                     or rows is None
-                    or (isinstance(rows, (list, tuple)) and not rows)
+                    or (isinstance(rows, dict) and not rows)
+                    or (
+                        isinstance(rows, (list, tuple))
+                        and not rows
+                        and _indexed_below(binding, parent)
+                    )
                 ):
                     mark_collection(parent)
         submitted.update(_resolve(base, field) for field in scope.submitted)
@@ -137,7 +140,7 @@ def _bindings(
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)) and rows:
                 pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
-            elif isinstance(rows, dict):
+            elif isinstance(rows, dict) and rows:
                 for name in rows:
                     if not name:
                         continue
@@ -173,7 +176,8 @@ def _draft_parents(
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
     old.update(previous.submitted_drafts)
-    candidates = old.copy()
+    # A closed row creator leaves only its collection mounted in the list.
+    candidates = old | (inherited & fields)
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")
     if isinstance(inputs, dict):
