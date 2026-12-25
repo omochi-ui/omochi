@@ -69,13 +69,12 @@ function BasicView({
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
-  const binding = context.componentModel.properties.value;
   // Lit compares HH:mm and the date separately. A server reset that only
   // changes the hidden seconds must also replace incomplete local edits.
   const resetClock = useRef(false);
   useLayoutEffect(() => {
     resetClock.current = true;
-  }, [context, binding, clockValue]);
+  }, [context.dataContext.dataModel, clockValue]);
   // Updating only a constraint must not reset an unfinished local edit.
   useLayoutEffect(() => {
     const element = host.current;
@@ -108,7 +107,7 @@ function BasicView({
     return () => {
       active = false;
     };
-  }, [context, binding, clockValue, clockMin, clockMax]);
+  }, [context, clockValue, clockMin, clockMax]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -525,10 +524,20 @@ export function createV1Catalog(policy: ImagePolicy) {
       ({ props, context }) => {
         const clock = parseClock(props.value);
         const cleared = useRef<string | undefined>(undefined);
-        const binding = context.componentModel.properties.value;
+        // updateComponents may replace the binding object just to change a
+        // limit. Keep the mounted fields and hidden suffix on the same path.
+        const path = context.componentModel.properties.value?.['@path'];
+        const binding = JSON.stringify([
+          context.dataContext.path,
+          typeof path === 'string'
+            ? context.dataContext.resolvePath(path)
+            : null,
+          props.enableDate,
+          props.enableTime,
+        ]);
         useLayoutEffect(() => {
           cleared.current = undefined;
-        }, [context, binding, props.enableDate, props.enableTime]);
+        }, [context.dataContext.dataModel, binding]);
         useLayoutEffect(() => {
           if (props.value !== '') cleared.current = undefined;
         }, [props.value]);
@@ -571,6 +580,7 @@ export function createV1Catalog(policy: ImagePolicy) {
         }
         return (
           <BasicView
+            key={binding}
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={props.enableTime ? editClock : undefined}

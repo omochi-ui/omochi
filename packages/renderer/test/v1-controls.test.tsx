@@ -379,23 +379,66 @@ test('a correction to the current value also resets the displayed time', async (
   await view.submit('23:00:00Z');
 });
 
-test('changing a bound keeps a valid incomplete date and time edit', async (t) => {
+for (const source of ['data', 'component']) {
+  test(`changing a ${source} bound keeps an incomplete clock edit`, async (t) => {
+    const initial = '2026-12-19T10:00:00Z';
+    const view = clockView(
+      '2026-12-20T23:30:00Z',
+      { min: source === 'data' ? { '@path': '/start' } : initial },
+      { start: initial },
+    );
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '');
+    await view.change('date', '2026-12-21');
+    const min = '2026-12-21T11:00:00Z';
+    if (source === 'data') view.update('/start', min);
+    else
+      view.replace([
+        {
+          id: 'when',
+          component: 'DateTimeInput',
+          enableDate: true,
+          enableTime: true,
+          value: { '@path': '/$local/book' },
+          min,
+        },
+      ]);
+    await view.settle();
+    expect(view.field('date').value).toBe('2026-12-21');
+    expect(view.field('time').value).toBe('');
+    expect(view.field('time').min).toBe('11:00');
+    await view.change('time', '16:40');
+    await view.submit('2026-12-21T16:40:00Z');
+  });
+}
+
+test('a cleared time keeps its suffix only on the same binding', async (t) => {
   const view = clockView(
-    '2026-12-20T23:30:00Z',
-    { min: { '@path': '/start' } },
-    { start: '2026-12-19T10:00:00Z' },
+    '17:20:35+09:00',
+    { enableDate: false },
+    { other: '' },
   );
   t.after(view.dispose);
   await view.settle();
-  await view.change('time', '');
-  await view.change('date', '2026-12-21');
-  view.update('/start', '2026-12-21T11:00:00Z');
-  await view.settle();
-  expect(view.field('date').value).toBe('2026-12-21');
-  expect(view.field('time').value).toBe('');
-  expect(view.field('time').min).toBe('11:00');
-  await view.change('time', '16:40');
-  await view.submit('2026-12-21T16:40:00Z');
+  for (const path of ['/$local/book', '/other']) {
+    await view.change('time', '');
+    view.replace([
+      {
+        id: 'when',
+        component: 'DateTimeInput',
+        enableDate: false,
+        enableTime: true,
+        value: { '@path': path },
+        min: '10:00:00',
+      },
+    ]);
+    await view.settle();
+    await view.change('time', '17:50');
+    expect(view.model.get(path)).toBe(
+      path === '/other' ? '17:50' : '17:50:35+09:00',
+    );
+  }
 });
 
 test('a date with no time inside mixed limits restores both fields', async (t) => {
