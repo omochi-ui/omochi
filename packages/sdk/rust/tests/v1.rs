@@ -115,6 +115,8 @@ fn custom_template_call_positions() {
     sites.insert(
         "Badge",
         &[
+            ("checks", "literal"),
+            ("checks.*.condition", "expression"),
             ("label", "expression"),
             ("tap.functionCall", "expression"),
             ("tap.event.context", "fields"),
