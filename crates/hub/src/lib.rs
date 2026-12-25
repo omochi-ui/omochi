@@ -749,9 +749,13 @@ impl Hub {
         loop {
             match read_frame::<_, ServiceFrame>(&mut reader).await? {
                 Some(ServiceFrame::Message { message }) => {
-                    apply_snapshot(&mut snapshot, &routing::prefix(&route, message)?)?;
+                    let message = routing::prefix(&route, message)?;
+                    omochi_protocol::data_path::validate(&message)?;
+                    snapshot.apply(&message)?;
+                    let bytes =
+                        capacity::snapshot_bytes(&snapshot, &route, snapshot_charge.is_some())?;
                     if let Some(charge) = &snapshot_charge {
-                        charge.resize(capacity::snapshot_bytes(&snapshot, true)?)?;
+                        charge.resize(bytes)?;
                     }
                 }
                 Some(ServiceFrame::SnapshotEnd) => break,
@@ -823,6 +827,7 @@ impl Hub {
                 if let Err(error) = capacity::apply_retained(
                     &mut channel.snapshot,
                     &mut channel.snapshot_charge,
+                    &route,
                     &message,
                 ) {
                     // Merged replay size is known only after applying the edit.
@@ -885,13 +890,6 @@ async fn write_gateway_action(
     } else {
         write.await??;
     }
-    Ok(())
-}
-
-fn apply_snapshot(snapshot: &mut A2uiSnapshot, message: &Value) -> Result<()> {
-    omochi_protocol::data_path::validate(message)?;
-    snapshot.apply(message)?;
-    capacity::snapshot_bytes(snapshot, false)?;
     Ok(())
 }
 

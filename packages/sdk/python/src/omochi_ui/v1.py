@@ -436,7 +436,9 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
-            if path in ("checks.*.condition", "@checks.*.condition"):
+            if path == "@checks.*.condition" or (
+                path == "checks.*.condition" and "checks" not in custom
+            ):
                 _validate_check_call(value, catalog)
             # Generated Action sites pair functionCall with an event context.
             action = (
