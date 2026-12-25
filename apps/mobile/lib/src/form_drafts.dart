@@ -45,6 +45,7 @@ class _LiveForm {
   // later edit can outlive the first one when the server confirms a new ID.
   FormCreation? createdSlot(core.DataModel model, String path) {
     if (model.get(path) != null) return null;
+    FormCreation? inherited;
     var prefix = '';
     var depth = 0;
     for (final part in path.split('/').where((part) => part.isNotEmpty)) {
@@ -55,14 +56,26 @@ class _LiveForm {
         if (slot.length == null ||
             slot.present ||
             (int.tryParse(part) ?? -1) >= slot.length!) {
-          return slot;
+          inherited = slot;
         }
       }
-      final parent = model.get(prefix);
       final child = '$prefix/$part';
       if (model.get(child) == null) {
+        // A server patch can add a new branch under a locally created
+        // parent. Only reuse the original when an edit with that history
+        // also created the deepest existing container on this path.
+        if (inherited != null &&
+            (inherited.path == prefix ||
+                originals.entries.any(
+                  (edit) =>
+                      edit.value.creation == inherited &&
+                      edit.key.startsWith('$prefix/'),
+                ))) {
+          return inherited;
+        }
         final present = model.hasPath(child);
         if (present && child == path) return null;
+        final parent = model.get(prefix);
         return (
           path: parent is List && !present ? prefix : child,
           depth: depth,
