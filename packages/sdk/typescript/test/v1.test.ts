@@ -58,6 +58,8 @@ test('custom templates keep @index in arguments and void calls in actions', () =
   const reconciler = new Reconciler([], '1.0');
   const render = () =>
     reconciler.render(declaration, [
+      ['Badge', 'checks', 'literal'],
+      ['Badge', 'checks.*.condition', 'expression'],
       ['Badge', 'label', 'expression'],
       ['Badge', 'tap.functionCall', 'expression'],
       ['Badge', 'tap.event.context', 'fields'],
@@ -167,21 +169,25 @@ test('accessibility hidden accepts booleans, raw paths and boolean bindings', ()
   ui.text('Literal', { accessibility: { hidden: true } });
   ui.text('Path', { accessibility: { hidden: { path: '/hidden' } } });
   ui.text('Bound', { accessibility: { hidden: hidden.bind() } });
+  ui.text('Read', { accessibility: { hidden: hidden.value() } });
   const result = new Reconciler([], '1.0').render(ui.build());
   const update = result[1]!.updateComponents as {
     components: Record<string, JsonValue>[];
   };
   assert.deepEqual(
-    update.components.slice(0, 3).map((item) => item['@accessibility']),
+    update.components.slice(0, 4).map((item) => item['@accessibility']),
     [
       { hidden: true },
       { hidden: { '@path': '/hidden' } },
+      { hidden: { '@path': '/$local/hidden' } },
       { hidden: { '@path': '/$local/hidden' } },
     ],
   );
   const text = ui.local('text', 'false');
   // @ts-expect-error A string binding cannot control visibility.
   ui.text('Invalid', { accessibility: { hidden: text.bind() } });
+  // @ts-expect-error A string expression cannot control visibility.
+  ui.text('Invalid read', { accessibility: { hidden: text.value() } });
 });
 
 test('check bindings accept raw paths, booleans and structured validation results', () => {
@@ -199,6 +205,8 @@ test('check bindings accept raw paths, booleans and structured validation result
       { condition: { path: '/ok' } },
       { condition: ok.bind() },
       { condition: status.bind() },
+      { condition: ok.value() },
+      { condition: status.value() },
     ],
   });
   const result = new Reconciler([], '1.0').render(ui.build());
@@ -209,12 +217,19 @@ test('check bindings accept raw paths, booleans and structured validation result
       { condition: { '@path': '/ok' } },
       { condition: { '@path': '/$local/ok' } },
       { condition: { '@path': '/$local/status' } },
+      { condition: { '@path': '/$local/ok' } },
+      { condition: { '@path': '/$local/status' } },
     ],
   );
   ui.textField('other', {
     label: 'Other',
     // @ts-expect-error A string binding cannot serve as a validation result.
     checks: [{ condition: text.bind() }],
+  });
+  ui.textField('read', {
+    label: 'Read',
+    // @ts-expect-error A string expression cannot serve as a validation result.
+    checks: [{ condition: text.value() }],
   });
 });
 
@@ -268,6 +283,31 @@ test('a rejected Basic declaration leaves the pending data change for retry', ()
       updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
     },
   ]);
+});
+
+test('index scope follows every ordinary path after a Basic batch', () => {
+  const { messages, indexScope } = fixture('snapshot');
+  const create = (components: JsonValue[]) => ({
+    version: '1.0' as const,
+    createSurface: { ...messages[0].createSurface, components },
+  });
+  const snapshot = new A2uiSnapshot();
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  snapshot.apply(create(indexScope.initial));
+  const replay = snapshot.messages();
+  for (const node of indexScope.invalid) {
+    const nodes = indexScope.initial.map((v: { id: string }) =>
+      v.id === node.id ? node : v,
+    );
+    assert.throws(() => new A2uiSnapshot().apply(create(nodes)));
+    assert.throws(() => update([node]));
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  update(indexScope.corrected);
 });
 
 test('validate cycles after overlaying the full Basic batch', () => {

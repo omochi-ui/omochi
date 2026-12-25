@@ -301,6 +301,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                 and bool(node["tabs"])
                 and all(
                     isinstance(tab, dict)
+                    and len(tab) == 2
                     and _string(tab.get("title"))
                     and _child_id(tab.get("child"))
                     for tab in node["tabs"]
@@ -321,6 +322,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                 and isinstance(node.get("options"), (list, tuple))
                 and all(
                     isinstance(option, dict)
+                    and len(option) == 2
                     and _string(option.get("label"))
                     and isinstance(option.get("value"), str)
                     for option in node["options"]
@@ -331,7 +333,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
             return (isinstance(icon, str) and icon in _BASIC_ICONS) or (
                 isinstance(icon, dict)
                 and (
-                    _string(icon.get("svgPath"))
+                    (len(icon) == 1 and _string(icon.get("svgPath")))
                     or ("@path" in icon and _expression(icon))
                 )
             )
@@ -537,6 +539,10 @@ def _expression(value: Any) -> bool:
             or (name == "@index" and "catalogId" not in value)
         )
         and isinstance(value.get("args", {}), dict)
+        and all(
+            isinstance(k, str) and IDENTIFIER.fullmatch(k)
+            for k in value.get("args", {})
+        )
         and isinstance(value.get("catalogId", ""), str)
         and value.keys() <= {"@call", "catalogId", "args"}
     )
@@ -684,25 +690,44 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
+def _uses_index(node: dict[str, Any]) -> bool:
+    # Context keys can be named @call. Only their values are expressions.
+    context = node.get("action", {}).get("event", {}).get("context")
+
+    def has_index(value: Any) -> bool:
+        if isinstance(value, dict):
+            return (value is not context and value.get("@call") == "@index") or any(
+                has_index(v) for v in value.values()
+            )
+        return isinstance(value, (list, tuple)) and any(has_index(v) for v in value)
+
+    return any(has_index(v) for k, v in node.items() if k != "@metadata")
+
+
 def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
-    # Only inspect child sites after validating the Basic properties. Check
-    # disconnected definitions too, since they may become reachable later.
+    # Cycles include template edges and unmounted definitions. Only ordinary
+    # edges propagate a child's need for an index back to its parent.
     graph: TopologicalSorter[str] = TopologicalSorter()
+    ordinary: dict[str, list[str]] = {}
     for key, node in nodes.items():
         children = node.get("children", ())
+        direct = [node[k] for k in ("child", "trigger", "content") if k in node]
+        direct.extend(tab["child"] for tab in node.get("tabs", ()))
         if isinstance(children, dict):
-            children = [children["componentId"]]
-        graph.add(
-            key,
-            *children,
-            *(
-                node[field]
-                for field in ("child", "trigger", "content")
-                if field in node
-            ),
-            *(tab["child"] for tab in node.get("tabs", ())),
-        )
-    graph.prepare()
+            graph.add(key, children["componentId"])
+        else:
+            direct.extend(children)
+        ordinary[key] = direct
+        graph.add(key, *direct)
+    needs_index: set[str] = set()
+    for key in graph.static_order():
+        if key in nodes and (
+            _uses_index(nodes[key])
+            or any(child in needs_index for child in ordinary[key])
+        ):
+            needs_index.add(key)
+    if "root" in needs_index:
+        raise ValueError("@index outside a template")
 
 
 def _components(

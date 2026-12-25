@@ -132,7 +132,30 @@
       ]
     }
   },
+  "indexScope": {
+    "initial": [
+      { "id": "root", "component": "Column", "children": ["list", "label"] },
+      { "id": "list", "component": "List", "children": { "path": "/items", "componentId": "save" } },
+      { "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "input": { "@call": "@index" } } } } },
+      { "id": "label", "component": "Text", "text": "Save", "@metadata": { "extensions": { "data": { "@call": "@index" } } } },
+      { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } }
+    ],
+    "invalid": [
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "root", "component": "Row", "children": ["save", "list"] },
+      { "id": "root", "component": "Tabs", "tabs": [{ "title": "Other", "child": "other" }] }
+    ],
+    "corrected": [
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
+    ]
+  },
   "invalidComponents": [
+    { "id": "root", "component": "Text", "text": { "@call": "omochiNull", "args": { "bad-name": 1 } } },
+    { "id": "root", "component": "Text", "text": { "@call": "formatString", "args": { "value": { "@call": "omochiNull", "args": { "1name": 1 } } } } },
+    { "id": "root", "component": "ChoicePicker", "value": [], "options": [{ "label": "foo", "value": "x", "disabled": true }] },
+    { "id": "root", "component": "Tabs", "tabs": [{ "title": "Item", "child": "item", "disabled": true }] },
+    { "id": "root", "component": "Icon", "name": { "svgPath": "M0 0", "disabled": true } },
     { "id": "root", "component": "Text", "text": { "@call": "openUrl", "args": { "url": "https://example.org/" } } },
     { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": { "@call": "openUrl", "args": { "url": "https://example.org/" } } } } } },
     { "id": "root", "component": "Text", "text": "A", "fontSize": 12 },
