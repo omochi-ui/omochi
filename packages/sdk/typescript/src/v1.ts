@@ -286,7 +286,10 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (path === 'checks.*.condition' || path === '@checks.*.condition')
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
         validateCheckCall(value, catalog);
       // Only generated Action sites pair these names with a context.
       const inAction = (suffix: string) =>

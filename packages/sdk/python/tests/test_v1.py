@@ -74,6 +74,8 @@ class WireTests(unittest.TestCase):
         case = fixture("basic")["customTemplate"]
         declaration = Declaration("main", "urn:test:catalog", node(case["root"]), {})
         sites = (
+            ("Badge", "checks", "literal"),
+            ("Badge", "checks.*.condition", "expression"),
             ("Badge", "label", "expression"),
             ("Badge", "tap.functionCall", "expression"),
             ("Badge", "tap.event.context", "fields"),
@@ -381,6 +383,37 @@ class WireTests(unittest.TestCase):
         for invalid in (True, 10**309, float("nan"), float("inf"), -float("inf")):
             with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
                 render(invalid)
+
+    def test_index_scope_follows_every_ordinary_path(self) -> None:
+        case = fixture("snapshot")
+        scope = case["indexScope"]
+        create = case["messages"][0]["createSurface"]
+        snapshot = A2uiSnapshot()
+
+        def initial(components: list[Any]) -> dict[str, Any]:
+            return {
+                "version": "1.0",
+                "createSurface": {**create, "components": components},
+            }
+
+        def update(components: list[Any]) -> None:
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "updateComponents": {"surfaceId": "main", "components": components},
+                }
+            )
+
+        snapshot.apply(initial(scope["initial"]))
+        replay = snapshot.messages()
+        for node in scope["invalid"]:
+            nodes = [node if v["id"] == node["id"] else v for v in scope["initial"]]
+            with self.assertRaises(ValueError):
+                A2uiSnapshot().apply(initial(nodes))
+            with self.assertRaises(ValueError):
+                update([node])
+            self.assertEqual(snapshot.messages(), replay)
+        update(scope["corrected"])
 
     def test_basic_cycles_use_the_entire_batch(self) -> None:
         case = fixture("snapshot")

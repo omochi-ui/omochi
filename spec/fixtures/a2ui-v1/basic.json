@@ -476,6 +476,15 @@
               "key": "a",
               "component": "Badge",
               "props": {
+                "checks": [
+                  {
+                    "condition": {
+                      "call": "@index",
+                      "args": {},
+                      "returnType": "number"
+                    }
+                  }
+                ],
                 "@checks": [
                   {
                     "condition": {
@@ -512,6 +521,14 @@
     "expected": {
       "component": "Badge",
       "id": "x61",
+      "checks": [
+        {
+          "condition": {
+            "@call": "@index",
+            "args": {}
+          }
+        }
+      ],
       "@checks": [
         {
           "condition": {

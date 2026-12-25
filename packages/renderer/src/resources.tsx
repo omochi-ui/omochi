@@ -20,7 +20,7 @@ import {
   useRef,
   type CSSProperties,
 } from 'react';
-import { clockLimit, limitClock, parseClock } from './clock.js';
+import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -39,6 +39,16 @@ import {
   createComponentImplementation,
   type ReactCatalogComponent,
 } from '@a2ui/react/v0_9';
+
+function restoreClock(
+  element: HTMLElement,
+  clock: ReturnType<typeof parseClock>,
+) {
+  for (const input of element.querySelectorAll('input')) {
+    if (input.type === 'date') input.value = clock?.date ?? '';
+    if (input.type === 'time') input.value = clock?.time ?? '';
+  }
+}
 
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
@@ -59,11 +69,16 @@ function BasicView({
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
+  // Lit compares HH:mm and the date separately. A server reset that only
+  // changes the hidden seconds must also replace incomplete local edits.
+  const resetClock = useRef(false);
+  useLayoutEffect(() => {
+    resetClock.current = true;
+  }, [context.dataContext.dataModel, clockValue]);
+  // Updating only a constraint must not reset an unfinished local edit.
   useLayoutEffect(() => {
     const element = host.current;
     if (!element || clockValue === undefined) return;
-    // Lit compares HH:mm and the date separately. A server reset that only
-    // changes the hidden seconds must also replace incomplete local edits.
     const clock = parseClock(clockValue);
     if (clockValue !== '' && !clock) return;
     let active = true;
@@ -71,20 +86,23 @@ function BasicView({
       if (!active) return;
       const date = element.querySelector<HTMLInputElement>('input[type=date]');
       const time = element.querySelector<HTMLInputElement>('input[type=time]');
+      const day = resetClock.current ? clock?.date : date?.value;
       if (clock) {
         for (const side of ['min', 'max'] as const) {
-          const bound = clockLimit(side === 'min' ? clockMin : clockMax, clock);
-          if (!bound) continue;
-          if (date) date[side] = bound.date;
+          const raw = side === 'min' ? clockMin : clockMax;
+          const bound = clockLimit(raw, clock);
+          if (date) date[side] = bound?.date ?? calendarDate(raw) ?? '';
           if (time)
             time[side] =
-              !date || !bound.date || bound.date === clock.date
+              bound && (!date || !bound.date || bound.date === day)
                 ? bound.time
                 : '';
         }
       }
-      if (date) date.value = clock?.date ?? '';
-      if (time) time.value = clock?.time ?? '';
+      if (resetClock.current) {
+        restoreClock(element, clock);
+        resetClock.current = false;
+      }
     });
     return () => {
       active = false;
@@ -506,10 +524,20 @@ export function createV1Catalog(policy: ImagePolicy) {
       ({ props, context }) => {
         const clock = parseClock(props.value);
         const cleared = useRef<string | undefined>(undefined);
-        const binding = context.componentModel.properties.value;
+        // updateComponents may replace the binding object just to change a
+        // limit. Keep the mounted fields and hidden suffix on the same path.
+        const path = context.componentModel.properties.value?.['@path'];
+        const binding = JSON.stringify([
+          context.dataContext.path,
+          typeof path === 'string'
+            ? context.dataContext.resolvePath(path)
+            : null,
+          props.enableDate,
+          props.enableTime,
+        ]);
         useLayoutEffect(() => {
           cleared.current = undefined;
-        }, [context, binding, props.enableDate, props.enableTime]);
+        }, [context.dataContext.dataModel, binding]);
         useLayoutEffect(() => {
           if (props.value !== '') cleared.current = undefined;
         }, [props.value]);
@@ -543,18 +571,16 @@ export function createV1Catalog(policy: ImagePolicy) {
             props.min,
             props.max,
           );
-          if (next === undefined) {
+          if (next === undefined || next === props.value) {
             // The model stays unchanged, so no render will reset these fields.
-            for (const input of host.querySelectorAll('input')) {
-              if (input.type === 'date') input.value = clock?.date ?? '';
-              if (input.type === 'time') input.value = clock?.time ?? '';
-            }
+            restoreClock(host, clock);
             return;
           }
           props.setValue?.(next);
         }
         return (
           <BasicView
+            key={binding}
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={props.enableTime ? editClock : undefined}

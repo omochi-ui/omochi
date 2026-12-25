@@ -449,9 +449,11 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
         }
         "Tabs" => node["tabs"].as_array().is_some_and(|tabs| {
             !tabs.is_empty()
-                && tabs
-                    .iter()
-                    .all(|tab| string_value(&tab["title"]) && child_id(&tab["child"]))
+                && tabs.iter().all(|tab| {
+                    tab.as_object().is_some_and(|o| o.len() == 2)
+                        && string_value(&tab["title"])
+                        && child_id(&tab["child"])
+                })
         }),
         "ChoicePicker" => {
             (expression(value)
@@ -462,16 +464,19 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
                 && optional("displayStyle", &["checkbox", "chips"])
                 && node.get("filterable").is_none_or(Value::is_boolean)
                 && node["options"].as_array().is_some_and(|options| {
-                    options
-                        .iter()
-                        .all(|opt| string_value(&opt["label"]) && opt["value"].is_string())
+                    options.iter().all(|opt| {
+                        opt.as_object().is_some_and(|o| o.len() == 2)
+                            && string_value(&opt["label"])
+                            && opt["value"].is_string()
+                    })
                 })
         }
         "Icon" => {
             let icon = &node["name"];
             icon.as_str()
                 .is_some_and(|name| BASIC_ICONS.split_ascii_whitespace().any(|s| s == name))
-                || string_value(&icon["svgPath"])
+                || (icon.as_object().is_some_and(|o| o.len() == 1)
+                    && string_value(&icon["svgPath"]))
                 || (icon.get("@path").is_some() && expression(icon))
         }
         _ => true,
@@ -524,7 +529,10 @@ fn expression(value: &Value) -> bool {
         .is_some_and(|name| {
             crate::valid_identifier(name) || (name == "@index" && !obj.contains_key("catalogId"))
         })
-        && obj.get("args").is_none_or(Value::is_object)
+        && obj.get("args").is_none_or(|args| {
+            args.as_object()
+                .is_some_and(|o| o.keys().all(|k| crate::valid_identifier(k)))
+        })
         && obj.get("catalogId").is_none_or(Value::is_string)
         && obj
             .keys()
@@ -689,9 +697,52 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             })
 }
 
+fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    ["child", "trigger", "content"]
+        .into_iter()
+        .filter_map(|key| node.get(key))
+        .chain(
+            node.get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        )
+        .chain(
+            node.get("tabs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|tab| &tab["child"]),
+        )
+        .filter_map(Value::as_str)
+}
+
+fn uses_index(node: &Map<String, Value>) -> bool {
+    fn has_index(value: &Value) -> bool {
+        match value {
+            Value::Object(o) => value["@call"] == "@index" || o.values().any(has_index),
+            Value::Array(a) => a.iter().any(has_index),
+            _ => false,
+        }
+    }
+    node.iter().any(|(key, value)| match key.as_str() {
+        "@metadata" => false,
+        "action" => {
+            has_index(&value["functionCall"])
+                || has_index(&value["event"]["userMessage"])
+                || value["event"]["context"]
+                    .as_object()
+                    .is_some_and(|o| o.values().any(has_index))
+        }
+        _ => has_index(value),
+    })
+}
+
 // Last definition wins across batches. Only traverse validated Basic child
 // sites, including definitions that could become reachable in a later update.
-pub(crate) fn acyclic_basic_tree<'a>(nodes: impl Iterator<Item = &'a Map<String, Value>>) -> bool {
+pub(crate) fn validate_basic_tree<'a>(
+    nodes: impl Iterator<Item = &'a Map<String, Value>>,
+) -> std::result::Result<(), &'static str> {
     let nodes: HashMap<_, _> = nodes
         .map(|node| (node["id"].as_str().unwrap(), node))
         .collect();
@@ -711,30 +762,30 @@ pub(crate) fn acyclic_basic_tree<'a>(nodes: impl Iterator<Item = &'a Map<String,
                 continue;
             }
             if !active.insert(id) {
-                return false;
+                return Err("cyclic Basic child reference");
             }
             pending.push((id, true));
-            let mut visit = |child: &'a Value| pending.push((child.as_str().unwrap(), false));
-            for key in ["child", "trigger", "content"] {
-                if let Some(child) = node.get(key) {
-                    visit(child);
-                }
-            }
-            if let Some(children) = node.get("children") {
-                if let Some(ids) = children.as_array() {
-                    ids.iter().for_each(&mut visit);
-                } else {
-                    visit(&children["componentId"]);
-                }
-            }
-            if let Some(tabs) = node.get("tabs").and_then(Value::as_array) {
-                for tab in tabs {
-                    visit(&tab["child"]);
-                }
+            pending.extend(ordinary_children(node).map(|child| (child, false)));
+            if let Some(template) = node.get("children").and_then(|v| v["componentId"].as_str()) {
+                pending.push((template, false));
             }
         }
     }
-    true
+    // A node can have both a template parent and an ordinary parent.
+    // Check every definition reachable from root without crossing a template.
+    let mut ordinary = vec!["root"];
+    done.clear();
+    while let Some(id) = ordinary.pop() {
+        let Some(node) = nodes.get(id) else { continue };
+        if !done.insert(id) {
+            continue;
+        }
+        if uses_index(node) {
+            return Err("@index outside a template");
+        }
+        ordinary.extend(ordinary_children(node));
+    }
+    Ok(())
 }
 
 fn validate_nodes(
@@ -759,16 +810,15 @@ fn validate_nodes(
             return Err(invalid());
         }
     }
-    if catalog == BASIC_V1
-        && !acyclic_basic_tree(
+    if catalog == BASIC_V1 {
+        validate_basic_tree(
             retained
                 .iter()
                 .map(|(_, node)| node)
                 .chain(nodes)
                 .filter_map(Value::as_object),
         )
-    {
-        return Err(Error::Protocol("cyclic Basic child reference".into()));
+        .map_err(|reason| Error::Protocol(reason.into()))?;
     }
     Ok(())
 }

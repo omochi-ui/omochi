@@ -254,7 +254,9 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if matches!(path, "checks.*.condition" | "@checks.*.condition") {
+        if path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
+        {
             validate_check_call(value, catalog)?;
         }
         // Only generated Action sites pair these names with a context.

@@ -1,0 +1,27 @@
+import json
+
+from catalog import BINDINGROLES, BindingRolesUI
+from omochi_ui.reconcile import Reconciler
+
+ui = BindingRolesUI("main", BINDINGROLES, lambda *args: "unused")
+label = {"path": "/literal"}
+caption = {"path": "/title"}
+ui.component("Panel", key="a", caption=caption, label=label, name="add", targets=False)
+ui.component(
+    "Panel",
+    key="b",
+    caption={"path": "/name"},
+    label=label,
+    name={"path": "/icon"},
+    targets=["a"],
+)
+ui.component(
+    "Panel",
+    key="c",
+    caption=caption,
+    label=label,
+    name={"svgPath": {"path": "/svg"}},
+    targets={"componentId": "a", "path": "/rows"},
+)
+messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)
+print(json.dumps(messages[1]["updateComponents"]))
