@@ -236,19 +236,23 @@ fn resource_id(base: &str, name: &str) -> String {
 
 struct Document<'a> {
     path: &'a Path,
-    root_id: &'a str,
+    root_id: String,
     resources: BTreeMap<String, &'a Value>,
 }
 
 impl<'a> Document<'a> {
     fn new(path: &'a Path, root: &'a Value) -> Result<Self> {
-        let root_id = root["$id"].as_str().unwrap_or("").trim_end_matches('#');
+        // Without an absolute $id, relative resource names start at the
+        // retrieval URI. Nested names can then retain their parent directory.
+        let file = url::Url::from_file_path(std::path::absolute(path)?)
+            .map_err(|_| anyhow::anyhow!("invalid catalog path: {}", path.display()))?;
+        let root_id = resource_id(file.as_str(), root["$id"].as_str().unwrap_or(""));
         let mut doc = Self {
             path,
-            root_id,
-            resources: BTreeMap::from([(root_id.to_owned(), root)]),
+            root_id: root_id.clone(),
+            resources: BTreeMap::from([(root_id.clone(), root)]),
         };
-        let mut pending = vec![(root, root_id.to_owned())];
+        let mut pending = vec![(root, root_id)];
         while let Some((schema, mut base)) = pending.pop() {
             let Some(object) = schema.as_object() else {
                 continue;
@@ -405,7 +409,7 @@ impl<'a> Document<'a> {
 
 fn resolve(document: &Value, path: &Path) -> Result<Value> {
     let doc = Document::new(path, document)?;
-    doc.resolve(document, doc.root_id, &BTreeSet::new(), 0)
+    doc.resolve(document, &doc.root_id, &BTreeSet::new(), 0)
 }
 
 fn annotations_only(schema: &Value) -> bool {
@@ -1717,6 +1721,19 @@ mod tests {
         catalog["properties"]["label"]["$ref"] =
             json!("https://example.com#/$defs/library/$defs/DynamicString");
         check(&catalog);
+    }
+
+    #[test]
+    fn nested_relative_resource_ids_use_the_catalog_file_as_base() {
+        let input = json!({
+            "$defs": {"bucket": {
+                "$id": "schemas/bucket.json",
+                "$defs": {"library": {"$id":"library.json","$defs":{"Text":{"type":"string"}}}}
+            }},
+            "properties":{"label":{"$ref":"schemas/library.json#/$defs/Text"}}
+        });
+        let resolved = resolve(&input, Path::new("input.json")).unwrap();
+        assert_eq!(resolved["properties"]["label"]["type"], "string");
     }
 
     #[test]
