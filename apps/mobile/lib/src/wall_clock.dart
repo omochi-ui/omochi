@@ -14,6 +14,27 @@ DateTime _onDay(DateTime day, DateTime clock) => DateTime.utc(
   clock.microsecond,
 );
 
+class _Time implements Comparable<_Time> {
+  const _Time(this.stamp, this.seconds);
+
+  final DateTime stamp;
+  final String seconds;
+
+  @override
+  int compareTo(_Time other) {
+    final order = stamp.compareTo(other.stamp);
+    if (order != 0) return order;
+    // DateTime retained the first six digits of :ss.ffffff. Compare the
+    // remaining digits as written, padding shorter fractions with zeros.
+    for (var i = 10; i < seconds.length || i < other.seconds.length; i++) {
+      final a = i < seconds.length ? seconds.codeUnitAt(i) : 0x30;
+      final b = i < other.seconds.length ? other.seconds.codeUnitAt(i) : 0x30;
+      if (a != b) return a - b;
+    }
+    return 0;
+  }
+}
+
 class _Limit {
   const _Limit(this.stamp, {this.daily = false, this.seconds});
 
@@ -22,10 +43,11 @@ class _Limit {
   // A calendar-only limit leaves the selected time of day intact.
   final String? seconds;
 
-  DateTime at(DateTime value) {
-    if (daily) return _onDay(value, stamp);
-    if (seconds == null) return _onDay(stamp, value);
-    return stamp;
+  _Time at(_Time value) {
+    if (seconds == null) {
+      return _Time(_onDay(stamp, value.stamp), value.seconds);
+    }
+    return _Time(daily ? _onDay(value.stamp, stamp) : stamp, seconds!);
   }
 }
 
@@ -56,8 +78,9 @@ class WallClock {
     _lower = _bound(min);
     _upper = _bound(max);
     final first = firstDay;
-    if (first != null && lastDay != null && first.isAfter(_upper!.at(first))) {
-      _lower = _upper = null;
+    if (first != null && lastDay != null) {
+      final start = _Time(first, _lower!.seconds ?? '');
+      if (start.compareTo(_upper!.at(start)) > 0) _lower = _upper = null;
     }
   }
 
@@ -95,42 +118,47 @@ class WallClock {
 
   // Both editing and draft restoration compare against the same limits,
   // including the seconds hidden by the picker.
-  ({DateTime stamp, String seconds})? _clamp(DateTime value) {
+  _Time? _clamp(DateTime picked) {
+    var value = _Time(picked, _seconds);
     // A date-only limit covers its entire day. Compare dates first, so
     // that a separate time limit can still clamp within the boundary day.
     final lower = _lower;
     final upper = _upper;
-    if (lower != null && lower.seconds == null && value.isBefore(lower.stamp)) {
+    if (lower != null &&
+        lower.seconds == null &&
+        value.stamp.isBefore(lower.stamp)) {
       value = lower.at(value);
     }
-    if (upper != null && upper.seconds == null && value.isAfter(upper.stamp)) {
+    if (upper != null &&
+        upper.seconds == null &&
+        value.stamp.isAfter(upper.stamp)) {
       value = upper.at(value);
     }
     final start = lower?.seconds == null ? null : lower!.at(value);
     final end = upper?.seconds == null ? null : upper!.at(value);
-    _Limit? limit;
-    if (start != null && end != null && start.isAfter(end)) {
+    if (start != null && end != null && start.compareTo(end) > 0) {
       // A mixed daily/dated pair can leave a day with no permitted time.
       if (!_lower!.daily || !_upper!.daily) return null;
       // A reversed pair of daily bounds spans midnight. Only the open
       // interval from end to start is outside the range.
-      if (value.isBefore(start) && value.isAfter(end)) {
-        limit = start.difference(value) < value.difference(end)
-            ? _lower
-            : _upper;
+      if (value.compareTo(start) < 0 && value.compareTo(end) > 0) {
+        return start.stamp.difference(value.stamp) <
+                value.stamp.difference(end.stamp)
+            ? start
+            : end;
       }
-    } else if (start != null && value.isBefore(start)) {
-      limit = _lower;
-    } else if (end != null && value.isAfter(end)) {
-      limit = _upper;
+    } else if (start != null && value.compareTo(start) < 0) {
+      return start;
+    } else if (end != null && value.compareTo(end) > 0) {
+      return end;
     }
-    return (
-      stamp: limit?.at(value) ?? value,
-      seconds: limit?.seconds ?? _seconds,
-    );
+    return value;
   }
 
-  bool get inRange => initial != null && _clamp(initial!)?.stamp == initial;
+  bool _matchesInitial(_Time? value) =>
+      initial != null && value?.compareTo(_Time(initial!, _seconds)) == 0;
+
+  bool get inRange => initial != null && _matchesInitial(_clamp(initial!));
 
   String? combine(DateTime day, int hour, int minute) {
     final picked = DateTime.utc(
@@ -145,7 +173,7 @@ class WallClock {
     );
     final bounded = _clamp(picked);
     if (bounded == null) return null;
-    if (bounded.stamp == initial) return raw;
+    if (_matchesInitial(bounded)) return raw;
     final stamp = bounded.stamp.toIso8601String();
     final calendar = stamp.substring(0, 10);
     if (!time) return calendar;

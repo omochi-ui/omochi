@@ -7,6 +7,7 @@ import 'package:omochi_mobile/src/app.dart';
 import 'package:omochi_mobile/src/form_drafts.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
+import 'package:omochi_mobile/src/wall_clock.dart';
 
 import 'mobile_rendering_test.dart' show session;
 import 'scoped_renderer_test.dart' show TestClient, TestScope;
@@ -877,7 +878,35 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test('sub-microsecond limits apply even when the displayed minute stays unchanged', () {
+    final day = DateTime.utc(2026, 12, 21);
+    for (final lower in [true, false]) {
+      const bound = '15:30:35.1234561Z';
+      final value = lower ? '15:30:35.12345609Z' : '15:30:35.1234569Z';
+      WallClock clock(String source) => WallClock(
+        source,
+        enableDate: false,
+        time: true,
+        min: lower ? bound : null,
+        max: lower ? null : bound,
+      );
+      expect(clock(value).inRange, isFalse);
+      expect(clock(value).combine(day, 15, 30), bound);
+      const equivalent = '15:30:35,1234561000Z';
+      expect(clock(equivalent).inRange, isTrue);
+      expect(clock(equivalent).combine(day, 15, 30), equivalent);
+    }
+  });
+
   for (final (initial, min, max, hour, minute, expected) in [
+    (
+      '14:20:35.1234569Z',
+      null,
+      '15:30:35.1234561Z',
+      15,
+      30,
+      '15:30:35.1234561Z',
+    ),
     ('2026-12-21T14:20:35Z', null, '15:30:00Z', 15, 30, '2026-12-21T15:30:00Z'),
     (
       '2026-12-21T14:20:35Z',
@@ -977,6 +1006,7 @@ void main() {
     'restored max',
     'raise min',
     'computed max',
+    'fractional max',
   ]) {
     testWidgets('check restored times against dynamic limits ($change)', (
       tester,
@@ -984,6 +1014,8 @@ void main() {
       final client = TestClient();
       final hub = session(client);
       await hub.startNative();
+      final fractional = change == 'fractional max';
+      final original = fractional ? '09:00:35.1234569Z' : '09:00:00Z';
       void replay(bool fresh) {
         client.scope = TestScope(fresh ? 'fresh' : 'old');
         client.onMessage(
@@ -1026,15 +1058,16 @@ void main() {
               textComponent('label', 'Save'),
             ],
             data: {
-              'time': '09:00:00Z',
+              'time': original,
               'note': 'before',
               'lower': fresh && change == 'raise min'
                   ? '08:45:00Z'
                   : '08:00:00Z',
-              'upper':
-                  fresh && (change == 'lower max' || change == 'computed max')
-                  ? '12:00:00Z'
-                  : '18:00:00Z',
+              'upper': switch (fresh ? change : null) {
+                'fractional max' => '17:00:35.1234561Z',
+                'lower max' || 'computed max' => '12:00:00Z',
+                _ => '18:00:00Z',
+              },
             },
           ),
         );
@@ -1046,7 +1079,7 @@ void main() {
       await pickTime(tester, hour: early ? 8 : 17, minute: early ? 30 : 0);
       expect(
         hub.contextForSurface(counterId).dataModel.get('/time'),
-        early ? '08:30:00Z' : '17:00:00Z',
+        original.replaceRange(0, 5, early ? '08:30' : '17:00'),
       );
       final fields = find.byType(modern.TextField);
       await tester.enterText(fields.first, 'memo');
@@ -1071,7 +1104,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         client.scope!.actions.single['action']['context']['input'],
-        change == 'none' ? '17:00:00Z' : '09:00:00Z',
+        change == 'none' ? '17:00:00Z' : original,
       );
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
