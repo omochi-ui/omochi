@@ -176,153 +176,194 @@ fn upper_first(s: &str) -> String {
         .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
         .unwrap_or_default()
 }
-fn resolve(
-    value: &Value,
-    document: &Value,
-    document_path: &Path,
-    stack: &BTreeSet<(PathBuf, String)>,
-    depth: usize,
-) -> Result<Value> {
-    if depth > 128 {
-        bail!("schema reference nesting exceeds 128");
-    }
-    let Some(object) = value.as_object() else {
-        return Ok(value.clone());
-    };
-    // An absolute self-reference names the current document even when its
-    // definition has the same name as a symbolic common type.
-    let local_reference = value["$ref"].as_str().and_then(|reference| {
-        let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-        let file = if document["$id"]
-            .as_str()
-            .is_some_and(|id| id.trim_end_matches('#') == file)
+
+const COMMON_1: &str = "https://a2ui.org/specification/v1_0/common_types.json";
+const COMMON_09: &str = "https://a2ui.org/specification/v0_9/common_types.json";
+
+fn common_name(reference: &str) -> Option<&str> {
+    let (id, name) = reference.split_once("#/$defs/")?;
+    (matches!(id, COMMON_1 | COMMON_09)
+        && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable")))
+    .then_some(name)
+}
+
+// Both resource indexing and reference expansion must ignore literal JSON
+// (including default, examples and objects whose property names are keywords).
+enum Schemas {
+    Map,
+    Array,
+    Single,
+    None,
+}
+
+fn schemas(key: &str, value: &Value) -> Schemas {
+    match key {
+        "components" | "$defs" | "definitions" | "properties" | "patternProperties"
+        | "dependentSchemas" | "dependencies"
+            if value.is_object() =>
         {
-            ""
-        } else {
-            file
+            Schemas::Map
+        }
+        "allOf" | "anyOf" | "oneOf" | "prefixItems" | "items" if value.is_array() => Schemas::Array,
+        "items"
+        | "additionalItems"
+        | "additionalProperties"
+        | "unevaluatedItems"
+        | "unevaluatedProperties"
+        | "contains"
+        | "propertyNames"
+        | "not"
+        | "if"
+        | "then"
+        | "else"
+        | "contentSchema" => Schemas::Single,
+        _ => Schemas::None,
+    }
+}
+
+struct Document<'a> {
+    path: &'a Path,
+    resources: BTreeMap<&'a str, &'a Value>,
+}
+
+impl<'a> Document<'a> {
+    fn new(path: &'a Path, root: &'a Value) -> Result<Self> {
+        let mut doc = Self {
+            path,
+            resources: BTreeMap::new(),
         };
-        (!file.starts_with("http:") && !file.starts_with("https:"))
-            .then_some((reference, file, fragment))
-    });
-    if let Some((reference, filename, fragment)) = local_reference {
-        let path = if filename.is_empty() {
-            None
+        let mut pending = vec![root];
+        while let Some(schema) = pending.pop() {
+            let Some(object) = schema.as_object() else {
+                continue;
+            };
+            if let Some(id) = schema["$id"].as_str()
+                && doc
+                    .resources
+                    .insert(id.trim_end_matches('#'), schema)
+                    .is_some()
+            {
+                bail!("duplicate schema resource: {id}");
+            }
+            for (key, value) in object {
+                match schemas(key, value) {
+                    Schemas::Map => pending.extend(value.as_object().unwrap().values()),
+                    Schemas::Array => pending.extend(value.as_array().unwrap()),
+                    Schemas::Single => pending.push(value),
+                    Schemas::None => {}
+                }
+            }
+        }
+        Ok(doc)
+    }
+
+    fn resolve(
+        &self,
+        value: &Value,
+        resource: &Value,
+        stack: &BTreeSet<(PathBuf, String)>,
+        depth: usize,
+    ) -> Result<Value> {
+        if depth > 128 {
+            bail!("schema reference nesting exceeds 128");
+        }
+        let Some(object) = value.as_object() else {
+            return Ok(value.clone());
+        };
+        let resource = if value["$id"].is_string() {
+            value
         } else {
-            Some(
-                document_path
+            resource
+        };
+        if let Some(reference) = value["$ref"].as_str() {
+            let (file, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+            if !fragment.is_empty() && !fragment.starts_with('/') {
+                bail!("unsupported JSON Schema fragment: #{fragment}");
+            }
+            // Siblings belong to the referring document, including relative refs.
+            let mut siblings = object.clone();
+            siblings.remove("$ref");
+            let siblings = self.resolve(&Value::Object(siblings), resource, stack, depth + 1)?;
+            let path;
+            let external;
+            let source;
+            let (doc, root) = if file.is_empty() {
+                (self, resource)
+            } else if let Some(root) = self.resources.get(file) {
+                (self, *root)
+            } else if common_name(reference).is_some() {
+                return Ok(compose_reference(json!({"$ref": reference}), siblings));
+            } else {
+                if file.starts_with("http:") || file.starts_with("https:") {
+                    bail!("unresolved schema reference {reference}");
+                }
+                path = self
+                    .path
                     .parent()
                     .context("schema document has no parent directory")?
-                    .join(filename)
+                    .join(file)
                     .canonicalize()
-                    .with_context(|| format!("unresolved schema reference {reference}"))?,
-            )
-        };
-        let external;
-        let doc = if let Some(path) = &path {
-            external = serde_json::from_slice::<Value>(&std::fs::read(path)?)?;
-            &external
-        } else {
-            document
-        };
-        let target_path = path.as_deref().unwrap_or(document_path);
-        let key = (target_path.to_path_buf(), fragment.to_owned());
-        let mut target_stack = stack.clone();
-        if !target_stack.insert(key) {
-            bail!("circular schema reference: {reference}");
-        }
-        if !fragment.is_empty() && !fragment.starts_with('/') {
-            bail!("unsupported JSON Schema fragment: #{fragment}");
-        }
-        let resolved = doc
-            .pointer(fragment)
-            .with_context(|| format!("unresolved JSON Schema fragment: #{fragment}"))?;
-        resolved
-            .as_object()
-            .context("schema reference must resolve to an object")?;
-        // Siblings belong to the referring document, including relative refs.
-        let siblings = Value::Object(
-            object
-                .iter()
-                .filter(|(key, _)| *key != "$ref")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        );
-        let siblings = resolve(&siblings, document, document_path, stack, depth + 1)?;
-        // A vendored common type has the same identity as its official URL.
-        // Check the actual target first, and leave unrelated local definitions
-        // (including ones also named Child) to the ordinary resolver.
-        if let Some(
-            id @ ("https://a2ui.org/specification/v1_0/common_types.json"
-            | "https://a2ui.org/specification/v0_9/common_types.json"),
-        ) = doc["$id"].as_str()
-            && let Some(name) = fragment.strip_prefix("/$defs/")
-            && (common_type(name).is_some() || matches!(name, "ComponentCommon" | "Checkable"))
-        {
-            // Keep the declared type for partial properties/items siblings.
-            let siblings = normalize_conjunction(siblings, known_type(resolved));
-            return Ok(compose_reference(
-                json!({"$ref":format!("{id}#{fragment}")}),
-                siblings,
-            ));
-        }
-        let target = resolve(resolved, doc, target_path, &target_stack, depth + 1)?;
-        return Ok(compose_reference(target, siblings));
-    }
-    object
-        .iter()
-        .map(|(k, v)| {
-            // Schema maps contain arbitrary names, which may themselves be
-            // keywords such as `default`, `examples`, or even `$ref`.
-            let child = match k.as_str() {
-                "components" | "$defs" | "definitions" | "properties" | "patternProperties"
-                | "dependentSchemas" | "dependencies"
-                    if v.is_object() =>
-                {
-                    Value::Object(
-                        v.as_object()
-                            .unwrap()
-                            .iter()
-                            .map(|(name, schema)| {
-                                Ok((
-                                    name.clone(),
-                                    resolve(schema, document, document_path, stack, depth + 2)?,
-                                ))
-                            })
-                            .collect::<Result<Map<_, _>>>()?,
-                    )
-                }
-                "allOf" | "anyOf" | "oneOf" | "prefixItems" | "items" if v.is_array() => {
-                    Value::Array(
-                        v.as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|schema| {
-                                resolve(schema, document, document_path, stack, depth + 2)
-                            })
-                            .collect::<Result<Vec<_>>>()?,
-                    )
-                }
-                "items"
-                | "additionalItems"
-                | "additionalProperties"
-                | "unevaluatedItems"
-                | "unevaluatedProperties"
-                | "contains"
-                | "propertyNames"
-                | "not"
-                | "if"
-                | "then"
-                | "else"
-                | "contentSchema" => resolve(v, document, document_path, stack, depth + 1)?,
-                // Annotation and validation data (default/examples/enum/const),
-                // and unknown extension values, are not embedded schemas.
-                _ => v.clone(),
+                    .with_context(|| format!("unresolved schema reference {reference}"))?;
+                external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
+                source = Document::new(&path, &external)?;
+                (&source, &external)
             };
-            Ok((k.clone(), child))
-        })
-        .collect::<Result<Map<_, _>>>()
-        .map(Value::Object)
+            let id = root["$id"].as_str().unwrap_or("").trim_end_matches('#');
+            let identity = format!("{id}#{fragment}");
+            let mut target_stack = stack.clone();
+            if !target_stack.insert((doc.path.to_path_buf(), identity.clone())) {
+                bail!("circular schema reference: {reference}");
+            }
+            let resolved = root
+                .pointer(fragment)
+                .with_context(|| format!("unresolved JSON Schema fragment: #{fragment}"))?;
+            resolved
+                .as_object()
+                .context("schema reference must resolve to an object")?;
+            if common_name(&identity).is_some() {
+                return Ok(compose_reference(
+                    json!({"$ref": identity}),
+                    normalize_conjunction(siblings, known_type(resolved)),
+                ));
+            }
+            let target = doc.resolve(resolved, root, &target_stack, depth + 1)?;
+            return Ok(compose_reference(target, siblings));
+        }
+        let child = |schema: &Value| self.resolve(schema, resource, stack, depth + 2);
+        object
+            .iter()
+            .map(|(key, value)| {
+                let result = match schemas(key, value) {
+                    Schemas::Map => Value::Object(
+                        value
+                            .as_object()
+                            .unwrap()
+                            .iter()
+                            .map(|(name, schema)| Ok((name.clone(), child(schema)?)))
+                            .collect::<Result<_>>()?,
+                    ),
+                    Schemas::Array => Value::Array(
+                        value
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(child)
+                            .collect::<Result<_>>()?,
+                    ),
+                    Schemas::Single => self.resolve(value, resource, stack, depth + 1)?,
+                    Schemas::None => value.clone(),
+                };
+                Ok((key.clone(), result))
+            })
+            .collect::<Result<_>>()
+            .map(Value::Object)
+    }
 }
+
+fn resolve(document: &Value, path: &Path) -> Result<Value> {
+    Document::new(path, document)?.resolve(document, document, &BTreeSet::new(), 0)
+}
+
 fn annotations_only(schema: &Value) -> bool {
     schema.as_object().is_some_and(|object| {
         object.keys().all(|key| {
@@ -452,6 +493,28 @@ fn enum_matches_type(schema: &Value) -> bool {
             })
     })
 }
+fn map_binding_constraints(schema: &mut Value) {
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+        && let Some(path) = properties.remove("@path")
+    {
+        add_component_property(properties, "path", path);
+    }
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        for key in required {
+            if key == "@path" {
+                *key = json!("path");
+            }
+        }
+    }
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        if let Some(layers) = schema.get_mut(keyword).and_then(Value::as_array_mut) {
+            for layer in layers {
+                map_binding_constraints(layer);
+            }
+        }
+    }
+}
+
 // A local $ref and its siblings are conjunctive in JSON Schema 2020-12.
 // Use the same normalization as ordinary property and array-item schemas.
 fn compose_reference(mut target: Value, mut siblings: Value) -> Value {
@@ -461,8 +524,15 @@ fn compose_reference(mut target: Value, mut siblings: Value) -> Value {
     if annotations_only(&target) {
         return siblings;
     }
+    // DataBinding is one value in the SDK ("path") and on the wire
+    // ("@path"). Apply constraints in the same spelling as the SDK type.
+    let binding = target["$ref"].as_str().and_then(common_name) == Some("DataBinding");
+    if binding {
+        map_binding_constraints(&mut siblings);
+    }
     let kind = known_type(&target)
         .or_else(|| known_type(&siblings))
+        .or(binding.then_some("object"))
         .map(str::to_owned);
     target = normalize_conjunction(target, kind.as_deref());
     siblings = normalize_conjunction(siblings, kind.as_deref());
@@ -527,8 +597,8 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
         return Ok(["unknown", "Any", "Value"][lang as usize].into());
     }
     if let Some(reference) = schema["$ref"].as_str() {
-        let name = reference.rsplit('/').next().unwrap();
-        let mapped = common_type(name)
+        let mapped = common_name(reference)
+            .and_then(common_type)
             .with_context(|| format!("unsupported schema reference: {reference}"))?;
         return Ok(mapped[lang as usize].into());
     }
@@ -737,7 +807,7 @@ fn collect_properties(
         }
     }
     if let Some(reference) = schema["$ref"].as_str() {
-        if reference.ends_with("/ComponentCommon") {
+        if common_name(reference) == Some("ComponentCommon") {
             add_component_property(
                 properties,
                 if declares_property(root, "accessibility")
@@ -749,7 +819,7 @@ fn collect_properties(
                 },
                 json!({"$ref":"https://a2ui.org/specification/v0_9/common_types.json#/$defs/AccessibilityAttributes"}),
             );
-        } else if reference.ends_with("/Checkable") {
+        } else if common_name(reference) == Some("Checkable") {
             add_component_property(
                 properties,
                 if declares_property(root, "checks") || declares_property(root, "@checks") {
@@ -911,7 +981,7 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
 }
 // Only symbolic references assign a wire role. Annotations and arbitrary JSON are opaque.
 fn wire_role(schema: &Value) -> Option<&'static str> {
-    match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+    match schema["$ref"].as_str().and_then(common_name) {
         Some("ChildList") => Some("children"),
         Some("ComponentId" | "Child") => Some("child"),
         Some(
@@ -1056,43 +1126,44 @@ fn collect_layers<'a>(
     Ok(())
 }
 
+// Expression conversion recursively visits the values of plain objects.
+// A required field distinct from a binding or call discriminates this form
+// (e.g. Basic Icon.name.svgPath). Never promote arbitrary literal fields.
+fn expression_fields(schema: &Value, sites: &Sites, path: &str) -> bool {
+    let Some(properties) = schema["properties"].as_object() else {
+        return false;
+    };
+    schema["type"] == "object"
+        && schema
+            .get("additionalProperties")
+            .is_none_or(|extra| extra == false)
+        && schema.get("patternProperties").is_none()
+        && schema["required"].as_array().is_some_and(|keys| {
+            keys.iter().any(|key| {
+                key.as_str().is_some_and(|key| {
+                    properties.contains_key(key)
+                        && !matches!(key, "path" | "call" | "args" | "returnType" | "catalogId")
+                })
+            })
+        })
+        && properties.len() == sites.len()
+        && properties.keys().all(|key| {
+            !key.starts_with('@')
+                && sites.get(&format!("{path}.{}", site_segment(key))) == Some(&"expression")
+        })
+}
+
 fn union_layers<'a>(
     alternatives: &[&'a Value],
     keyword: &str,
     path: &str,
     layers: &[&'a Value],
 ) -> Result<Option<Vec<&'a Value>>> {
-    // Array items and object fields occupy disjoint paths in every SDK.
-    // Compare branches of the same shape before combining their sites.
-    if alternatives
+    let binding = alternatives
         .iter()
-        .all(|branch| matches!(known_type(branch), Some("array" | "object")))
-    {
-        let (arrays, objects): (Vec<_>, Vec<_>) = alternatives
-            .iter()
-            .copied()
-            .partition(|branch| known_type(branch) == Some("array"));
-        if !arrays.is_empty() && !objects.is_empty() {
-            let mut combined = layers.to_vec();
-            for (array, group) in [(true, arrays), (false, objects)] {
-                if let Some(candidate) = union_layers(&group, keyword, path, layers)? {
-                    let added = &candidate[layers.len()..];
-                    // A conversion at the root (e.g. DataBinding) would
-                    // consume both shapes before the SDK visits their fields.
-                    for site in conversion_sites(added, path)?.keys() {
-                        let suffix = &site[path.len()..];
-                        if suffix.is_empty() || suffix.starts_with(".*") != array {
-                            bail!("{path}: ambiguous {keyword} wire roles");
-                        }
-                    }
-                    combined.extend_from_slice(added);
-                }
-            }
-            return Ok(Some(combined));
-        }
-    }
-    let mut selected = None;
+        .any(|branch| branch["$ref"].as_str().and_then(common_name) == Some("DataBinding"));
     let mut literal_string = false;
+    let mut candidates = Vec::new();
     for branch in alternatives {
         let mut candidate = layers.to_vec();
         collect_layers(&[branch], path, &mut candidate)?;
@@ -1103,21 +1174,49 @@ fn union_layers<'a>(
             literal_string |= allows_string;
             continue;
         }
-        if let Some((_, common)) = &selected {
+        if binding && expression_fields(branch, &sites, path) {
+            continue;
+        }
+        candidates.push((known_type(branch), candidate, sites));
+    }
+
+    // Ignore conversion-free scalars before dispatching by shape. Array
+    // items and object fields occupy disjoint paths in all three SDKs.
+    let containers = candidates
+        .iter()
+        .all(|(kind, _, _)| matches!(kind, Some("array" | "object")))
+        && candidates.iter().any(|(kind, _, _)| *kind == Some("array"))
+        && candidates
+            .iter()
+            .any(|(kind, _, _)| *kind == Some("object"));
+    let mut selected = BTreeMap::new();
+    let mut combined = layers.to_vec();
+    for (kind, candidate, sites) in candidates {
+        let array = containers && kind == Some("array");
+        if let Some(common) = selected.get(&array) {
             if common != &sites {
                 bail!("{path}: ambiguous {keyword} wire roles");
             }
-        } else {
-            selected = Some((candidate, sites));
+            continue;
         }
-    }
-    if let Some((candidate, sites)) = selected {
         if literal_string && sites.get(path) == Some(&"child") {
             bail!("{path}: ambiguous {keyword} wire roles");
         }
-        return Ok(Some(candidate));
+        let added = &candidate[layers.len()..];
+        if containers {
+            // A root conversion would consume both shapes before the SDK
+            // visits their fields.
+            for site in conversion_sites(added, path)?.keys() {
+                let suffix = &site[path.len()..];
+                if suffix.is_empty() || suffix.starts_with(".*") != array {
+                    bail!("{path}: ambiguous {keyword} wire roles");
+                }
+            }
+        }
+        selected.insert(array, sites);
+        combined.extend_from_slice(added);
     }
-    Ok(None)
+    Ok((combined.len() > layers.len()).then_some(combined))
 }
 
 fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
@@ -1168,7 +1267,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
         if let Some(role) = wire_role(schema) {
             add_site(out, path.into(), role)?;
         }
-        match schema["$ref"].as_str().and_then(|r| r.rsplit('/').next()) {
+        match schema["$ref"].as_str().and_then(common_name) {
             Some("Action") => {
                 add_site(out, format!("{path}.functionCall"), "expression")?;
                 add_site(out, format!("{path}.event"), "literal")?;
@@ -1500,7 +1599,7 @@ pub fn generate(options: Options) -> Result<()> {
     let file = options.catalog.canonicalize()?;
     let raw = std::fs::read(&file)?;
     let parsed: Value = serde_json::from_slice(&raw)?;
-    let resolved = resolve(&parsed, &parsed, &file, &BTreeSet::new(), 0)?;
+    let resolved = resolve(&parsed, &file)?;
     let model = model(
         resolved,
         options.name.as_deref(),
@@ -1535,6 +1634,11 @@ pub fn generate(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn common_ref(name: &str) -> Value {
+        json!({"$ref":format!("{COMMON_1}#/$defs/{name}")})
+    }
+
     #[test]
     fn vendored_common_types_keep_their_symbolic_roles() {
         let dir = tempfile::tempdir().unwrap();
@@ -1550,17 +1654,22 @@ mod tests {
                 "target":{"$ref":"vendored.json#/$defs/Child"},
                 "mode":{"oneOf":[{"enum":["on","off"]},{"$ref":"vendored.json#/$defs/DataBinding"}]},
                 "caption":{"$ref":"vendored.json#/$defs/DataBinding","properties":{"@path":{"enum":["/title","/name"]}}},
+                "required":{"$ref":"vendored.json#/$defs/DataBinding","required":["@path"],"properties":{"@path":{"enum":["/title","/name"]}}},
                 "absolute":{"$ref":"https://example.com/products.json#/$defs/Child"},
                 "plain":{"$ref":"#/$defs/Child"}
             }}
         }});
         let path = dir.path().join("catalog.json");
-        let resolved = resolve(&catalog, &catalog, &path, &BTreeSet::new(), 0).unwrap();
+        let resolved = resolve(&catalog, &path).unwrap();
         let props = &resolved["components"]["Panel"]["properties"];
         assert_eq!(props["absolute"], props["plain"]);
         assert_eq!(
             ty(&props["caption"], Language::Ts).unwrap(),
-            r#"DataBinding & ({ "@path"?: "/title" | "/name" })"#
+            r#"DataBinding & ({ "path"?: "/title" | "/name" })"#
+        );
+        assert_eq!(
+            ty(&props["required"], Language::Ts).unwrap(),
+            r#"DataBinding & ({ "path": "/title" | "/name" })"#
         );
         let m = model(resolved, None, String::new()).unwrap();
         for lang in [Language::Ts, Language::Py, Language::Rs] {
@@ -1575,12 +1684,16 @@ mod tests {
 
     #[test]
     fn unions_can_dispatch_by_array_or_object_shape() {
-        let child =
-            json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"});
+        let child = common_ref("Child");
         let array = json!({"type":"array","items":child});
         let object = json!({"type":"object","properties":{"componentId":child,"path":{"type":"string"}},"required":["componentId","path"]});
         for keyword in ["oneOf", "anyOf"] {
-            for branches in [json!([array, object]), json!([object, array])] {
+            for branches in [
+                json!([array, object]),
+                json!([object, array]),
+                json!([object, {"type":"boolean"}, array]),
+                json!([{"enum":[true, false]}, array, object]),
+            ] {
                 let m = model(
                     json!({"components":{"Card":{"properties":{"value":{keyword:branches}}}}}),
                     None,
@@ -1597,8 +1710,34 @@ mod tests {
             let ambiguous =
                 json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
             assert!(wire_sites(&ambiguous, "value", &mut Sites::new()).is_err());
-            let root = json!({keyword:[array,{"type":"object","$ref":"#/$defs/DataBinding"}]});
+            let root = json!({keyword:[array,{"type":"object","$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"}]});
             assert!(wire_sites(&root, "value", &mut Sites::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn binding_unions_can_share_conversion_only_with_expression_records() {
+        let value = common_ref("DynamicString");
+        let binding = common_ref("DataBinding");
+        let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value}});
+        for pair in [json!([binding, record]), json!([record, binding])] {
+            let mut sites = Sites::new();
+            wire_sites(&json!({"oneOf":pair}), "name", &mut sites).unwrap();
+            assert_eq!(sites, Sites::from([("name".into(), "expression")]));
+        }
+        for ambiguous in [
+            json!({"type":"object","required":["path"],"properties":{"path":value}}),
+            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value,"data":{"type":"object"}}}),
+            json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":{"type":"object"}}),
+        ] {
+            assert!(
+                wire_sites(
+                    &json!({"oneOf":[binding,ambiguous]}),
+                    "name",
+                    &mut Sites::new()
+                )
+                .is_err()
+            );
         }
     }
 
@@ -1607,8 +1746,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let input = temp.path().join("input.json");
         let outputs = ["ts", "py", "rs"].map(|ext| temp.path().join(format!("out.{ext}")));
-        let child =
-            json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"});
+        let child = common_ref("Child");
         for (keyword, schema) in [
             (
                 "prefixItems",
@@ -1651,7 +1789,7 @@ mod tests {
 
     #[test]
     fn nested_unions_consider_all_layers_at_each_path() {
-        let child = json!({"$ref":"#/$defs/ComponentId"});
+        let child = common_ref("ComponentId");
         let layer = |value: &Value| {
             json!({
                 "items":value,
@@ -1679,7 +1817,7 @@ mod tests {
 
     #[test]
     fn only_string_literals_overlap_child_ids() {
-        let child = json!({"$ref":"#/$defs/ComponentId"});
+        let child = common_ref("ComponentId");
         for keyword in ["anyOf", "oneOf"] {
             for literal in [
                 json!({"type":"boolean"}),
@@ -1704,8 +1842,8 @@ mod tests {
             json!({"protocolVersion":"1.0","components":{"Badge":{"properties":{
                 "id":{"type":"string"}, "component":{"type":"string"},
                 "metadata":{"type":"string"}, "catalogId":{"type":"string"},
-                "target":{"oneOf":[{"$ref":"#/$defs/ComponentId"},{"enum":[null]}]},
-                "caption":{"anyOf":[{"enum":[null]},{"$ref":"#/$defs/DynamicString"}]}
+                "target":{"oneOf":[common_ref("ComponentId"),{"enum":[null]}]},
+                "caption":{"anyOf":[{"enum":[null]},common_ref("DynamicString")]}
             }}}}),
             None,
             String::new(),
@@ -1723,7 +1861,7 @@ mod tests {
             }
         }
         for keyword in ["anyOf", "oneOf"] {
-            let schema = json!({keyword:[{"$ref":"#/$defs/ComponentId"},{"type":"string"}]});
+            let schema = json!({keyword:[common_ref("ComponentId"),{"type":"string"}]});
             let error = wire_sites(&schema, "target", &mut Sites::new())
                 .unwrap_err()
                 .to_string();
@@ -1737,9 +1875,9 @@ mod tests {
     #[test]
     fn compatible_unions_keep_only_required_conversions() {
         let string = json!({"type":"string"});
-        let binding = json!({"$ref":"#/$defs/DataBinding"});
+        let binding = common_ref("DataBinding");
         let map = json!({"type":"object","additionalProperties": string});
-        let child = json!({"$ref":"#/$defs/ComponentId"});
+        let child = common_ref("ComponentId");
         for keyword in ["anyOf", "oneOf"] {
             for pair in [json!([string, binding]), json!([binding, string])] {
                 let mut sites = Sites::new();
@@ -1777,13 +1915,13 @@ mod tests {
         let schema = json!({"protocolVersion":"1.0","components":{
             "Badge":{"allOf":[
                 {"properties":{"component":{},"id":{},"excluded":{"type":"string"}},
-                "additionalProperties":{"$ref":"#/$defs/ComponentId"}},
+                "additionalProperties":common_ref("ComponentId")},
                 {"properties":{"target":{"type":"string"}},"required":["another"]}
             ]},
             "Product":{"properties":{
                 "label":{"anyOf":[{"type":"string"},{"type":"object","additionalProperties":{"type":"string"}}]},
-                "value":{"oneOf":[{"type":"string"},{"$ref":"#/$defs/DataBinding"}]},
-                "action":{"allOf":[{"$ref":"#/$defs/Action"},{"type":"object","additionalProperties":{}}]}
+                "value":{"oneOf":[{"type":"string"},common_ref("DataBinding")]},
+                "action":{"allOf":[common_ref("Action"),{"type":"object","additionalProperties":{}}]}
             },"required":["accessibility","checks","metadata","catalogId"]}
         }});
         let m = model(schema, None, String::new()).unwrap();
@@ -1808,7 +1946,7 @@ mod tests {
 
     #[test]
     fn dictionary_sites_respect_aliases_constraints_and_patterns() {
-        let child = json!({"type":"object","additionalProperties":{"$ref":"#/$defs/Child"}});
+        let child = json!({"type":"object","additionalProperties":common_ref("Child")});
         let strings = json!({"type":"object","properties":{"selected":{"type":"string"}},"additionalProperties":{"type":"string"},
             "patternProperties":{"^label_":{"type":"string"}}});
         let nullable = json!({"anyOf":[strings,{"enum":[null]}]});
@@ -1851,13 +1989,13 @@ mod tests {
                     "accessibility": {"type":"string"},
                     "checks": {"type":"string"},
                     "panels": {"type":"array","items":{"type":"object","properties":{
-                        "child":{"$ref":"#/$defs/ComponentId"},
-                        "title":{"$ref":"#/$defs/DynamicString"}
+                        "child":common_ref("ComponentId"),
+                        "title":common_ref("DynamicString")
                     }}},
-                    "rule":{"$ref":"#/$defs/CheckRule"},
-                    "caption":{"$ref":"#/$defs/AccessibilityAttributes"},
-                    "byName":{"type":"object","properties":{"fixed":{"type":"string"}},"additionalProperties":{"$ref":"#/$defs/ComponentId"}},
-                    "action":{"$ref":"#/$defs/Action"}
+                    "rule":common_ref("CheckRule"),
+                    "caption":common_ref("AccessibilityAttributes"),
+                    "byName":{"type":"object","properties":{"fixed":{"type":"string"}},"additionalProperties":common_ref("ComponentId")},
+                    "action":common_ref("Action")
                 }},
                 "Inline": {"properties":{"id":{"type":"string"},"catalogId":{"type":"string"}}}
             }}),
@@ -2151,14 +2289,7 @@ mod tests {
                 "value": {"type": "object", "default": literal, "examples": [literal]}
             }
         });
-        let resolved = resolve(
-            &document,
-            &document,
-            Path::new("input.json"),
-            &BTreeSet::new(),
-            0,
-        )
-        .unwrap();
+        let resolved = resolve(&document, Path::new("input.json")).unwrap();
         for keyword in ["default", "examples", "enum", "const", "x-extension"] {
             assert_eq!(resolved[keyword], document[keyword], "{keyword}");
         }
@@ -2209,14 +2340,7 @@ mod tests {
             document[keyword] = reference.clone();
         }
         document["dependencies"]["names"] = json!(["default", "examples"]);
-        let resolved = resolve(
-            &document,
-            &document,
-            Path::new("input.json"),
-            &BTreeSet::new(),
-            0,
-        )
-        .unwrap();
+        let resolved = resolve(&document, Path::new("input.json")).unwrap();
         for keyword in maps {
             assert_eq!(resolved[keyword]["default"]["type"], "string", "{keyword}");
         }
@@ -2232,14 +2356,7 @@ mod tests {
         );
         document["items"] = json!([reference, false]);
         document["additionalProperties"] = json!(false);
-        let resolved = resolve(
-            &document,
-            &document,
-            Path::new("input.json"),
-            &BTreeSet::new(),
-            0,
-        )
-        .unwrap();
+        let resolved = resolve(&document, Path::new("input.json")).unwrap();
         assert_eq!(resolved["items"], json!([{"type": "string"}, false]));
         assert_eq!(resolved["additionalProperties"], false);
     }
@@ -2300,14 +2417,7 @@ mod tests {
             "../../../spec/fixtures/catalog-symbolic-siblings.json"
         ))
         .unwrap();
-        let resolved = resolve(
-            &document,
-            &document,
-            Path::new("input.json"),
-            &BTreeSet::new(),
-            0,
-        )
-        .unwrap();
+        let resolved = resolve(&document, Path::new("input.json")).unwrap();
         let properties = &resolved["components"]["Symbolic"]["properties"];
         for schema in properties.as_object().unwrap().values() {
             let normalized = normalize_conjunction(schema.clone(), None);
@@ -2365,14 +2475,7 @@ mod tests {
             "properties": {"value": {"$ref": "#/$defs/choice"}, "relative": {"$ref": "sibling.json"}},
             "required": ["other"]
         });
-        let resolved = resolve(
-            &document,
-            &document,
-            &temp.path().join("input.json"),
-            &BTreeSet::new(),
-            0,
-        )
-        .unwrap();
+        let resolved = resolve(&document, &temp.path().join("input.json")).unwrap();
         assert_eq!(
             resolved["allOf"][0]["properties"]["value"]["enum"],
             json!(["a", "b"])
@@ -2418,14 +2521,7 @@ mod tests {
                 r##"{"$defs":{"value":{"$ref":"./input.json#/$defs/value"}}}"##,
             )
             .unwrap();
-            let error = resolve(
-                &document,
-                &document,
-                &input.canonicalize().unwrap(),
-                &BTreeSet::new(),
-                0,
-            )
-            .unwrap_err();
+            let error = resolve(&document, &input.canonicalize().unwrap()).unwrap_err();
             assert!(
                 error.to_string().contains("circular schema reference"),
                 "{reference}: {error}"
@@ -2450,7 +2546,7 @@ mod tests {
         }
         let input = temp.path().join("0.json").canonicalize().unwrap();
         let document = serde_json::from_slice(&std::fs::read(&input).unwrap()).unwrap();
-        let error = resolve(&document, &document, &input, &BTreeSet::new(), 0).unwrap_err();
+        let error = resolve(&document, &input).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2805,6 +2901,8 @@ mod tests {
         for source in [
             json!({"components":{"Bad":{"$ref":"#/components/Bad"}}}),
             json!({"components":{"Bad":{"$ref":"#/missing"}}}),
+            json!({"components":{"Bad":{"properties":{"label":{"$ref":"https://example.com/missing.json#/$defs/DynamicString"}}}}}),
+            json!({"components":{"Bad":{"properties":{"label":{"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/user/DynamicString"}}}}}),
             json!({"components":{"Bad":{"properties":{"x":{"type":"null"}}}}}),
         ] {
             let path = temp.path().join("input.json");
