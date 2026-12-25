@@ -264,7 +264,10 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (path === 'checks.*.condition' || path === '@checks.*.condition')
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
         validateCheckCall(value, catalog);
       // Generated Action sites pair functionCall with an event context.
       const action =

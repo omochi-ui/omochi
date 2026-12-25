@@ -71,6 +71,8 @@ class WireTests(unittest.TestCase):
         case = fixture("basic")["customTemplate"]
         declaration = Declaration("main", "urn:test:catalog", node(case["root"]), {})
         sites = (
+            ("Badge", "checks", "literal"),
+            ("Badge", "checks.*.condition", "expression"),
             ("Badge", "label", "expression"),
             ("Badge", "tap.functionCall", "expression"),
             ("Badge", "tap.event.context", "fields"),

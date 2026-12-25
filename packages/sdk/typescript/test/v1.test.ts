@@ -55,6 +55,8 @@ test('custom templates keep @index in arguments and void calls in actions', () =
   const reconciler = new Reconciler([], '1.0');
   const render = () =>
     reconciler.render(declaration, [
+      ['Badge', 'checks', 'literal'],
+      ['Badge', 'checks.*.condition', 'expression'],
       ['Badge', 'label', 'expression'],
       ['Badge', 'tap.functionCall', 'expression'],
       ['Badge', 'tap.event.context', 'fields'],
@@ -125,21 +127,25 @@ test('accessibility hidden accepts booleans, raw paths and boolean bindings', ()
   ui.text('Literal', { accessibility: { hidden: true } });
   ui.text('Path', { accessibility: { hidden: { path: '/hidden' } } });
   ui.text('Bound', { accessibility: { hidden: hidden.bind() } });
+  ui.text('Read', { accessibility: { hidden: hidden.value() } });
   const result = new Reconciler([], '1.0').render(ui.build());
   const update = result[1]!.updateComponents as {
     components: Record<string, JsonValue>[];
   };
   assert.deepEqual(
-    update.components.slice(0, 3).map((item) => item['@accessibility']),
+    update.components.slice(0, 4).map((item) => item['@accessibility']),
     [
       { hidden: true },
       { hidden: { '@path': '/hidden' } },
+      { hidden: { '@path': '/$local/hidden' } },
       { hidden: { '@path': '/$local/hidden' } },
     ],
   );
   const text = ui.local('text', 'false');
   // @ts-expect-error A string binding cannot control visibility.
   ui.text('Invalid', { accessibility: { hidden: text.bind() } });
+  // @ts-expect-error A string expression cannot control visibility.
+  ui.text('Invalid read', { accessibility: { hidden: text.value() } });
 });
 
 test('check bindings accept raw paths, booleans and structured validation results', () => {
@@ -157,6 +163,8 @@ test('check bindings accept raw paths, booleans and structured validation result
       { condition: { path: '/ok' } },
       { condition: ok.bind() },
       { condition: status.bind() },
+      { condition: ok.value() },
+      { condition: status.value() },
     ],
   });
   const result = new Reconciler([], '1.0').render(ui.build());
@@ -167,12 +175,19 @@ test('check bindings accept raw paths, booleans and structured validation result
       { condition: { '@path': '/ok' } },
       { condition: { '@path': '/$local/ok' } },
       { condition: { '@path': '/$local/status' } },
+      { condition: { '@path': '/$local/ok' } },
+      { condition: { '@path': '/$local/status' } },
     ],
   );
   ui.textField('other', {
     label: 'Other',
     // @ts-expect-error A string binding cannot serve as a validation result.
     checks: [{ condition: text.bind() }],
+  });
+  ui.textField('read', {
+    label: 'Read',
+    // @ts-expect-error A string expression cannot serve as a validation result.
+    checks: [{ condition: text.value() }],
   });
 });
 
