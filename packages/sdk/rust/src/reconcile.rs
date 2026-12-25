@@ -330,6 +330,9 @@ fn input_paths(
             let mut mark_collection = |path: &str| {
                 bindings.selections.insert(path.to_owned());
                 if let Some(targets) = waiting.remove(path) {
+                    // Relative editors use a local placeholder. Keep their collection so
+                    // an action can submit a different field after the whole list closes.
+                    bindings.paths.insert(path.to_owned());
                     pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
                 }
             };
@@ -386,6 +389,7 @@ fn input_paths(
                     }
                 }
                 _ if bindings.selections.contains(&prefix) => {
+                    bindings.paths.insert(prefix);
                     pending.push((target.as_str(), "/$local".to_owned()))
                 }
                 _ => waiting.entry(prefix).or_default().push(target),

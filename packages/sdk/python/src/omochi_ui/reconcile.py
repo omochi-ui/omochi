@@ -95,7 +95,11 @@ def _bindings(
 
     def mark_collection(path: str) -> None:
         selections.add(path)
-        pending.extend((target, "/$local") for target in waiting.pop(path, []))
+        if targets := waiting.pop(path, None):
+            # Relative editors use a local placeholder. Keep their collection so
+            # an action can submit a different field after the whole list closes.
+            paths.add(path)
+            pending.extend((target, "/$local") for target in targets)
 
     while pending:
         key, base = pending.pop()
@@ -147,6 +151,7 @@ def _bindings(
                     segment = name.replace("~", "~0").replace("/", "~1")
                     pending.append((target, f"{prefix}/{segment}"))
             elif prefix in selections:
+                paths.add(prefix)
                 pending.append((target, "/$local"))
             else:
                 waiting.setdefault(prefix, []).append(target)

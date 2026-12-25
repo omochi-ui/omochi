@@ -131,8 +131,12 @@ function inputPaths(
   const pending: [string, string][] = [['root', '']];
   function markCollection(path: string) {
     selections.add(path);
-    for (const target of waiting.get(path) ?? [])
-      pending.push([target, '/$local']);
+    const targets = waiting.get(path);
+    if (!targets) return;
+    // Relative editors use a local placeholder. Keep their collection so
+    // an action can submit a different field after the whole list closes.
+    paths.add(path);
+    for (const target of targets) pending.push([target, '/$local']);
     waiting.delete(path);
   }
   while (pending.length) {
@@ -186,6 +190,7 @@ function inputPaths(
           pending.push([target, prefix + '/' + segment]);
         }
       } else if (selections.has(prefix)) {
+        paths.add(prefix);
         pending.push([target, '/$local']);
       } else {
         const targets = waiting.get(prefix) ?? [];
