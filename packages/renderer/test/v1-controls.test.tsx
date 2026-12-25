@@ -36,6 +36,16 @@ function render(
   return {
     container,
     sent,
+    replace(next: typeof components) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateComponents: { surfaceId: 'main', components: next },
+          },
+        ]),
+      );
+    },
     update(path: string, value: unknown) {
       flushSync(() =>
         renderer.apply([
@@ -137,7 +147,11 @@ test('native media elements participate in weighted rows and columns', (t) => {
   }
 });
 
-function clockView(value: string, options: Record<string, unknown> = {}) {
+function clockView(
+  value: string,
+  options: Record<string, unknown> = {},
+  data: Record<string, unknown> = {},
+) {
   const path = '/$local/book';
   const view = render(
     [
@@ -160,7 +174,7 @@ function clockView(value: string, options: Record<string, unknown> = {}) {
       },
       { id: 'label', component: 'Text', text: 'Save' },
     ],
-    { $local: { book: value } },
+    { $local: { book: value }, ...data },
   );
   const field = (type: 'date' | 'time') =>
     view.container.querySelector<HTMLInputElement>(`input[type=${type}]`)!;
@@ -184,16 +198,16 @@ function clockView(value: string, options: Record<string, unknown> = {}) {
       flushSync(() => {
         const input = field(type);
         const { min, max } = input;
-        if (type === 'time' && max && min > max) {
-          // Happy DOM discards every assignment in an overnight range.
-          input.min = input.max = '';
-          input.value = next;
+        // Happy DOM discards every assignment in an overnight range,
+        // including a correction written by the synchronous change handler.
+        const overnight = type === 'time' && max && min > max;
+        if (overnight) input.min = input.max = '';
+        input.value = next;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        if (overnight) {
           input.min = min;
           input.max = max;
-        } else {
-          input.value = next;
         }
-        input.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await settle();
     },
@@ -241,6 +255,30 @@ test('a server reset replaces both incomplete controls even when one displayed p
   await view.reset('2026-12-23T14:20:00Z');
   expect(view.field('date').value).toBe('2026-12-23');
   expect(view.field('time').value).toBe('14:20');
+});
+
+test('changing the binding resets both fields even when the new value is identical', async (t) => {
+  const initial = '2026-12-20T23:30:00Z';
+  const view = clockView(initial, {}, { other: initial });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2026-12-21');
+  view.replace([
+    {
+      id: 'when',
+      component: 'DateTimeInput',
+      enableDate: true,
+      enableTime: true,
+      value: { '@path': '/other' },
+    },
+  ]);
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-20');
+  expect(view.field('time').value).toBe('23:30');
+  await view.change('time', '16:40');
+  expect(view.model.get('/other')).toBe('2026-12-20T16:40:00Z');
+  await view.submit(initial);
 });
 
 test('clearing both date and time commits the empty value in either order', async (t) => {
@@ -303,6 +341,61 @@ test('time-only bounds keep the selected date when clamping hidden seconds', asy
   await view.submit('2026-12-21T15:30:00Z');
   await view.change('date', '2026-12-23');
   await view.submit('2026-12-23T15:30:00Z');
+});
+
+test('a changed calendar limit clamps the day but preserves the edited clock', async (t) => {
+  for (const [side, initialBound, nextBound] of [
+    ['max', '2026-12-24', '2026-12-22'],
+    ['min', '2026-12-22', '2026-12-24'],
+  ] as const) {
+    const view = clockView(
+      '2026-12-23T14:00:35Z',
+      { [side]: { '@path': '/cutoff' } },
+      { cutoff: initialBound },
+    );
+    t.after(view.dispose);
+    await view.settle();
+    view.update('/cutoff', nextBound);
+    await view.settle();
+    expect(view.field('date')[side]).toBe(nextBound);
+    await view.change('time', '14:45');
+    await view.submit(nextBound + 'T14:45:35Z');
+    expect(view.field('date').value).toBe(nextBound);
+    await view.change('time', '16:40');
+    await view.submit(nextBound + 'T16:40:35Z');
+  }
+});
+
+test('a correction to the current value also resets the displayed time', async (t) => {
+  const view = clockView('23:00:00Z', {
+    enableDate: false,
+    min: '23:00:00Z',
+    max: '05:00:00Z',
+  });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '21:00');
+  expect(view.field('time').value).toBe('23:00');
+  await view.submit('23:00:00Z');
+});
+
+test('changing a bound keeps a valid incomplete date and time edit', async (t) => {
+  const view = clockView(
+    '2026-12-20T23:30:00Z',
+    { min: { '@path': '/start' } },
+    { start: '2026-12-19T10:00:00Z' },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2026-12-21');
+  view.update('/start', '2026-12-21T11:00:00Z');
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('');
+  expect(view.field('time').min).toBe('11:00');
+  await view.change('time', '16:40');
+  await view.submit('2026-12-21T16:40:00Z');
 });
 
 test('a date with no time inside mixed limits restores both fields', async (t) => {
