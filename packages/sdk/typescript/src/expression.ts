@@ -3,6 +3,8 @@ import type { JsonValue } from './types.js';
 
 export class Expr<T> {
   declare private readonly result: T;
+  // Share ReadBinding's result marker without emitting a field on the wire.
+  declare readonly __value?: (value: never) => T;
   protected constructor(readonly path: string) {}
   static reference<T>(path: string): Expr<T> {
     const expr = new Expr<T>(path);
