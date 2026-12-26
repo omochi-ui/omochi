@@ -7,7 +7,37 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 struct Operation {
     index: usize,
     keys: Vec<String>,
-    dependency: Option<usize>,
+    nested: Vec<NestedArray>,
+}
+
+struct NestedArray {
+    relative: String,
+    path: String,
+    index: usize,
+}
+
+impl NestedArray {
+    // Reordering an outer row must preserve the edits in each child array.
+    fn collision(&self, before: &Value, after: &Value, protected: &BTreeSet<String>) -> bool {
+        let Some(rows) = after.pointer(&self.relative).and_then(Value::as_array) else {
+            return false;
+        };
+        let row = &rows[self.index];
+        if !anonymous(row)
+            || before
+                .pointer(&self.relative)
+                .and_then(|a| a.get(self.index))
+                == Some(row)
+        {
+            return false;
+        }
+        let kept = protected.contains(&format!("{}/{}", self.path, self.index));
+        rows.iter().enumerate().any(|(i, other)| {
+            i != self.index
+                && row == other
+                && (kept || protected.contains(&format!("{}/{i}", self.path)))
+        })
+    }
 }
 
 // Match the SDK's JSON equality for integer and floating representations.
@@ -62,6 +92,8 @@ fn apply(row: &Value, op: &Operation, change: &Change) -> Option<Value> {
 struct Plan<'a> {
     rows: Vec<Value>,
     protected: Vec<bool>,
+    paths: &'a BTreeSet<String>,
+    active: Vec<usize>,
     occupied: HashMap<Value, (usize, usize)>,
     changes: &'a [Change],
     ops: Vec<Operation>,
@@ -93,11 +125,15 @@ impl Plan<'_> {
     }
     fn advance(&mut self, i: usize) -> Option<Value> {
         let op = &self.ops[i];
-        if op.dependency.is_some_and(|previous| !self.done[previous]) {
-            return None;
-        }
         let index = op.index;
         let value = apply(&self.rows[index], op, &self.changes[i])?;
+        if op
+            .nested
+            .iter()
+            .any(|array| array.collision(&self.rows[index], &value, self.paths))
+        {
+            return None;
+        }
         if value != self.rows[index]
             && self
                 .occupied
@@ -112,18 +148,19 @@ impl Plan<'_> {
     }
     // Disjoint leaves make the model depend only on the completed subset.
     fn search(&mut self, mask: u16, failed: &mut HashSet<u16>) -> bool {
-        if self.order.len() == self.changes.len() {
+        if self.order.len() == self.active.len() {
             return true;
         }
         if failed.contains(&mask) {
             return false;
         }
-        for i in 0..self.changes.len() {
+        for bit in 0..self.active.len() {
+            let i = self.active[bit];
             if self.done[i] {
                 continue;
             }
             if let Some(old) = self.advance(i) {
-                if self.search(mask | (1 << i), failed) {
+                if self.search(mask | (1 << bit), failed) {
                     return true;
                 }
                 self.done[i] = false;
@@ -147,35 +184,80 @@ pub(super) fn order_rows(
     }
     let mut rows = before.to_vec();
     rows.iter_mut().for_each(normalize);
-    let mut last_nested = HashMap::new();
+    // Stable identified rows cannot collide here. Keep their validated
+    // inner order without counting them towards the search budget.
+    let mut fixed: Vec<_> = rows.iter().map(|row| row_id(row).is_some()).collect();
     let mut ops = Vec::new();
-    for (i, change) in changes.iter().enumerate() {
+    for change in &changes {
         let mut parts = change.path[path.len() + 1..].split('/');
         let index = parts.next().unwrap().parse::<usize>().unwrap();
-        let keys: Vec<String> = parts
-            .map(|part| part.replace("~1", "/").replace("~0", "~"))
-            .collect();
-        let mut dependency = None;
-        let mut row = &rows[index];
-        // Preserve the order already validated for a nested array.
-        for (at, key) in keys.iter().enumerate() {
-            if row.is_array() {
-                dependency = last_nested.insert((index, keys[..at].to_vec()), i);
-                break;
-            }
-            let Some(next) = row.get(key) else {
-                break;
+        let mut keys = Vec::new();
+        let mut nested = Vec::new();
+        let base = path.len() + 1 + index.to_string().len();
+        let mut end = base;
+        let mut current = Some(&rows[index]);
+        for part in parts {
+            let key = part.replace("~1", "/").replace("~0", "~");
+            current = match current {
+                Some(Value::Array(children)) => {
+                    let child = key.parse::<usize>().unwrap();
+                    nested.push(NestedArray {
+                        relative: change.path[base..end].to_owned(),
+                        path: change.path[..end].to_owned(),
+                        index: child,
+                    });
+                    children.get(child)
+                }
+                child => child.and_then(|v| v.get(&key)),
             };
-            row = next;
+            keys.push(key);
+            end += 1 + part.len();
+        }
+        if keys.is_empty() || keys == ["id"] {
+            fixed[index] = false;
         }
         ops.push(Operation {
             index,
             keys,
-            dependency,
+            nested,
         });
+    }
+    // Rows with different untouched fields can never collide.
+    let changed: HashSet<_> = ops.iter().filter_map(|op| op.keys.first()).collect();
+    let whole = ops.iter().any(|op| op.keys.is_empty());
+    let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
+    let mut start = 0;
+    while start < ops.len() {
+        let index = ops[start].index;
+        let mut end = start + 1;
+        while end < ops.len() && ops[end].index == index {
+            end += 1;
+        }
+        if !fixed[index] {
+            let mut stable = serde_json::Map::new();
+            if !whole {
+                if let Some(row) = rows[index].as_object() {
+                    stable.extend(
+                        row.iter()
+                            .filter(|(key, _)| !changed.contains(key))
+                            .map(|(k, v)| (k.clone(), v.clone())),
+                    );
+                }
+            }
+            groups
+                .entry(Value::Object(stable))
+                .or_default()
+                .extend(start..end);
+        }
+        start = end;
+    }
+    if groups.is_empty() {
+        return Ok(changes);
     }
     let mut plan = Plan {
         rows,
+        paths: protected,
+        active: Vec::new(),
         protected: (0..before.len())
             .map(|i| protected.contains(&format!("{path}/{i}")))
             .collect(),
@@ -188,29 +270,41 @@ pub(super) fn order_rows(
     for i in 0..before.len() {
         plan.register(i);
     }
-    if changes.len() <= 10 {
-        plan.search(0, &mut HashSet::new());
-    } else {
-        // Bound retries on long lists. A reverse sweep handles a shift.
-        let mut pending: Vec<_> = (0..changes.len()).collect();
-        for _ in 0..32 {
-            let len = pending.len();
-            pending.retain(|&i| plan.advance(i).is_none());
-            if pending.is_empty() || pending.len() == len {
-                break;
+    let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
+    for group in groups.into_values() {
+        plan.order.clear();
+        plan.active = group;
+        if plan.active.len() <= 10 {
+            plan.search(0, &mut HashSet::new());
+        } else {
+            // Bound retries on long lists. A reverse sweep handles a shift.
+            let mut pending = plan.active.clone();
+            for _ in 0..32 {
+                let len = pending.len();
+                pending.retain(|&i| plan.advance(i).is_none());
+                if pending.is_empty() || pending.len() == len {
+                    break;
+                }
+                pending.reverse();
             }
-            pending.reverse();
+        }
+        if plan.order.len() != plan.active.len() {
+            return Err(Error::Declaration(
+                "ambiguous intermediate array rows".into(),
+            ));
+        }
+        // A stable sort by the greatest prerequisite index merges the
+        // available group heads in declaration order.
+        let mut rank = 0;
+        for (&slot, &op) in plan.active.iter().zip(&plan.order) {
+            rank = rank.max(op);
+            order[slot] = (rank, op);
         }
     }
-    if plan.order.len() != changes.len() {
-        return Err(Error::Declaration(
-            "ambiguous intermediate array rows".into(),
-        ));
-    }
-    let order = plan.order;
+    order.sort_by_key(|&(rank, _)| rank);
     let mut changes: Vec<_> = changes.into_iter().map(Some).collect();
     Ok(order
         .into_iter()
-        .map(|i| changes[i].take().unwrap())
+        .map(|(_, i)| changes[i].take().unwrap())
         .collect())
 }

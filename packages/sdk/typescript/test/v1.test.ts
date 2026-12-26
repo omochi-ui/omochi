@@ -872,13 +872,14 @@ test('drafts survive loading screens and each intermediate row update', () => {
     });
   for (const c of cases.transitions) {
     const r = new Reconciler([], '1.0');
-    const { root, afterRoot } = source(c.source);
+    const { root, afterRoot = root } =
+      cases.views[c.source] ?? source(c.source);
     let previous = { ...fixture('basic').declaration, root, data: c.before };
     r.render(previous);
     for (let i = 0; i < c.loading; i++) {
       previous = {
         ...previous,
-        root: {
+        root: c.viaRoot ?? {
           key: 'root',
           component: 'Text',
           props: { text: 'Loading ' + i },
@@ -886,6 +887,10 @@ test('drafts survive loading screens and each intermediate row update', () => {
         data: c.via ?? c.before,
       };
       r.render(previous);
+    }
+    if (c.sync) {
+      r.syncData('main', c.sync);
+      previous = { ...previous, data: c.sync };
     }
     if (c.unsafe) {
       assert.throws(

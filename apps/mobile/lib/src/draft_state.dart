@@ -198,13 +198,18 @@ class DraftState {
     return (data: data, state: DraftState._(server, edits), rebuild: rebuild);
   }
 
+  // Approved edits already contain their final owners and dependencies.
+  // Replaying them as user edits could invalidate an earlier field when
+  // the collection it depends on appears later in the map.
+  DraftPlan restore(Map<String, DraftChange> approved) =>
+      _plan(confirmed, approved, null);
+
   DraftPlan edit(
     core.DataModel live,
     String pointer,
     Object? value,
     DraftSource source, {
     List<DraftOwner> owners = const [],
-    Set<String>? requires,
   }) {
     final path = draftPath(pointer);
     final edits = Map.of(changes);
@@ -280,7 +285,7 @@ class DraftState {
           : next,
       binding,
       owners,
-      requires ?? _requirements(live, owners),
+      _requirements(live, owners),
     );
     return _plan(confirmed, edits, rebuild ? null : data);
   }
@@ -383,6 +388,14 @@ final _versions = Expando<core.Signal<int>>();
 core.Signal<int> _version(core.DataModel model) =>
     _versions[model] ??= core.signal(0);
 int draftVersion(core.DataModel model) => _version(model).value;
+void Function() watchDraftVersion(core.DataModel model, void Function() check) {
+  final version = _version(model);
+  final initial = version.peek();
+  return version.subscribe((next) {
+    if (next != initial) check();
+  });
+}
+
 void advanceDraftVersion(core.DataModel model) {
   final version = _version(model);
   version.value = version.peek() + 1;

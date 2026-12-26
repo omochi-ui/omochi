@@ -12,8 +12,8 @@ import {
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 import { installCatalogValidation } from './catalog.js';
-import { orderComponentUpdates } from './expansion.js';
-import { assertResolvedInput } from './expressions.js';
+import { orderComponentUpdates, validateExpansion } from './expansion.js';
+import { assertResolvedInput, renewButtons } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -23,7 +23,7 @@ import {
   MarkdownContext,
   type ReactCatalogComponent,
 } from '@a2ui/react';
-import { MessageProcessor, type Catalog } from '@a2ui/web_core';
+import { MessageProcessor, DataModel, type Catalog } from '@a2ui/web_core';
 
 export type Processor = MessageProcessor<ReactCatalogComponent>;
 
@@ -118,10 +118,19 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               surface,
               update.components,
             );
+            const drafts = draftsFor(surface.dataModel);
+            const plan = drafts.planComponents(components);
+            if (plan)
+              validateExpansion(
+                surface,
+                components,
+                () => new DataModel(plan.root as Record<string, unknown>),
+              );
             processor.processMessages([
               { ...message, updateComponents: { ...update, components } },
             ]);
-            draftsFor(surface.dataModel).changed(components);
+            drafts.changed(plan);
+            renewButtons(surface.componentsModel.values);
           } else processor.processMessages([message]);
           changed = true;
         }

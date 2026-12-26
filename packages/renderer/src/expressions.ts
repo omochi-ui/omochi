@@ -5,6 +5,7 @@ import {
   isSignal,
   peekValue,
   type DataContext,
+  type ComponentModel,
 } from '@a2ui/web_core';
 import { z } from 'zod';
 
@@ -32,6 +33,7 @@ class ActionVersion {
     readonly current: () => boolean,
     readonly shifted: number,
     readonly button: number,
+    readonly mount?: number,
   ) {}
 }
 
@@ -42,27 +44,79 @@ export const actionVersion = createFunctionImplementation(
     schema: z.object({
       shifted: z.number(),
       button: z.number(),
-      reads: z.array(z.string()),
+      mount: z.number(),
+      reads: z.array(z.string().nullable()),
+      templates: z.array(z.string()),
     }),
   },
-  ({ shifted, button, reads }, context) =>
-    new ActionVersion(
-      draftsFor(context.dataModel).capture(context, reads),
+  ({ shifted, button, mount, reads, templates }, context) => {
+    const inputs = new Set(reads);
+    for (const path of templates)
+      interpolationReads(
+        context.dataModel.get(context.resolvePath(path)),
+        inputs,
+      );
+    return new ActionVersion(
+      draftsFor(context.dataModel).capture(context, [...inputs]),
       shifted,
       button,
-    ),
+      context.path === '/' ? undefined : mount,
+    );
+  },
 );
 
 let nextButton = 0;
+// Give subsequent clicks a new stamp while retaining the old stamp
+// inside closures already handed to the host.
+export function renewButtons(components: Iterable<ComponentModel>) {
+  for (const component of components) {
+    if (component.type !== 'Button') continue;
+    const { action } = component.properties;
+    const event = action?.event;
+    const marker = event?.context?.[0];
+    if (marker?.['@call'] !== actionVersion.name || !marker.args?.button)
+      continue;
+    const next = { ...marker, args: { ...marker.args, mount: ++nextButton } };
+    component.properties = {
+      ...component.properties,
+      action: {
+        ...action,
+        event: {
+          ...event,
+          context: { ...event.context, 0: next },
+        },
+      },
+    };
+  }
+}
+
+function interpolationReads(value: unknown, reads: Set<string | null>) {
+  if (typeof value !== 'string') {
+    reads.add(null);
+    return;
+  }
+  for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
+    const end = part.indexOf('}');
+    const path = part.slice(0, end).trim();
+    // Embedded calls may read several paths.
+    reads.add(end < 0 || !path || path.includes('(') ? null : path);
+  }
+}
+
 export function currentAction(
   context: Record<string, unknown>,
-  currentButton?: number,
+  current?: { button: number; mount: number },
 ) {
   const stamp = context[0];
   if (!(stamp instanceof ActionVersion)) return true;
   for (let i = 0; i < stamp.shifted; i++) context[i] = context[i + 1];
   delete context[stamp.shifted];
-  return (!stamp.button || currentButton === stamp.button) && stamp.current();
+  return (
+    (!stamp.button ||
+      (current?.button === stamp.button &&
+        (stamp.mount === undefined || current.mount === stamp.mount))) &&
+    stamp.current()
+  );
 }
 
 // Web Core can coerce an absent argument to a default before an action is
@@ -111,7 +165,8 @@ export function guardActionInput(
     functionCall?: object;
   };
   let changed = false;
-  const reads = new Set<string>();
+  const reads = new Set<string | null>();
+  const templates = new Set<string>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
@@ -136,6 +191,17 @@ export function guardActionInput(
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       const name = value['@call'];
+      if (name === 'formatString' && 'value' in value.args) {
+        const template = value.args.value;
+        if (
+          template &&
+          typeof template === 'object' &&
+          '@path' in template &&
+          typeof template['@path'] === 'string'
+        )
+          templates.add(template['@path']);
+        else interpolationReads(template, reads);
+      }
       // Validate the entire offset, including nested call results. Omission
       // is the only case in which the system function may default to zero.
       if (name === '@index' && 'offset' in value.args) {
@@ -192,7 +258,13 @@ export function guardActionInput(
     context[0] = {
       '@call': actionVersion.name,
       catalogId,
-      args: { shifted, button: button ? ++nextButton : 0, reads: [...reads] },
+      args: {
+        shifted,
+        button: button ? ++nextButton : 0,
+        mount: 0,
+        reads: [...reads],
+        templates: [...templates],
+      },
     };
     changed = true;
   }

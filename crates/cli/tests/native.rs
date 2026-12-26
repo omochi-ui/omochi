@@ -886,17 +886,12 @@ async fn catalog_same_directory_reference_documents_resolve_and_compile() {
 #[rustfmt::skip]
 mod generated_binding_roles;
 
-#[tokio::test]
-async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids() {
-    use generated_binding_roles::{CATALOG_ID, PanelProps};
-    use omochi_ui::{Reconciler, Ui, WireVersion};
-    use serde_json::{Value, json};
-
+async fn check_rust_catalog(fixture: &str, expected: &[u8]) {
     let root = tempfile::tempdir().unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
     let output = command(root.path())
         .args(["generate", "catalog", "--catalog"])
-        .arg(source.join("../../spec/fixtures/catalog-binding-roles.json"))
+        .arg(source.join("../../spec/fixtures").join(fixture))
         .arg("--rust")
         .arg(root.path().join("catalog.rs"))
         .output()
@@ -909,8 +904,21 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
     );
     assert_eq!(
         std::fs::read(root.path().join("catalog.rs")).unwrap(),
-        include_bytes!("fixtures/catalog-binding-roles/expected.rs")
+        expected
     );
+}
+
+#[tokio::test]
+async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids() {
+    use generated_binding_roles::{CATALOG_ID, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-binding-roles.json",
+        include_bytes!("fixtures/catalog-binding-roles/expected.rs"),
+    )
+    .await;
     let mut ui = Ui::new("main", CATALOG_ID);
     for (key, caption, name, targets) in [
         ("a", "/title", json!("add"), json!(false)),
@@ -947,6 +955,55 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
     ))
     .unwrap();
     assert_eq!(&components[..3], expected.as_slice());
+}
+
+#[allow(dead_code, unused_imports)]
+#[path = "fixtures/catalog-scoped-values/expected.rs"]
+#[rustfmt::skip]
+mod generated_scoped_values;
+
+#[tokio::test]
+async fn catalog_scoped_values_use_the_same_types_and_wire_roles() {
+    use generated_scoped_values::{CATALOG_ID, LeafProps, PanelProps};
+    use omochi_ui::{Reconciler, Ui, WireVersion};
+    use serde_json::{Value, json};
+
+    check_rust_catalog(
+        "catalog-scoped-values/catalog.json",
+        include_bytes!("fixtures/catalog-scoped-values/expected.rs"),
+    )
+    .await;
+    let mut ui = Ui::new("main", CATALOG_ID);
+    ui.component("a", LeafProps { text: "A".into() }).unwrap();
+    let binding = json!({"path":"/name"});
+    let summary = json!({"call":"required","args":{"value":binding},"returnType":"boolean"});
+    ui.component(
+        "b",
+        PanelProps {
+            direct: "a".into(),
+            bundled: "a".into(),
+            pointer: "a".into(),
+            plain: "a".into(),
+            binding,
+            options: json!({"pick.*~":[{"path":"/nested"}],"byName":{"chosen":summary},
+                "dictionary":{"chosen":{"path":"/name"}},"either":{"path":"/a"}}),
+            summary,
+            maybe: Value::Null,
+            checks: json!({"@path":"/ordinary","path":"/literal"}),
+        },
+    )
+    .unwrap();
+    let messages = ui
+        .render(&mut Reconciler::with_version([], WireVersion::V1))
+        .unwrap();
+    let components = messages[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-scoped-values.expected.json"
+    ))
+    .unwrap();
+    assert_eq!(&components[..expected.len()], expected.as_slice());
 }
 
 #[allow(dead_code, unused_imports)]

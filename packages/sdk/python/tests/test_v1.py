@@ -742,6 +742,7 @@ class WireTests(unittest.TestCase):
                 if (p := m.get("updateDataModel"))
             ]
 
+        sources.update(cases["views"])
         for c in cases["transitions"]:
             with self.subTest(case=c):
                 r = Reconciler(version="1.0")
@@ -753,11 +754,18 @@ class WireTests(unittest.TestCase):
                 for i in range(c["loading"]):
                     previous = replace(
                         previous,
-                        root=Node("root", "Text", {"text": f"Loading {i}"}),
+                        root=node(c["viaRoot"])
+                        if "viaRoot" in c
+                        else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
                     )
                     r.render(previous)
-                confirm = replace(previous, root=node(source["afterRoot"]))
+                if "sync" in c:
+                    r.sync_data("main", c["sync"])
+                    previous = replace(previous, data=c["sync"])
+                confirm = replace(
+                    previous, root=node(source.get("afterRoot", source["root"]))
+                )
                 if "unsafe" in c:
                     with self.assertRaises(DeclarationError):
                         r.render(replace(confirm, data=c["unsafe"]))

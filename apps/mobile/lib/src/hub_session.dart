@@ -148,6 +148,12 @@ class HubSession extends ChangeNotifier {
 
   void _newRenderer() {
     _modals = NativeModalRegistry();
+    ({String id, List<DraftOwner> owners}) draftOrigin(
+      core.ComponentContext owner,
+    ) => (
+      id: _renderScopes[owner.surface.id]?.surfaceId ?? owner.surface.id,
+      owners: draftOwners(owner.dataContext),
+    );
     late final core.MessageProcessor<ComponentImplementation> processor;
     renderer = processor = core.MessageProcessor<ComponentImplementation>(
       onAction: (a) {
@@ -188,27 +194,22 @@ class HubSession extends ChangeNotifier {
           useHub: () => true,
           modals: _modals,
           canRead: (node, path) {
-            final owner = node.context!;
-            final scope = _renderScopes[owner.surface.id];
-            return _drafts.canRead(
-              scope?.surfaceId ?? owner.surface.id,
-              draftOwners(owner.dataContext),
-              path,
-            );
+            final origin = draftOrigin(node.context!);
+            return _drafts.canRead(origin.id, origin.owners, path);
           },
           onEdit: (node, path, value) {
             final owner = node.context!;
-            final scope = _renderScopes[owner.surface.id];
             if (owner.surface.isDisposed) return;
             if (node.disposed || _applying) return;
+            final origin = draftOrigin(owner);
             _drafts.edit(
-              scope?.surfaceId ?? owner.surface.id,
+              origin.id,
               owner.surface,
               owner.componentModel,
               path,
               owner.dataContext.resolvePath('.'),
               value,
-              owners: draftOwners(owner.dataContext),
+              owners: origin.owners,
             );
           },
         ),

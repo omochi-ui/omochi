@@ -11,6 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
+const scopedCatalog = 'catalog-scoped-values';
+const wireFixtures = ['catalog-binding-roles', scopedCatalog];
+
 for (const fixture of [
   'catalog-nested-key',
   'catalog-component-names',
@@ -29,7 +32,7 @@ for (const fixture of [
   'catalog-ref-siblings',
   'catalog-adjacent-constraints',
   'catalog-symbolic-siblings',
-  'catalog-binding-roles',
+  ...wireFixtures,
 ]) {
   test(
     `native ${fixture} bindings preserve JSON types`,
@@ -53,9 +56,11 @@ for (const fixture of [
           'generate',
           'catalog',
           '--catalog',
-          fixture !== 'catalog-arrays'
-            ? join(workspace, `spec/fixtures/${fixture}.json`)
-            : join(import.meta.dir, 'fixtures/catalog-arrays.json'),
+          fixture === scopedCatalog
+            ? join(workspace, `spec/fixtures/${fixture}/catalog.json`)
+            : fixture !== 'catalog-arrays'
+              ? join(workspace, `spec/fixtures/${fixture}.json`)
+              : join(import.meta.dir, 'fixtures/catalog-arrays.json'),
           '--typescript',
           join(root, 'catalog.ts'),
           ...(pythonBindings ? ['--python', join(root, 'catalog.py')] : []),
@@ -125,7 +130,7 @@ for (const fixture of [
         ]);
         expect(pythonStatus, pythonOut + pythonError).toBe(0);
         if (
-          fixture === 'catalog-binding-roles' ||
+          wireFixtures.includes(fixture) ||
           fixture === 'catalog-nested-key' ||
           fixture === 'catalog-required-only' ||
           fixture === 'catalog-component-allof' ||
@@ -146,20 +151,19 @@ for (const fixture of [
             typescript.exited,
           ]);
           expect(tsStatus, tsError).toBe(0);
-          if (fixture === 'catalog-binding-roles') {
+          if (wireFixtures.includes(fixture)) {
             const expected = JSON.parse(
               await readFile(
-                join(
-                  workspace,
-                  'spec/fixtures/catalog-binding-roles.expected.json',
-                ),
+                join(workspace, `spec/fixtures/${fixture}.expected.json`),
                 'utf8',
               ),
             );
-            expect(JSON.parse(tsOut).components.slice(0, 3)).toEqual(expected);
-            expect(JSON.parse(pythonOut).components.slice(0, 3)).toEqual(
-              expected,
-            );
+            expect(
+              JSON.parse(tsOut).components.slice(0, expected.length),
+            ).toEqual(expected);
+            expect(
+              JSON.parse(pythonOut).components.slice(0, expected.length),
+            ).toEqual(expected);
             return;
           }
           const expected =
