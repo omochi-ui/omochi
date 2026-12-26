@@ -37,8 +37,10 @@ class Composed(Expr[T_co]):
 
 def references(value: Any, ancestors: set[int] | None = None) -> tuple[Expr[Any], ...]:
     """Retain provenance until the declaration is attached to its Builder."""
-    from .references import DynamicLocal
+    from .references import DynamicLocal, ModelBinding
 
+    if isinstance(value, ModelBinding):
+        return (Expr(value.path, _schema=value._schema, _scope=value._scope),)
     if isinstance(value, DynamicLocal):
         value = value._local
     if isinstance(value, Composed):

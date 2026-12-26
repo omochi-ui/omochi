@@ -224,6 +224,57 @@ function clockView(
   };
 }
 
+test('date-only edits reject out-of-range days before replacing the last valid value', async (t) => {
+  const min = '2026-12-18';
+  const max = '2026-12-24';
+  const view = clockView('2026-12-21', {
+    enableTime: false,
+    min,
+    max,
+  });
+  t.after(view.dispose);
+  await view.settle();
+  for (const [day, expected] of [
+    ['2026-12-15', '2026-12-21'],
+    [min, min],
+    ['2026-12-25', min],
+    [max, max],
+    ['', ''],
+    ['2026-12-25', ''],
+  ] as const) {
+    await view.change('date', day);
+    expect(view.field('date').value).toBe(expected);
+    await view.submit(expected);
+  }
+});
+
+test('a root replacement discards both incomplete fields even if the timestamp stays the same', async (t) => {
+  const book = '2026-12-21T14:20:35Z';
+  const view = clockView(book, {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  view.update('/', { id: 'B', $local: { book } });
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('14:20');
+  await view.change('time', '12:30');
+  await view.submit('2026-12-21T12:30:35Z');
+});
+
+test('a root replacement discards the hidden suffix of a cleared time field', async (t) => {
+  const view = clockView('14:20:35Z', { enableDate: false }, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.submit('');
+  view.update('///', { id: 'B', $local: { book: '' } });
+  await view.settle();
+  await view.change('time', '12:30');
+  await view.submit('12:30');
+});
+
 test('a time-only field can clear and recover hidden seconds and zone on re-entry', async (t) => {
   for (const suffix of [':35.987+09:00', ':00Z']) {
     const view = clockView('17:20' + suffix, { enableDate: false });

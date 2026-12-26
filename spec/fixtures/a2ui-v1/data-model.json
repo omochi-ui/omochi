@@ -4141,5 +4141,414 @@
         }
       ]
     }
+  },
+  {
+    "name": "confirm a second array row after closing both its editor and list",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "input",
+              "component": "TextField",
+              "props": {
+                "label": "SKU",
+                "value": {
+                  "path": "/profile/rows/1/sku"
+                }
+              }
+            },
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/profile/rows",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "rows": [
+          {
+            "sku": "Coffee",
+            "name": "Coffee"
+          }
+        ]
+      }
+    },
+    "locals": {},
+    "edit": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/rows/1/sku",
+          "value": "Tea"
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/rows/1/name",
+          "value": "Edited"
+        }
+      }
+    ],
+    "rejected": {
+      "profile": {
+        "rows": [
+          {
+            "sku": "Coffee",
+            "name": "Coffee"
+          }
+        ],
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "rows": [
+          {
+            "sku": "Coffee",
+            "name": "Coffee"
+          }
+        ],
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "x6f6b",
+              "component": "Text",
+              "text": "Save"
+            },
+            {
+              "id": "root",
+              "component": "Button",
+              "child": "x6f6b",
+              "action": {
+                "event": {
+                  "name": "save",
+                  "context": {
+                    "input": {
+                      "@path": "/profile/rows/1/name"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "rows": [
+        {
+          "sku": "Coffee",
+          "name": "Coffee"
+        },
+        {
+          "sku": "Tea",
+          "name": "Edited"
+        }
+      ],
+      "optional": "Added"
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "event": {
+            "name": "save",
+            "context": {
+              "input": {
+                "path": "/profile/rows/1/name"
+              }
+            }
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Save"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "viaRoot": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/profile/rows",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "confirm a second map row after closing both its editor and list",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "kind": "list",
+          "path": "/children",
+          "nodes": [
+            {
+              "key": "list",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "kind": "template",
+                  "path": "/children",
+                  "dataPath": "/profile/rows",
+                  "nodes": [
+                    {
+                      "key": "editor",
+                      "component": "TextField",
+                      "props": {
+                        "label": "Name",
+                        "value": {
+                          "path": "name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "input",
+              "component": "TextField",
+              "props": {
+                "label": "SKU",
+                "value": {
+                  "path": "/profile/rows/tea/sku"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "before": {
+      "profile": {
+        "rows": {
+          "coffee": {
+            "sku": "Coffee",
+            "name": "Coffee"
+          }
+        }
+      }
+    },
+    "locals": {},
+    "edit": [
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/rows/tea/sku",
+          "value": "Tea"
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/rows/tea/name",
+          "value": "Edited"
+        }
+      }
+    ],
+    "rejected": {
+      "profile": {
+        "rows": {
+          "coffee": {
+            "sku": "COF",
+            "name": "Coffee"
+          }
+        },
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "rows": {
+          "coffee": {
+            "sku": "COF",
+            "name": "Coffee"
+          }
+        },
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "x6f6b",
+              "component": "Text",
+              "text": "Save"
+            },
+            {
+              "id": "root",
+              "component": "Button",
+              "child": "x6f6b",
+              "action": {
+                "event": {
+                  "name": "save",
+                  "userMessage": {
+                    "@path": "/profile/rows/tea/name"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/rows/coffee/sku",
+          "value": "COF"
+        }
+      }
+    ],
+    "expectedKey": "profile",
+    "expectedInputs": {
+      "rows": {
+        "coffee": {
+          "sku": "COF",
+          "name": "Coffee"
+        },
+        "tea": {
+          "sku": "Tea",
+          "name": "Edited"
+        }
+      },
+      "optional": "Added"
+    },
+    "afterRoot": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "event": {
+            "name": "save",
+            "userMessage": {
+              "path": "/profile/rows/tea/name"
+            }
+          }
+        }
+      },
+      "slots": [
+        {
+          "kind": "single",
+          "path": "/child",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Save"
+              }
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

@@ -13,7 +13,28 @@ import {
   type RenderBudget,
 } from '@omochi-ui/core/browser';
 import { guardTemplateData, validateExpansion } from './expansion.js';
-import { MessageProcessor, type ComponentApi } from '@a2ui/web_core';
+import {
+  MessageProcessor,
+  peekValue,
+  setValue,
+  signal,
+  type ComponentApi,
+  type DataModel,
+  type Signal,
+} from '@a2ui/web_core';
+
+// Web Core receives every patch as a root write. Only an authoritative
+// replacement must invalidate unfinished edits even if a value is unchanged.
+const rootRevisions = new WeakMap<DataModel, Signal<number>>();
+
+export function rootRevision(model: DataModel) {
+  let revision = rootRevisions.get(model);
+  if (!revision) {
+    revision = signal(0);
+    rootRevisions.set(model, revision);
+  }
+  return revision;
+}
 
 /** Normalize server patches against the live model, preserving unrelated form drafts. */
 export function applyDirectDataPatch<T extends ComponentApi>(
@@ -58,6 +79,10 @@ export function applyDirectDataPatch<T extends ComponentApi>(
         },
       },
     ]);
+    if (/^\/*$/.test(update.path ?? '')) {
+      const revision = rootRevisions.get(surface.dataModel);
+      if (revision) setValue(revision, peekValue(revision) + 1);
+    }
   } finally {
     release?.();
   }

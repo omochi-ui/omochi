@@ -158,6 +158,16 @@ class ExpansionExceeded extends FormatException {
   const ExpansionExceeded() : super('Surface expansion limit exceeded');
 }
 
+String _segment(String key) => key.replaceAll('~', '~0').replaceAll('/', '~1');
+
+// Map keys have a display order independent of their spelling. Core trims
+// a trailing slash, so an empty key cannot form a writable row.
+Iterable<String> mapTemplateSegments(Map rows) => rows.keys
+    .cast<String>()
+    .take(core.maxDynamicChildListSize)
+    .where((key) => key.isNotEmpty)
+    .map(_segment);
+
 /// Count instances, including repeated references and every template row,
 /// before passing a candidate to Core's resolver or the object-list adapter.
 /// Only the active branch is a cycle: shared children remain legal.
@@ -216,7 +226,7 @@ void validateExpansion(
           }
         } else if (rows is Map) {
           for (final key in rows.keys.cast<String>()) {
-            final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+            final segment = _segment(key);
             visit(template, '${base == '/' ? '' : base}/$segment');
           }
         }

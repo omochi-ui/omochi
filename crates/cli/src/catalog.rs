@@ -222,7 +222,6 @@ fn schemas(key: &str, value: &Value) -> Schemas {
 }
 
 // Resolve relative resource names against the containing schema's URI.
-// A URI is only an index key here; file reads still use the original path.
 fn resource_id(base: &str, name: &str) -> String {
     let name = name.trim_end_matches('#');
     if url::Url::parse(name).is_ok() {
@@ -344,11 +343,24 @@ impl<'a> Document<'a> {
                 if file.starts_with("http:") || file.starts_with("https:") {
                     bail!("unresolved schema reference {reference}");
                 }
-                path = self
-                    .path
-                    .parent()
-                    .context("schema document has no parent directory")?
-                    .join(file)
+                // A bundled file resource can change the base directory.
+                // For symbolic IDs keep looking for vendored files beside
+                // the document, without fetching the remote resource.
+                let local = match url::Url::parse(&id) {
+                    Ok(uri) if uri.scheme() == "file" => {
+                        if uri.has_host() {
+                            bail!("non-local schema reference {reference}");
+                        }
+                        uri.to_file_path()
+                            .map_err(|_| anyhow::anyhow!("invalid schema file URI: {id}"))?
+                    }
+                    _ => self
+                        .path
+                        .parent()
+                        .context("schema document has no parent directory")?
+                        .join(file),
+                };
+                path = local
                     .canonicalize()
                     .with_context(|| format!("unresolved schema reference {reference}"))?;
                 external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
@@ -541,27 +553,6 @@ fn enum_matches_type(schema: &Value) -> bool {
             })
     })
 }
-fn map_binding_constraints(schema: &mut Value) {
-    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
-        && let Some(path) = properties.remove("@path")
-    {
-        add_component_property(properties, "path", path);
-    }
-    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-        for key in required {
-            if key == "@path" {
-                *key = json!("path");
-            }
-        }
-    }
-    for keyword in ["allOf", "anyOf", "oneOf"] {
-        if let Some(layers) = schema.get_mut(keyword).and_then(Value::as_array_mut) {
-            for layer in layers {
-                map_binding_constraints(layer);
-            }
-        }
-    }
-}
 
 // A local $ref and its siblings are conjunctive in JSON Schema 2020-12.
 // Use the same normalization as ordinary property and array-item schemas.
@@ -572,15 +563,8 @@ fn compose_reference(mut target: Value, mut siblings: Value) -> Value {
     if annotations_only(&target) {
         return siblings;
     }
-    // DataBinding is one value in the SDK ("path") and on the wire
-    // ("@path"). Apply constraints in the same spelling as the SDK type.
-    let binding = target["$ref"].as_str().and_then(common_name) == Some("DataBinding");
-    if binding {
-        map_binding_constraints(&mut siblings);
-    }
     let kind = known_type(&target)
         .or_else(|| known_type(&siblings))
-        .or(binding.then_some("object"))
         .map(str::to_owned);
     target = normalize_conjunction(target, kind.as_deref());
     siblings = normalize_conjunction(siblings, kind.as_deref());
@@ -615,8 +599,53 @@ fn validate_enums(schema: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+// Only unconditional references constrain the whole value. A reference
+// in a union must not rename literal keys in an alternative branch.
+fn expression_key(schema: &Value) -> Option<(&'static str, &'static str)> {
+    if schema.get("if").is_some() || schema.get("then").is_some() {
+        return None;
+    }
+    match schema["$ref"].as_str().and_then(common_name) {
+        Some("DataBinding") => Some(("@path", "path")),
+        Some("FunctionCall") => Some(("@call", "call")),
+        _ => schema["allOf"].as_array()?.iter().find_map(expression_key),
+    }
+}
+
+fn map_expression_constraints(schema: &mut Value, wire: &str, sdk: &str) {
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+        && let Some(constraint) = properties.remove(wire)
+    {
+        add_component_property(properties, sdk, constraint);
+    }
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        for key in required {
+            if key == wire {
+                *key = json!(sdk);
+            }
+        }
+    }
+    // Applicators constrain this value, while properties and items describe
+    // different values with their own roles.
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        if let Some(layers) = schema.get_mut(keyword).and_then(Value::as_array_mut) {
+            for layer in layers {
+                map_expression_constraints(layer, wire, sdk);
+            }
+        }
+    }
+}
+
 fn ty(schema: &Value, lang: Language) -> Result<String> {
-    ty_schema(&normalize_conjunction(schema.clone(), None), lang)
+    // Map wire keys after gathering every conjunct, including constraints
+    // from separate component layers or local aliases of a common type.
+    let mut schema = schema.clone();
+    let inherited_type = expression_key(&schema).map(|(wire, sdk)| {
+        map_expression_constraints(&mut schema, wire, sdk);
+        "object"
+    });
+    ty_schema(&normalize_conjunction(schema, inherited_type), lang)
 }
 fn common_type(name: &str) -> Option<[&'static str; 3]> {
     Some(match name {
@@ -1727,6 +1756,40 @@ mod tests {
     }
 
     #[test]
+    fn external_refs_follow_the_bundled_file_resource_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join("schemas");
+        std::fs::create_dir(&schemas).unwrap();
+        std::fs::write(dir.path().join("target.json"), r#"{"type":"string"}"#).unwrap();
+        std::fs::write(schemas.join("target.json"), common_ref("Child").to_string()).unwrap();
+        let catalog = json!({
+            "$defs": {"card": {
+                "$id":"schemas/card.json",
+                "properties":{"target":{"$ref":"target.json"}}
+            }},
+            "components": {
+                "Card":{"$ref":"schemas/card.json"},
+                "Direct":{"properties":{"target":{"$ref":"target.json"}}}
+            }
+        });
+        let resolved = resolve(&catalog, &dir.path().join("catalog.json")).unwrap();
+        let components = &resolved["components"];
+        assert_eq!(
+            components["Card"]["properties"]["target"],
+            common_ref("Child")
+        );
+        assert_eq!(
+            components["Direct"]["properties"]["target"]["type"],
+            "string"
+        );
+        let model = model(resolved, None, String::new()).unwrap();
+        for lang in [Language::Ts, Language::Py, Language::Rs] {
+            let code = render(&model, lang).unwrap();
+            assert_eq!(code.matches(r#""target", "child""#).count(), 1, "{code}");
+        }
+    }
+
+    #[test]
     fn pointer_into_bundled_common_types_uses_the_resource_fragment() {
         let input = json!({
             "$defs": {"common":{"$id": COMMON_1, "$defs":{"Child":{"type":"string"}}}},
@@ -2549,6 +2612,28 @@ mod tests {
             ty(&properties["plain"], Language::Ts).unwrap(),
             "DynamicString"
         );
+    }
+
+    #[test]
+    fn expression_constraints_follow_nested_conjuncts_but_not_union_alternatives() {
+        for (name, wire, sdk) in [
+            ("DataBinding", "@path", "path"),
+            ("FunctionCall", "@call", "call"),
+        ] {
+            let reference = common_ref(name);
+            let constraint = json!({"properties":{(wire):{"type":"string"}}, "required":[wire]});
+            let layered = json!({"allOf":[constraint, {"allOf":[reference]}]});
+            assert_eq!(
+                ty(&layered, Language::Ts).unwrap(),
+                format!(r#"{{ "{sdk}": string }} & {name}"#)
+            );
+            let alternative = json!({"type":"object","required":[wire]});
+            let union = json!({"oneOf":[reference, alternative]});
+            assert_eq!(
+                ty(&union, Language::Ts).unwrap(),
+                format!(r#"{name} | {{ "{wire}": unknown }}"#)
+            );
+        }
     }
 
     #[test]

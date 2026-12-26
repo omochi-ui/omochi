@@ -51,7 +51,13 @@ from .catalog import (
     VideoProps,
 )
 from .errors import DeclarationError, ProtocolError
-from .expression import MERGE_OBJECTS_CAPABILITY, Expr, encode_input, uses_object_merge
+from .expression import (
+    MERGE_OBJECTS_CAPABILITY,
+    Expr,
+    encode_input,
+    references,
+    uses_object_merge,
+)
 from .ir import Declaration, Node, Slot, validate_declaration_surface_id
 from .references import DynamicLocal, Local, ModelBinding, same_type
 from .schema import from_type
@@ -671,7 +677,13 @@ class UI:
         for name in list(self._data["inputs"]):
             if name not in self._uncontrolled_inputs:
                 del self._data["inputs"][name]
-        if uses_object_merge(self._root.to_dict()):
+        # Nested props may change until build. Check their owners before the
+        # reconciler copies ModelBinding instances into plain path dictionaries.
+        root = self._root.to_dict()
+        for ref in references(root):
+            if ref._scope is not None:
+                ref._scope.check(self._render_scope)
+        if uses_object_merge(root):
             self._required_capabilities.add(MERGE_OBJECTS_CAPABILITY)
         self._render_scope.active = False
         return Declaration(

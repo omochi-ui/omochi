@@ -79,13 +79,7 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   children.begin();
   final result = <LayoutNode>[];
   final base = path == '/' ? '' : path;
-  for (final key in rows.keys.cast<String>().take(
-    core.maxDynamicChildListSize,
-  )) {
-    // Core trims a trailing slash, so a relative write from an empty
-    // segment would target the parent object. Never bind such a row.
-    if (key.isEmpty) continue;
-    final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+  for (final segment in mapTemplateSegments(rows)) {
     final child = children.get(
       template['componentId'] as String,
       '$base/$segment',

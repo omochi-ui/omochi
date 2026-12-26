@@ -44,6 +44,7 @@ void main() {
     (true, 'none'),
     (false, 'none'),
     (false, 'title'),
+    (false, 'confirm title'),
     (false, 'list'),
     (false, 'map'),
     (false, 'absent'),
@@ -103,7 +104,9 @@ void main() {
                 else
                   {
                     'note': 'before',
-                    'title': 'original',
+                    'title': fresh && change == 'confirm title'
+                        ? 'edited title'
+                        : 'original',
                     'list': [
                       'red',
                       {'color': 'green'},
@@ -135,9 +138,12 @@ void main() {
           'version': '1.0',
           'updateDataModel': {
             'surfaceId': counterId,
-            'path': '/groups/0/$change',
+            'path': change == 'confirm title'
+                ? '/groups/0/title'
+                : '/groups/0/$change',
             'value': switch (change) {
               'title' => 'original',
+              'confirm title' => 'edited title',
               'list' => [
                 'red',
                 {'color': 'green'},
@@ -709,6 +715,107 @@ void main() {
     });
   }
 
+  for (final change in ['replace ID', 'reconnect', 'confirm']) {
+    testWidgets('partial selection patch before $change', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'List',
+                'children': {'componentId': 'row', 'path': '/items'},
+              },
+              {
+                'id': 'row',
+                'component': 'Column',
+                'children': ['picker', 'save'],
+              },
+              {
+                'id': 'picker',
+                'component': 'ChoicePicker',
+                'variant': 'multipleSelection',
+                'options': [
+                  for (final value in ['a', 'b', 'c', 'd'])
+                    {'label': value, 'value': value},
+                ],
+                'value': {'@path': 'choices'},
+              },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': '.'},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'items': [
+                {
+                  'id': 'A',
+                  'choices': [fresh ? 'd' : 'a', 'b'],
+                },
+              ],
+            },
+          ),
+        );
+      }
+
+      void update(String field, String value) => client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/items/0/$field',
+          'value': value,
+        },
+      });
+
+      replay(false);
+      await _mount(tester, hub);
+      for (final label in ['b', 'c']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/items/0/choices'), ['a', 'c']);
+      update('choices/0', 'd');
+      expect(model.get('/items/0/choices'), ['d', 'c']);
+      if (change == 'replace ID') {
+        update('id', 'B');
+      } else {
+        if (change == 'confirm') update('choices/1', 'c');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        replay(true);
+        if (change == 'confirm') {
+          expect(hub.needsReview(counterId), isFalse);
+          await hub.stopNative();
+          hub.dispose();
+          return;
+        }
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        await _mount(tester, hub);
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(client.scope!.actions.single['action']['context']['input'], {
+        'id': change == 'replace ID' ? 'B' : 'A',
+        'choices': ['d', change == 'replace ID' ? 'b' : 'c'],
+      });
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
   group('partial rollback', () {
     const base = '/items/0';
     late HubSession hub;
@@ -759,6 +866,21 @@ void main() {
       });
       model.set('/', update.data);
       update.commit();
+    }
+
+    for (final sibling in [false, true]) {
+      test('server deletes a local addition (sibling=$sibling)', () {
+        begin([]);
+        edit('extra/0/name', 'for A');
+        if (sibling) update('extra/0/server', 'new');
+        update('extra/0/name', null);
+        final expected = [
+          if (sibling) {'server': 'new'},
+        ];
+        expect(model.get('$base/extra'), expected);
+        update('id', 'B');
+        expect(model.get(base), {'id': 'B', 'extra': expected});
+      });
     }
 
     for (final (a, b, original) in [
@@ -984,6 +1106,190 @@ void main() {
     Navigator.of(clock).pop(modern.TimeOfDay(hour: hour, minute: minute));
     await tester.pumpAndSettle();
   }
+
+  for (final (key, change) in [
+    ('a', 'same'),
+    ('a/~', 'same'),
+    ('1', 'lower max'),
+    ('0', 'insert before'),
+  ]) {
+    testWidgets('restore time by displayed map index for $key ($change)', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+      final path = '/items/$segment/time';
+      const initial = '09:00:00Z';
+      const edited = '17:00:00Z';
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['rows', 'save'],
+              },
+              {
+                'id': 'rows',
+                'component': 'List',
+                'children': {'componentId': 'time', 'path': '/items'},
+              },
+              {
+                'id': 'time',
+                'component': 'DateTimeInput',
+                'value': {'@path': 'time'},
+                'enableDate': false,
+                'enableTime': true,
+                'max': {
+                  '@call': 'pluralize',
+                  'args': {
+                    'value': {'@call': '@index', 'args': <String, dynamic>{}},
+                    'zero': {'@path': '/limit'},
+                    'other': change == 'lower max' ? '18:00:00Z' : '12:00:00Z',
+                  },
+                },
+              },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': path},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'items': {
+                if (fresh && change == 'insert before')
+                  'new': {'time': initial},
+                key: {'time': initial},
+              },
+              'limit': fresh && change == 'lower max'
+                  ? '12:00:00Z'
+                  : '18:00:00Z',
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      await pickTime(tester, hour: 17, minute: 0);
+      expect(hub.contextForSurface(counterId).dataModel.get(path), edited);
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      final restore = change == 'same';
+      expect(hub.canRestore(counterId), restore);
+      expect(hub.skippedDrafts(counterId), restore ? isEmpty : [path]);
+      hub.reviewInput(counterId, restore: restore);
+      await _mount(tester, hub);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        restore ? edited : initial,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  test('crossed date limits leave no valid selection', () {
+    final date = WallClock(
+      '2026-12-22',
+      enableDate: true,
+      time: false,
+      min: '2026-12-24',
+      max: '2026-12-23',
+    );
+    expect(date.inRange, isFalse);
+    expect(date.combine(DateTime.utc(2026, 12, 28), 0, 0), isNull);
+    for (final (min, max) in [
+      ('2026-12-24', '2026-12-23'),
+      ('2026-12-24T00:00:00Z', '2026-12-23'),
+      ('2026-12-24', '2026-12-23T23:59:59Z'),
+      ('2026-12-22T10:00:00.0000002Z', '2026-12-22T10:00:00.0000001Z'),
+    ]) {
+      final clock = WallClock(
+        '2026-12-22T09:00:00Z',
+        enableDate: true,
+        time: true,
+        min: min,
+        max: max,
+      );
+      expect(clock.inRange, isFalse);
+      expect(clock.combine(DateTime.utc(2026, 12, 28), 17, 0), isNull);
+    }
+  });
+
+  testWidgets(
+    'crossed date limits block restoration and disable the picker until corrected',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      const original = '2026-12-22T09:00:00Z';
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/time'},
+                'enableDate': true,
+                'enableTime': true,
+                'min': {'@path': '/lower'},
+                'max': '2026-12-23',
+              },
+            ],
+            data: {
+              'time': original,
+              'lower': fresh ? '2026-12-24' : '2026-12-21',
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      await pickTime(tester, hour: 17, minute: 0, date: true);
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      expect(hub.canRestore(counterId), isFalse);
+      expect(hub.skippedDrafts(counterId), ['/time']);
+      hub.reviewInput(counterId, restore: false);
+      await _mount(tester, hub);
+      await tester.tap(find.byIcon(modern.Icons.calendar_today));
+      await tester.pumpAndSettle();
+      expect(find.byType(modern.DatePickerDialog), findsNothing);
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/time'), original);
+      client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/lower',
+          'value': '2026-12-21',
+        },
+      });
+      await tester.pumpAndSettle();
+      await pickTime(tester, hour: 12, minute: 0, date: true);
+      expect(model.get('/time'), '2026-12-22T12:00:00Z');
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
 
   test('sub-microsecond limits apply even when the displayed minute stays unchanged', () {
     final day = DateTime.utc(2026, 12, 21);
