@@ -159,7 +159,10 @@ class DraftState {
     return result;
   }
 
-  static void _dropDependents(Map<String, DraftChange> edits) {
+  // Keep the reverse edges for edits whose owner disappears during projection.
+  static Map<String, List<String>> _dropDependents(
+    Map<String, DraftChange> edits,
+  ) {
     final dependents = <String, List<String>>{};
     for (final entry in edits.entries) {
       for (final path in entry.value.requires) {
@@ -175,6 +178,7 @@ class DraftState {
         if (edits.remove(path) != null) removed.add(path);
       }
     }
+    return dependents;
   }
 
   // Removing the last child write can remove a locally created row and
@@ -183,6 +187,7 @@ class DraftState {
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
+    Map<String, List<String>> dependents,
   ) {
     final pending = <String>[];
     final readers = <String, List<String>>{};
@@ -231,7 +236,9 @@ class DraftState {
     }
     while (pending.isNotEmpty) {
       final path = pending.removeLast();
-      if (edits.remove(path) != null) count(path, -1);
+      if (edits.remove(path) == null) continue;
+      pending.addAll(dependents[path] ?? const []);
+      count(path, -1);
     }
   }
 
@@ -242,7 +249,9 @@ class DraftState {
     Set<String> ambiguous = const {},
   }) {
     final rebuild = data == null;
-    if (rebuild) _dropDependents(edits);
+    final dependents = rebuild
+        ? _dropDependents(edits)
+        : const <String, List<String>>{};
     if (edits.values.fold(0, (sum, edit) => sum + edit.size) > maxSize) {
       throw core.A2uiDataError('Form edit limit exceeded');
     }
@@ -255,11 +264,9 @@ class DraftState {
         // A child edit can create its owning row. Recheck the projected
         // rows after any rollback, including rows created by removed edits.
         final count = edits.length;
-        _dropMissingOwners(edits, server, projection);
+        _dropMissingOwners(edits, server, projection, dependents);
         if (edits.length == count) {
           data = Map<String, dynamic>.from(projection.get('/') as Map);
-        } else {
-          _dropDependents(edits);
         }
       } finally {
         projection.dispose();
