@@ -1,3 +1,4 @@
+import { isV1Client } from '@omochi-ui/core';
 import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -636,6 +637,14 @@ test('custom catalog static fields survive replay verbatim', () => {
     version: '1.0',
     updateComponents: { surfaceId: 's', components },
   });
+});
+
+test('1.0 client timestamps match Gateway acceptance', () => {
+  const [frame] = fixture('actions');
+  for (const { value, valid } of fixture('invalid').timestamps) {
+    frame.action.timestamp = value;
+    assert.equal(isV1Client(frame), valid);
+  }
 });
 
 test('1.0 treats undefined optional properties as omitted without accepting null', () => {

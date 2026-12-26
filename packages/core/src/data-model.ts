@@ -1,4 +1,7 @@
 export const MAX_PATH_INDICES = 100000;
+// Count decoded segments independently of the resulting replay depth. A
+// deletion through a missing parent creates no containers.
+export const MAX_V1_PATH_SEGMENTS = 127;
 
 export function pointerParts(path: string): string[] {
   if (path === '' || path === '/') return [];
@@ -10,6 +13,19 @@ export function pointerParts(path: string): string[] {
     .slice(1)
     .split('/')
     .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+}
+
+/** Bound the original pointer before skipping empty 1.0 segments. */
+export function v1PointerParts(path: string): string[] {
+  const encoder = new TextEncoder();
+  if (encoder.encode(path).length > 8192) throw new Error('path too long');
+  const parts = pointerParts(path).filter(Boolean);
+  if (
+    parts.length > MAX_V1_PATH_SEGMENTS ||
+    parts.some((key) => encoder.encode(key).length > 1024)
+  )
+    throw new Error('path limit exceeded');
+  return parts;
 }
 
 export function isArrayIndex(value: string): boolean {
@@ -33,21 +49,14 @@ export function updateAtPointer(
   value: unknown,
   modern = false,
 ): unknown {
-  if (modern) {
-    const bytes = (s: string) => new TextEncoder().encode(s).length;
-    if (bytes(path) > 8192) throw new Error('path too long');
-    path = path.replace(/\/+/g, '/').replace(/\/$/, '');
-    const parts = pointerParts(path);
-    if (parts.length > 125 || parts.some((k) => bytes(k) > 1024))
-      throw new Error('path limit exceeded');
-    if (!path && (!value || Array.isArray(value) || typeof value !== 'object'))
+  const parts = modern ? v1PointerParts(path) : pointerParts(path);
+  if (!parts.length) {
+    if (modern && (!value || Array.isArray(value) || typeof value !== 'object'))
       throw new Error('expected object root');
-    root ??= {};
-  }
-  if (path === '' || path === '/')
     return present ? structuredClone(value) : undefined;
+  }
+  if (modern) root ??= {};
 
-  const parts = pointerParts(path);
   let remainingGaps = MAX_PATH_INDICES;
   // Every skipped array slot becomes null on the JSON wire. Charge only gaps
   // introduced by this edit, including those in intermediate arrays.

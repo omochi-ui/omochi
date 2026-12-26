@@ -1,7 +1,7 @@
 #[cfg(feature = "runtime")]
 use crate::resources::{ResourceRegistry, hello};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{
@@ -166,6 +166,8 @@ pub struct Runtime<S> {
     surface_order: Vec<String>,
     actions: HashMap<String, RegisteredAction<S>>,
     reconciler: Reconciler,
+    // A2UI retains sent definitions until the entire surface is deleted.
+    published: HashMap<String, HashSet<String>>,
     #[cfg(feature = "runtime")]
     transport: Option<Box<dyn Transport>>,
     revision: Arc<AtomicU64>,
@@ -188,6 +190,7 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             surface_order: app.surface_order,
             actions: app.actions,
             reconciler: Reconciler::with_version([], app.version),
+            published: HashMap::new(),
             #[cfg(feature = "runtime")]
             transport: None,
             revision: Arc::new(AtomicU64::new(0)),
@@ -263,6 +266,28 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             if let Some(transport) = &mut self.transport {
                 for message in &messages {
                     transport.send(message).await?;
+                    if message["version"] != "1.0" {
+                        continue;
+                    }
+                    if message.get("createSurface").is_some() {
+                        self.published.insert(surface_id.clone(), HashSet::new());
+                    }
+                    if message.get("deleteSurface").is_some() {
+                        self.published.remove(&surface_id);
+                    }
+                    if let Some(nodes) = message
+                        .pointer("/updateComponents/components")
+                        .and_then(Value::as_array)
+                    {
+                        self.published
+                            .entry(surface_id.clone())
+                            .or_default()
+                            .extend(
+                                nodes
+                                    .iter()
+                                    .filter_map(|node| node["id"].as_str().map(str::to_owned)),
+                            );
+                    }
                 }
             }
             all.extend(messages);
@@ -352,10 +377,14 @@ impl<S: Send + Sync + 'static> Runtime<S> {
                 return Err(Error::Protocol("A2UI version mismatch".into()));
             }
             if self.version == crate::WireVersion::V1 {
-                crate::v1::validate_client(
+                crate::snapshot::validate_client(
                     object,
                     |id| self.views.contains_key(id),
-                    &self.catalog_id,
+                    if self.catalog_id == STANDARD_CATALOG {
+                        crate::v1::BASIC_V1
+                    } else {
+                        &self.catalog_id
+                    },
                 )?;
                 if object.contains_key("error") {
                     return Ok(vec![]);
@@ -405,6 +434,30 @@ impl<S: Send + Sync + 'static> Runtime<S> {
             })
             .ok_or_else(|| Error::Protocol("invalid action surface or version".into()))?;
         let name = string_field(payload, "name")?;
+        if self.version == crate::WireVersion::V1 {
+            let id = string_field(payload, "surfaceId")?;
+            let source = string_field(payload, "sourceComponentId")?;
+            let exists = match self.reconciler.has_component(&id, &source) {
+                Some(exists) => exists,
+                None => {
+                    // Inspect unrendered views without consuming the first render's initial diff.
+                    let mut preview = self.reconciler.fresh();
+                    self.build_ui(&id).await?.render(&mut preview)?;
+                    preview.has_component(&id, &source) == Some(true)
+                }
+            };
+            if !exists {
+                if skip_invalid_input
+                    && self
+                        .published
+                        .get(&id)
+                        .is_some_and(|ids| ids.contains(&source))
+                {
+                    return Ok(Vec::new());
+                }
+                return Err(Error::Protocol("unknown action source".into()));
+            }
+        }
         let input = payload
             .get("context")
             .and_then(Value::as_object)

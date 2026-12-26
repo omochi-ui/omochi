@@ -297,6 +297,30 @@ async fn v1_actions() {
         "../../../../spec/fixtures/a2ui-v1/actions.json"
     ))
     .unwrap();
+    let mut invalid = actions[0].clone();
+    invalid["action"]["sourceComponentId"] = json!("missing");
+    let mut direct = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.read(|s| s.temperature).await, 50.0);
+    let first = direct.handle(actions[0].clone()).await.unwrap();
+    assert!(first[0].get("createSurface").is_some());
+    assert_eq!(direct.read(|s| s.temperature).await, 75.0);
+    assert!(matches!(
+        direct.handle(invalid.clone()).await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(direct.app_revision(), 1);
+    let mut receiving = runtime_for(omochi_ui::WireVersion::V1).unwrap();
+    assert!(matches!(
+        receiving
+            .start_with(messages_transport(vec![invalid], Arc::default()))
+            .await,
+        Err(Error::Protocol(_))
+    ));
+    assert_eq!(receiving.read(|s| s.temperature).await, 50.0);
     let mut runtime = runtime_for(omochi_ui::WireVersion::V1).unwrap();
     assert_eq!(
         Value::Array(runtime.surface("main").await.unwrap()),
@@ -321,4 +345,39 @@ async fn v1_actions() {
         .cloned()
         .collect();
     assert_eq!(&sent.lock().unwrap()[1..], expected);
+}
+
+#[tokio::test]
+async fn queued_click_on_removed_button_is_stale_only_in_receive_loop() {
+    let mut app = App::new(0).with_version(omochi_ui::WireVersion::V1);
+    let hit = app
+        .action::<(), _, _>("hit", |_, ctx| async move {
+            ctx.update(|calls| *calls += 1).await
+        })
+        .unwrap();
+    for id in ["main", "sibling"] {
+        let hit = hit.clone();
+        app.surface(id, move |ui, calls| {
+            ui.add(Text::new("Ready").key("title"))?;
+            if id == "sibling" || *calls == 0 {
+                ui.add(Button::new("Hit").key("go").on_press(hit.call(())?))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+    let click = |id| json!({"version":"1.0","action":{"surfaceId":id,"name":"hit","sourceComponentId":"x676f","timestamp":"2026-12-17T00:00:00Z","context":{}}});
+    let mut runtime = app.build();
+    runtime
+        .start_with(messages_transport(
+            vec![click("main"), click("main"), click("sibling")],
+            Arc::default(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(runtime.read(|calls| *calls).await, 2);
+    assert!(matches!(
+        runtime.handle(click("main")).await,
+        Err(Error::Protocol(_))
+    ));
 }

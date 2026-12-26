@@ -315,6 +315,24 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
   const { runtime, state } = makeRuntime('1.0');
   const basic = read('basic');
   const [action] = read('actions');
+  const invalid = {
+    ...action,
+    action: { ...action.action, sourceComponentId: 'missing' },
+  };
+  const direct = makeRuntime('1.0');
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.state.temperature, 50);
+  const first = await direct.runtime.handle(action);
+  assert.ok(first[0]?.createSurface);
+  assert.equal(direct.state.temperature, 75);
+  await assert.rejects(direct.runtime.handle(invalid), ProtocolError);
+  assert.equal(direct.runtime.appRevision, 1);
+  const receiving = makeRuntime('1.0');
+  await assert.rejects(
+    receiving.runtime.start(messagesTransport([invalid])),
+    ProtocolError,
+  );
+  assert.equal(receiving.state.temperature, 50);
   await assert.rejects(
     runtime.handle({ action: action.action }),
     ProtocolError,
@@ -346,4 +364,36 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
     ...basic.afterActionMessages,
   ]);
   assert.equal(state.temperature, 75);
+});
+
+test('a queued click on a removed button is stale only in the receive loop', async () => {
+  const state = { calls: 0 };
+  const app = new App(state, undefined, undefined, '1.0');
+  const hit = app.action('hit', schema.literal(null), async (_, context) => {
+    await context.update((state) => {
+      state.calls++;
+    });
+  });
+  for (const id of ['main', 'sibling'])
+    app.surface(id, (ui, state) => {
+      ui.text('Ready', { key: 'title' });
+      if (id === 'sibling' || !state.calls)
+        ui.button('Hit', hit.call(null), { key: 'go' });
+    });
+  const click = (surfaceId: string) => ({
+    version: '1.0',
+    action: {
+      surfaceId,
+      name: 'hit',
+      sourceComponentId: 'x676f',
+      timestamp: '2026-12-17T00:00:00Z',
+      context: {},
+    },
+  });
+  const runtime = app.build();
+  await runtime.start(
+    messagesTransport([click('main'), click('main'), click('sibling')]),
+  );
+  assert.equal(state.calls, 2);
+  await assert.rejects(runtime.handle(click('main')), ProtocolError);
 });

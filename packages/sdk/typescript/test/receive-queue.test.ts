@@ -222,3 +222,114 @@ function socketPath(transport: LocalServerTransport): string {
   assert.ok(endpoint?.kind === 'unix');
   return endpoint.path;
 }
+
+for (const kind of ['websocket', 'unix'] as const) {
+  test(`${kind} releases stale actions and keeps siblings live until ID reuse`, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'omochi-queue-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const transport =
+      kind === 'websocket'
+        ? new WebSocketServerTransport({ port: 0 })
+        : new LocalServerTransport({ serviceId: 'queue', runtimeDir: root });
+    t.after(() => transport.close());
+    await transport.ready;
+    const { app, stat } = blockedApp();
+    transport.resources = app.resources;
+    t.after(() => app.resources.close());
+    const create = (surfaceId: string) =>
+      transport.send({
+        version: '1.0',
+        createSurface: {
+          surfaceId,
+          catalogId: 'test',
+          components: [{ id: 'go', component: 'Button' }],
+        },
+      });
+    await create('a');
+    await create('b');
+    let write: (value: unknown) => void;
+    let responded = barrier();
+    let disconnected = barrier();
+    const inspect = (line: string) => {
+      if (JSON.parse(line).id === stat.id) responded.resolve();
+    };
+    const connectLocal = async (server: LocalServerTransport) => {
+      const client = createConnection(socketPath(server));
+      t.after(() => client.destroy());
+      client.on('close', disconnected.resolve);
+      createInterface({ input: client }).on('line', inspect);
+      await once(client, 'connect');
+      return (value: unknown) => {
+        client.write(JSON.stringify(value) + '\n');
+      };
+    };
+    const connect = async () => {
+      if (transport instanceof LocalServerTransport)
+        return connectLocal(transport);
+      const client = new WebSocket(transport.url!);
+      t.after(() => client.terminate());
+      client.on('close', disconnected.resolve);
+      client.on('message', (data) => inspect(data.toString()));
+      await once(client, 'open');
+      return (value: unknown) => client.send(JSON.stringify(value));
+    };
+    write = await connect();
+    const frame = (surfaceId: string, name: string, payload = '') => ({
+      version: '1.0',
+      action: {
+        name,
+        surfaceId,
+        sourceComponentId: 'go',
+        context: { payload },
+        timestamp: '2026-12-17T00:00:00Z',
+      },
+    });
+    const actions = transport[Symbol.asyncIterator]();
+    for (const payload of ['', 'é'.repeat(512 * 1024)]) {
+      const expired = frame('a', 'expired', payload);
+      const capacity = Math.min(
+        MAX_PENDING_MESSAGES,
+        Math.floor(
+          MAX_PENDING_BYTES / Buffer.byteLength(JSON.stringify(expired)),
+        ),
+      );
+      write({
+        version: '1.0',
+        error: {
+          surfaceId: '',
+          code: 'VALIDATION_FAILED',
+          path: '/version',
+          message: 'invalid version',
+        },
+      });
+      for (let i = 0; i < capacity; i++) write(expired);
+      write(stat);
+      await responded.promise;
+      await transport.send({
+        version: '1.0',
+        deleteSurface: { surfaceId: 'a' },
+      });
+      responded = barrier();
+      write(frame('a', 'late'));
+      write(frame('b', 'sibling', payload));
+      // The sibling must fit before a read could drain stale entries.
+      write(stat);
+      assert.equal(
+        await Promise.race([
+          responded.promise.then(() => true),
+          disconnected.promise.then(() => false),
+        ]),
+        true,
+        'queue overflow before sibling admission',
+      );
+      assert.equal((await actions.next()).value.action.name, 'sibling');
+      await create('a');
+      await disconnected.promise;
+      disconnected = barrier();
+      write = await connect();
+      write(frame('a', 'fresh'));
+      assert.equal((await actions.next()).value.action.name, 'fresh');
+      responded = barrier();
+    }
+  });
+}

@@ -9,10 +9,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from .errors import ProtocolError
 from .receive_queue import ReceiveQueue, ReceiveQueueOverflowError
 from .resources import hello, is_resource
 from .snapshot import A2uiSnapshot
 from .transport import MAX_FRAME_BYTES, Transport
+from .v1 import validate_client
 
 # Mirrors the id constraint the hub applies, so "<service_id>/<surface_id>" stays splittable.
 SERVICE_ID_PATTERN = re.compile(r"^[a-z0-9._-]{1,64}$")
@@ -34,6 +36,8 @@ class _OutboundPeer:
         # when empty, so releasing a frame never leaves uncharged buffered bytes.
         writer.transport.set_write_buffer_limits(high=0, low=0)
         self.pending_bytes = 0
+        self.retired: set[str] = set()
+        self._retired_bytes = 0
         self.closed = False
         self._frames: deque[bytes] = deque()
         self._ready = asyncio.Event()
@@ -52,6 +56,14 @@ class _OutboundPeer:
         if self._reserve(frame):
             self._frames.append(frame)
             self._ready.set()
+
+    def retire(self, surface_id: str) -> None:
+        if self.closed or surface_id in self.retired:
+            return
+        self.retired.add(surface_id)
+        self._retired_bytes += len(surface_id.encode())
+        if len(self.retired) > 1024 or self._retired_bytes > 64 * 1024:
+            self.abort()
 
     def abort(self) -> None:
         if self.closed:
@@ -248,7 +260,27 @@ class LocalServerTransport(Transport):
     async def send(self, message: dict[str, Any]) -> None:
         await self.start()
         if not is_resource(message):
+            delete = message.get("deleteSurface")
+            target = delete.get("surfaceId") if isinstance(delete, dict) else None
+            existed = (
+                isinstance(target, str) and self._snapshot.version(target) is not None
+            )
             self._snapshot.apply(message)
+            if "deleteSurface" in message:
+                if not existed and message["version"] == "1.0":
+                    return
+                surface_id = message["deleteSurface"]["surfaceId"]
+                self._queue.discard_surface(surface_id)
+                if existed:
+                    for client in self._clients:
+                        client.retire(surface_id)
+            elif "createSurface" in message:
+                # JSONL has no acknowledgement. An old click may still be in
+                # the socket even after the replacement has been written.
+                surface_id = message["createSurface"]["surfaceId"]
+                for client in self._clients:
+                    if surface_id in client.retired:
+                        client.abort()
         frame = _encode_frame(message)
         for client in list(self._clients):
             client.enqueue(frame)
@@ -321,10 +353,41 @@ class LocalServerTransport(Transport):
                     if message.get("kind") == "request":
                         client.enqueue(_encode_frame(self.resources.respond(message)))
                     continue
-                if not _is_client_message(message):
+                if not isinstance(message, dict):
+                    break
+                payload = message.get("action", message.get("error"))
+                if not isinstance(payload, dict) or not isinstance(
+                    payload.get("surfaceId"), str
+                ):
+                    break
+                surface_id = payload["surfaceId"]
+                version = self._snapshot.version(surface_id)
+                if version is not None and message.get("version") != version:
+                    break
+                if message.get("version") == "1.0":
+                    try:
+                        if not surface_id and "error" not in message:
+                            break
+                        catalog = (
+                            self._snapshot.catalog(surface_id)
+                            if version is not None
+                            else payload.get("catalogId", "")
+                        )
+                        if not isinstance(catalog, str):
+                            break
+                        validate_client(message, {surface_id}, catalog)
+                        if version is None:
+                            continue
+                        if "action" in message and not self._snapshot.has_component(
+                            surface_id, payload["sourceComponentId"]
+                        ):
+                            break
+                    except ProtocolError:
+                        break
+                elif not _is_client_message(message):
                     break
                 # Valid client error reports carry no action; keep the connection open.
-                if "error" in message:
+                if "error" in message or surface_id in client.retired:
                     continue
                 # A2UI extensions must not select the Runtime's legacy command API.
                 message.pop("type", None)

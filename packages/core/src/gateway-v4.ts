@@ -1,9 +1,7 @@
-import {
-  A2uiClientMessageSchema,
-  A2uiMessageSchema,
-  type A2uiMessage,
-} from '@a2ui/web_core/v0_9';
+import { A2uiClientMessageSchema, type A2uiMessage } from '@a2ui/web_core/v0_9';
 import { SessionFault, type ClientMessage } from './browser-session.js';
+import { parseSurfaceMessage, type V1Message } from './a2ui-snapshot.js';
+import { isV1Client } from './client-frame.js';
 import { dataPath } from './data-path.js';
 import { jsonBytes, jsonEntries, measureJson } from './json-size.js';
 import {
@@ -28,7 +26,7 @@ export type ControlFrame =
   | { kind: 'bye'; reason: string };
 export type ServiceFrame =
   | { kind: 'snapshotStart' | 'snapshotEnd' }
-  | { kind: 'message'; message: A2uiMessage };
+  | { kind: 'message'; message: A2uiMessage | V1Message };
 
 export function isU64Decimal(value: unknown, nonzero = true): value is string {
   return (
@@ -128,7 +126,7 @@ export function parseControlFrame(value: unknown): ControlFrame {
   return frame as unknown as ControlFrame;
 }
 
-export function validateServerMessage(value: unknown): A2uiMessage {
+export function validateServerMessage(value: unknown): A2uiMessage | V1Message {
   wireJson(value);
   const frame = record(value);
   const operations = [
@@ -137,21 +135,24 @@ export function validateServerMessage(value: unknown): A2uiMessage {
     'updateDataModel',
     'deleteSurface',
   ];
-  if (
-    frame.version !== 'v0.9' ||
-    operations.filter((key) => Object.hasOwn(frame, key)).length !== 1
-  )
+  if (operations.filter((key) => Object.hasOwn(frame, key)).length !== 1)
     return invalid();
   // Validate sparse paths before the schema or processor can materialize data.
   if (Object.hasOwn(frame, 'updateDataModel')) {
     const update = record(frame.updateDataModel);
     if (Object.hasOwn(update, 'path') && typeof update.path !== 'string')
       return invalid();
-    dataPath((update.path as string | undefined) ?? '/');
+    dataPath(
+      (update.path as string | undefined) ?? '/',
+      frame.version === '1.0',
+    );
   }
-  const parsed = A2uiMessageSchema.safeParse(value);
-  if (!parsed.success) return invalid();
-  const message = parsed.data;
+  let message;
+  try {
+    message = parseSurfaceMessage(value);
+  } catch {
+    return invalid();
+  }
   const operation = record(
     frame[operations.find((key) => Object.hasOwn(frame, key))!],
   );
@@ -162,7 +163,10 @@ export function validateServerMessage(value: unknown): A2uiMessage {
     return invalid();
   if (
     'createSurface' in message &&
-    message.createSurface.catalogId !== BASIC_CATALOG_ID
+    message.createSurface.catalogId !==
+      (message.version === '1.0'
+        ? 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'
+        : BASIC_CATALOG_ID)
   )
     return invalid();
   return message;
@@ -186,11 +190,12 @@ export function validateClientMessage(value: unknown): ClientMessage {
   measureJson(value);
   const frame = record(value);
   if (
-    frame.version !== 'v0.9' ||
-    Number(Object.hasOwn(frame, 'action')) +
-      Number(Object.hasOwn(frame, 'error')) !==
-      1 ||
-    !A2uiClientMessageSchema.safeParse(value).success
+    !isV1Client(value) &&
+    (frame.version !== 'v0.9' ||
+      Number(Object.hasOwn(frame, 'action')) +
+        Number(Object.hasOwn(frame, 'error')) !==
+        1 ||
+      !A2uiClientMessageSchema.safeParse(value).success)
   )
     return invalid();
   const body = record(frame.action ?? frame.error);

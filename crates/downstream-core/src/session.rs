@@ -98,9 +98,6 @@ impl SessionState {
                 effect.snapshot_end = true;
             }
             RenderFrame::Message { message, lease, .. } => {
-                if message["version"] != "v0.9" {
-                    return Err(Fault::ProtocolError);
-                }
                 let keys = [
                     "createSurface",
                     "updateComponents",
@@ -269,6 +266,42 @@ mod tests {
             }),
             lease: Some(lease.into()),
         }
+    }
+
+    #[test]
+    fn object_keys_in_v1_are_not_charged_as_array_indices() {
+        let mut state = SessionState::new(Mode::Owner, Permissions::default()).unwrap();
+        let frame = |sequence: &str, message| RenderFrame::Message {
+            sequence: sequence.into(),
+            message,
+            lease: Some("lease".into()),
+        };
+        state
+            .accept(&frame(
+                "1",
+                json!({"version":"1.0","createSurface":{
+                    "surfaceId":"node~app/main","catalogId":"test","dataModel":{"items":[]}
+                }}),
+            ))
+            .unwrap();
+        state.acknowledge("1").unwrap();
+        let patch = |path: &str| {
+            frame(
+                "2",
+                json!({"version":"1.0","updateDataModel":{
+                    "surfaceId":"node~app/main","path":path,"value":"new"
+                }}),
+            )
+        };
+        assert_eq!(
+            state.accept(&patch("/items/100001")).unwrap_err(),
+            Fault::ProtocolError
+        );
+        state.accept(&patch("/100001")).unwrap();
+        assert_eq!(
+            state.snapshot.messages()[1]["updateDataModel"]["value"]["100001"],
+            "new"
+        );
     }
 
     #[test]

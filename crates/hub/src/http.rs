@@ -1,7 +1,9 @@
 //! Browser HTTP/WebSocket boundary; all routes share the same Origin policy.
 use crate::{
     Hub,
+    capacity::CapacityError,
     dashboards::{ApiError, DashboardStore, validate},
+    scoped::SurfaceHandle,
 };
 use axum::{
     Extension, Json, Router,
@@ -20,7 +22,10 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::{convert::Infallible, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap, convert::Infallible, net::SocketAddr, path::PathBuf, sync::Arc,
+    time::Duration,
+};
 use tokio::task::JoinHandle;
 
 #[derive(Clone)]
@@ -252,59 +257,89 @@ async fn upgrade(
             }
         })
 }
-async fn browser(socket: WebSocket, hub: Hub) {
-    let subscription = hub.subscribe().await;
-    let (mut writer, mut reader) = socket.split();
-    for message in subscription.snapshot {
-        let sent = tokio::select! {
-            _ = hub.stop.cancelled() => break,
-            result = tokio::time::timeout(
-                Duration::from_secs(5),
-                writer.send(Message::Text(message.to_string().into()))
-            ) => result,
-        };
-        if !matches!(sent, Ok(Ok(()))) {
-            return;
+pub(crate) const MAX_HANDLES: usize = 4096;
+pub(crate) const MAX_HANDLE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Both WebSocket protocols dispatch only through a handle delivered on that
+/// connection. Late clicks are harmless, but malformed frames are still errors.
+pub(crate) async fn browser_action(
+    value: Value,
+    handle: Option<&SurfaceHandle>,
+) -> Result<(), u16> {
+    if let Some(handle) = handle.filter(|h| !h.is_cancelled()) {
+        if handle.action(value).await.is_err() && !handle.is_cancelled() {
+            return Err(1002);
         }
+    } else if !omochi_ui::A2uiSnapshot::is_legacy_client_message(&value)
+        && !omochi_ui::A2uiSnapshot::new().is_expired_client(&value)
+    {
+        return Err(1002);
     }
-    let mut events = subscription.events;
-    let read = async {
-        while let Some(Ok(message)) = reader.next().await {
-            match message {
-                Message::Text(text) => {
-                    let Ok(value) = serde_json::from_str(&text) else {
-                        return 1002;
-                    };
-                    if hub.action(value).await.is_err() {
-                        return 1002;
+    Ok(())
+}
+
+async fn browser(socket: WebSocket, hub: Hub) {
+    let Ok(mut subscription) = hub.subscribe_browser().await else {
+        return;
+    };
+    let cancelled = subscription.cancellation_token();
+    let (mut writer, mut reader) = socket.split();
+    let mut handles = BTreeMap::new();
+    let mut id_bytes = 0;
+    let code = loop {
+        tokio::select! {
+            _ = hub.stop.cancelled() => break hub.close_code.load(std::sync::atomic::Ordering::Acquire),
+            _ = cancelled.cancelled() => break 1013,
+            received = reader.next() => {
+                let Some(Ok(message)) = received else { break 1000 };
+                match message {
+                    Message::Text(text) => {
+                        let Ok(value) = serde_json::from_str::<Value>(&text) else { break 1002 };
+                        let handle = value.get("action").or_else(|| value.get("error"))
+                            .and_then(|v| v["surfaceId"].as_str()).and_then(|id| handles.get(id));
+                        if let Err(code) = browser_action(value, handle).await { break code }
+                    }
+                    Message::Ping(_) | Message::Pong(_) => {}
+                    Message::Binary(_) => break 1003,
+                    _ => break 1000,
+                }
+            }
+            result = subscription.next_plain_frame() => {
+                let batch = match result {
+                    Ok(batch) => batch,
+                    Err(error) if error.downcast_ref::<CapacityError>() == Some(&CapacityError::MessageLimit) => break 1009,
+                    Err(_) => break 1013,
+                };
+                if let Some(message) = &batch.message {
+                    if let Some(handle) = batch.handle.as_ref().filter(|_| message.get("createSurface").is_some()) {
+                        let id = handle.surface_id();
+                        // Plain /ws has no apply ACK. Keep expired IDs as tombstones:
+                        // an old click and a new one have identical wire shapes.
+                        if handles.contains_key(id) { break 1012 }
+                        id_bytes += id.len();
+                        if handles.len() >= MAX_HANDLES || id_bytes > MAX_HANDLE_BYTES {
+                            break if handles.values().any(SurfaceHandle::is_cancelled) { 1012 } else { 1009 }
+                        }
+                        handles.insert(id.to_owned(), handle.clone());
+                    }
+                    let write = writer.send(Message::Text(message.to_string().into()));
+                    tokio::select! {
+                        _ = hub.stop.cancelled() => break hub.close_code.load(std::sync::atomic::Ordering::Acquire),
+                        result = tokio::time::timeout(Duration::from_secs(5), write) => {
+                            if !matches!(result, Ok(Ok(()))) { break 1001; }
+                        }
                     }
                 }
-                Message::Ping(_) | Message::Pong(_) => {}
-                Message::Binary(_) => return 1003,
-                _ => break,
-            }
-        }
-        1000
-    };
-    let write = async {
-        while let Ok(message) = events.recv().await {
-            if !matches!(
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    writer.send(Message::Text(message.to_string().into()))
-                )
-                .await,
-                Ok(Ok(()))
-            ) {
-                break;
+                if subscription.acknowledge(batch.sequence).is_err() { break 1013 }
             }
         }
     };
-    let code = tokio::select! {
-        code = read => code,
-        _ = write => 1001,
-        _ = hub.stop.cancelled() => hub.close_code.load(std::sync::atomic::Ordering::Acquire),
+    let code = if hub.stop.is_cancelled() {
+        hub.close_code.load(std::sync::atomic::Ordering::Acquire)
+    } else {
+        code
     };
+    subscription.cancel();
     let _ = tokio::time::timeout(
         Duration::from_secs(1),
         writer.send(Message::Close(Some(axum::extract::ws::CloseFrame {
@@ -479,7 +514,84 @@ async fn owners(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[tokio::test]
+    async fn preview_shutdown_interrupts_a_stalled_websocket_write() {
+        let (mut child, input) = tokio::io::duplex(65536);
+        let (hub, backend) = Hub::attach_stdio(input, tokio::io::sink());
+        let root = tempfile::tempdir().unwrap();
+        let (address, server) = serve(
+            HttpState {
+                hub: hub.clone(),
+                dashboards: DashboardStore::open(root.path().join("state")).unwrap(),
+                allow_origins: vec![],
+                assets: None,
+                presets: vec![],
+            },
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        let client = tokio::net::TcpSocket::new_v4().unwrap();
+        client.set_recv_buffer_size(4096).unwrap();
+        let stream = client.connect(address).await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async(format!("ws://{address}/ws"), stream)
+            .await
+            .unwrap();
+        let create =
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:test"}});
+        child
+            .write_all(format!("{create}\n").as_bytes())
+            .await
+            .unwrap();
+        assert!(socket.next().await.unwrap().unwrap().is_text());
+        // Leave the reader open but stop draining it. Replacing the same
+        // field stays below both the live and retained frame limits.
+        let patch = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/a","value":"a".repeat(2 * 1024 * 1024)}});
+        let line = format!("{patch}\n");
+        for _ in 0..3 {
+            child.write_all(line.as_bytes()).await.unwrap();
+        }
+        drop(child);
+        backend.await.unwrap().unwrap();
+        hub.shutdown();
+        server.await.unwrap().unwrap();
+        drop(socket);
+    }
+
+    #[tokio::test]
+    async fn preview_admits_only_updates_that_fit_on_plain_websocket_replay() {
+        let (mut child, input) = tokio::io::duplex(65536);
+        let (hub, backend) = Hub::attach_stdio(input, tokio::io::sink());
+        let create =
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"urn:test"}});
+        child
+            .write_all(format!("{create}\n").as_bytes())
+            .await
+            .unwrap();
+        for path in ["/a", "/b"] {
+            let patch = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":"a".repeat(2 * 1024 * 1024)}});
+            child
+                .write_all(format!("{patch}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        drop(child);
+        let error = backend.await.unwrap().unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&CapacityError::MessageLimit));
+        // A new preview still gets the last admitted root, never a 1009.
+        let mut replay = hub.subscribe_browser().await.unwrap();
+        let first = replay.next_plain_frame().await.unwrap();
+        assert_eq!(first.message.as_deref(), Some(&create));
+        replay.acknowledge(first.sequence).unwrap();
+        let second = replay.next_plain_frame().await.unwrap();
+        let model = &second.message.as_deref().unwrap()["updateDataModel"]["value"];
+        assert_eq!(model["a"].as_str().unwrap().len(), 2 * 1024 * 1024);
+        assert!(model.get("b").is_none());
+    }
+
     #[tokio::test]
     async fn browser_api_preserves_crud_conflicts_sse_and_origin_checks() {
         let root = tempfile::tempdir().unwrap();

@@ -399,3 +399,59 @@ for (const runtime of ['node', 'bun']) {
     },
   );
 }
+
+test('queued actions expire at surface recreation', async (t) => {
+  const transport = new WebSocketServerTransport({ port: 0 });
+  t.after(() => transport.close());
+  await transport.ready;
+  const socket = new WebSocket(transport.url!);
+  t.after(() => socket.close());
+  const next = messages(socket);
+  await opened(socket);
+  const send = (name: string) => socket.send(JSON.stringify(action(name)));
+  const create = {
+    version: '1.0' as const,
+    createSurface: {
+      surfaceId: 'main',
+      catalogId: 'test',
+      components: [{ id: 'go', component: 'Button' }],
+    },
+  };
+  const action = (name: string) => ({
+    version: '1.0',
+    action: {
+      surfaceId: 'main',
+      name,
+      sourceComponentId: 'go',
+      timestamp: '2026-12-17T00:00:00Z',
+      context: {},
+    },
+  });
+  await transport.send(create);
+  await next();
+  const iterator = transport[Symbol.asyncIterator]();
+  send('first');
+  send('expired');
+  while (transport['received'].length < 2) await Bun.sleep(1);
+  assert.deepEqual((await iterator.next()).value, action('first'));
+  // Still in the socket when the server publishes a new generation.
+  send('in-flight');
+  await transport.send({
+    version: '1.0',
+    deleteSurface: { surfaceId: 'main' },
+  });
+  await next();
+  const closed = new Promise<number>((resolve) => {
+    socket.addEventListener('close', (event) => resolve(event.code));
+  });
+  send('after-delete');
+  const late = new WebSocket(transport.url!);
+  t.after(() => late.close());
+  const lateMessage = messages(late);
+  await opened(late);
+  await transport.send(create);
+  assert.equal(await closed, 1012);
+  assert.deepEqual(await lateMessage(), create);
+  late.send(JSON.stringify(action('fresh')));
+  assert.deepEqual((await iterator.next()).value, action('fresh'));
+});

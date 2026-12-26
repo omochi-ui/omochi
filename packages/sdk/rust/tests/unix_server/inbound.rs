@@ -260,3 +260,111 @@ async fn oversized_unterminated_frame_disconnects_only_its_sender() {
     .await
     .expect("partial oversized frame must have a finite input buffer");
 }
+
+#[tokio::test]
+async fn late_action_does_not_disconnect_another_surface() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let root = TempRoot::new();
+        let mut transport =
+            LocalServerTransport::bind(LocalServerOptions::new("demo").with_runtime_dir(&root.0))
+                .await
+                .unwrap();
+        for id in ["a", "b"] {
+            transport.send(&json!({"version":"1.0","createSurface":{
+                "surfaceId":id,"catalogId":"test","components":[{"id":"go","component":"Button"}]
+            }})).await.unwrap();
+        }
+        let mut client =
+            BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
+        transport
+            .send(&json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}))
+            .await
+            .unwrap();
+        send(&mut client,&json!({"version":"1.0","error":{
+            "surfaceId":"","code":"VALIDATION_FAILED","path":"/version","message":"invalid version"
+        }})).await;
+        for id in ["a", "b"] {
+            send(
+                &mut client,
+                &json!({"version":"1.0","action":{
+                    "name":"go", "surfaceId":id, "sourceComponentId":"go",
+                    "timestamp":"2026-12-17T00:00:00Z", "context":{}
+                }}),
+            )
+            .await;
+        }
+        let action = transport.receive().await.unwrap().unwrap();
+        assert_eq!(action["action"]["surfaceId"], "b");
+        send(
+            &mut client,
+            &json!({"version":"1.0","action":{"surfaceId":"a"}}),
+        )
+        .await;
+        while client.read_line(&mut String::new()).await.unwrap() != 0 {}
+        transport.close().await;
+    })
+    .await
+    .expect("malformed late action must close the connection");
+}
+
+#[tokio::test]
+async fn unread_action_cannot_target_a_recreated_surface() {
+    let scenario = async {
+        let root = TempRoot::new();
+        let mut transport =
+            LocalServerTransport::bind(LocalServerOptions::new("demo").with_runtime_dir(&root.0))
+                .await
+                .unwrap();
+        let create = json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":"test","components":[{"id":"go","component":"Button"}]
+        }});
+        let sibling =
+            json!({"version":"1.0","createSurface":{"surfaceId":"other","catalogId":"test"}});
+        let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}});
+        let click = |name| {
+            json!({"version":"1.0","action":{
+                "name":name,"surfaceId":"main","sourceComponentId":"go",
+                "timestamp":"2026-12-17T00:00:00Z","context":{}
+            }})
+        };
+        transport.send(&sibling).await.unwrap();
+        let mut client =
+            BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
+        assert_eq!(read_message(&mut client).await, sibling);
+        transport.send(&delete).await.unwrap();
+        transport.send(&create).await.unwrap();
+        assert_eq!(read_message(&mut client).await, create);
+
+        // Keep the old action in the socket until the replacement is published.
+        let old = format!("{}\n", click("old"));
+        client.get_ref().writable().await.unwrap();
+        assert_eq!(
+            client.get_ref().try_write(old.as_bytes()).unwrap(),
+            old.len()
+        );
+        transport.send(&delete).await.unwrap();
+        transport.send(&create).await.unwrap();
+        // An unread write can make the peer observe a reset instead of EOF.
+        let result = client.read_to_end(&mut Vec::new()).await;
+        if let Err(error) = result {
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+
+        let mut fresh = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());
+        assert_eq!(read_message(&mut fresh).await, sibling);
+        assert_eq!(
+            read_message(&mut fresh).await["createSurface"]["surfaceId"],
+            "main"
+        );
+        assert_eq!(
+            read_message(&mut fresh).await["updateComponents"]["surfaceId"],
+            "main"
+        );
+        send(&mut fresh, &click("fresh")).await;
+        assert_eq!(transport.receive().await.unwrap(), Some(click("fresh")));
+        transport.close().await;
+    };
+    tokio::time::timeout(Duration::from_secs(5), scenario)
+        .await
+        .unwrap();
+}

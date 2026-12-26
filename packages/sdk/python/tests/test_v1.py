@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from omochi_ui import BASIC_CATALOG, STANDARD_CATALOG, UI
-from omochi_ui.errors import DeclarationError
+from omochi_ui.errors import DeclarationError, ProtocolError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
 from omochi_ui.snapshot import A2uiSnapshot
-from omochi_ui.v1 import component_id, expression
+from omochi_ui.v1 import component_id, expression, validate_client
 
 
 def fixture(name: str) -> Any:
@@ -225,6 +225,16 @@ class WireTests(unittest.TestCase):
             self.assertEqual(
                 messages[1]["updateComponents"]["components"], case["expected"]
             )
+
+    def test_timestamp_contract(self) -> None:
+        frame = fixture("actions")[0]
+        for test in fixture("invalid")["timestamps"]:
+            frame["action"]["timestamp"] = test["value"]
+            if test["valid"]:
+                validate_client(frame, {"main"}, "demo")
+            else:
+                with self.assertRaises(ProtocolError):
+                    validate_client(frame, {"main"}, "demo")
 
     def test_tuple_replay_and_combined_depth(self) -> None:
         snapshot = A2uiSnapshot()
@@ -543,6 +553,31 @@ class WireTests(unittest.TestCase):
         self.assertEqual(
             snapshot.messages()[-1]["updateDataModel"]["value"]["counter"], 1
         )
+
+    def test_sparse_patches_charge_only_new_null_gaps(self) -> None:
+        for case in fixture("snapshot")["sparsePatches"]:
+            snapshot = A2uiSnapshot()
+            snapshot.apply(
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "s",
+                        "catalogId": "test",
+                        "dataModel": case["root"],
+                    },
+                }
+            )
+            patch = {
+                "version": "1.0",
+                "updateDataModel": {"surfaceId": "s", "path": case["path"], "value": 5},
+            }
+            if case["accepted"]:
+                snapshot.apply(patch)
+            else:
+                before = snapshot.messages()
+                with self.assertRaises(ValueError):
+                    snapshot.apply(patch)
+                self.assertEqual(snapshot.messages(), before)
 
     def test_replay(self) -> None:
         snapshot = A2uiSnapshot()

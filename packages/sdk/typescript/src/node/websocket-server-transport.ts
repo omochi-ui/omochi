@@ -158,11 +158,30 @@ export class WebSocketServerTransport implements Transport {
   }
 
   async send(message: A2UIMessage | ResourceFrame): Promise<void> {
-    if (!isResourceFrame(message)) this.snapshot.apply(message);
+    let deleted: string | undefined;
+    let created: string | undefined;
+    if (!isResourceFrame(message)) {
+      const epoch = this.snapshot.deletionEpoch;
+      const applied = this.snapshot.apply(message, this.received);
+      if ('deleteSurface' in applied) {
+        if (epoch !== this.snapshot.deletionEpoch)
+          deleted = applied.deleteSurface.surfaceId;
+        else if (applied.version === '1.0') return;
+      }
+      if ('createSurface' in applied) created = applied.createSurface.surfaceId;
+    }
     const encoded = JSON.stringify(message);
     for (const client of this.clients) {
-      if (client.readyState === WebSocket.OPEN)
-        this.outbound.get(client)?.send(encoded);
+      if (client.readyState !== WebSocket.OPEN) continue;
+      const writer = this.outbound.get(client)!;
+      if (!writer.canPublish(created, deleted)) {
+        // Ignore buffered input immediately, before the close handshake.
+        this.clients.delete(client);
+        writer.close();
+        closeSocket(client, 1012, 'reconnect for a fresh snapshot');
+        continue;
+      }
+      writer.send(encoded);
     }
   }
 
@@ -171,7 +190,7 @@ export class WebSocketServerTransport implements Transport {
     while (true) {
       const result = await this.nextMessage();
       if (result.done) return;
-      yield result.value;
+      if (this.snapshot.isCurrent(result.value)) yield result.value;
     }
   }
 
@@ -235,7 +254,12 @@ export class WebSocketServerTransport implements Transport {
       ),
     );
     socket.on('message', (data, isBinary) => {
-      if (this.closed || !this.clients.has(socket)) return;
+      if (
+        this.closed ||
+        socket.readyState !== WebSocket.OPEN ||
+        !this.clients.has(socket)
+      )
+        return;
       if (isBinary) {
         closeSocket(socket, 1003, 'expected a text JSON message');
         return;
@@ -247,28 +271,28 @@ export class WebSocketServerTransport implements Transport {
             outbound.send(JSON.stringify(this.resources.respond(value)));
           return;
         }
-        const parsed = A2uiClientMessageSchema.safeParse(value);
-        if (!parsed.success || parsed.data.version !== 'v0.9') {
-          throw new Error(
-            parsed.success
-              ? `unsupported version: ${parsed.data.version}`
-              : 'expected an A2UI v0.9 client message',
-          );
-        }
+        if (!this.snapshot.checkClient(value)) return;
         const message = value as JsonObject;
-        if ('error' in message) {
-          // The schema can omit a missing generic code or strip an extra action.
+        if (message.version !== '1.0') {
+          const parsed = A2uiClientMessageSchema.safeParse(value);
           if (
-            'action' in message ||
-            !('error' in parsed.data) ||
-            !('code' in parsed.data.error)
-          ) {
-            throw new Error('invalid client error report');
-          }
-          // Valid client error reports carry no action; keep the connection open.
-          return;
+            !parsed.success ||
+            parsed.data.version !== 'v0.9' ||
+            ('error' in message &&
+              ('action' in message ||
+                !('error' in parsed.data) ||
+                !('code' in parsed.data.error)))
+          )
+            throw new Error('invalid client frame');
         }
-        // A2UI extensions must not select the Runtime's legacy command API.
+        if (
+          'error' in message ||
+          outbound.retired.has(
+            (message.action as JsonObject).surfaceId as string,
+          )
+        )
+          return;
+        // Never dispatch legacy commands from client extensions.
         delete message.type;
         this.enqueue(message);
       } catch (error) {

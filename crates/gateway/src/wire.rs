@@ -10,7 +10,14 @@ use omochi_protocol::{
 use serde::Serialize;
 use serde_json::Value;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
@@ -156,17 +163,33 @@ impl Gateway {
                 service,
                 generation,
             } => {
-                let subscription = self.subscribe(&service, generation).await?;
+                let (subscription, watermark) =
+                    self.subscribe_with_generation(&service, generation).await?;
                 send(&mut writer, &ServiceFrame::SnapshotStart).await?;
                 for message in subscription.snapshot {
                     send(&mut writer, &ServiceFrame::Message { message }).await?;
                 }
                 send(&mut writer, &ServiceFrame::SnapshotEnd).await?;
+                // The snapshot cursor and fanout receiver are captured under
+                // the same lock. Lag closes this stream, so each successful
+                // create write advances the delivered generation exactly once.
+                let delivered = AtomicU64::new(watermark);
                 let mut events = subscription.events;
+                // v4 actions have no generation echo. A write can finish while
+                // the peer still displays the old surface. Never reuse an ID
+                // on this stream: the Hub reopens it with a fresh snapshot.
+                let mut retired = std::collections::HashSet::new();
+                let mut retired_bytes = 0;
                 let read = async {
                     while let Some(action) = read_frame::<_, Value>(&mut reader).await? {
-                        self.action_from(&service, generation, action, origin.clone())
-                            .await?;
+                        self.action_from(
+                            &service,
+                            generation,
+                            action,
+                            origin.clone(),
+                            delivered.load(Ordering::Relaxed),
+                        )
+                        .await?;
                     }
                     Ok::<_, anyhow::Error>(())
                 };
@@ -175,6 +198,24 @@ impl Gateway {
                         let message = events.recv().await.context(
                             "service closed or subscriber lagged; reconnect for a fresh snapshot",
                         )?;
+                        if let Some(id) = message
+                            .pointer("/deleteSurface/surfaceId")
+                            .and_then(Value::as_str)
+                        {
+                            if retired.insert(id.to_owned()) {
+                                retired_bytes += id.len();
+                            }
+                            if retired.len() > 1024 || retired_bytes > 64 * 1024 {
+                                return Ok(());
+                            }
+                        }
+                        if message
+                            .pointer("/createSurface/surfaceId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| retired.contains(id))
+                        {
+                            return Ok(());
+                        }
                         send(
                             &mut writer,
                             &ServiceFrame::Message {
@@ -182,6 +223,9 @@ impl Gateway {
                             },
                         )
                         .await?;
+                        if message.get("createSurface").is_some() {
+                            delivered.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     #[allow(unreachable_code)]
                     Ok::<_, anyhow::Error>(())

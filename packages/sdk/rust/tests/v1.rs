@@ -323,6 +323,30 @@ fn invalid_call_preserves_unsent_data() {
 }
 
 #[test]
+fn sparse_patches_charge_only_new_null_gaps() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    for case in fixture["sparsePatches"].as_array().unwrap() {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"s","catalogId":"test","dataModel":case["root"]
+            }}))
+            .unwrap();
+        let before = snapshot.messages();
+        let result = snapshot.apply(&json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"s","path":case["path"],"value":5
+        }}));
+        assert_eq!(result.is_ok(), case["accepted"], "{case}");
+        if result.is_err() {
+            assert_eq!(snapshot.messages(), before);
+        }
+    }
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(
@@ -423,6 +447,44 @@ fn replay_depth_includes_update_envelope() {
     for m in &s.messages() {
         let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
     }
+}
+
+#[test]
+fn client_frames_follow_the_surface_generation() {
+    let mut s = omochi_ui::A2uiSnapshot::new();
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/actions.json"
+    ))
+    .unwrap();
+    let invalid: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/invalid.json"
+    ))
+    .unwrap();
+    let action = &cases[0];
+    let create = json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"demo"}});
+    s.apply(&create).unwrap();
+    assert!(s.check_client(action, None).is_err());
+    s.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":action["action"]["sourceComponentId"],"component":"Button"}]}})).unwrap();
+    s.check_client(action, None).unwrap();
+    for test in invalid["timestamps"].as_array().unwrap() {
+        let mut frame = action.clone();
+        frame["action"]["timestamp"] = test["value"].clone();
+        assert_eq!(
+            s.check_client(&frame, None).is_ok(),
+            test["valid"].as_bool().unwrap()
+        );
+    }
+    let before = s.client_generation(action).unwrap();
+    for m in invalid["inbound"].as_array().unwrap() {
+        assert!(s.check_client(m, None).is_err());
+    }
+    s.apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
+        .unwrap();
+    assert!(s.is_expired_client(action));
+    assert!(!s.is_expired_client(&invalid["inbound"][0]));
+    s.apply(&create).unwrap();
+    assert_ne!(s.client_generation(action), Some(before));
+    assert!(s.check_client(action, None).is_err());
 }
 
 #[test]

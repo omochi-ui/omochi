@@ -1,5 +1,12 @@
 import { SessionFault } from './browser-session.js';
-import { MAX_JSON_DEPTH, dataPath, isArrayIndex } from './data-path.js';
+import {
+  MAX_JSON_DEPTH,
+  MAX_REPLAY_DEPTH,
+  REPLAY_BODY_DEPTH,
+  MAX_PATH_INDICES,
+  dataPath,
+  isArrayIndex,
+} from './data-path.js';
 import {
   jsonEntries,
   jsonStringBytes,
@@ -30,13 +37,24 @@ export function planDataPatch(
   path: string,
   present: boolean,
   value?: unknown,
+  modern = false,
 ): DataPatchPlan {
-  const parts = dataPath(path);
+  const parts = dataPath(path, modern);
+  if (modern) {
+    if (
+      !parts.length &&
+      (!present || !value || typeof value !== 'object' || Array.isArray(value))
+    )
+      throw new SessionFault('ProtocolError');
+    root ??= {};
+  }
   // Validate even overwritten input before traversing/retaining it. No getter runs.
   measureJson(root);
   const replacement = original(present ? value : undefined);
   const missing = original(undefined);
 
+  // As in the SDK snapshots, 1.0 charges only new null placeholders.
+  let remainingGaps = MAX_PATH_INDICES;
   function edit(node: unknown, position: number): VirtualNode {
     if (position === parts.length) return replacement;
     const key = parts[position]!;
@@ -48,14 +66,32 @@ export function planDataPatch(
           : {};
     const array = Array.isArray(container);
     if (array && !isArrayIndex(key)) throw new SessionFault('ProtocolError');
+    if (modern && array) {
+      const index = Number(key);
+      remainingGaps -= Math.max(0, index - container.length);
+      if (index > 10000 || remainingGaps < 0)
+        throw new SessionFault('ProtocolError');
+    }
     const entries = jsonEntries(container);
     const oldChild = entries.find(([entry]) => entry === key)?.[1];
+    if (
+      modern &&
+      position + 1 < parts.length &&
+      (oldChild === undefined ||
+        oldChild === null ||
+        typeof oldChild !== 'object')
+    ) {
+      if (!present) return original(node);
+      if (oldChild != null) throw new SessionFault('ProtocolError');
+    }
     const child =
       position + 1 === parts.length
         ? replacement
         : edit(oldChild, position + 1);
     const remove = child.missing;
     const index = array ? Number(key) : 0;
+    if (modern && array && (remove || index > 10000))
+      throw new SessionFault('ProtocolError');
     const oldLength = array ? container.length : 0;
     const length = array
       ? remove
@@ -128,6 +164,8 @@ export function planDataPatch(
     };
   }
   const plan = edit(root, 0);
+  if (modern && plan.maxDepth + REPLAY_BODY_DEPTH > MAX_REPLAY_DEPTH)
+    throw new SessionFault('ProtocolError');
   return {
     byteSize: plan.byteSize,
     maxDepth: plan.maxDepth,

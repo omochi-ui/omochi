@@ -83,6 +83,12 @@ The reverse direction carries A2UI client actions/errors. Hub browser surface ID
 are `<nodeId>~<serviceId>/<surfaceId>`; SDK-facing IDs remain unchanged. Client
 model metadata is restricted to the target service before forwarding.
 
+A v4 action cannot echo a Surface generation. Before reusing a deleted ID,
+the Gateway ends that service stream and the Hub resubscribes for a fresh
+snapshot. Other service streams stay connected. The Gateway also renews
+a stream when its deleted-ID history exceeds 1,024 entries or 64 KiB.
+An action from a previous subscription is never replayed.
+
 The snapshot retains one component definition per ID in first-insertion order.
 In A2UI v0.9 only, replacements apply in wire order even for repeated IDs in
 one batch. A replacement that omits `component` inherits the preceding type
@@ -113,8 +119,18 @@ bounded separately from long-lived subscriptions.
 Snapshots have a 16 MiB encoded-data limit. Every materialized gateway replay
 message must also fit the 4 MiB frame including its envelope; individually valid
 patches that exceed this limit after merging cause the service to be retracted.
-Data-model paths reject prototype keys, excessive depth and combined numeric
-indices above 100,000 before applying sparse array patches.
+Data-model paths reject prototype keys and excessive depth. A2UI 1.0 limits
+each array index to 10,000 and each patch to 100,000 newly skipped slots.
+Each array contributes `max(0, index - length)` before the write. Existing
+entries and numeric object keys do not consume this budget. In v0.9, the
+combined numeric path indices must not exceed 100,000.
+
+The browser Hub checks both live and replay messages after adding the route
+prefix and the scope and envelope required by `/ws?images=1`. If a message
+exceeds the frame limit, the Hub withdraws that service
+and retries its subscription with backoff, even for the same generation.
+Reusing a withdrawn Surface ID still requires plain WebSocket clients to
+reconnect to avoid routing stale actions to the new instance.
 
 Fanout buffers bound both message count and encoded bytes (16 MiB). A lagging
 subscriber reconnects for a fresh snapshot. Action/publication queues retain an

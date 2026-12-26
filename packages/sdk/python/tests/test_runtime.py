@@ -77,6 +77,24 @@ class RuntimeTests(unittest.TestCase):
             base = ROOT / "spec/fixtures/a2ui-v1"
             basic = json.loads((base / "basic.json").read_text())
             action = json.loads((base / "actions.json").read_text())[0]
+            invalid = {
+                **action,
+                "action": {**action["action"], "sourceComponentId": "missing"},
+            }
+            direct, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(current["temperature"], 50)
+            first = await direct.handle(action)
+            self.assertIn("createSurface", first[0])
+            self.assertEqual(current["temperature"], 75)
+            with self.assertRaises(ProtocolError):
+                await direct.handle(invalid)
+            self.assertEqual(direct.app_revision, 1)
+            receiving, current = make_runtime("1.0")
+            with self.assertRaises(ProtocolError):
+                await receiving.start(messages_transport([invalid]))
+            self.assertEqual(current["temperature"], 50)
             runtime, state = make_runtime("1.0")
             self.assertEqual(runtime.surface("main"), basic["initialMessages"])
             with self.assertRaises(ProtocolError):
@@ -301,6 +319,46 @@ class RuntimeTests(unittest.TestCase):
 
         with self.assertRaises(DeclarationError):
             app.build().render()
+
+
+class StaleActionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queued_click_on_removed_button_is_stale_only_in_receive_loop(self):
+        state = {"calls": 0}
+        app = App(state, version="1.0")
+
+        @app.action("hit", schema=schema.literal(None))
+        async def hit(input, context):
+            await context.update(lambda s: s.update(calls=s["calls"] + 1))
+
+        @app.surface("main")
+        def main(ui, state):
+            ui.text("Ready", key="title")
+            if not state["calls"]:
+                ui.button("Hit", hit.call(None), key="go")
+
+        @app.surface("sibling")
+        def sibling(ui, state):
+            ui.button("Hit", hit.call(None), key="go")
+
+        def click(surface):
+            return {
+                "version": "1.0",
+                "action": {
+                    "surfaceId": surface,
+                    "name": "hit",
+                    "sourceComponentId": "x676f",
+                    "timestamp": "2026-12-17T00:00:00Z",
+                    "context": {},
+                },
+            }
+
+        runtime = app.build()
+        await runtime.start(
+            messages_transport([click("main"), click("main"), click("sibling")])
+        )
+        self.assertEqual(state["calls"], 2)
+        with self.assertRaises(ProtocolError):
+            await runtime.handle(click("main"))
 
 
 if __name__ == "__main__":
