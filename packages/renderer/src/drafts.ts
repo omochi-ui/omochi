@@ -44,7 +44,11 @@ function affectedPath(update: string, before: DataModel, value: unknown) {
 // Build a sparse read-only view for sizing. Copy just the containers on
 // affected paths, once per container. Leave gaps unexpanded and payloads
 // shared until planDataPatch has admitted the complete normalized message.
-function overlay(base: DataModel, edits: Map<string, Draft>, restore?: string) {
+function overlay(
+  base: DataModel,
+  edits: Map<string, Draft>,
+  restore: Iterable<string> = [],
+) {
   const owned = new WeakSet<object>();
   function put(
     node: unknown,
@@ -77,8 +81,8 @@ function overlay(base: DataModel, edits: Map<string, Draft>, restore?: string) {
   let root = base.get<unknown>('/');
   for (const [path, edit] of edits)
     root = put(root, dataPath(path, true), 0, edit.value);
-  if (restore !== undefined)
-    root = put(root, dataPath(restore, true), 0, base.get(restore));
+  for (const row of restore)
+    root = put(root, dataPath(row, true), 0, base.get(row));
   return root;
 }
 
@@ -167,30 +171,30 @@ function nested(value: unknown, suffix: string, next: unknown) {
 // could represent the old record. Invalidate both, regardless of patch order.
 function ambiguousRows(before: DataModel, path: string, value: unknown) {
   const rows = new Set<string>();
+  if (value === null && before.get(path) === undefined) return rows;
   let prefix = '';
+  let updated: unknown;
   for (const key of path.split('/').filter(Boolean)) {
     const siblings = before.get<unknown>(prefix);
     const parent = prefix;
     prefix += '/' + key;
     if (!Array.isArray(siblings) || siblings.length < 2) continue;
-    const row = before.get<unknown>(prefix);
-    if (
-      !row ||
-      typeof row !== 'object' ||
-      Array.isArray(row) ||
-      ('id' in row &&
-        (typeof row.id === 'string' || typeof row.id === 'number'))
-    )
-      continue;
-    const suffix = path.slice(prefix.length);
-    const updated = overlay(
+    updated ??= overlay(
       before,
       new Map([[path, { value: value ?? undefined, bytes: 0 }]]),
     );
     let next = updated;
     for (const part of dataPath(prefix, true))
       next = (next as Record<string, unknown>)[part];
-    if (!suffix || equal(row, next)) continue;
+    if (
+      !next ||
+      typeof next !== 'object' ||
+      Array.isArray(next) ||
+      ('id' in next &&
+        (typeof next.id === 'string' || typeof next.id === 'number')) ||
+      equal(before.get(prefix), next)
+    )
+      continue;
     for (const [index, other] of siblings.entries()) {
       if (String(index) !== key && equal(next, other)) {
         rows.add(prefix);
@@ -363,14 +367,20 @@ class SurfaceDrafts {
       return false;
     };
     const edits = new Map(this.edits);
-    let ancestor: string | undefined;
-    for (const key of edits.keys()) {
-      if (invalidates(key)) edits.delete(key);
-      else if (covers(key, affected)) ancestor = key;
+    for (const key of edits.keys()) if (invalidates(key)) edits.delete(key);
+    const restore = new Set<string>();
+    if (affected !== update) ambiguous.add(affected);
+    for (const row of ambiguous) {
+      let parent = row;
+      while (parent) {
+        parent = parent.slice(0, parent.lastIndexOf('/'));
+        if (edits.has(parent)) {
+          restore.add(row);
+          break;
+        }
+      }
     }
-    const restore =
-      ancestor !== undefined && affected !== update ? affected : undefined;
-    const recompose = restore !== undefined || edits.size !== this.edits.size;
+    const recompose = restore.size > 0 || edits.size !== this.edits.size;
     const projected =
       this.base && recompose
         ? planDataPatch(
@@ -394,16 +404,14 @@ class SurfaceDrafts {
           ? new DataModel(confirmed.materialize() as Record<string, unknown>)
           : undefined;
       const root = projected.materialize();
-      if (base)
+      if (base) {
         for (const [key, edit] of edits) {
-          if (key !== ancestor && edit.value && typeof edit.value === 'object')
-            remember(edits, base, key, edit.value);
+          if (!covers(key, update) && typeof edit.value !== 'object') continue;
+          let current = root;
+          for (const part of dataPath(key, true))
+            current = (current as Record<string, unknown>)[part];
+          remember(edits, base, key, current);
         }
-      if (base && ancestor !== undefined) {
-        let current = root;
-        for (const part of dataPath(ancestor, true))
-          current = (current as Record<string, unknown>)[part];
-        remember(edits, base, ancestor, current);
       }
       this.publish(base, edits, () => {
         this.installingRoot = true;
