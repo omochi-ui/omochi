@@ -267,6 +267,15 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
     panel.edit("main", "date", json!("2026-12-15")).unwrap();
     panel.edit("main", "pick", json!(["b"])).unwrap();
     assert!(panel.can_activate("main", "save"));
+    let confirm = root(json!(["save", "summary", "cancel"]));
+    panel.apply(&update(json!([confirm]))).unwrap();
+    panel.apply(&patch("/min", json!("2026-12-16"))).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    assert!(!panel.can_activate("main", "summary"));
+    assert!(panel.can_activate("main", "cancel"));
+    panel.apply(&patch("/min", json!("2026-12-14"))).unwrap();
+    assert!(panel.can_activate("main", "save"));
+    panel.apply(&update(json!([fields]))).unwrap();
     panel.apply(&patch("/min", json!("2026-12-16"))).unwrap();
     let tree = panel.tree("main").unwrap();
     assert!(!tree.children[0].enabled);

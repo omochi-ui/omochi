@@ -157,3 +157,8 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
     };
     valid.then_some(value).ok_or_else(invalid)
 }
+
+pub fn accepts(kind: &str, props: &Value, current: &Value) -> bool {
+    normalize(kind, props, current.clone())
+        .is_ok_and(|v| omochi_ui::data_path::json_equal(&v, current))
+}

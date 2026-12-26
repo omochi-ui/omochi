@@ -192,11 +192,11 @@ impl Surface {
             }
         }
         let model = model.map(|root| drafts.compose(root)).transpose()?;
+        let invalid = drafts.revalidate(&defs, model.as_ref(), settings)?;
         let mut builder = Builder {
             generation,
             drafts: &drafts,
-            checked: BTreeSet::new(),
-            invalid: BTreeSet::new(),
+            invalid,
             reads: HashMap::new(),
             defs: &defs,
             model: model.as_ref(),
@@ -217,14 +217,12 @@ impl Surface {
             mut interactions,
             aliases,
             templates,
-            checked,
-            invalid,
+            invalid: blocked,
             reads,
             ..
         } = builder;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.
-        let blocked = drafts.validate(&checked, &invalid);
         if !blocked.is_empty()
             && let Some(root) = &mut root
         {
@@ -271,7 +269,6 @@ impl Surface {
 
 struct Builder<'a> {
     drafts: &'a Drafts,
-    checked: BTreeSet<String>,
     invalid: BTreeSet<String>,
     reads: HashMap<String, HashSet<String>>,
     generation: u64,
@@ -524,16 +521,11 @@ impl Builder<'_> {
                         "ChoicePicker" | "DateTimeInput" | "Slider"
                     )
                     && self.drafts.touches(path)
+                    && !crate::inputs::accepts(&node.kind, &node.props, &node.props["value"])
                 {
-                    self.checked.insert(path.clone());
-                    let current = &node.props["value"];
-                    let normalized =
-                        crate::inputs::normalize(&node.kind, &node.props, current.clone());
-                    if !normalized.is_ok_and(|v| omochi_ui::data_path::json_equal(&v, current)) {
-                        self.invalid.insert(path.clone());
-                        node.errors
-                            .push("Value no longer satisfies the input constraints".into());
-                    }
+                    self.invalid.insert(path.clone());
+                    node.errors
+                        .push("Value no longer satisfies the input constraints".into());
                 }
                 node.enabled = value.get("call").is_none();
                 node.enabled.then(|| Interaction::Input {

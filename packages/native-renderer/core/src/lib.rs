@@ -414,12 +414,12 @@ impl PanelHandle {
                         .is_some_and(|base| drafts::covers(path, base))
                 });
             }
-            drafts = drafts.edit(
-                s.snapshot.data_model(surface).unwrap_or(&json!({})),
-                path,
-                scope,
-                &value,
-            )?;
+            let empty = json!({});
+            let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
+            drafts = drafts.edit(confirmed, path, scope, id, &value)?;
+            if generation != s.generation {
+                drafts.prune_scopes(confirmed, &mut Default::default())?;
+            }
         } else {
             local.insert(key.to_owned(), (id.clone(), value));
         }
