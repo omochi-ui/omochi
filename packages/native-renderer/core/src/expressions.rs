@@ -125,6 +125,10 @@ fn web_regex_shorthands_preserve_literals_and_escaped_backslashes() {
     assert!(!matches_pattern(r"^[\w\d]+$", "é５").unwrap());
     assert!(matches_pattern(r"^\\d$", r"\d").unwrap());
     assert!(matches_pattern(r"^[\b]$", "\x08").unwrap());
+    assert_eq!(
+        matches_pattern("(", "ABC日本"),
+        Err("Invalid validation pattern.")
+    );
     for pattern in [r"^[.]$", r"^\.$"] {
         assert!(matches_pattern(pattern, ".").unwrap());
         assert!(!matches_pattern(pattern, "x").unwrap());

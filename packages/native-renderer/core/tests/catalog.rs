@@ -110,7 +110,7 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     let expr = |name: &str, args: Value| json!({"@call":name,"args":args});
     let context = json!({
         "required":expr("required",json!({"value":false})),
-        "regex":expr("regex",json!({"value":"aa","pattern":"^(a)\\1$"})),
+        "regex":expr("regex",json!({"value":"aa","pattern":"^(a){2}$"})),
         "email":expr("email",json!({"value":"sue@example.com"})),
         "length":expr("length",json!({"value":"あい","min":2,"max":2})),
         "numeric":expr("numeric",json!({"value":1.5,"max":2})),
@@ -126,6 +126,11 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     let definitions = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Button","child":"saveLabel","action":{"event":{"name":"test","context":context}}}]}});
     panel.apply(&definitions).unwrap();
+    // Backreferences are outside the common SDK subset, even in action inputs.
+    let mut invalid = definitions;
+    invalid["updateComponents"]["components"][0]["action"]["event"]["context"]["regex"]["args"]["pattern"] =
+        json!(r"^(a)\1$");
+    assert!(panel.apply(&invalid).is_err());
     let action = panel.activate("main", "root").unwrap().unwrap();
     let c = &action["action"]["context"];
     for key in ["required", "regex", "email", "length", "numeric"] {

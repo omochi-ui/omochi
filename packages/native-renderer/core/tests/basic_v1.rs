@@ -292,26 +292,33 @@ fn shared_web_regex_checks_agree_in_field_and_button() {
 }
 
 #[test]
-fn word_boundaries_are_ascii_and_invalid_patterns_have_a_distinct_diagnostic() {
-    for (pattern, valid) in [(r"^\w+\b", true), (r"^ABC\B", false), ("(", false)] {
-        let mut panel = Panel::default();
-        panel.apply(&create(json!([
-            {"id":"root","component":"Button","child":"label","action":{"event":{"name":"go"}},
-             "@checks":[{"condition":{"@call":"regex","args":{"value":"ABC日本","pattern":pattern}}}]},
-            {"id":"label","component":"Text","text":"Go"}
-        ]), json!({}))).unwrap();
-        assert_eq!(panel.can_activate("main", "root"), valid, "{pattern}");
-        if !valid {
-            assert_eq!(
-                panel.tree("main").unwrap().errors[0],
-                if pattern == "(" {
-                    "Invalid validation pattern."
-                } else {
-                    "Value does not match required pattern."
-                }
-            );
-        }
+fn word_boundaries_are_ascii_and_invalid_updates_preserve_the_previous_check() {
+    let button = |pattern: &str| {
+        json!({
+            "id":"root","component":"Button","child":"label","action":{"event":{"name":"go"}},
+            "@checks":[{"condition":{"@call":"regex","args":{"value":"ABC日本","pattern":pattern}}}]
+        })
+    };
+    let mut panel = Panel::default();
+    panel
+        .apply(&create(
+            json!([
+                button(r"^\w+\b"), {"id":"label","component":"Text","text":"Go"}
+            ]),
+            json!({}),
+        ))
+        .unwrap();
+    assert!(panel.can_activate("main", "root"));
+    for invalid in ["(", r"[\d-\s]", "(?<=x)y"] {
+        assert!(panel.apply(&update(json!([button(invalid)]))).is_err());
+        assert!(panel.can_activate("main", "root"));
     }
+    panel.apply(&update(json!([button(r"^ABC\B")]))).unwrap();
+    assert!(!panel.can_activate("main", "root"));
+    assert_eq!(
+        panel.tree("main").unwrap().errors[0],
+        "Value does not match required pattern."
+    );
 }
 
 #[test]
