@@ -239,6 +239,22 @@ impl Drafts {
                 },
             );
         }
+        // Deleting the last local leaf can also remove the containers that
+        // were created solely for it. Recheck the actual projection before
+        // allowing absolute inputs scoped to those rows to survive.
+        if body["value"].is_null() {
+            let projected = next.compose(after.clone())?;
+            for (end, _) in path.match_indices('/').skip(1) {
+                let parent = &path[..end];
+                if visible.pointer(parent).is_some_and(container)
+                    && !projected.pointer(parent).is_some_and(container)
+                {
+                    reset.insert(parent.to_owned());
+                    next.discard_scopes(parent);
+                    break;
+                }
+            }
+        }
         Ok((next.bounded()?, reset))
     }
 }

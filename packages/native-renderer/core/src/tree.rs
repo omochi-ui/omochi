@@ -137,13 +137,14 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    pub fn replaces_rows(&self, path: &str) -> bool {
+    pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
         self.templates
             .iter()
             .any(|rows| crate::drafts::covers(path, rows))
-            || path
-                .rsplit_once('/')
-                .is_some_and(|(parent, _)| self.templates.contains(parent))
+            || (path != scope
+                && path
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| self.templates.contains(parent)))
     }
 
     pub fn input_scope(&self, key: &str) -> Option<&str> {

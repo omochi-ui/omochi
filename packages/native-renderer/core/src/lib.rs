@@ -406,7 +406,7 @@ impl PanelHandle {
         if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            if path != scope && s.replaces_rows(path) {
+            if s.replaces_rows(path, scope) {
                 generation = state.next_generation;
                 drafts.discard_scopes(path);
                 local.retain(|key, _| {

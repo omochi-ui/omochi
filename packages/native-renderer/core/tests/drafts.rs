@@ -162,40 +162,52 @@ fn sdk_sparse_confirmation_uses_only_current_drafts() {
 
 #[test]
 fn removing_and_recreating_local_rows_revokes_previous_callbacks() {
-    let mut panel = Panel::default();
-    panel
-        .apply(&json!({"version":"1.0","createSurface":{
-            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"]},
-            "components":[
-                {"id":"root","component":"Column","children":["pick","rows"]},
-                {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/items"},
-                 "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]},
-                {"id":"rows","component":"List","children":{"componentId":"save","path":"/items"}},
-                {"component":"Button","id":"save","child":"label","action":{"event":{
-                    "name":"save","context":{"input":{"@path":"."}}}}},
-                {"component":"Text","id":"label","text":{"@path":"."}}
-            ]
-        }}))
-        .unwrap();
-    let tree = panel.tree("main").unwrap();
-    let old = &tree.children[1].children[0].key;
-    assert!(panel.can_activate("main", old));
-    panel.edit("main", "pick", json!([])).unwrap();
-    panel.edit("main", "pick", json!(["B"])).unwrap();
-    assert!(panel.activate_instance("main", old).is_err());
-    assert_eq!(
-        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
-        "B"
-    );
-    assert!(
-        matches!(panel.refresh_items("main"), [omochi_renderer_core::Item::Button { label, .. }] if label == "B")
-    );
+    for nested in [false, true] {
+        let (path, data, outer) = if nested {
+            (
+                ".",
+                json!({"groups":[["A"]]}),
+                json!({"componentId":"group","path":"/groups"}),
+            )
+        } else {
+            ("/items", json!({"items":["A"]}), json!(["group"]))
+        };
+        let mut panel = Panel::default();
+        panel
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":data,
+                "components":[
+                    {"id":"root","component":"Column","children":outer},
+                    {"id":"group","component":"Column","children":["pick","rows"]},
+                    {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":path},
+                     "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]},
+                    {"id":"rows","component":"List","children":{"componentId":"save","path":path}},
+                    {"component":"Button","id":"save","child":"label","action":{"event":{
+                        "name":"save","context":{"input":{"@path":"."}}}}},
+                    {"component":"Text","id":"label","text":{"@path":"."}}
+                ]
+            }}))
+            .unwrap();
+        let tree = panel.tree("main").unwrap();
+        let old = &tree.children[0].children[1].children[0].key;
+        assert!(panel.can_activate("main", old));
+        panel.edit("main", "pick", json!([])).unwrap();
+        panel.edit("main", "pick", json!(["B"])).unwrap();
+        assert!(panel.activate_instance("main", old).is_err());
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+            "B"
+        );
+        assert!(
+            matches!(panel.refresh_items("main"), [omochi_renderer_core::Item::Button { label, .. }] if label == "B")
+        );
+    }
 }
-
 #[test]
 fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
-    let mut panel = Panel::default();
-    panel.apply(&json!({"version":"1.0","createSurface":{
+    for path in ["/items", "/items/0/name"] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"selection":"original"},
         "components":[
             {"id":"root","component":"Column","children":["name","rows","save"]},
@@ -207,15 +219,17 @@ fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
             {"component":"Text","id":"label","text":"Save"}
         ]
     }})).unwrap();
-    panel.edit("main", "name", json!("A")).unwrap();
-    panel.edit("main", "select", json!("for A")).unwrap();
-    let tree = panel.tree("main").unwrap();
-    let key = &tree.children[1].children[0].key;
-    panel.apply(&patch("/items", Value::Null)).unwrap();
-    panel.apply(&patch("/items/0/name", json!("B"))).unwrap();
-    assert!(panel.edit_instance("main", key, json!("stale")).is_err());
-    assert_eq!(
-        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
-        "original"
-    );
+        panel.edit("main", "name", json!("A")).unwrap();
+        panel.edit("main", "select", json!("for A")).unwrap();
+        let tree = panel.tree("main").unwrap();
+        let key = &tree.children[1].children[0].key;
+        assert!(panel.apply(&patch("/items/0", Value::Null)).is_err());
+        panel.apply(&patch(path, Value::Null)).unwrap();
+        panel.apply(&patch("/items/0/name", json!("B"))).unwrap();
+        assert!(panel.edit_instance("main", key, json!("stale")).is_err());
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+            "original"
+        );
+    }
 }
