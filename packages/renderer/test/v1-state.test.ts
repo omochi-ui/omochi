@@ -1441,3 +1441,23 @@ test('deleting local ancestors restores null and sizes the recomposed root befor
   });
   expect(model.get('/')).toEqual(initial);
 });
+
+test('local array growth exposes every gap to template editors', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  renderer.apply([
+    { version, createSurface: { ...main, dataModel: { rows: [{}] } } },
+  ]);
+  const model = renderer.processor.model.getSurface('main')!.dataModel;
+  model.set('/rows/3/sku', 'Tea');
+  expect(Object.keys(model.get('/rows')!)).toEqual(['0', '1', '2', '3']);
+  expect(model.get('/rows/1')).toBeNull();
+  model.set('/rows/1/detail/name', 'Edited');
+  expect(model.get('/rows')).toEqual([
+    {},
+    { detail: { name: 'Edited' } },
+    null,
+    { sku: 'Tea' },
+  ]);
+  expect(draftsFor(model).confirmed).toEqual({ rows: [{}] });
+});

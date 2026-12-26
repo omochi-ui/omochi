@@ -279,24 +279,28 @@ class SurfaceDrafts {
       value !== undefined && (value !== null || preserveNull === true);
     // Typing into an existing scalar cannot grow the tree or create gaps.
     const previous = this.model.get<unknown>(target);
-    const bytes =
+    const scalar =
       this.liveBytes !== undefined &&
       target &&
       present &&
       previous !== undefined &&
       typeof previous !== 'object' &&
-      typeof value !== 'object'
-        ? this.liveBytes -
-          measureJson(previous).byteSize +
-          measureJson(value).byteSize
-        : planDataPatch(
-            this.model.get('/'),
-            target,
-            present,
-            value,
-            true,
-            'literal',
-          ).byteSize;
+      typeof value !== 'object';
+    const patch = scalar
+      ? undefined
+      : planDataPatch(
+          this.model.get('/'),
+          target,
+          present,
+          value,
+          true,
+          'literal',
+        );
+    const bytes = scalar
+      ? this.liveBytes! -
+        measureJson(previous).byteSize +
+        measureJson(value).byteSize
+      : patch!.byteSize;
     if (bytes > modelLimit) throw new SessionFault('CapacityExceeded');
     const base = this.base ?? new DataModel(this.model.get('/'));
     const edits = new Map(this.edits);
@@ -318,8 +322,18 @@ class SurfaceDrafts {
     const restore =
       !present && !edits.has(parent) && edits.size < this.edits.size;
     this.publish(base, edits, () => {
+      // Web Core leaves holes when extending arrays. Templates skip holes,
+      // so publish the same explicit null rows as wire patches do.
+      const extend =
+        present &&
+        previous === undefined &&
+        dataPath(target, true).some(isArrayIndex);
       apply(
-        restore ? materializeJson(overlay(base, edits), 'literal') : undefined,
+        restore
+          ? materializeJson(overlay(base, edits), 'literal')
+          : extend
+            ? patch!.materialize()
+            : undefined,
       );
       this.liveBytes = restore ? undefined : bytes;
     });
