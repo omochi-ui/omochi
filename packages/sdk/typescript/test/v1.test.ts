@@ -2,7 +2,15 @@ import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
-import { Action, BASIC_CATALOG, DeclarationError, UI } from '../src/index.js';
+import {
+  Action,
+  BASIC_CATALOG,
+  CapabilityError,
+  DeclarationError,
+  UI,
+  mergeObjects,
+  MERGE_OBJECTS_CAPABILITY,
+} from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
@@ -236,6 +244,46 @@ test('validate the final props and detach them from later writes', () => {
   assert.notEqual(props.accessibility, accessibility);
   assert.deepEqual(props.checks, [{ condition: { path: '/$local/hidden' } }]);
   assert.deepEqual(props.accessibility, { hidden: { path: '/$local/hidden' } });
+});
+
+test('merged check conditions preserve reference owners and require the merge capability', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const status = ui.local('status', { valid: true });
+  const condition = mergeObjects(status.value(), { message: 'x' });
+  ui.textField('name', { label: 'Name', checks: [{ condition }] });
+  const declaration = ui.build();
+  assert.deepEqual(declaration.requiredCapabilities, [
+    MERGE_OBJECTS_CAPABILITY,
+  ]);
+  assert.throws(
+    () => new Reconciler([], '1.0').render(declaration),
+    CapabilityError,
+  );
+  const messages = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0').render(
+    declaration,
+  );
+  const update = messages[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(
+    (update.components[0] as Record<string, JsonValue>)['@checks'],
+    [
+      {
+        condition: {
+          '@call': 'omochiMergeObjects',
+          args: {
+            objects: [{ '@path': '/$local/status' }, { message: 'x' }],
+          },
+        },
+      },
+    ],
+  );
+
+  const other = new UI('other', BASIC_CATALOG);
+  other.local('status', { valid: false });
+  other.textField('name', {
+    label: 'Name',
+    checks: [{ condition: mergeObjects(condition, { code: 'INVALID' }) }],
+  });
+  assert.throws(() => other.build(), /another render/);
 });
 
 test('check bindings accept raw paths, booleans and structured validation results', () => {
