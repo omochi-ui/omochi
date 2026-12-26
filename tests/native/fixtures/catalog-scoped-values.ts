@@ -1,0 +1,49 @@
+import { Reconciler, UI } from '@omochi-ui/sdk';
+import {
+  SCOPEDVALUES,
+  type PanelProps,
+  type ScopedValuesComponentMap,
+} from './catalog.js';
+
+const ui = new UI<ScopedValuesComponentMap>('main', SCOPEDVALUES);
+const binding = { path: '/name' } satisfies PanelProps['binding'];
+const summary: PanelProps['summary'] = {
+  call: 'required',
+  args: { value: binding },
+  returnType: 'boolean',
+};
+const maybe: PanelProps['maybe'] = { path: '/maybe' };
+// @ts-expect-error The binding constraint excludes null.
+const badNull: PanelProps['binding'] = null;
+// @ts-expect-error The allowed path is enforced even with a nullable reference.
+const badPath: PanelProps['binding'] = { path: '/other' };
+// @ts-expect-error The call name is constrained by the preceding layer.
+const badName: PanelProps['summary'] = { ...summary, call: 'other' };
+// @ts-expect-error The SDK expects its own names, including inside arrays.
+const badNested: PanelProps['options']['pick.*~'] = [{ '@path': '/nested' }];
+const badEntry: PanelProps['options']['byName'] = {
+  // @ts-expect-error Entry constraints apply to every value in the dictionary.
+  a: { ...summary, call: 'other' },
+};
+// @ts-expect-error Ordinary data must keep the declared wire-looking key.
+const badData: PanelProps['checks'] = { path: '/literal' };
+void [maybe, badNull, badPath, badName, badNested, badEntry, badData];
+
+ui.component('Leaf', { key: 'a', text: 'A' });
+ui.component('Panel', {
+  key: 'b',
+  direct: 'a',
+  bundled: 'a',
+  pointer: 'a',
+  plain: 'a',
+  binding,
+  summary,
+  maybe: null,
+  options: { 'pick.*~': [{ path: '/nested' }], byName: { chosen: summary } },
+  checks: { '@path': '/ordinary', path: '/literal' },
+});
+const messages = new Reconciler([], '1.0').render(
+  ui.build(),
+  SCOPEDVALUES.wireSites,
+);
+console.log(JSON.stringify(messages[1]!.updateComponents));
