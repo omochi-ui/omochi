@@ -18,11 +18,11 @@ import { z } from 'zod';
 import { pointer } from './drafts.js';
 
 /** Keep the expansion budget and the mounted tree on the same row paths. */
-export function* templateRows(path: string, rows: unknown, maps = true) {
+export function* templateRows(path: string, rows: unknown) {
   const prefix = path.endsWith('/') ? path : path + '/';
   if (Array.isArray(rows)) {
     for (let i = 0; i < rows.length; i++) yield prefix + i;
-  } else if (maps && rows && typeof rows === 'object') {
+  } else if (rows && typeof rows === 'object') {
     // An empty segment cannot identify a v1 row. Append a literal escaped
     // key so even "." is a child rather than the enclosing scope.
     for (const key of Object.keys(rows))

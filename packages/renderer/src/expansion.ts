@@ -143,12 +143,12 @@ export function validateExpansion<T extends ComponentApi>(
           return;
         }
         model ??= candidate();
-        const modern = surface.protocolVersion === '1.0';
-        const resolved = new DataContext(model, path).resolvePath(value.path);
-        const base = modern ? pointer(resolved) : resolved;
-        onTemplate?.(base === '/' ? '' : base);
+        const base = pointer(
+          new DataContext(model, path).resolvePath(value.path),
+        );
+        onTemplate?.(base);
         const rows = model.get<unknown>(base || '/');
-        for (const row of templateRows(base, rows, modern))
+        for (const row of templateRows(base, rows))
           visit(value.componentId, row);
       }
     }
