@@ -714,9 +714,12 @@ test('action context names are literal and only their values are expressions', a
     create(path);
     const surface = renderer.processor.model.getSurface('main')!;
     const model = surface.componentsModel.get('root')!;
-    expect(JSON.stringify(model.properties.action.event.context)).toBe(
-      JSON.stringify(context(path)),
-    );
+    const declared = { ...model.properties.action.event.context };
+    if (target === catalog) {
+      expect(declared[0]['@call']).toBe('omochiActionVersion');
+      delete declared[0];
+    }
+    expect(JSON.stringify(declared)).toBe(JSON.stringify(context(path)));
     const binder = new GenericBinder<{ action: () => Promise<void> }>(
       new ComponentContext(surface, 'root'),
       target === catalog ? ButtonApi.schema : component.schema,
@@ -1376,24 +1379,30 @@ test('an asynchronous Action cannot cross an edit or record change', async (t) =
     },
   });
   const stale = binder.snapshot.action;
-  renderer.apply([
+  for (const replacement of [
     {
-      version,
-      updateComponents: {
-        surfaceId: 'main',
-        components: [
-          {
-            id: 'root',
-            component: 'Button',
-            child: 'label',
-            action: { event: { name: 'review', context } },
-          },
-        ],
-      },
+      id: 'root',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'save', context: { input: 'changed' } } },
     },
-  ]);
-  await stale();
-  expect(sent).toHaveLength(1);
+    {
+      id: 'root',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'review', context } },
+    },
+    { id: 'root', component: 'Text', text: 'Done' },
+  ]) {
+    renderer.apply([
+      {
+        version,
+        updateComponents: { surfaceId: 'main', components: [replacement] },
+      },
+    ]);
+    await stale();
+    expect(sent).toHaveLength(1);
+  }
 });
 
 test('deleting local ancestors restores null and sizes the recomposed root before publication', (t) => {

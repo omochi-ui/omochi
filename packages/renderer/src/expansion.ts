@@ -1,3 +1,4 @@
+import { currentAction } from './expressions.js';
 import { draftsFor } from './drafts.js';
 import {
   DataContext,
@@ -203,6 +204,23 @@ export function guardTemplateData<T extends ComponentApi>(
   const model = surface.dataModel;
   if (guarded.has(model)) return;
   guarded.add(model);
+  if (surface.protocolVersion === '1.0') {
+    // Consume the private marker before Web Core notifies any listener,
+    // including processors installed directly by a host.
+    const dispatch = surface.dispatchAction.bind(surface);
+    surface.dispatchAction = (payload, id, metadata) => {
+      const context = payload?.event?.context ?? payload?.context;
+      const button =
+        surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
+          ?.args?.button;
+      if (
+        !draftsFor(model).ready ||
+        (context && !currentAction(context, button))
+      )
+        return Promise.resolve();
+      return dispatch(payload, id, metadata);
+    };
+  }
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
     const apply = (replacement?: unknown) => {

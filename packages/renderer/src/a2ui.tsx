@@ -20,7 +20,7 @@ import {
   prepareSurfaceMessage,
 } from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
-import { assertResolvedInput, currentAction } from './expressions.js';
+import { assertResolvedInput } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -129,19 +129,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     (action) => {
       if (closed || applying) return;
       const surface = processor.model.getSurface(action.surfaceId);
-      if (
-        !surface ||
-        !draftsFor(surface.dataModel).ready ||
-        !currentAction(action.context)
-      )
-        return;
-      const component = surface.componentsModel.get(action.sourceComponentId);
-      if (
-        surface.protocolVersion === '1.0' &&
-        component?.type === 'Button' &&
-        component.properties.action?.event?.name !== action.name
-      )
-        return;
+      if (!surface || !draftsFor(surface.dataModel).ready) return;
       try {
         assertResolvedInput(action.context);
       } catch (failure) {

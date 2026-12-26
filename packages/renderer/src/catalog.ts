@@ -98,7 +98,12 @@ export function validateComponentCatalog<T extends ComponentApi>(
         expressions.push(checked);
         checkExpressions(checked);
         return behavior.type === 'ACTION'
-          ? guardActionInput(value, bindingCatalogId, functions)
+          ? guardActionInput(
+              value,
+              bindingCatalogId,
+              functions,
+              node.component === 'Button' && node.action === value,
+            )
           : value;
       }
       case 'STATIC':
