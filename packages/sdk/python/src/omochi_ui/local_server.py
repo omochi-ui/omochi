@@ -368,13 +368,17 @@ class LocalServerTransport(Transport):
                     try:
                         if not surface_id and "error" not in message:
                             break
-                        catalog = (
-                            self._snapshot.catalog(surface_id)
-                            if version is not None
-                            else payload.get("catalogId", "")
-                        )
-                        if not isinstance(catalog, str):
-                            break
+                        # A generic error may carry arbitrary extensions, even
+                        # when its surface no longer exists.
+                        catalog = ""
+                        if "action" in message:
+                            catalog = (
+                                self._snapshot.catalog(surface_id)
+                                if version is not None
+                                else payload.get("catalogId", "")
+                            )
+                            if not isinstance(catalog, str):
+                                break
                         validate_client(message, {surface_id}, catalog)
                         if version is None:
                             continue
