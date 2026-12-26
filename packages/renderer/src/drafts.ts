@@ -445,6 +445,9 @@ class SurfaceDrafts {
           this.fields.delete(field);
         };
       },
+      get isIncomplete() {
+        return field.incomplete;
+      },
       incomplete: (value: boolean) => {
         field.incomplete = value;
       },
