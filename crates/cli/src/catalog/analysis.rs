@@ -95,13 +95,22 @@ impl<'a> Constraints<'a> {
         self.layers.iter().find_map(|schema| known_type(schema))
     }
 
-    fn allows_object(&self) -> bool {
+    // A type constraint on a value applies to every alternative at this
+    // position, including literals wrapped in nested applicators.
+    pub(super) fn applies_to(&self, kind: Option<&str>) -> bool {
+        if kind != Some("object") {
+            return true;
+        }
         self.kind().is_none_or(|kind| kind == "object")
             && self.layers.iter().all(|layer| {
                 layer["enum"]
                     .as_array()
                     .is_none_or(|values| values.iter().any(Value::is_object))
             })
+            && self
+                .alternatives
+                .iter()
+                .all(|(_, branches)| branches.iter().any(|(_, branch)| branch.applies_to(kind)))
     }
 
     fn expression(&self, inherited: Option<&str>) -> Option<Expression> {
@@ -120,7 +129,7 @@ impl<'a> Constraints<'a> {
                     // binding and call branches use distinct SDK keys.
                     let mut roles = branches
                         .iter()
-                        .filter(|(_, branch)| kind != Some("object") || branch.allows_object())
+                        .filter(|(_, branch)| branch.applies_to(kind))
                         .map(|(_, branch)| branch.expression(kind));
                     let first = roles.next()??;
                     roles.try_fold(first, |role, next| {
@@ -161,7 +170,11 @@ impl<'a> Constraints<'a> {
         &self,
         path: &str,
         mut layers: Vec<&'a Value>,
+        inherited: Option<&str>,
     ) -> Result<Vec<&'a Value>> {
+        // Chosen wire sites can combine several shapes. Only the original
+        // conjunction constrains other unions at the same position.
+        let kind = self.kind().or(inherited);
         layers.extend_from_slice(&self.layers);
         let mut unions: Vec<_> = self.alternatives.iter().collect();
         // Another union at the same position can disambiguate a role.
@@ -170,7 +183,7 @@ impl<'a> Constraints<'a> {
             let mut failure = None;
             let mut changed = false;
             for group @ (keyword, alternatives) in unions {
-                match select_conversions(alternatives, keyword, path, &layers) {
+                match select_conversions(alternatives, keyword, path, &layers, kind) {
                     Ok(Some(candidate)) => {
                         layers = candidate;
                         changed = true;
@@ -366,7 +379,11 @@ impl Property {
         if literal {
             sites.insert(path.clone(), "literal");
         }
-        layer_sites(&scope.conversions(&path, Vec::new())?, &path, &mut sites)?;
+        layer_sites(
+            &scope.conversions(&path, Vec::new(), None)?,
+            &path,
+            &mut sites,
+        )?;
         let kind = Type::analyze(&schema, &scope)?;
         let string_enum = schema["enum"]
             .as_array()

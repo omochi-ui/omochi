@@ -54,7 +54,13 @@
               "properties": {
                 "narrowed": {
                   "allOf": [
-                    { "anyOf": [{ "type": "string" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }] },
+                    { "anyOf": [
+                      { "type": "string" },
+                      { "allOf": [{ "type": "string" }, { "enum": ["a"] }] },
+                      { "anyOf": [{ "type": "number" }, { "type": "boolean" }] },
+                      { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId" } },
+                      { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+                    ] },
                     { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } } }
                   ]
                 },
