@@ -221,7 +221,9 @@
                 "event": {
                   "name": "tap",
                   "context": {
-                    "path": "literal"
+                    "path": "literal",
+                    "input": null,
+                    "source": "toolbar"
                   }
                 }
               },
@@ -294,7 +296,8 @@
         "event": {
           "name": "tap",
           "context": {
-            "path": "literal"
+            "path": "literal",
+            "source": "toolbar"
           }
         }
       },
@@ -361,6 +364,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "@metadata": {
         "extensions": {
@@ -417,6 +421,7 @@
       "meta": {
         "path": "literal"
       },
+      "catalogId": "display-only",
       "metadata": "display",
       "@metadata": {
         "extensions": {

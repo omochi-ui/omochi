@@ -7,6 +7,7 @@ fn catalog_sites() {
     impl ComponentProps for Badge {
         const NAME: &'static str = "Badge";
         const WIRE_SITES: &'static [(&'static str, &'static str)] = &[
+            ("catalogId", "literal"),
             ("metadata", "literal"),
             ("targets.*", "child"),
             ("accessibility", "literal"),
@@ -187,4 +188,281 @@ fn v1_catalog() {
             case["expected"]
         );
     }
+}
+
+#[test]
+fn rejected_basic_declaration_preserves_unsent_data() {
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(json!({
+        "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
+        "locals": {}, "requiredCapabilities": [],
+        "root": {"key": "root", "component": "Text", "props": {"text": "A"}},
+        "data": {"n": 0}
+    }))
+    .unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("n".into(), json!(1));
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    for root in case["invalidRoots"].as_array().unwrap() {
+        let mut invalid = d.clone();
+        invalid.root = serde_json::from_value(root.clone()).unwrap();
+        assert!(r.render(invalid).is_err(), "{root}");
+    }
+    assert_eq!(
+        r.render(d).unwrap(),
+        vec![json!({
+            "version": "1.0", "updateDataModel": {"surfaceId": "main", "path": "/n", "value": 1}
+        })]
+    );
+}
+
+#[test]
+fn index_scope_follows_every_ordinary_path() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let scope = &case["indexScope"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = scope["initial"].clone();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    for node in scope["invalid"].as_array().unwrap() {
+        let mut invalid = create.clone();
+        let nodes = invalid["createSurface"]["components"]
+            .as_array_mut()
+            .unwrap();
+        *nodes.iter_mut().find(|v| v["id"] == node["id"]).unwrap() = node.clone();
+        assert!(omochi_ui::A2uiSnapshot::new().apply(&invalid).is_err());
+        assert!(snapshot.apply(&update(&json!([node]))).is_err());
+        assert_eq!(snapshot.messages(), replay);
+    }
+    snapshot.apply(&update(&scope["corrected"])).unwrap();
+}
+
+#[test]
+fn basic_cycles_use_the_entire_batch() {
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let graph = &case["graph"];
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut create = case["messages"][0].clone();
+    create["createSurface"]["components"] = json!([graph["initial"][1], graph["cycle"][0]]);
+    assert!(snapshot.apply(&create).is_err());
+    create["createSurface"]["components"] = graph["initial"].clone();
+    snapshot.apply(&create).unwrap();
+    let replay = snapshot.messages();
+    let update = |nodes: &Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":nodes}});
+    assert!(snapshot.apply(&update(&graph["cycle"])).is_err());
+    assert_eq!(snapshot.messages(), replay);
+    snapshot.apply(&update(&graph["reversed"])).unwrap();
+    assert_eq!(
+        snapshot.messages()[1]["updateComponents"]["components"],
+        json!([
+            graph["initial"][0],
+            graph["reversed"][1],
+            graph["reversed"][0]
+        ])
+    );
+}
+
+#[test]
+fn reject_nonfinite_local_before_encoding() {
+    let mut ui = omochi_ui::Ui::new("main", omochi_ui::STANDARD_CATALOG);
+    assert!(
+        ui.local_with("amount", vec![f64::INFINITY], Some(json!(1)))
+            .is_err()
+    );
+    ui.local_with("amount", vec![2.0], Some(json!(1))).unwrap();
+}
+
+#[test]
+fn invalid_call_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let mut declaration = basic["declaration"].clone();
+    let mut reconciler =
+        Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
+    let mut snapshot = omochi_ui::A2uiSnapshot::new();
+    let mut render = |d: &Value| reconciler.render(serde_json::from_value(d.clone()).unwrap());
+    declaration["data"]["counter"] = json!(0);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    declaration["data"]["counter"] = json!(1);
+    let set_input = |d: &mut Value, input: &Value| {
+        d["root"]["slots"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()["props"]["action"]["event"]["context"]["input"] = input.clone();
+    };
+    for value in case["invalidInputs"].as_array().unwrap() {
+        set_input(&mut declaration, value);
+        assert!(render(&declaration).is_err());
+    }
+    set_input(&mut declaration, &case["retryInput"]);
+    for message in render(&declaration).unwrap() {
+        snapshot.apply(&message).unwrap();
+    }
+    assert_eq!(
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"]["counter"],
+        1
+    );
+}
+
+#[test]
+fn v1_replay() {
+    use omochi_ui::{A2uiSnapshot, SnapshotCursor};
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    let invalid: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/invalid.json"
+    ))
+    .unwrap();
+    let mut snapshot = A2uiSnapshot::new();
+    for message in case["messages"].as_array().unwrap() {
+        snapshot.apply(message).unwrap();
+    }
+    snapshot.apply(&case["contextMap"]).unwrap();
+    let replay = snapshot.messages();
+    assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
+    assert!(snapshot.apply(&case["invalidCustomCheck"]).is_err());
+    assert_eq!(snapshot.messages(), replay);
+    for node in case["invalidComponents"].as_array().unwrap() {
+        let message = json!({
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "main", "components": [node]},
+        });
+        assert!(snapshot.apply(&message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
+    for message in invalid["schema"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(invalid["state"].as_array().unwrap())
+        .chain([&case["messages"][0]])
+    {
+        assert!(snapshot.apply(message).is_err(), "{message}");
+        assert_eq!(snapshot.messages(), replay);
+    }
+    let mut fresh = A2uiSnapshot::new();
+    let mut generations = A2uiSnapshot::new();
+    for message in case["generations"]["messages"].as_array().unwrap() {
+        generations.apply(message).unwrap();
+    }
+    assert_eq!(json!(generations.messages()), case["generations"]["replay"]);
+    let components = json!([{"component":"Inspector","id":"root","catalogId":"other","payload":{"@call":"marker","catalogId":"other"}}]);
+    generations.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"custom","components":components}})).unwrap();
+    assert_eq!(
+        generations.messages().last().unwrap()["updateComponents"]["components"],
+        components
+    );
+    let mut cursor = SnapshotCursor::default();
+    while let Some(message) = snapshot.next_message(&mut cursor) {
+        fresh.apply(&message).unwrap();
+    }
+    assert_eq!(fresh.messages(), replay);
+    for _ in 0..2 {
+        fresh
+            .apply(&json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}}))
+            .unwrap();
+    }
+    fresh
+        .apply(&json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}))
+        .unwrap();
+    assert_eq!(fresh.messages().len(), 1);
+}
+
+#[test]
+fn v1_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/data-model.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        declaration.data = case["before"].as_object().unwrap().clone();
+        r.render(declaration.clone()).unwrap();
+        declaration.data = case["after"].as_object().unwrap().clone();
+        assert_eq!(
+            Value::Array(r.render(declaration).unwrap()),
+            case["messages"]
+        );
+    }
+}
+
+#[test]
+fn replay_depth_includes_update_envelope() {
+    let mut s = omochi_ui::A2uiSnapshot::new();
+    s.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"s","catalogId":"test"}}))
+        .unwrap();
+    let patch = |n| json!({"version":"1.0","updateDataModel":{"surfaceId":"s","path":"/a".repeat(n),"value":1}});
+    let before = s.messages();
+    assert!(s.apply(&patch(125)).is_err());
+    assert_eq!(before, s.messages());
+    s.apply(&patch(124)).unwrap();
+    for m in &s.messages() {
+        let _: Value = serde_json::from_slice(&serde_json::to_vec(m).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn rejected_name_preserves_unsent_data() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut ir = basic["declaration"].clone();
+    ir["root"] = json!({"key":"root","component":"Panel","props":{}});
+    ir["data"] = json!({"z":0});
+    ir["catalogId"] = json!("urn:test");
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut d: Declaration = serde_json::from_value(ir).unwrap();
+    r.render(d.clone()).unwrap();
+    d.data.insert("z".into(), json!(1));
+    for name in ["Surface", "bad-name"] {
+        d.root.component = name.into();
+        assert!(r.render(d.clone()).is_err());
+    }
+    d.root.component = "Panel".into();
+    let messages = r.render(d).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["updateDataModel"]["path"], "/z");
+    assert_eq!(messages[0]["updateDataModel"]["value"], 1);
+}
+
+#[test]
+fn combined_depth_rejection_keeps_sibling_diffs() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    let mut r = Reconciler::with_version([], WireVersion::V1);
+    declaration.data = json!({"z":0}).as_object().unwrap().clone();
+    r.render(declaration.clone()).unwrap();
+    let deep = (0..124).fold(json!(0), |v, _| json!({"child":v}));
+    declaration.data.insert("a".into(), deep);
+    declaration.data.insert("z".into(), json!(1));
+    assert!(r.render(declaration.clone()).is_err());
+    declaration.data.insert("a".into(), json!(1));
+    let messages = r.render(declaration).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
 }

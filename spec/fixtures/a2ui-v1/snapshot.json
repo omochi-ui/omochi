@@ -69,6 +69,112 @@
       }
     }
   ],
+  "invalidRoots": [
+    { "key": "root", "component": "Card", "props": { "child": 23 } },
+    { "key": "root", "component": "Text", "props": { "text": "A", "fontSize": 12 } },
+    { "key": "root", "component": "Card", "props": { "child": "root" } },
+    { "key": "root", "component": "Column", "props": {}, "slots": [{
+      "kind": "template", "path": "/children", "dataPath": "/items", "nodes": [
+        { "key": "row", "component": "Card", "props": { "child": "root" } }
+      ]
+    }] },
+    { "key": "root", "component": "Button", "props": {
+      "action": { "functionCall": { "call": "openUrl", "args": { "url": "https://example.com/a b" }, "returnType": "void" } }
+    }, "slots": [{ "kind": "single", "path": "/child", "nodes": [
+      { "key": "ok", "component": "Text", "props": { "text": "Open" } }
+    ] }] }
+  ],
+  "graph": {
+    "initial": [
+      { "id": "root", "component": "Row", "children": ["a", "b"] },
+      { "id": "a", "component": "Card", "child": "b" },
+      { "id": "b", "component": "Text", "text": "B" }
+    ],
+    "cycle": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] }
+    ],
+    "reversed": [
+      { "id": "b", "component": "Tabs", "tabs": [{ "title": "A", "child": "a" }] },
+      { "id": "a", "component": "Text", "text": "A" }
+    ]
+  },
+  "invalidCustomCheck": {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "custom",
+      "catalogId": "urn:test:form",
+      "components": [
+        { "id": "root", "component": "Form", "@checks": [{ "condition": { "@call": "@index", "args": {} } }] }
+      ]
+    }
+  },
+  "indexScope": {
+    "initial": [
+      { "id": "root", "component": "Column", "children": ["list", "label"] },
+      { "id": "list", "component": "List", "children": { "path": "/items", "componentId": "save" } },
+      { "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "input": { "@call": "@index" } } } } },
+      { "id": "label", "component": "Text", "text": "Save", "@metadata": { "extensions": { "data": { "@call": "@index" } } } },
+      { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } }
+    ],
+    "invalid": [
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "root", "component": "Row", "children": ["save", "list"] },
+      { "id": "root", "component": "Tabs", "tabs": [{ "title": "Other", "child": "other" }] }
+    ],
+    "corrected": [
+      { "id": "list", "component": "List", "children": ["save"] },
+      { "id": "save", "component": "Button", "child": "label", "@checks": [{ "condition": { "@call": "required", "args": { "value": { "@call": "omochiNull", "args": {} } } } }], "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
+    ]
+  },
+  "invalidComponents": [
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(?<=x)y" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "^[\\d-\\s]+$" } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiNull", "args": {} } }] },
+    { "id": "root", "component": "Text", "text": { "@call": "omochiNull", "args": { "bad-name": 1 } } },
+    { "id": "root", "component": "Text", "text": { "@call": "formatString", "args": { "value": { "@call": "omochiNull", "args": { "1name": 1 } } } } },
+    { "id": "root", "component": "ChoicePicker", "value": [], "options": [{ "label": "foo", "value": "x", "disabled": true }] },
+    { "id": "root", "component": "Tabs", "tabs": [{ "title": "Item", "child": "item", "disabled": true }] },
+    { "id": "root", "component": "Icon", "name": { "svgPath": "M0 0", "disabled": true } },
+    { "id": "root", "component": "Text", "text": { "@call": "openUrl", "args": { "url": "https://example.org/" } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": { "@call": "openUrl", "args": { "url": "https://example.org/" } } } } } },
+    { "id": "root", "component": "Text", "text": "A", "fontSize": 12 },
+    { "id": "root", "component": "Column", "children": [], "direction": "vertical" },
+    { "id": "root", "component": "Card", "child": "root" },
+    { "id": "root", "component": "List", "children": { "componentId": "root", "path": "/rows" } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "https://example.com/a b" } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "functionCall": { "@call": "openUrl", "args": { "url": "  " } } } },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "save", "context": { "input": { "@call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } } } } } },
+    { "id": "root", "component": "List", "children": { "componentId": "item" } },
+    { "id": "root", "component": "Row", "children": { "path": "/items" } },
+    { "id": "root", "component": "Column", "children": { "componentId": "item", "path": 1 } },
+    { "id": "root", "component": "List", "children": { "componentId": "item", "path": "/items", "extra": 1 } },
+    { "id": "root", "component": "Row", "children": ["item", 7] },
+    { "id": "root", "component": "Column", "children": ["bad-id"] },
+    { "id": "root", "component": "Card", "child": 23 },
+    { "id": "root", "component": "Button", "child": "bad-id", "action": { "event": { "name": "save" } } },
+    { "id": "root", "component": "Modal", "trigger": {}, "content": "item" },
+    { "id": "root", "component": "Modal", "trigger": "item", "content": false },
+    { "id": "root", "component": "Text", "text": "Title", "variant": "h1" },
+    { "id": "root", "component": "Text", "text": "Title", "weight": "4" },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "variant": "invalid" },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "formatString", "args": { "value": "false" } } }] },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "@index" } }] },
+    { "id": "root", "component": "TextField", "label": "Label", "value": "", "@checks": [{ "condition": { "@call": "openUrl", "args": { "url": "https://example.com" } } }] },
+    { "id": "root", "component": "Icon", "name": "invalid" },
+    { "id": "root", "component": "Image", "url": "img", "fit": "stretch" },
+    { "id": "root", "component": "Image", "url": "img", "variant": "caption" },
+    { "id": "root", "component": "List", "children": [], "direction": "row" },
+    { "id": "root", "component": "Row", "children": [], "align": "left" },
+    { "id": "root", "component": "Column", "children": [], "justify": "left" },
+    { "id": "root", "component": "Divider", "axis": "row" },
+    { "id": "root", "component": "Button", "child": "item", "action": { "event": { "name": "go" } }, "variant": "secondary" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "variant": "single" },
+    { "id": "root", "component": "ChoicePicker", "options": [], "value": [], "displayStyle": "list" },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 0 },
+    { "id": "root", "component": "Slider", "value": 1, "max": 2, "steps": 1.5 }
+  ],
   "expectedData": {
     "items": [
       {
@@ -228,5 +334,100 @@
         }
       }
     ]
+  },
+  "contextMap": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "main",
+      "components": [
+        { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "item",
+          "action": {
+            "event": {
+              "name": "save",
+              "context": {
+                "@call": "formatString",
+                "amount": {
+                  "@call": "formatNumber",
+                  "args": {
+                    "value": 42
+                  }
+                },
+                "input": {
+                  "temperature": {
+                    "@@type": "hot"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "東京・大阪",
+          "component": "Text",
+          "text": "ok",
+          "@metadata": {
+            "extensions": {
+              "東京・大阪": {
+                "@path": 123
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "invalidInputs": [
+    { "call": "omochiMergeObjects", "args": { "object": [{ "x": 1 }] } },
+    { "call": "omochiMergeObjects", "args": { "objects": {} } },
+    { "call": "omochiMergeObjects", "args": { "objects": [], "extra": true } },
+    {
+      "temperature": {
+        "call": "formatNumber",
+        "args": {
+          "value": true
+        }
+      }
+    },
+    {
+      "call": "formatString",
+      "args": {
+        "value": false
+      }
+    },
+    {
+      "call": "length",
+      "args": { "value": "abc" }
+    },
+    {
+      "call": "numeric",
+      "args": { "value": 42 }
+    },
+    {
+      "call": "formatString",
+      "args": { "value": "ok", "extra": false }
+    },
+    {
+      "call": "formatNumber",
+      "args": { "value": 42, "currency": "USD" }
+    }
+  ],
+  "retryInput": {
+    "merged": { "call": "omochiMergeObjects", "args": { "objects": [{ "x": 1 }] } },
+    "text": { "call": "formatString", "args": { "value": "ok" } },
+    "size": { "call": "length", "args": { "value": "abc", "min": 0 } },
+    "range": { "call": "numeric", "args": { "value": 42, "max": 42 } },
+    "price": {
+      "call": "formatCurrency",
+      "args": {
+        "value": 42,
+        "currency": "USD",
+        "decimals": 2,
+        "grouping": false
+      }
+    }
   }
 }

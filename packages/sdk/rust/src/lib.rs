@@ -37,6 +37,7 @@ mod snapshot;
 mod transport;
 #[cfg(feature = "embedded")]
 mod v1;
+mod validation_pattern;
 #[cfg(feature = "embedded")]
 mod wire;
 
@@ -74,19 +75,20 @@ pub use resources::ResourceRegistry;
 #[cfg(feature = "embedded")]
 pub type Binding<T> = ModelBinding<T>;
 
+fn valid_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+        && chars.all(unicode_ident::is_xid_continue)
+}
+
 fn valid_metadata(value: &serde_json::Value) -> bool {
     value.as_object().is_some_and(|o| {
         o.iter().all(|(k, v)| {
             k == "extensions"
-                && v.as_object().is_some_and(|extensions| {
-                    extensions.keys().all(|key| {
-                        let mut chars = key.chars();
-                        chars
-                            .next()
-                            .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
-                            && chars.all(unicode_ident::is_xid_continue)
-                    })
-                })
+                && v.as_object()
+                    .is_some_and(|extensions| extensions.keys().all(|key| valid_identifier(key)))
         })
     })
 }

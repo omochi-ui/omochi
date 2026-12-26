@@ -32,6 +32,70 @@
   "state": [
     {
       "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "@call": "formatString",
+                    "args": {}
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "args": {
+                "value": {
+                  "@call": "formatCurrency",
+                  "args": {
+                    "value": 4
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "another",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "args": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
       "updateDataModel": {
         "surfaceId": "main",
         "path": "/items/1\n",
@@ -75,6 +139,1404 @@
       "deleteSurface": {
         "surfaceId": "main"
       }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "bad type"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "@accessibility": {
+              "live": "urgent"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "@catalogId": "wrong"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "catalogId": "wrong"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            },
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@accessibility": {
+              "hidden": "yes"
+            },
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            },
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@metadata": {
+              "extensions": []
+            },
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ],
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "@checks": [
+              {
+                "condition": false
+              }
+            ],
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other",
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "component": "TextField",
+            "id": "bad",
+            "value": "",
+            "catalogId": "other",
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "label": "Input"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "text": "Hi",
+            "@checks": [
+              {
+                "condition": {
+                  "@path": "/enabled"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Text",
+            "text": "Hi",
+            "@checks": [
+              {
+                "condition": {
+                  "@path": "/enabled"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "label": "Input",
+            "value": "",
+            "checks": [
+              {
+                "condition": {
+                  "@call": "testEcho",
+                  "catalogId": "other",
+                  "args": {}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "label": "Input",
+            "value": "",
+            "checks": [
+              {
+                "condition": {
+                  "@call": "testEcho",
+                  "catalogId": "other",
+                  "args": {}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Button",
+            "child": "root",
+            "action": {
+              "functionCall": {
+                "call": "testEcho",
+                "catalogId": "other",
+                "args": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "Button",
+            "child": "root",
+            "action": {
+              "functionCall": {
+                "call": "testEcho",
+                "catalogId": "other",
+                "args": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "value": "",
+            "label": "Input",
+            "@accessibility": {
+              "hidden": {
+                "@call": "@index",
+                "args": {
+                  "offset": "oops"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "value": "",
+            "label": "Input",
+            "@accessibility": {
+              "hidden": {
+                "@call": "@index",
+                "args": {
+                  "offset": "oops"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "value": "",
+            "label": "Input",
+            "@accessibility": {
+              "hidden": {
+                "@call": "@index",
+                "args": {
+                  "extra": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "other",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "root",
+            "text": "changed"
+          },
+          {
+            "id": "bad",
+            "component": "TextField",
+            "value": "",
+            "label": "Input",
+            "@accessibility": {
+              "hidden": {
+                "@call": "@index",
+                "args": {
+                  "extra": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve"
+              },
+              "functionCall": {
+                "@call": "formatString",
+                "args": {
+                  "value": "x"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "context": []
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "unexpected": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "ok",
+                "userMessage": 42
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "@index",
+              "returnType": "number"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "item",
+            "component": "Text",
+            "text": {
+              "@call": "@index",
+              "@path": "/index"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@path": 42
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "input": {
+                    "@call": "formatString",
+                    "returnType": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "approve",
+                "context": {
+                  "other": null
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@path": 123
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@path": "/name",
+                      "value": "bad"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": 42
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatString",
+                      "args": {
+                        "value": "ok"
+                      },
+                      "extra": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatString",
+                      "args": {
+                        "value": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatCurrency",
+                      "args": {
+                        "value": 42,
+                        "currency": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": {
+                        "value": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatNumber",
+                      "args": {
+                        "value": 42,
+                        "grouping": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "regex",
+                      "args": {
+                        "value": "OK",
+                        "pattern": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "and",
+                      "args": {
+                        "values": [true, 1]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "length",
+                      "args": {
+                        "value": true,
+                        "min": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "formatDate",
+                      "args": {
+                        "value": "ok",
+                        "format": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "run",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@call": "numeric",
+                      "args": {
+                        "value": "1",
+                        "min": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": 42
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "・東京",
+            "component": "Text",
+            "text": "bad"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "TextField",
+            "label": "Name",
+            "value": false
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "CheckBox",
+            "label": "Accept",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Slider",
+            "max": 100,
+            "value": "7"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "ChoicePicker",
+            "options": [],
+            "value": [1]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Image",
+            "url": false
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Tabs",
+            "tabs": [
+              {
+                "title": false,
+                "child": "item"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Tabs",
+            "tabs": []
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Tabs",
+            "tabs": [
+              {
+                "title": "A"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Tabs",
+            "tabs": [
+              {
+                "title": "A",
+                "child": 23
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "ChoicePicker",
+            "options": [
+              {
+                "label": "A",
+                "value": "a"
+              }
+            ],
+            "value": [],
+            "filterable": 1
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "DateTimeInput",
+            "value": "2026-12-20",
+            "enableDate": "false"
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "DateTimeInput",
+            "value": "2026-12-20",
+            "enableTime": null
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": {
+              "@call": "bad-name",
+              "args": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "main",
+        "components": [
+          {
+            "id": "root",
+            "component": "Button",
+            "child": "item",
+            "action": {
+              "event": {
+                "name": "save",
+                "context": {
+                  "input": {
+                    "temperature": {
+                      "@type": "hot"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "inbound": [
@@ -94,6 +1556,54 @@
     }
   ],
   "declarations": [
+    {
+      "component": "Button",
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "label",
+              "component": "Text",
+              "props": {
+                "text": "Run"
+              }
+            }
+          ]
+        }
+      ],
+      "props": {
+        "action": {
+          "event": {
+            "name": "run",
+            "context": {
+              "input": {
+                "call": "formatString",
+                "args": {},
+                "returnType": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "component": "Text",
+      "slots": [],
+      "props": {
+        "text": "Ready",
+        "metadata": {
+          "bad": 1
+        }
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": ""
+      }
+    },
     {
       "component": "TextField",
       "props": {
@@ -1041,6 +2551,17 @@
           ]
         }
       ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": { "path": "/name" },
+        "checks": [
+          { "condition": { "call": "omochiNull", "args": {} } }
+        ]
+      },
+      "slots": []
     },
     {
       "component": "TextField",

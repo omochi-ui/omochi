@@ -7,6 +7,7 @@ from typing import Any, Literal
 from . import v1
 from .errors import DeclarationError
 from .ir import Node
+from .snapshot import _clone, _common, _validate_basic_tree
 
 WireVersion = Literal["v0.9", "1.0"]
 PROTOCOL_VERSION = "v0.9"
@@ -47,7 +48,7 @@ class SurfaceWire:
                 (present and value is None)
                 or (path == "/" and not isinstance(value, dict))
                 or len(path.encode()) > 8192
-                or len(parts) > 125
+                or len(parts) > 124
                 or (
                     path != "/"
                     and any(
@@ -60,6 +61,14 @@ class SurfaceWire:
                 )
             ):
                 raise DeclarationError("unrepresentable data patch")
+            try:
+                value = _clone(
+                    value, 3 + (0 if path == "/" else len(parts)), finite=True
+                )
+            except ValueError as error:
+                raise DeclarationError(
+                    f"unrepresentable data patch: {error}"
+                ) from error
         if present or self.version == "1.0":
             update["value"] = value
         return {"version": self.version, "updateDataModel": update}
@@ -158,6 +167,13 @@ def flatten(
         if modern and node_id in result:
             raise DeclarationError(f"duplicate component key {node.key}")
         if modern:
+            try:
+                value = _clone(value, 4, finite=True)
+                _common(
+                    value, v1.BASIC_V1 if catalog_id == STANDARD_CATALOG else catalog_id
+                )
+            except ValueError as error:
+                raise DeclarationError(str(error)) from error
             scopes[node_id] = scope
         result[node_id] = value
         return node_id
@@ -165,4 +181,9 @@ def flatten(
     visit(root)
     if modern:
         v1.validate_index_scopes(scopes)
+        if catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
+            try:
+                _validate_basic_tree(result)
+            except ValueError as error:
+                raise DeclarationError("cyclic Basic child reference") from error
     return result

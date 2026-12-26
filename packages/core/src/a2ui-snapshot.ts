@@ -2,6 +2,8 @@ import {
   assertMessageSurfaceId,
   withComponentType,
 } from './surface-message.js';
+import { validCheckPattern } from './validation-pattern.js';
+import { identifier } from './xid.js';
 import { updateAtPointer } from './data-model.js';
 import {
   A2uiMessageSchema,
@@ -9,11 +11,705 @@ import {
   type CreateSurfaceMessage,
 } from '@a2ui/web_core/v0_9';
 
+type Component = Record<string, unknown> & { id: string };
+type Body = { surfaceId: string };
+type Create = Body & {
+  catalogId: string;
+  sendDataModel?: boolean;
+  components?: Component[];
+  dataModel?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+};
+export type V1Message = { version: '1.0' } & (
+  | { createSurface: Create }
+  | { updateComponents: Body & { components: Component[] } }
+  | { updateDataModel: Body & { path?: string; value: unknown } }
+  | { deleteSurface: Body }
+);
+type Message = A2uiMessage | V1Message;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Include the service frame and the two update envelope levels.
+export function validateReplayDepth(value: unknown, depth = 3): void {
+  if (typeof value === 'number' && !Number.isFinite(value))
+    throw new Error('non-finite replay number');
+  if (value && typeof value === 'object') {
+    if (depth >= 127) throw new Error('replay depth exceeded');
+    for (const child of Object.values(value))
+      validateReplayDepth(child, depth + 1);
+  }
+}
+export function validMetadata(value: unknown) {
+  return (
+    record(value) &&
+    Object.keys(value).every((k) => k === 'extensions') &&
+    (!('extensions' in value) ||
+      (record(value.extensions) &&
+        Object.keys(value.extensions).every((k) => identifier.test(k))))
+  );
+}
+function validIndex(value: Record<string, unknown>): boolean {
+  if ('catalogId' in value) return false;
+  if (!('args' in value)) return true;
+  const args = value.args;
+  return (
+    record(args) &&
+    Object.entries(args).every(
+      ([key, v]) =>
+        key === 'offset' &&
+        ((typeof v === 'number' && Number.isFinite(v)) || expression(v)),
+    )
+  );
+}
+function expression(value: unknown): boolean {
+  if (!record(value)) return false;
+  if ('@path' in value)
+    return (
+      typeof value['@path'] === 'string' && Object.keys(value).length === 1
+    );
+  const name = value['@call'];
+  return (
+    typeof name === 'string' &&
+    (identifier.test(name) || (name === '@index' && validIndex(value))) &&
+    (!('args' in value) ||
+      (record(value.args) &&
+        Object.keys(value.args).every((k) => identifier.test(k)))) &&
+    (!('catalogId' in value) || typeof value.catalogId === 'string') &&
+    Object.keys(value).every((k) => ['@call', 'catalogId', 'args'].includes(k))
+  );
+}
+function validAction(action: unknown): boolean {
+  if (!record(action) || Object.keys(action).length !== 1) return false;
+  if ('functionCall' in action) {
+    const call = action.functionCall;
+    return record(call) && '@call' in call && expression(call);
+  }
+  const event = action.event;
+  return (
+    record(event) &&
+    typeof event.name === 'string' &&
+    Object.keys(event).every((key) =>
+      ['name', 'context', 'userMessage'].includes(key),
+    ) &&
+    (!('context' in event) ||
+      (record(event.context) &&
+        Object.values(event.context).every(
+          (entry) =>
+            entry !== null &&
+            (!record(entry) ||
+              expression(entry) ||
+              Object.keys(entry).every(
+                (key) => !key.startsWith('@') || key.startsWith('@@'),
+              )),
+        ))) &&
+    (!('userMessage' in event) ||
+      typeof event.userMessage === 'string' ||
+      expression(event.userMessage))
+  );
+}
+
+// Basic formatters and @index may supply arguments, but the outermost
+// call must return a boolean or validation result.
+const nonConditionCalls = new Set([
+  'formatString',
+  'formatNumber',
+  'formatCurrency',
+  'formatDate',
+  'pluralize',
+  '@index',
+  'openUrl',
+  'omochiNull',
+]);
+
+export function isNonConditionCall(name: unknown): boolean {
+  return typeof name === 'string' && nonConditionCalls.has(name);
+}
+
+function validCommon(node: Record<string, unknown>, catalog?: string) {
+  if (
+    typeof node.id !== 'string' ||
+    !identifier.test(node.id) ||
+    !Object.hasOwn(node, 'component') ||
+    typeof node.component !== 'string' ||
+    node.component === 'Surface' ||
+    !identifier.test(node.component)
+  )
+    return false;
+  const access = node['@accessibility'];
+  const checks = node['@checks'];
+  return (
+    (!('@metadata' in node) || validMetadata(node['@metadata'])) &&
+    (!('@accessibility' in node) ||
+      (record(access) &&
+        Object.entries(access).every(([k, v]) => {
+          if (k === 'live')
+            return v === 'off' || v === 'polite' || v === 'assertive';
+          if (k === 'hidden') return typeof v === 'boolean' || expression(v);
+          return (
+            (k === 'label' || k === 'description') &&
+            (typeof v === 'string' || expression(v))
+          );
+        }))) &&
+    (!('@checks' in node) ||
+      (Array.isArray(checks) &&
+        checks.every(
+          (check) =>
+            record(check) &&
+            expression(check.condition) &&
+            record(check.condition) &&
+            check.condition['@call'] !== '@index' &&
+            (catalog !== basicCatalog ||
+              !isNonConditionCall(check.condition['@call'])) &&
+            (!('message' in check) || typeof check.message === 'string') &&
+            Object.keys(check).every(
+              (k) => k === 'condition' || k === 'message',
+            ),
+        )))
+  );
+}
+// Only the Basic catalog has a fixed set of component properties.
+const basicCommon = new Set([
+  'id',
+  'component',
+  '@catalogId',
+  '@metadata',
+  '@accessibility',
+  'weight',
+]);
+const basicFields = new Map<string, { required: string[]; optional: string[] }>(
+  Object.entries({
+    Text: { required: ['text'], optional: ['variant'] },
+    Image: { required: ['url'], optional: ['description', 'fit', 'variant'] },
+    Icon: { required: ['name'], optional: [] },
+    Video: { required: ['url'], optional: ['posterUrl'] },
+    AudioPlayer: { required: ['url'], optional: ['description'] },
+    Row: { required: ['children'], optional: ['align', 'justify'] },
+    Column: { required: ['children'], optional: ['align', 'justify'] },
+    List: { required: ['children'], optional: ['align', 'direction'] },
+    Card: { required: ['child'], optional: [] },
+    Tabs: { required: ['tabs'], optional: [] },
+    Modal: { required: ['trigger', 'content'], optional: [] },
+    Divider: { required: [], optional: ['axis'] },
+    Button: { required: ['child', 'action'], optional: ['variant', '@checks'] },
+    TextField: {
+      required: ['label', 'value'],
+      optional: ['placeholder', 'variant', '@checks'],
+    },
+    CheckBox: { required: ['label', 'value'], optional: ['@checks'] },
+    ChoicePicker: {
+      required: ['options', 'value'],
+      optional: ['label', 'variant', 'displayStyle', 'filterable', '@checks'],
+    },
+    Slider: {
+      required: ['value', 'max'],
+      optional: ['label', 'min', 'steps', '@checks'],
+    },
+    DateTimeInput: {
+      required: ['value'],
+      optional: ['label', 'enableDate', 'enableTime', 'min', 'max', '@checks'],
+    },
+  }),
+);
+const basicCatalog =
+  'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+// A binding or call may supply the value at render time. Only literals
+// can be checked against the consuming Dynamic* type before publication.
+const stringValue = (v: unknown) => typeof v === 'string' || expression(v);
+const numberValue = (v: unknown) =>
+  (typeof v === 'number' && Number.isFinite(v)) || expression(v);
+const booleanValue = (v: unknown) => typeof v === 'boolean' || expression(v);
+
+function validBasicArguments(name: string, args: Record<string, unknown>) {
+  const v = args.value;
+  const only = (...keys: string[]) =>
+    Object.keys(args).every((key) => keys.includes(key));
+  switch (name) {
+    case 'required':
+      return only('value') && Object.hasOwn(args, 'value');
+    case 'regex':
+      return (
+        only('value', 'pattern') &&
+        stringValue(v) &&
+        validCheckPattern(args.pattern)
+      );
+    case 'length':
+      return (
+        only('value', 'min', 'max') &&
+        ('min' in args || 'max' in args) &&
+        (stringValue(v) || Array.isArray(v)) &&
+        ['min', 'max'].every(
+          (k) =>
+            !(k in args) ||
+            (typeof args[k] === 'number' &&
+              Number.isInteger(args[k]) &&
+              args[k] >= 0),
+        )
+      );
+    case 'numeric':
+      return (
+        only('value', 'min', 'max') &&
+        ('min' in args || 'max' in args) &&
+        numberValue(v) &&
+        ['min', 'max'].every((k) => !(k in args) || Number.isFinite(args[k]))
+      );
+    case 'email':
+    case 'formatString':
+      return only('value') && stringValue(v);
+    case 'formatNumber':
+    case 'formatCurrency':
+      return (
+        only('value', 'currency', 'decimals', 'grouping') &&
+        numberValue(v) &&
+        (name === 'formatCurrency'
+          ? stringValue(args.currency)
+          : !('currency' in args)) &&
+        (!('decimals' in args) || numberValue(args.decimals)) &&
+        (!('grouping' in args) || booleanValue(args.grouping))
+      );
+    case 'formatDate':
+      return only('value', 'format') && v != null && stringValue(args.format);
+    case 'pluralize':
+      return (
+        only('value', 'zero', 'one', 'two', 'few', 'many', 'other') &&
+        numberValue(v) &&
+        stringValue(args.other) &&
+        ['zero', 'one', 'two', 'few', 'many'].every(
+          (k) => !(k in args) || stringValue(args[k]),
+        )
+      );
+    case 'openUrl':
+      return (
+        only('url') &&
+        (typeof args.url === 'string'
+          ? /^\S+$/u.test(args.url.trim())
+          : expression(args.url))
+      );
+    case 'omochiMergeObjects':
+      return only('objects') && Array.isArray(args.objects);
+    case 'and':
+    case 'or':
+      return (
+        only('values') &&
+        Array.isArray(args.values) &&
+        args.values.length >= 2 &&
+        args.values.every(booleanValue)
+      );
+    case 'not':
+      return only('value') && booleanValue(v);
+    default:
+      return true;
+  }
+}
+
+const basicIcons = new Set(
+  `
+accountCircle add arrowBack arrowForward attachFile calendarToday call camera
+check close delete download edit event error fastForward favorite favoriteOff
+folder help home info locationOn lock lockOpen mail menu moreVert moreHoriz
+notificationsOff notifications pause payment person phone photo play print
+refresh rewind search send settings share shoppingCart skipNext skipPrevious
+star starHalf starOff stop upload visibility visibilityOff volumeDown volumeMute
+volumeOff volumeUp warning
+`
+    .trim()
+    .split(/\s+/),
+);
+
+function childId(value: unknown) {
+  return typeof value === 'string' && identifier.test(value);
+}
+function validChildren(value: unknown) {
+  return Array.isArray(value)
+    ? value.every(childId)
+    : record(value) &&
+        Object.keys(value).length === 2 &&
+        childId(value.componentId) &&
+        typeof value.path === 'string';
+}
+
+function validBasicProperties(kind: string, node: Record<string, unknown>) {
+  if ('weight' in node && !Number.isFinite(node.weight)) return false;
+  const optional = (key: string, ...choices: string[]) => {
+    const value = node[key];
+    return (
+      !(key in node) || (typeof value === 'string' && choices.includes(value))
+    );
+  };
+  for (const key of [
+    'text',
+    'label',
+    'placeholder',
+    'url',
+    'posterUrl',
+    'description',
+  ]) {
+    if (key in node && !stringValue(node[key])) return false;
+  }
+  const v = node.value;
+  switch (kind) {
+    case 'Text':
+      return optional('variant', 'caption', 'body');
+    case 'Image':
+      return (
+        optional('fit', 'contain', 'cover', 'fill', 'none', 'scaleDown') &&
+        optional(
+          'variant',
+          'icon',
+          'avatar',
+          'smallFeature',
+          'mediumFeature',
+          'largeFeature',
+          'header',
+        )
+      );
+    case 'Row':
+    case 'Column':
+    case 'List':
+      return (
+        validChildren(node.children) &&
+        optional('align', 'start', 'center', 'end', 'stretch') &&
+        (kind === 'List'
+          ? optional('direction', 'horizontal', 'vertical')
+          : optional(
+              'justify',
+              'start',
+              'center',
+              'end',
+              'stretch',
+              'spaceAround',
+              'spaceBetween',
+              'spaceEvenly',
+            ))
+      );
+    case 'Card':
+      return childId(node.child);
+    case 'Button':
+      return (
+        childId(node.child) &&
+        optional('variant', 'default', 'primary', 'borderless')
+      );
+    case 'Modal':
+      return childId(node.trigger) && childId(node.content);
+    case 'Divider':
+      return optional('axis', 'horizontal', 'vertical');
+    case 'TextField':
+      return (
+        stringValue(v) &&
+        optional('variant', 'longText', 'number', 'shortText', 'obscured')
+      );
+    case 'DateTimeInput':
+      return (
+        stringValue(v) &&
+        ['enableDate', 'enableTime'].every(
+          (k) => !(k in node) || typeof node[k] === 'boolean',
+        ) &&
+        ['min', 'max'].every((k) => !(k in node) || stringValue(node[k]))
+      );
+    case 'CheckBox':
+      return booleanValue(v);
+    case 'Slider':
+      return (
+        numberValue(v) &&
+        Number.isFinite(node.max) &&
+        (!('steps' in node) ||
+          (typeof node.steps === 'number' &&
+            Number.isSafeInteger(node.steps) &&
+            node.steps >= 1)) &&
+        (!('min' in node) || Number.isFinite(node.min))
+      );
+    case 'Tabs':
+      return (
+        Array.isArray(node.tabs) &&
+        node.tabs.length > 0 &&
+        node.tabs.every(
+          (tab) =>
+            record(tab) &&
+            Object.keys(tab).length === 2 &&
+            stringValue(tab.title) &&
+            childId(tab.child),
+        )
+      );
+    case 'ChoicePicker':
+      return (
+        (expression(v) ||
+          (Array.isArray(v) && v.every((x) => typeof x === 'string'))) &&
+        optional('variant', 'multipleSelection', 'mutuallyExclusive') &&
+        optional('displayStyle', 'checkbox', 'chips') &&
+        (!('filterable' in node) || typeof node.filterable === 'boolean') &&
+        Array.isArray(node.options) &&
+        node.options.every(
+          (o) =>
+            record(o) &&
+            Object.keys(o).length === 2 &&
+            stringValue(o.label) &&
+            typeof o.value === 'string',
+        )
+      );
+    case 'Icon':
+      return (
+        (typeof node.name === 'string' && basicIcons.has(node.name)) ||
+        (record(node.name) &&
+          ((Object.keys(node.name).length === 1 &&
+            stringValue(node.name.svgPath)) ||
+            ('@path' in node.name && expression(node.name))))
+      );
+    default:
+      return true;
+  }
+}
+export function validateCatalog(
+  node: Record<string, unknown>,
+  catalog: string,
+) {
+  if (!validCommon(node, catalog)) throw new Error('invalid component');
+  if ('@catalogId' in node && node['@catalogId'] !== catalog)
+    throw new Error('component catalog mismatch');
+  function calls(v: unknown, action = false): void {
+    if (Array.isArray(v)) v.forEach((item) => calls(item));
+    else if (record(v)) {
+      if (
+        '@path' in v || '@call' in v
+          ? !expression(v)
+          : Object.keys(v).some((key) => /^@(?!@)/.test(key))
+      )
+        throw new Error('invalid expression');
+      if ('@call' in v && 'catalogId' in v && v.catalogId !== catalog)
+        throw new Error('function catalog mismatch');
+      if (catalog === basicCatalog && typeof v['@call'] === 'string') {
+        if (!action && v['@call'] === 'openUrl')
+          throw new Error('void call outside Action.functionCall');
+        if (!validBasicArguments(v['@call'], record(v.args) ? v.args : {}))
+          throw new Error('invalid Basic function argument');
+      }
+      // Visit the argument values, not the argument map as an expression.
+      if ('@call' in v && record(v.args))
+        Object.values(v.args).forEach((item) => calls(item));
+      else Object.values(v).forEach((item) => calls(item));
+    }
+  }
+  calls(node['@accessibility']);
+  calls(node['@checks']);
+  // Custom catalog payloads are opaque here. Their producer validates typed sites.
+  if (catalog !== basicCatalog) return;
+  const kind = String(node.component);
+  const allowed = basicFields.get(kind);
+  if (
+    !allowed ||
+    allowed.required.some((key) => node[key] == null) ||
+    Object.keys(node).some(
+      (key) =>
+        !basicCommon.has(key) &&
+        !allowed.required.includes(key) &&
+        !allowed.optional.includes(key),
+    ) ||
+    !validBasicProperties(kind, node) ||
+    (kind === 'Button' && !validAction(node.action))
+  )
+    throw new Error('invalid Basic component');
+  if (record(node.action)) {
+    calls(node.action.functionCall, true);
+    const event = node.action.event;
+    if (record(event)) {
+      calls(event.userMessage);
+      if (record(event.context))
+        Object.values(event.context).forEach((item) => calls(item));
+    }
+  }
+  for (const k of [
+    'text',
+    'url',
+    'description',
+    'name',
+    'posterUrl',
+    'tabs',
+    'label',
+    'value',
+    'placeholder',
+    'options',
+    'min',
+    'max',
+  ])
+    calls(node[k]);
+}
+function basicChildren(
+  node: Record<string, unknown>,
+  includeTemplates: boolean,
+  visit: (id: string) => void,
+) {
+  for (const child of [node.child, node.trigger, node.content])
+    if (typeof child === 'string') visit(child);
+  if (Array.isArray(node.children)) node.children.forEach(visit);
+  else if (
+    includeTemplates &&
+    record(node.children) &&
+    typeof node.children.componentId === 'string'
+  )
+    visit(node.children.componentId);
+  if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
+}
+
+function usesIndex(node: Record<string, unknown>) {
+  // Metadata is opaque and the event context is a map of arbitrary keys.
+  const event = record(node.action) ? node.action.event : undefined;
+  const context = record(event) ? event.context : undefined;
+  function hasIndex(v: unknown): boolean {
+    if (Array.isArray(v)) return v.some(hasIndex);
+    return (
+      record(v) &&
+      ((v !== context && v['@call'] === '@index') ||
+        Object.values(v).some(hasIndex))
+    );
+  }
+  return Object.entries(node).some(
+    ([k, v]) => k !== '@metadata' && hasIndex(v),
+  );
+}
+
+// Inspect only child sites in validated Basic nodes. An unreferenced
+// definition may later become reachable, so visit every connected component.
+export function validateBasicTree(
+  nodes: ReadonlyMap<string, Record<string, unknown>>,
+) {
+  const done = new Set<string>();
+  const active = new Set<string>();
+  const pending: [string, boolean][] = [];
+  for (const root of nodes.keys()) {
+    pending.push([root, false]);
+    while (pending.length) {
+      const [id, leaving] = pending.pop()!;
+      if (leaving) {
+        active.delete(id);
+        done.add(id);
+        continue;
+      }
+      const node = nodes.get(id);
+      if (!node || done.has(id)) continue;
+      if (active.has(id)) throw new Error('cyclic Basic child reference');
+      active.add(id);
+      pending.push([id, true]);
+      basicChildren(node, true, (child) => pending.push([child, false]));
+    }
+  }
+
+  // A shared node cannot use an index if any path from root reaches it
+  // without introducing a template. Ignore unmounted definitions.
+  const ordinary = new Set(['root']);
+  for (const id of ordinary) {
+    const node = nodes.get(id);
+    if (!node) continue;
+    if (usesIndex(node)) throw new Error('@index outside a template');
+    basicChildren(node, false, (child) => ordinary.add(child));
+  }
+}
+
+const fields = new Map([
+  [
+    'createSurface',
+    [
+      'surfaceId',
+      'catalogId',
+      'sendDataModel',
+      'metadata',
+      'components',
+      'dataModel',
+    ],
+  ],
+  ['updateComponents', ['surfaceId', 'components']],
+  ['updateDataModel', ['surfaceId', 'path', 'value']],
+  ['deleteSurface', ['surfaceId']],
+]);
+
+export function parseSurfaceMessage(value: unknown): Message {
+  if (!record(value) || value.version !== '1.0') {
+    const parsed = A2uiMessageSchema.safeParse(value);
+    if (!parsed.success || parsed.data.version !== 'v0.9')
+      throw new Error(
+        parsed.success
+          ? 'unsupported version'
+          : (parsed.error.issues[0]?.message ?? 'invalid A2UI v0.9 message'),
+      );
+    return value as A2uiMessage;
+  }
+  const keys = Object.keys(value).filter((key) => key !== 'version');
+  const kind = keys[0]!;
+  const allowed = fields.get(kind);
+  const payload = value[kind];
+  if (
+    keys.length !== 1 ||
+    !allowed ||
+    !record(payload) ||
+    typeof payload.surfaceId !== 'string' ||
+    Object.keys(payload).some((key) => !allowed.includes(key))
+  )
+    throw new Error('invalid 1.0 surface message');
+  if (
+    kind === 'createSurface' &&
+    (typeof payload.catalogId !== 'string' ||
+      ('metadata' in payload && !validMetadata(payload.metadata)) ||
+      ('sendDataModel' in payload &&
+        typeof payload.sendDataModel !== 'boolean') ||
+      ('dataModel' in payload && !record(payload.dataModel)))
+  )
+    throw new Error('invalid createSurface');
+  if (kind === 'createSurface') {
+    validateReplayDepth(payload.metadata);
+    validateReplayDepth(payload.dataModel);
+  }
+  if (kind === 'updateComponents' || 'components' in payload) {
+    if (!Array.isArray(payload.components) || !payload.components.length)
+      throw new Error('expected components');
+    const ids = new Set<string>();
+    for (const node of payload.components) {
+      // Account for the service frame, message, body and components array.
+      validateReplayDepth(node, 4);
+      if (
+        !record(node) ||
+        typeof node.id !== 'string' ||
+        ids.has(node.id) ||
+        !validCommon(node)
+      )
+        throw new Error('invalid component');
+      ids.add(node.id);
+      if (kind === 'createSurface')
+        validateCatalog(node, payload.catalogId as string);
+    }
+  }
+  if (
+    kind === 'updateDataModel' &&
+    (!Object.hasOwn(payload, 'value') ||
+      payload.value === undefined ||
+      ('path' in payload && typeof payload.path !== 'string'))
+  )
+    throw new Error('invalid updateDataModel');
+  return value as V1Message;
+}
+
 interface SurfaceSnapshot {
-  create: CreateSurfaceMessage;
+  create: CreateSurfaceMessage | { version: '1.0'; createSurface: Create };
   components: Map<string, Record<string, unknown>>;
   data: unknown;
   hasData: boolean;
+}
+
+// Duplicate shared references just as encoding and decoding the wire JSON does.
+function modelCopy(value: unknown, depth = 3): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (depth >= 127) throw new Error('replay depth exceeded');
+  if (Array.isArray(value)) {
+    // Array.map also visits inherited indices. Keep holes out of the model.
+    const copy: unknown[] = [];
+    copy.length = value.length;
+    for (let i = 0; i < value.length; i++) {
+      if (Object.hasOwn(value, i)) copy[i] = modelCopy(value[i], depth + 1);
+    }
+    return copy;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, modelCopy(v, depth + 1)]),
+  );
 }
 
 function clone<T>(value: T): T {
@@ -24,26 +720,46 @@ function clone<T>(value: T): T {
 export class A2uiSnapshot {
   private readonly surfaces = new Map<string, SurfaceSnapshot>();
 
-  apply(value: unknown): A2uiMessage {
-    const parsed = A2uiMessageSchema.safeParse(value);
-    if (!parsed.success || parsed.data.version !== 'v0.9') {
-      const detail = parsed.success
-        ? `unsupported version: ${parsed.data.version}`
-        : parsed.error.issues[0]?.message;
-      throw new Error(detail ?? 'invalid A2UI v0.9 message');
-    }
-    const message = parsed.data;
-    assertMessageSurfaceId(message);
+  version(surfaceId: string) {
+    return this.surfaces.get(surfaceId)?.create.version;
+  }
 
+  apply(value: unknown): Message {
+    const message = parseSurfaceMessage(value);
+    assertMessageSurfaceId(message);
+    const modern = message.version === '1.0';
+    const body =
+      'createSurface' in message
+        ? message.createSurface
+        : 'updateComponents' in message
+          ? message.updateComponents
+          : 'updateDataModel' in message
+            ? message.updateDataModel
+            : message.deleteSurface;
+    const version = this.version(body.surfaceId);
+    if (version && version !== message.version)
+      throw new Error('A2UI version mismatch');
     if ('createSurface' in message) {
       const surfaceId = message.createSurface.surfaceId;
       if (this.surfaces.has(surfaceId))
         throw new Error(`surface already exists: ${JSON.stringify(surfaceId)}`);
+      const create = clone(message);
+      const initial =
+        create.version === '1.0' ? create.createSurface : undefined;
+      const components = new Map(
+        initial?.components?.map((node) => [node.id, node]),
+      );
+      const data = modelCopy(initial?.dataModel);
+      if (initial) {
+        if (initial.catalogId === basicCatalog) validateBasicTree(components);
+        delete initial.components;
+        delete initial.dataModel;
+      }
       this.surfaces.set(surfaceId, {
-        create: clone(message),
-        components: new Map(),
-        data: undefined,
-        hasData: false,
+        create,
+        components,
+        data,
+        hasData: data !== undefined,
       });
     } else if ('updateComponents' in message) {
       const { surfaceId, components } = message.updateComponents;
@@ -52,8 +768,17 @@ export class A2uiSnapshot {
       const updates = components.map((component) => {
         if (typeof component.id !== 'string')
           throw new Error('component must contain a string id');
+        if (modern)
+          validateCatalog(component, surface.create.createSurface.catalogId);
         return [component.id, clone(component)] as const;
       });
+      if (modern && surface.create.createSurface.catalogId === basicCatalog) {
+        const candidate = new Map(surface.components);
+        for (const [id, component] of updates) candidate.set(id, component);
+        validateBasicTree(candidate);
+        surface.components = candidate;
+        return message;
+      }
       for (const [id, component] of updates)
         surface.components.set(
           id,
@@ -62,12 +787,15 @@ export class A2uiSnapshot {
     } else if ('updateDataModel' in message) {
       const update = message.updateDataModel;
       const surface = this.surface(update.surfaceId);
-      surface.data = updateAtPointer(
+      const candidate = updateAtPointer(
         surface.data,
         update.path ?? '/',
-        'value' in update,
-        update.value,
+        modern ? update.value !== null : 'value' in update,
+        modern ? modelCopy(update.value) : update.value,
+        modern,
       );
+      if (modern) validateReplayDepth(candidate);
+      surface.data = candidate;
       surface.hasData = true;
     } else {
       this.surfaces.delete(message.deleteSurface.surfaceId);
@@ -76,18 +804,18 @@ export class A2uiSnapshot {
     return message;
   }
 
-  messages(): A2uiMessage[] {
-    const messages: A2uiMessage[] = [];
+  messages(): Message[] {
+    const messages: Message[] = [];
     for (const [surfaceId, surface] of this.surfaces) {
       messages.push(clone(surface.create));
       if (surface.components.size) {
         messages.push({
-          version: 'v0.9',
+          version: surface.create.version,
           updateComponents: {
             surfaceId,
             components: [...surface.components.values()].map(clone),
           },
-        });
+        } as Message);
       }
       if (surface.hasData) {
         const update: { surfaceId: string; path: string; value?: unknown } = {
@@ -95,7 +823,10 @@ export class A2uiSnapshot {
           path: '/',
         };
         if (surface.data !== undefined) update.value = clone(surface.data);
-        messages.push({ version: 'v0.9', updateDataModel: update });
+        messages.push({
+          version: surface.create.version,
+          updateDataModel: update,
+        } as Message);
       }
     }
     return messages;

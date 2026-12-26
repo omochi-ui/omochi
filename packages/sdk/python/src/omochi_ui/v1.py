@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._xid import IDENTIFIER
 from .errors import DeclarationError, ProtocolError
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -370,17 +371,24 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 
 
 def _validate_check_call(value: Any, catalog: str) -> None:
-    # Basic formatters and @index may supply arguments, but the condition
-    # itself must return a boolean or validation result regardless of IR hints.
     if not isinstance(value, dict):
         return
     call = value.get("call")
-    if call == "@index" or (
-        catalog == BASIC_V1
-        and call
-        in ("formatString", "formatNumber", "formatCurrency", "formatDate", "pluralize")
-    ):
+    if call == "@index" or (catalog == BASIC_V1 and call in NON_CONDITION_CALLS):
         raise DeclarationError("invalid check condition return type")
+
+
+# These Basic functions can never be the outermost condition of a check.
+NON_CONDITION_CALLS = (
+    "formatString",
+    "formatNumber",
+    "formatCurrency",
+    "formatDate",
+    "pluralize",
+    "@index",
+    "openUrl",
+    "omochiNull",
+)
 
 
 def properties(
@@ -496,7 +504,7 @@ def valid_metadata(value: Any) -> bool:
         isinstance(value, dict)
         and value.keys() <= {"extensions"}
         and isinstance(value.get("extensions", {}), dict)
-        and all(key.isidentifier() for key in value.get("extensions", {}))
+        and all(IDENTIFIER.fullmatch(key) for key in value.get("extensions", {}))
     )
 
 
@@ -557,6 +565,14 @@ def dynamic(v: Any) -> bool:
 
 
 def basic(component: str, props: dict[str, Any]) -> None:
+    # Web Core rejects null expressions. A missing input resolves to null.
+    if component == "Button":
+        action = props.get("action")
+        event = action.get("event") if isinstance(action, dict) else None
+        context = event.get("context") if isinstance(event, dict) else None
+        if isinstance(context, dict) and context.get("input") is None:
+            context.pop("input", None)
+
     def extension(key: str, value: Any) -> None:
         metadata = props.setdefault("@metadata", {})
         if not isinstance(metadata, dict):

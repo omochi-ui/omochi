@@ -1,8 +1,372 @@
 from __future__ import annotations
 
-import copy
+import math
 import re
+from graphlib import TopologicalSorter
 from typing import Any
+
+from ._xid import IDENTIFIER
+from .v1 import BASIC_V1, NON_CONDITION_CALLS, _valid_pattern, valid_metadata
+
+
+def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
+    if (
+        finite
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and not _finite_number(value)
+    ):
+        raise ValueError("non-finite replay number")
+    if isinstance(value, (list, tuple, dict)) and depth >= 127:
+        raise ValueError("replay depth exceeded")
+    if isinstance(value, (list, tuple)):
+        return [_clone(v, depth + 1, finite=finite) for v in value]
+    if isinstance(value, dict):
+        return {k: _clone(v, depth + 1, finite=finite) for k, v in value.items()}
+    return value
+
+
+def _string(v: Any) -> bool:
+    return isinstance(v, str) or _expression(v)
+
+
+def _finite_number(v: Any) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        # A Python int can exceed the finite range of a wire number.
+        return False
+
+
+def _number(v: Any) -> bool:
+    return _finite_number(v) or _expression(v)
+
+
+def _boolean(v: Any) -> bool:
+    return isinstance(v, bool) or _expression(v)
+
+
+_JS_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_URI_LITERAL = re.compile(rf"[{_JS_SPACE}]*[^{_JS_SPACE}]+[{_JS_SPACE}]*")
+
+
+def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
+    value = args.get("value")
+    keys = args.keys()
+    match name:
+        case "required":
+            return keys == {"value"}
+        case "regex":
+            return (
+                keys == {"value", "pattern"}
+                and _string(value)
+                and _valid_pattern(args["pattern"])
+            )
+        case "length":
+            return (
+                {"value"} < keys <= {"value", "min", "max"}
+                and (_string(value) or isinstance(value, (list, tuple)))
+                and all(
+                    k not in args
+                    or (_finite_number(args[k]) and args[k] >= 0 and args[k] % 1 == 0)
+                    for k in ("min", "max")
+                )
+            )
+        case "numeric":
+            return (
+                {"value"} < keys <= {"value", "min", "max"}
+                and _number(value)
+                and all(
+                    k not in args or _finite_number(args[k]) for k in ("min", "max")
+                )
+            )
+        case "email" | "formatString":
+            return keys == {"value"} and _string(value)
+        case "formatNumber" | "formatCurrency":
+            return (
+                keys <= {"value", "currency", "decimals", "grouping"}
+                and _number(value)
+                and (
+                    _string(args.get("currency"))
+                    if name == "formatCurrency"
+                    else "currency" not in args
+                )
+                and ("decimals" not in args or _number(args["decimals"]))
+                and ("grouping" not in args or _boolean(args["grouping"]))
+            )
+        case "formatDate":
+            return (
+                keys == {"value", "format"}
+                and value is not None
+                and _string(args["format"])
+            )
+        case "pluralize":
+            return (
+                keys <= {"value", "zero", "one", "two", "few", "many", "other"}
+                and _number(value)
+                and _string(args.get("other"))
+                and all(
+                    k not in args or _string(args[k])
+                    for k in ("zero", "one", "two", "few", "many")
+                )
+            )
+        case "openUrl":
+            url = args.get("url")
+            if isinstance(url, str):
+                # Match Web Core's trimmed, nonempty URI with no inner JS whitespace.
+                return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
+            return keys == {"url"} and _expression(url)
+        case "omochiMergeObjects":
+            return keys == {"objects"} and isinstance(args["objects"], (list, tuple))
+        case "and" | "or":
+            values = args.get("values")
+            return (
+                keys == {"values"}
+                and isinstance(values, (list, tuple))
+                and len(values) >= 2
+                and all(_boolean(v) for v in values)
+            )
+        case "not":
+            return keys == {"value"} and _boolean(value)
+        case _:
+            return True
+
+
+_BASIC_ICONS = frozenset(
+    [
+        "accountCircle",
+        "add",
+        "arrowBack",
+        "arrowForward",
+        "attachFile",
+        "calendarToday",
+        "call",
+        "camera",
+        "check",
+        "close",
+        "delete",
+        "download",
+        "edit",
+        "event",
+        "error",
+        "fastForward",
+        "favorite",
+        "favoriteOff",
+        "folder",
+        "help",
+        "home",
+        "info",
+        "locationOn",
+        "lock",
+        "lockOpen",
+        "mail",
+        "menu",
+        "moreVert",
+        "moreHoriz",
+        "notificationsOff",
+        "notifications",
+        "pause",
+        "payment",
+        "person",
+        "phone",
+        "photo",
+        "play",
+        "print",
+        "refresh",
+        "rewind",
+        "search",
+        "send",
+        "settings",
+        "share",
+        "shoppingCart",
+        "skipNext",
+        "skipPrevious",
+        "star",
+        "starHalf",
+        "starOff",
+        "stop",
+        "upload",
+        "visibility",
+        "visibilityOff",
+        "volumeDown",
+        "volumeMute",
+        "volumeOff",
+        "volumeUp",
+        "warning",
+    ]
+)
+
+
+def _child_id(value: Any) -> bool:
+    return isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None
+
+
+def _valid_children(value: Any) -> bool:
+    if isinstance(value, (list, tuple)):
+        return all(_child_id(child) for child in value)
+    return (
+        isinstance(value, dict)
+        and value.keys() == {"componentId", "path"}
+        and _child_id(value["componentId"])
+        and isinstance(value["path"], str)
+    )
+
+
+def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
+    def optional(key: str, *choices: str) -> bool:
+        return key not in node or node[key] in choices
+
+    if "weight" in node and not _finite_number(node["weight"]):
+        return False
+    if any(
+        k in node and not _string(node[k])
+        for k in ("text", "label", "placeholder", "url", "posterUrl", "description")
+    ):
+        return False
+    value = node.get("value")
+    match kind:
+        case "Text":
+            return optional("variant", "caption", "body")
+        case "Image":
+            return optional(
+                "fit", "contain", "cover", "fill", "none", "scaleDown"
+            ) and optional(
+                "variant",
+                "icon",
+                "avatar",
+                "smallFeature",
+                "mediumFeature",
+                "largeFeature",
+                "header",
+            )
+        case "Row" | "Column" | "List":
+            return (
+                _valid_children(node.get("children"))
+                and optional("align", "start", "center", "end", "stretch")
+                and (
+                    optional("direction", "horizontal", "vertical")
+                    if kind == "List"
+                    else optional(
+                        "justify",
+                        "start",
+                        "center",
+                        "end",
+                        "stretch",
+                        "spaceAround",
+                        "spaceBetween",
+                        "spaceEvenly",
+                    )
+                )
+            )
+        case "Card":
+            return _child_id(node.get("child"))
+        case "Button":
+            return _child_id(node.get("child")) and optional(
+                "variant", "default", "primary", "borderless"
+            )
+        case "Modal":
+            return _child_id(node.get("trigger")) and _child_id(node.get("content"))
+        case "Divider":
+            return optional("axis", "horizontal", "vertical")
+        case "TextField":
+            return _string(value) and optional(
+                "variant", "longText", "number", "shortText", "obscured"
+            )
+        case "DateTimeInput":
+            return (
+                _string(value)
+                and all(
+                    isinstance(node.get(k, False), bool)
+                    for k in ("enableDate", "enableTime")
+                )
+                and all(k not in node or _string(node[k]) for k in ("min", "max"))
+            )
+        case "CheckBox":
+            return _boolean(value)
+        case "Slider":
+            steps = node.get("steps", 1)
+            return (
+                _number(value)
+                and _finite_number(node.get("max"))
+                and _finite_number(node.get("min", 0))
+                and _finite_number(steps)
+                and 1 <= steps <= 2**53 - 1
+                and steps % 1 == 0
+            )
+        case "Tabs":
+            return (
+                isinstance(node.get("tabs"), (list, tuple))
+                and bool(node["tabs"])
+                and all(
+                    isinstance(tab, dict)
+                    and len(tab) == 2
+                    and _string(tab.get("title"))
+                    and _child_id(tab.get("child"))
+                    for tab in node["tabs"]
+                )
+            )
+        case "ChoicePicker":
+            return (
+                (
+                    _expression(value)
+                    or (
+                        isinstance(value, (list, tuple))
+                        and all(isinstance(x, str) for x in value)
+                    )
+                )
+                and optional("variant", "multipleSelection", "mutuallyExclusive")
+                and optional("displayStyle", "checkbox", "chips")
+                and isinstance(node.get("filterable", False), bool)
+                and isinstance(node.get("options"), (list, tuple))
+                and all(
+                    isinstance(option, dict)
+                    and len(option) == 2
+                    and _string(option.get("label"))
+                    and isinstance(option.get("value"), str)
+                    for option in node["options"]
+                )
+            )
+        case "Icon":
+            icon = node.get("name")
+            return (isinstance(icon, str) and icon in _BASIC_ICONS) or (
+                isinstance(icon, dict)
+                and (
+                    (len(icon) == 1 and _string(icon.get("svgPath")))
+                    or ("@path" in icon and _expression(icon))
+                )
+            )
+        case _:
+            return True
+
+
+def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
+    if isinstance(value, dict):
+        if "@path" in value or "@call" in value:
+            if not _expression(value):
+                raise ValueError("invalid expression")
+        elif any(k.startswith("@") and not k.startswith("@@") for k in value):
+            raise ValueError("invalid expression")
+        if "@call" in value and value.get("catalogId", catalog) != catalog:
+            raise ValueError("wrong function catalog")
+        if catalog == BASIC_V1 and not action and value.get("@call") == "openUrl":
+            raise ValueError("void call outside Action.functionCall")
+        if (
+            catalog == BASIC_V1
+            and "@call" in value
+            and not _valid_basic_arguments(value["@call"], value.get("args", {}))
+        ):
+            raise ValueError("invalid Basic function argument")
+        # Argument names, like context keys, are not expression markers.
+        if "@call" in value and isinstance(value.get("args"), dict):
+            value = value["args"]
+        for v in value.values():
+            _calls(v, catalog)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _calls(v, catalog)
+
 
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
 
@@ -38,26 +402,44 @@ def _is_container(value: Any) -> bool:
     return isinstance(value, (dict, list))
 
 
-def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
+def _set_index(target: list[Any], index: int, value: Any) -> None:
+    # A write past the end leaves JSON nulls, matching a sparse array on the wire.
+    while len(target) <= index:
+        target.append(None)
+    target[index] = value
+
+
+def _update_at_pointer(
+    root: Any, path: str, present: bool, value: Any, modern: bool = False
+) -> Any:
+    if not isinstance(path, str) or len(path.encode()) > 8192:
+        raise ValueError("invalid path")
+    if modern:
+        path = re.sub("/+", "/", path).rstrip("/")
+        if not path and not isinstance(value, dict):
+            raise ValueError("1.0 requires an object root")
+        if root is _MISSING:
+            root = {}
+        present = value is not None
     if path in ("", "/"):
-        return copy.deepcopy(value) if present else _MISSING
-
-    remaining_gaps = 100_000
-
-    def set_index(target: list[Any], index: int, entry: Any) -> None:
-        nonlocal remaining_gaps
-        gaps = max(index - len(target), 0)
-        if gaps > remaining_gaps or index >= 0xFFFF_FFFF:
-            raise ValueError("data model array growth exceeds allocation limit")
-        remaining_gaps -= gaps
-        if index >= len(target):
-            target.extend([None] * gaps)
-            target.append(entry)
-        else:
-            target[index] = entry
+        return _clone(value) if present else _MISSING
 
     parts = _pointer_parts(path)
-    result: Any = copy.deepcopy(root) if root is not _MISSING else None
+    if len(parts) > 127 or any(len(part.encode()) > 1024 for part in parts):
+        raise ValueError("path limit exceeded")
+    budget = 100000
+
+    def index_of(key: str) -> int:
+        nonlocal budget
+        if len(key) > 6 or not _is_array_index(key):
+            raise ValueError("invalid array index")
+        position = int(key)
+        budget -= max(0, position - len(current))
+        if budget < 0 or (modern and position > 10000):
+            raise ValueError("array index limit exceeded")
+        return position
+
+    result: Any = _clone(root) if root is not _MISSING else None
     if not _is_container(result):
         result = [] if _is_array_index(parts[0]) else {}
     current: Any = result
@@ -69,14 +451,22 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
                 raise ValueError(
                     f"array data model path segment must be an index: {part!r}"
                 )
-            position = int(part)
+            position = index_of(part)
             child = current[position] if position < len(current) else None
             if not _is_container(child):
+                if modern and not present:
+                    return result
+                if modern and child is not None:
+                    raise ValueError("cannot traverse scalar")
                 child = [] if _is_array_index(next_part) else {}
-                set_index(current, position, child)
+                _set_index(current, position, child)
         else:
             child = current.get(part)
             if not _is_container(child):
+                if modern and not present:
+                    return result
+                if modern and child is not None:
+                    raise ValueError("cannot traverse scalar")
                 child = [] if _is_array_index(next_part) else {}
                 current[part] = child
         current = child
@@ -87,13 +477,15 @@ def _update_at_pointer(root: Any, path: str, present: bool, value: Any) -> Any:
             raise ValueError(
                 f"array data model path segment must be an index: {last!r}"
             )
-        position = int(last)
+        if modern and not present:
+            raise ValueError("replace the array to delete an item")
+        position = index_of(last)
         if present:
-            set_index(current, position, copy.deepcopy(value))
+            _set_index(current, position, _clone(value))
         elif position < len(current):
             del current[position]
     elif present:
-        current[last] = copy.deepcopy(value)
+        current[last] = _clone(value)
     else:
         current.pop(last, None)
     return result
@@ -111,72 +503,339 @@ class _SurfaceSnapshot:
         self.has_data = False
 
 
-class A2uiSnapshot:
-    """Materializes one shared A2UI stream so a renderer can join without replaying history.
+_FIELDS = {
+    "createSurface": {
+        "surfaceId",
+        "catalogId",
+        "sendDataModel",
+        "metadata",
+        "components",
+        "dataModel",
+    },
+    "updateComponents": {"surfaceId", "components"},
+    "updateDataModel": {"surfaceId", "path", "value"},
+    "deleteSurface": {"surfaceId"},
+}
 
-    Mirrors the TypeScript implementation in ``packages/sdk/typescript/src/node/snapshot.ts``.
-    Only messages the Runtime itself produced are applied, so the four v0.9 message kinds
-    are matched structurally rather than validated against the wire schema.
-    """
+
+def _expression(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "@path" in value:
+        return isinstance(value["@path"], str) and len(value) == 1
+    name = value.get("@call")
+    if name == "@index":
+        args = value.get("args", {})
+        if not isinstance(args, dict) or args.keys() - {"offset"}:
+            return False
+        if "offset" in args:
+            offset = args["offset"]
+            if not _number(offset):
+                return False
+    return (
+        isinstance(name, str)
+        and (
+            IDENTIFIER.fullmatch(name) is not None
+            or (name == "@index" and "catalogId" not in value)
+        )
+        and isinstance(value.get("args", {}), dict)
+        and all(
+            isinstance(k, str) and IDENTIFIER.fullmatch(k)
+            for k in value.get("args", {})
+        )
+        and isinstance(value.get("catalogId", ""), str)
+        and value.keys() <= {"@call", "catalogId", "args"}
+    )
+
+
+def _valid_action(action: Any) -> bool:
+    if not isinstance(action, dict) or len(action) != 1:
+        return False
+    if "functionCall" in action:
+        call = action["functionCall"]
+        return _expression(call) and "@call" in call
+    event = action.get("event")
+    return (
+        isinstance(event, dict)
+        and isinstance(event.get("name"), str)
+        and event.keys() <= {"name", "context", "userMessage"}
+        and isinstance(event.get("context", {}), dict)
+        and all(
+            entry is not None
+            and (
+                not isinstance(entry, dict)
+                or _expression(entry)
+                or all(not key.startswith("@") or key.startswith("@@") for key in entry)
+            )
+            for entry in event.get("context", {}).values()
+        )
+        and (
+            isinstance(event.get("userMessage", ""), str)
+            or _expression(event["userMessage"])
+        )
+    )
+
+
+_BASIC_COMMON = {
+    "id",
+    "component",
+    "@catalogId",
+    "@metadata",
+    "@accessibility",
+    "weight",
+}
+# Required and optional component properties of the pinned Basic catalog.
+_BASIC_FIELDS = {
+    "Text": (["text"], ["variant"]),
+    "Image": (["url"], ["description", "fit", "variant"]),
+    "Icon": (["name"], []),
+    "Video": (["url"], ["posterUrl"]),
+    "AudioPlayer": (["url"], ["description"]),
+    "Row": (["children"], ["align", "justify"]),
+    "Column": (["children"], ["align", "justify"]),
+    "List": (["children"], ["align", "direction"]),
+    "Card": (["child"], []),
+    "Tabs": (["tabs"], []),
+    "Modal": (["trigger", "content"], []),
+    "Divider": ([], ["axis"]),
+    "Button": (["child", "action"], ["variant", "@checks"]),
+    "TextField": (["label", "value"], ["placeholder", "variant", "@checks"]),
+    "CheckBox": (["label", "value"], ["@checks"]),
+    "ChoicePicker": (
+        ["options", "value"],
+        ["label", "variant", "displayStyle", "filterable", "@checks"],
+    ),
+    "Slider": (["value", "max"], ["label", "min", "steps", "@checks"]),
+    "DateTimeInput": (
+        ["value"],
+        ["label", "enableDate", "enableTime", "min", "max", "@checks"],
+    ),
+}
+
+
+def _common(node: dict[str, Any], catalog: str) -> None:
+    access = node.get("@accessibility", {})
+    checks = node.get("@checks", [])
+    if (
+        not isinstance(node.get("id"), str)
+        or not IDENTIFIER.fullmatch(node["id"])
+        or not isinstance(node.get("component"), str)
+        or not IDENTIFIER.fullmatch(node["component"])
+        or node["component"] == "Surface"
+        or node.get("@catalogId", catalog) != catalog
+        or not valid_metadata(node.get("@metadata", {}))
+        or not isinstance(access, dict)
+        or not access.keys() <= {"label", "description", "hidden", "live"}
+        or access.get("live", "off") not in ("assertive", "polite", "off")
+        or any(
+            not isinstance(access[k], bool if k == "hidden" else str)
+            and not _expression(access[k])
+            for k in access
+            if k != "live"
+        )
+        or not isinstance(checks, list)
+        or any(
+            not isinstance(c, dict)
+            or not _expression(c.get("condition"))
+            or c["condition"].get("@call") == "@index"
+            or (
+                catalog == BASIC_V1
+                and c["condition"].get("@call") in NON_CONDITION_CALLS
+            )
+            or not isinstance(c.get("message", ""), str)
+            or not c.keys() <= {"condition", "message"}
+            for c in checks
+        )
+    ):
+        raise ValueError("invalid component")
+    _calls(access, catalog)
+    _calls(checks, catalog)
+    if catalog == BASIC_V1:
+        kind = node["component"]
+        action = node.get("action")
+        if kind not in _BASIC_FIELDS:
+            raise ValueError("invalid Basic component")
+        required, optional = _BASIC_FIELDS[kind]
+        if (
+            not node.keys() <= _BASIC_COMMON.union(required, optional)
+            or any(node.get(key) is None for key in required)
+            or not _valid_basic_properties(kind, node)
+            or kind == "Button"
+            and not _valid_action(action)
+        ):
+            raise ValueError("invalid Basic component")
+        if isinstance(action, dict):
+            _calls(action.get("functionCall"), catalog, action=True)
+            event = action.get("event")
+            if isinstance(event, dict):
+                _calls(event.get("userMessage"), catalog)
+                context = event.get("context")
+                if isinstance(context, dict):
+                    for entry in context.values():
+                        _calls(entry, catalog)
+        for key in (
+            "text",
+            "url",
+            "description",
+            "name",
+            "posterUrl",
+            "tabs",
+            "label",
+            "value",
+            "placeholder",
+            "options",
+            "min",
+            "max",
+        ):
+            _calls(node.get(key), catalog)
+
+
+def _uses_index(node: dict[str, Any]) -> bool:
+    # Context keys can be named @call. Only their values are expressions.
+    context = node.get("action", {}).get("event", {}).get("context")
+
+    def has_index(value: Any) -> bool:
+        if isinstance(value, dict):
+            return (value is not context and value.get("@call") == "@index") or any(
+                has_index(v) for v in value.values()
+            )
+        return isinstance(value, (list, tuple)) and any(has_index(v) for v in value)
+
+    return any(has_index(v) for k, v in node.items() if k != "@metadata")
+
+
+def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
+    # Cycles include template edges and unmounted definitions. Only ordinary
+    # edges propagate a child's need for an index back to its parent.
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    ordinary: dict[str, list[str]] = {}
+    for key, node in nodes.items():
+        children = node.get("children", ())
+        direct = [node[k] for k in ("child", "trigger", "content") if k in node]
+        direct.extend(tab["child"] for tab in node.get("tabs", ()))
+        if isinstance(children, dict):
+            graph.add(key, children["componentId"])
+        else:
+            direct.extend(children)
+        ordinary[key] = direct
+        graph.add(key, *direct)
+    needs_index: set[str] = set()
+    for key in graph.static_order():
+        if key in nodes and (
+            _uses_index(nodes[key])
+            or any(child in needs_index for child in ordinary[key])
+        ):
+            needs_index.add(key)
+    if "root" in needs_index:
+        raise ValueError("@index outside a template")
+
+
+def _components(
+    nodes: Any, modern: bool, surface: _SurfaceSnapshot
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(nodes, list) or (modern and not nodes):
+        raise ValueError("invalid components")
+    components = {}
+    for node in nodes:
+        key = node.get("id") if isinstance(node, dict) else None
+        if not isinstance(key, str) or (modern and key in components):
+            raise ValueError("invalid component")
+        if modern:
+            _common(node, surface.create["createSurface"]["catalogId"])
+        # Account for the service frame, message, body and components array.
+        replacement = _clone(node, 4 if modern else 0, finite=modern)
+        previous = components.get(key, surface.components.get(key))
+        if "component" not in replacement and previous and "component" in previous:
+            replacement["component"] = previous["component"]
+        components[key] = replacement
+    if modern and surface.create["createSurface"]["catalogId"] == BASIC_V1:
+        _validate_basic_tree(surface.components | components)
+    return components
+
+
+class A2uiSnapshot:
+    """Materialize versioned surfaces in creation order for replay."""
 
     def __init__(self) -> None:
         self._surfaces: dict[str, _SurfaceSnapshot] = {}
 
+    def version(self, surface_id: str) -> str | None:
+        surface = self._surfaces.get(surface_id)
+        return surface.create["version"] if surface else None
+
     def apply(self, message: dict[str, Any]) -> None:
         validate_message_surface_id(message)
-        if "createSurface" in message:
-            surface_id = message["createSurface"]["surfaceId"]
+        version = message.get("version")
+        kinds = message.keys() & _FIELDS.keys()
+        if version not in ("v0.9", "1.0") or len(kinds) != 1:
+            raise ValueError("invalid A2UI message")
+        kind = kinds.pop()
+        update = message[kind]
+        modern = version == "1.0"
+        if (
+            not isinstance(update, dict)
+            or not isinstance(update.get("surfaceId"), str)
+            or (modern and (len(message) != 2 or update.keys() - _FIELDS[kind]))
+        ):
+            raise ValueError("invalid surface message")
+        surface_id = update["surfaceId"]
+        if self.version(surface_id) not in (None, version):
+            raise ValueError("A2UI version mismatch")
+        if kind == "createSurface":
             if surface_id in self._surfaces:
                 raise ValueError(f"surface already exists: {surface_id!r}")
-            self._surfaces[surface_id] = _SurfaceSnapshot(copy.deepcopy(message))
-        elif "updateComponents" in message:
-            update = message["updateComponents"]
-            surface = self._surface(update["surfaceId"])
-            # Prepare the whole batch before changing the replay retained for new clients.
-            components = {}
-            for component in update["components"]:
-                component_id = component.get("id")
-                if not isinstance(component_id, str):
-                    # Malformed wire messages consistently raise ValueError.
-                    raise ValueError("component must contain a string id")  # noqa: TRY004
-                replacement = copy.deepcopy(component)
-                if "component" not in replacement:
-                    previous = components.get(
-                        component_id, surface.components.get(component_id)
+            surface = _SurfaceSnapshot(
+                _clone(message, 1 if modern else 0, finite=modern)
+            )
+            if modern:
+                create = surface.create[kind]
+                if (
+                    not isinstance(create.get("catalogId"), str)
+                    or not isinstance(create.get("sendDataModel", False), bool)
+                    or not valid_metadata(create.get("metadata", {}))
+                    or not isinstance(create.get("dataModel", {}), dict)
+                ):
+                    raise ValueError("invalid createSurface")
+                if "components" in create:
+                    surface.components = _components(
+                        create.pop("components"), True, surface
                     )
-                    if previous is not None and isinstance(
-                        previous.get("component"), str
-                    ):
-                        replacement["component"] = previous["component"]
-                components[component_id] = replacement
-            surface.components.update(components)
-        elif "updateDataModel" in message:
-            update = message["updateDataModel"]
-            surface = self._surface(update["surfaceId"])
-            surface.data = _update_at_pointer(
+                if "dataModel" in create:
+                    surface.data = create.pop("dataModel")
+                    surface.has_data = True
+            self._surfaces[surface_id] = surface
+        elif kind == "updateComponents":
+            self._surface(surface_id).components.update(
+                _components(update.get("components"), modern, self._surface(surface_id))
+            )
+        elif kind == "updateDataModel":
+            if modern and "value" not in update:
+                raise ValueError("missing update value")
+            surface = self._surface(surface_id)
+            candidate = _update_at_pointer(
                 surface.data,
                 update.get("path", "/"),
                 "value" in update,
                 update.get("value"),
+                modern,
             )
+            surface.data = _clone(candidate, 3, finite=True) if modern else candidate
             surface.has_data = True
-        elif "deleteSurface" in message:
-            self._surfaces.pop(message["deleteSurface"]["surfaceId"], None)
         else:
-            raise ValueError("expected an A2UI v0.9 server message")
+            self._surfaces.pop(surface_id, None)
 
     def messages(self) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         for surface_id, surface in self._surfaces.items():
-            messages.append(copy.deepcopy(surface.create))
+            messages.append(_clone(surface.create))
             if surface.components:
                 messages.append(
                     {
-                        "version": "v0.9",
+                        "version": surface.create["version"],
                         "updateComponents": {
                             "surfaceId": surface_id,
                             "components": [
-                                copy.deepcopy(component)
+                                _clone(component)
                                 for component in surface.components.values()
                             ],
                         },
@@ -185,8 +844,10 @@ class A2uiSnapshot:
             if surface.has_data:
                 update: dict[str, Any] = {"surfaceId": surface_id, "path": "/"}
                 if surface.data is not _MISSING:
-                    update["value"] = copy.deepcopy(surface.data)
-                messages.append({"version": "v0.9", "updateDataModel": update})
+                    update["value"] = _clone(surface.data)
+                messages.append(
+                    {"version": surface.create["version"], "updateDataModel": update}
+                )
         return messages
 
     def surface_ids(self) -> list[str]:

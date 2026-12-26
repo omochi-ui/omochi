@@ -3258,6 +3258,8 @@ dependencies = [
 name = "omochi-ui"
 version = "0.2.2"
 dependencies = [
+ "regex",
+ "regex-syntax",
  "serde_json",
  "thiserror 2.0.21",
  "unicode-ident",

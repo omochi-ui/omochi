@@ -3,6 +3,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
+pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+
 /// Materializes one shared A2UI stream so a renderer can join without replaying history.
 ///
 /// Mirrors `packages/sdk/typescript/src/node/snapshot.ts` and
@@ -155,27 +157,681 @@ fn update_at_pointer(
     root: Option<&Value>,
     path: &str,
     value: Option<Value>,
+    modern: bool,
 ) -> Result<Option<Value>> {
-    if path.is_empty() || path == "/" {
+    if path.len() > 8192 {
+        return Err(Error::Protocol("path too long".into()));
+    }
+    let mut parts = if path.is_empty() || path == "/" {
+        vec![]
+    } else {
+        pointer_parts(path)?
+    };
+    if modern {
+        parts.retain(|s| !s.is_empty());
+    }
+    if parts.is_empty() {
+        if modern && !value.as_ref().is_some_and(Value::is_object) {
+            return Err(Error::Protocol("1.0 requires an object root".into()));
+        }
         return Ok(value);
     }
-    let parts = pointer_parts(path)?;
+    if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
+        return Err(Error::Protocol("path limit exceeded".into()));
+    }
+    let mut remaining = 100_000;
+    let check_index = |part: &str| -> Result<usize> {
+        let invalid = || Error::Protocol("array index limit exceeded".into());
+        if part.len() > 6 {
+            return Err(invalid());
+        }
+        let index = parse_index(part)?;
+        if modern && index > 10000 {
+            return Err(invalid());
+        }
+
+        Ok(index)
+    };
     let mut result = match root {
         Some(existing) if is_container(existing) => existing.clone(),
-        _ if is_array_index(&parts[0]) => Value::Array(Vec::new()),
+        _ if !modern && is_array_index(&parts[0]) => Value::Array(Vec::new()),
         _ => Value::Object(Map::new()),
     };
     {
-        let mut remaining = 100_000;
         let mut current = &mut result;
         for index in 0..parts.len() - 1 {
+            let part = &parts[index];
+            let child = if current.is_array() {
+                current.get(check_index(part)?)
+            } else {
+                current.get(part)
+            };
+            if modern && !child.is_some_and(is_container) {
+                if value.is_none() {
+                    return Ok(root.cloned().or_else(|| Some(serde_json::json!({}))));
+                }
+                if child.is_some_and(|v| !v.is_null()) {
+                    return Err(Error::Protocol("cannot traverse scalar".into()));
+                }
+            }
             let next_is_index = is_array_index(&parts[index + 1]);
             current = descend(current, &parts[index], next_is_index, &mut remaining)?;
         }
-        assign(current, &parts[parts.len() - 1], value, &mut remaining)?;
+        let last = parts.last().unwrap();
+        if current.is_array() {
+            check_index(last)?;
+            if modern && value.is_none() {
+                return Err(Error::Protocol(
+                    "replace the array to delete an item".into(),
+                ));
+            }
+        }
+        assign(current, last, value, &mut remaining)?;
     }
     Ok(Some(result))
 }
+
+pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
+    if is_container(value) && n >= 127 {
+        return Err(Error::Protocol("replay depth exceeded".into()));
+    }
+    match value {
+        Value::Object(o) => {
+            for v in o.values() {
+                depth(v, n + 1)?
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                depth(v, n + 1)?
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+fn string_value(value: &Value) -> bool {
+    value.is_string() || expression(value)
+}
+fn number_value(value: &Value) -> bool {
+    value.is_number() || expression(value)
+}
+fn boolean_value(value: &Value) -> bool {
+    value.is_boolean() || expression(value)
+}
+
+fn valid_basic_arguments(args: &Value, name: &str) -> bool {
+    let value = &args["value"];
+    let only = |keys: &[&str]| {
+        args.as_object()
+            .is_some_and(|args| args.keys().all(|k| keys.contains(&k.as_str())))
+    };
+    match name {
+        "required" => only(&["value"]) && args.get("value").is_some(),
+        "regex" => {
+            only(&["value", "pattern"])
+                && string_value(value)
+                && args["pattern"]
+                    .as_str()
+                    .is_some_and(crate::validation_pattern::valid_pattern)
+        }
+        "length" => {
+            only(&["value", "min", "max"])
+                && (args.get("min").is_some() || args.get("max").is_some())
+                && (string_value(value) || value.is_array())
+                && ["min", "max"].iter().all(|key| {
+                    args.get(*key)
+                        .is_none_or(|v| v.as_f64().is_some_and(|n| n >= 0. && n.fract() == 0.))
+                })
+        }
+        "numeric" => {
+            only(&["value", "min", "max"])
+                && (args.get("min").is_some() || args.get("max").is_some())
+                && number_value(value)
+                && ["min", "max"]
+                    .iter()
+                    .all(|key| args.get(*key).is_none_or(Value::is_number))
+        }
+        "email" | "formatString" => only(&["value"]) && string_value(value),
+        "formatNumber" | "formatCurrency" => {
+            only(&["value", "currency", "decimals", "grouping"])
+                && number_value(value)
+                && (if name == "formatCurrency" {
+                    string_value(&args["currency"])
+                } else {
+                    args.get("currency").is_none()
+                })
+                && args.get("decimals").is_none_or(number_value)
+                && args.get("grouping").is_none_or(boolean_value)
+        }
+        "formatDate" => {
+            only(&["value", "format"]) && !value.is_null() && string_value(&args["format"])
+        }
+        "pluralize" => {
+            only(&["value", "zero", "one", "two", "few", "many", "other"])
+                && number_value(value)
+                && string_value(&args["other"])
+                && ["zero", "one", "two", "few", "many"]
+                    .iter()
+                    .all(|k| args.get(*k).is_none_or(string_value))
+        }
+        "openUrl" => {
+            // Match Web Core's trim and whitespace test (ECMAScript WhiteSpace).
+            let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+            only(&["url"])
+                && (expression(&args["url"])
+                    || args["url"].as_str().is_some_and(|s| {
+                        let url = s.trim_matches(space);
+                        !url.is_empty() && !url.contains(space)
+                    }))
+        }
+        "omochiMergeObjects" => only(&["objects"]) && args["objects"].is_array(),
+        "and" | "or" => {
+            only(&["values"])
+                && args["values"]
+                    .as_array()
+                    .is_some_and(|items| items.len() >= 2 && items.iter().all(boolean_value))
+        }
+        "not" => only(&["value"]) && boolean_value(value),
+        _ => true,
+    }
+}
+
+const BASIC_ICONS: &str = "
+accountCircle add arrowBack arrowForward attachFile calendarToday call camera
+check close delete download edit event error fastForward favorite favoriteOff
+folder help home info locationOn lock lockOpen mail menu moreVert moreHoriz
+notificationsOff notifications pause payment person phone photo play print
+refresh rewind search send settings share shoppingCart skipNext skipPrevious
+star starHalf starOff stop upload visibility visibilityOff volumeDown volumeMute
+volumeOff volumeUp warning
+";
+
+fn child_id(value: &Value) -> bool {
+    value.as_str().is_some_and(crate::valid_identifier)
+}
+
+fn valid_children(value: &Value) -> bool {
+    match value {
+        Value::Array(ids) => ids.iter().all(child_id),
+        Value::Object(obj) => {
+            obj.len() == 2 && child_id(&value["componentId"]) && value["path"].is_string()
+        }
+        _ => false,
+    }
+}
+
+fn valid_basic_properties(kind: &str, node: &Value) -> bool {
+    let optional = |key: &str, choices: &[&str]| {
+        node.get(key)
+            .is_none_or(|v| v.as_str().is_some_and(|s| choices.contains(&s)))
+    };
+    if node.get("weight").is_some_and(|v| !v.is_number()) {
+        return false;
+    }
+    if ![
+        "text",
+        "label",
+        "placeholder",
+        "url",
+        "posterUrl",
+        "description",
+    ]
+    .iter()
+    .all(|k| node.get(*k).is_none_or(string_value))
+    {
+        return false;
+    }
+    let value = &node["value"];
+    match kind {
+        "Text" => optional("variant", &["caption", "body"]),
+        "Image" => {
+            optional("fit", &["contain", "cover", "fill", "none", "scaleDown"])
+                && optional(
+                    "variant",
+                    &[
+                        "icon",
+                        "avatar",
+                        "smallFeature",
+                        "mediumFeature",
+                        "largeFeature",
+                        "header",
+                    ],
+                )
+        }
+        "Row" | "Column" | "List" => {
+            valid_children(&node["children"])
+                && optional("align", &["start", "center", "end", "stretch"])
+                && if kind == "List" {
+                    optional("direction", &["horizontal", "vertical"])
+                } else {
+                    optional(
+                        "justify",
+                        &[
+                            "start",
+                            "center",
+                            "end",
+                            "stretch",
+                            "spaceAround",
+                            "spaceBetween",
+                            "spaceEvenly",
+                        ],
+                    )
+                }
+        }
+        "Card" => child_id(&node["child"]),
+        "Button" => {
+            child_id(&node["child"]) && optional("variant", &["default", "primary", "borderless"])
+        }
+        "Modal" => child_id(&node["trigger"]) && child_id(&node["content"]),
+        "Divider" => optional("axis", &["horizontal", "vertical"]),
+        "TextField" => {
+            string_value(value)
+                && optional("variant", &["longText", "number", "shortText", "obscured"])
+        }
+        "DateTimeInput" => {
+            string_value(value)
+                && ["enableDate", "enableTime"]
+                    .iter()
+                    .all(|k| node.get(*k).is_none_or(Value::is_boolean))
+                && ["min", "max"]
+                    .iter()
+                    .all(|k| node.get(*k).is_none_or(string_value))
+        }
+        "CheckBox" => boolean_value(value),
+        "Slider" => {
+            number_value(value)
+                && node["max"].is_number()
+                && node.get("min").is_none_or(Value::is_number)
+                && node.get("steps").is_none_or(|v| {
+                    v.as_f64().is_some_and(|n| {
+                        n.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&n)
+                    })
+                })
+        }
+        "Tabs" => node["tabs"].as_array().is_some_and(|tabs| {
+            !tabs.is_empty()
+                && tabs.iter().all(|tab| {
+                    tab.as_object().is_some_and(|o| o.len() == 2)
+                        && string_value(&tab["title"])
+                        && child_id(&tab["child"])
+                })
+        }),
+        "ChoicePicker" => {
+            (expression(value)
+                || value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)))
+                && optional("variant", &["multipleSelection", "mutuallyExclusive"])
+                && optional("displayStyle", &["checkbox", "chips"])
+                && node.get("filterable").is_none_or(Value::is_boolean)
+                && node["options"].as_array().is_some_and(|options| {
+                    options.iter().all(|opt| {
+                        opt.as_object().is_some_and(|o| o.len() == 2)
+                            && string_value(&opt["label"])
+                            && opt["value"].is_string()
+                    })
+                })
+        }
+        "Icon" => {
+            let icon = &node["name"];
+            icon.as_str()
+                .is_some_and(|name| BASIC_ICONS.split_ascii_whitespace().any(|s| s == name))
+                || (icon.as_object().is_some_and(|o| o.len() == 1)
+                    && string_value(&icon["svgPath"]))
+                || (icon.get("@path").is_some() && expression(icon))
+        }
+        _ => true,
+    }
+}
+fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
+    match value {
+        Value::Object(o) => {
+            (catalog != BASIC_V1
+                || value["@call"].as_str().is_none_or(|name| {
+                    (action || name != "openUrl") && valid_basic_arguments(&value["args"], name)
+                }))
+                && (if o.contains_key("@call") || o.contains_key("@path") {
+                    expression(value)
+                } else {
+                    o.keys().all(|k| !k.starts_with('@') || k.starts_with("@@"))
+                })
+                && (!o.contains_key("@call") || o.get("catalogId").is_none_or(|id| id == catalog))
+                && (if o.contains_key("@call") {
+                    value["args"].as_object().unwrap_or(o)
+                } else {
+                    o
+                })
+                .values()
+                .all(|v| calls(v, catalog, false))
+        }
+        Value::Array(a) => a.iter().all(|v| calls(v, catalog, false)),
+        _ => true,
+    }
+}
+fn expression(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if let Some(path) = obj.get("@path") {
+        return path.is_string() && obj.len() == 1;
+    }
+    if value["@call"] == "@index"
+        && obj.get("args").is_some_and(|args| {
+            !args.as_object().is_some_and(|args| {
+                args.iter()
+                    .all(|(k, v)| k == "offset" && (v.is_number() || expression(v)))
+            })
+        })
+    {
+        return false;
+    }
+    obj.get("@call")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            crate::valid_identifier(name) || (name == "@index" && !obj.contains_key("catalogId"))
+        })
+        && obj.get("args").is_none_or(|args| {
+            args.as_object()
+                .is_some_and(|o| o.keys().all(|k| crate::valid_identifier(k)))
+        })
+        && obj.get("catalogId").is_none_or(Value::is_string)
+        && obj
+            .keys()
+            .all(|k| matches!(k.as_str(), "@call" | "args" | "catalogId"))
+}
+
+fn valid_action(action: &Value) -> bool {
+    let Some(obj) = action.as_object().filter(|o| o.len() == 1) else {
+        return false;
+    };
+    if let Some(call) = obj.get("functionCall") {
+        return call.get("@call").is_some() && expression(call);
+    }
+    let Some(event) = obj.get("event").and_then(Value::as_object) else {
+        return false;
+    };
+    event.get("name").is_some_and(Value::is_string)
+        && event
+            .keys()
+            .all(|k| matches!(k.as_str(), "name" | "context" | "userMessage"))
+        && event.get("context").is_none_or(|context| {
+            context.as_object().is_some_and(|fields| {
+                fields.values().all(|entry| {
+                    !entry.is_null()
+                        && entry.as_object().is_none_or(|obj| {
+                            expression(entry)
+                                || obj
+                                    .keys()
+                                    .all(|key| !key.starts_with('@') || key.starts_with("@@"))
+                        })
+                })
+            })
+        })
+        && event
+            .get("userMessage")
+            .is_none_or(|v| v.is_string() || expression(v))
+}
+
+fn valid_basic(node: &Value) -> bool {
+    let kind = node["component"].as_str().unwrap_or_default();
+    const COMMON: &[&str] = &[
+        "id",
+        "component",
+        "@catalogId",
+        "@metadata",
+        "@accessibility",
+        "weight",
+    ];
+    let (required, optional): (&[&str], &[&str]) = match kind {
+        "Text" => (&["text"], &["variant"]),
+        "Image" => (&["url"], &["description", "fit", "variant"]),
+        "Icon" => (&["name"], &[]),
+        "Video" => (&["url"], &["posterUrl"]),
+        "AudioPlayer" => (&["url"], &["description"]),
+        "Row" => (&["children"], &["align", "justify"]),
+        "Column" => (&["children"], &["align", "justify"]),
+        "List" => (&["children"], &["align", "direction"]),
+        "Card" => (&["child"], &[]),
+        "Tabs" => (&["tabs"], &[]),
+        "Modal" => (&["trigger", "content"], &[]),
+        "Divider" => (&[], &["axis"]),
+        "Button" => (&["child", "action"], &["variant", "@checks"]),
+        "TextField" => (&["label", "value"], &["placeholder", "variant", "@checks"]),
+        "CheckBox" => (&["label", "value"], &["@checks"]),
+        "ChoicePicker" => (
+            &["options", "value"],
+            &["label", "variant", "displayStyle", "filterable", "@checks"],
+        ),
+        "Slider" => (&["value", "max"], &["label", "min", "steps", "@checks"]),
+        "DateTimeInput" => (
+            &["value"],
+            &["label", "enableDate", "enableTime", "min", "max", "@checks"],
+        ),
+        _ => return false,
+    };
+    required.iter().all(|key| !node[*key].is_null())
+        && node.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                let key = &key.as_str();
+                COMMON.contains(key) || required.contains(key) || optional.contains(key)
+            })
+        })
+        && valid_basic_properties(kind, node)
+        && (kind != "Button" || valid_action(&node["action"]))
+}
+
+// Only the outermost call must return a boolean or validation result.
+pub(crate) fn non_condition_call(name: &Value) -> bool {
+    matches!(
+        name.as_str(),
+        Some(
+            "formatString"
+                | "formatNumber"
+                | "formatCurrency"
+                | "formatDate"
+                | "pluralize"
+                | "@index"
+                | "openUrl"
+                | "omochiNull"
+        )
+    )
+}
+
+pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
+    if !node["id"].as_str().is_some_and(crate::valid_identifier)
+        || !node["component"]
+            .as_str()
+            .is_some_and(crate::valid_identifier)
+        || node["component"] == "Surface"
+        || node.get("@catalogId").is_some_and(|id| id != catalog)
+        || node
+            .get("@metadata")
+            .is_some_and(|m| !crate::valid_metadata(m))
+        || node.get("@accessibility").is_some_and(|access| {
+            !access.as_object().is_some_and(|fields| {
+                fields.iter().all(|(k, v)| match k.as_str() {
+                    "live" => matches!(v.as_str(), Some("off" | "assertive" | "polite")),
+                    "label" | "description" => v.is_string() || expression(v),
+                    "hidden" => v.is_boolean() || expression(v),
+                    _ => false,
+                })
+            })
+        })
+        || node.get("@checks").is_some_and(|checks| {
+            !checks.as_array().is_some_and(|items| {
+                items.iter().all(|c| {
+                    expression(&c["condition"])
+                        && c["condition"]["@call"] != "@index"
+                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]["@call"]))
+                        && c.get("message").is_none_or(Value::is_string)
+                        && c.as_object().is_some_and(|o| {
+                            o.keys()
+                                .all(|k| matches!(k.as_str(), "message" | "condition"))
+                        })
+                })
+            })
+        })
+    {
+        return false;
+    }
+    let basic = catalog == BASIC_V1;
+    (!basic || valid_basic(node))
+        && node
+            .as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| match k.as_str() {
+                "@accessibility" | "@checks" => calls(v, catalog, false),
+                "action" if basic => {
+                    calls(&v["functionCall"], catalog, true)
+                        && calls(&v["event"]["userMessage"], catalog, false)
+                        && v["event"]["context"].as_object().is_none_or(|entries| {
+                            entries.values().all(|entry| calls(entry, catalog, false))
+                        })
+                }
+                "text" | "url" | "description" | "name" | "posterUrl" | "tabs" | "label"
+                | "value" | "placeholder" | "options" | "min" | "max"
+                    if basic =>
+                {
+                    calls(v, catalog, false)
+                }
+                _ => true,
+            })
+}
+
+fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    ["child", "trigger", "content"]
+        .into_iter()
+        .filter_map(|key| node.get(key))
+        .chain(
+            node.get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        )
+        .chain(
+            node.get("tabs")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|tab| &tab["child"]),
+        )
+        .filter_map(Value::as_str)
+}
+
+fn uses_index(node: &Map<String, Value>) -> bool {
+    fn has_index(value: &Value) -> bool {
+        match value {
+            Value::Object(o) => value["@call"] == "@index" || o.values().any(has_index),
+            Value::Array(a) => a.iter().any(has_index),
+            _ => false,
+        }
+    }
+    node.iter().any(|(key, value)| match key.as_str() {
+        "@metadata" => false,
+        "action" => {
+            has_index(&value["functionCall"])
+                || has_index(&value["event"]["userMessage"])
+                || value["event"]["context"]
+                    .as_object()
+                    .is_some_and(|o| o.values().any(has_index))
+        }
+        _ => has_index(value),
+    })
+}
+
+// Last definition wins across batches. Only traverse validated Basic child
+// sites, including definitions that could become reachable in a later update.
+pub(crate) fn validate_basic_tree<'a>(
+    nodes: impl Iterator<Item = &'a Map<String, Value>>,
+) -> std::result::Result<(), &'static str> {
+    let nodes: HashMap<_, _> = nodes
+        .map(|node| (node["id"].as_str().unwrap(), node))
+        .collect();
+    let mut active = HashSet::new();
+    let mut done = HashSet::new();
+    let mut pending = Vec::new();
+    for &root in nodes.keys() {
+        pending.push((root, false));
+        while let Some((id, leaving)) = pending.pop() {
+            if leaving {
+                active.remove(id);
+                done.insert(id);
+                continue;
+            }
+            let Some(node) = nodes.get(id) else { continue };
+            if done.contains(id) {
+                continue;
+            }
+            if !active.insert(id) {
+                return Err("cyclic Basic child reference");
+            }
+            pending.push((id, true));
+            pending.extend(ordinary_children(node).map(|child| (child, false)));
+            if let Some(template) = node.get("children").and_then(|v| v["componentId"].as_str()) {
+                pending.push((template, false));
+            }
+        }
+    }
+    // A node can have both a template parent and an ordinary parent.
+    // Check every definition reachable from root without crossing a template.
+    let mut ordinary = vec!["root"];
+    done.clear();
+    while let Some(id) = ordinary.pop() {
+        let Some(node) = nodes.get(id) else { continue };
+        if !done.insert(id) {
+            continue;
+        }
+        if uses_index(node) {
+            return Err("@index outside a template");
+        }
+        ordinary.extend(ordinary_children(node));
+    }
+    Ok(())
+}
+
+fn validate_nodes(
+    nodes: &[Value],
+    catalog: &Value,
+    retained: &[(String, Value)],
+    mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
+) -> Result<()> {
+    let invalid = || Error::Protocol("invalid components".into());
+    let mut seen = std::collections::HashSet::new();
+    if nodes.is_empty() {
+        return Err(invalid());
+    }
+    for (index, node) in nodes.iter().enumerate() {
+        // Account for the service frame, message, body and components array.
+        depth(node, 4)?;
+        // Preserve the renderer's field-specific error path before the generic
+        // catalog check rejects the same definition.
+        validate(index, node).map_err(Error::Protocol)?;
+        let id = node["id"].as_str().ok_or_else(invalid)?;
+        if !seen.insert(id) || !valid_common(node, catalog) {
+            return Err(invalid());
+        }
+    }
+    if catalog == BASIC_V1 {
+        validate_basic_tree(
+            retained
+                .iter()
+                .map(|(_, node)| node)
+                .chain(nodes)
+                .filter_map(Value::as_object),
+        )
+        .map_err(|reason| Error::Protocol(reason.into()))?;
+    }
+    Ok(())
+}
+
+const KINDS: [&str; 4] = [
+    "createSurface",
+    "updateComponents",
+    "updateDataModel",
+    "deleteSurface",
+];
 
 fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
@@ -224,85 +880,134 @@ impl A2uiSnapshot {
         Ok(next)
     }
 
+    pub fn version(&self, id: &str) -> Option<&str> {
+        self.surfaces[self.index_of(id)?].1.create["version"].as_str()
+    }
+
     pub fn apply(&mut self, message: &Value) -> Result<()> {
-        if message.get("createSurface").is_some() {
-            let id = surface_id(message, "createSurface")?;
-            if self.index_of(id).is_some() {
-                return Err(Error::Protocol(format!("surface already exists: {id:?}")));
+        let invalid = || Error::Protocol("invalid A2UI surface message".into());
+        let version = message["version"].as_str().ok_or_else(invalid)?;
+        let modern = match version {
+            "1.0" => true,
+            "v0.9" => false,
+            _ => return Err(invalid()),
+        };
+        let mut kinds = KINDS.into_iter().filter(|k| message.get(k).is_some());
+        let kind = kinds.next().ok_or_else(invalid)?;
+        if kinds.next().is_some() {
+            return Err(invalid());
+        }
+        let update = message[kind].as_object().ok_or_else(invalid)?;
+        let id = update
+            .get("surfaceId")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if id.is_empty() {
+            return Err(Error::Protocol("expected nonempty string surfaceId".into()));
+        }
+        if self.version(id).is_some_and(|v| v != version) {
+            return Err(Error::Protocol("A2UI version mismatch".into()));
+        }
+        if modern {
+            let allowed: &[&str] = match kind {
+                "createSurface" => &[
+                    "surfaceId",
+                    "catalogId",
+                    "sendDataModel",
+                    "components",
+                    "dataModel",
+                    "metadata",
+                ],
+                "updateComponents" => &["surfaceId", "components"],
+                "updateDataModel" => &["surfaceId", "path", "value"],
+                _ => &["surfaceId"],
+            };
+            if message.as_object().unwrap().len() != 2
+                || update.keys().any(|key| !allowed.contains(&key.as_str()))
+            {
+                return Err(invalid());
             }
-            self.surfaces.push((
-                id.to_owned(),
-                SurfaceSnapshot {
+        }
+        match kind {
+            "createSurface" => {
+                if self.index_of(id).is_some() {
+                    return Err(Error::Protocol(format!("surface already exists: {id:?}")));
+                }
+                let mut surface = SurfaceSnapshot {
                     create: message.clone(),
-                    components: Vec::new(),
+                    components: vec![],
                     data: None,
                     has_data: false,
-                },
-            ));
-        } else if message.get("updateComponents").is_some() {
-            let id = surface_id(message, "updateComponents")?;
-            let components = body(message, "updateComponents")
-                .and_then(|object| object.get("components"))
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    Error::Protocol("updateComponents must contain components".into())
-                })?;
-            let surface = self.surface_mut(id)?;
-            let updates = surface.prepare_components(components, |_, _| Ok(()))?;
-            surface.commit_components(updates);
-        } else if message.get("updateDataModel").is_some() {
-            let id = surface_id(message, "updateDataModel")?;
-            let update = body(message, "updateDataModel")
-                .cloned()
-                .unwrap_or_else(Map::new);
-            let path = update
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("/")
-                .to_owned();
-            let value = update.get("value").cloned();
-            let surface = self.surface_mut(id)?;
-            surface.data = update_at_pointer(surface.data.as_ref(), &path, value)?;
-            surface.has_data = true;
-        } else if message.get("deleteSurface").is_some() {
-            let id = surface_id(message, "deleteSurface")?;
-            self.surfaces.retain(|(existing, _)| existing != id);
-        } else {
-            return Err(Error::Protocol(
-                "expected an A2UI v0.9 server message".into(),
-            ));
+                };
+                if modern {
+                    let create = surface.create[kind].as_object_mut().unwrap();
+                    if !create.get("catalogId").is_some_and(Value::is_string)
+                        || create.get("sendDataModel").is_some_and(|v| !v.is_boolean())
+                        || create
+                            .get("metadata")
+                            .is_some_and(|v| !crate::valid_metadata(v))
+                        || create.get("dataModel").is_some_and(|v| !v.is_object())
+                    {
+                        return Err(invalid());
+                    }
+                    if let Some(metadata) = create.get("metadata") {
+                        depth(metadata, 3)?;
+                    }
+                    if let Some(nodes) = create.remove("components") {
+                        let nodes = nodes.as_array().ok_or_else(invalid)?;
+                        validate_nodes(nodes, &create["catalogId"], &[], |_, _| Ok(()))?;
+                        surface.components = nodes
+                            .iter()
+                            .map(|v| (v["id"].as_str().unwrap().to_owned(), v.clone()))
+                            .collect();
+                    }
+                    surface.data = create.remove("dataModel");
+                    if let Some(data) = &surface.data {
+                        depth(data, 3)?;
+                    }
+                    surface.has_data = surface.data.is_some();
+                }
+                self.surfaces.push((id.to_owned(), surface));
+            }
+            "updateComponents" => {
+                let surface = self.surface_mut(id)?;
+                let batch = update
+                    .get("components")
+                    .and_then(Value::as_array)
+                    .ok_or_else(invalid)?;
+                let updates = surface.prepare_components(batch, |_, _| Ok(()))?;
+                surface.commit_components(updates);
+            }
+            "updateDataModel" => {
+                let path = match update.get("path") {
+                    None => "/",
+                    Some(v) => v.as_str().ok_or_else(invalid)?,
+                };
+                let mut value = update.get("value").cloned();
+                if modern {
+                    if value.is_none() {
+                        return Err(invalid());
+                    }
+                    value = value.filter(|v| !v.is_null());
+                }
+                let surface = self.surface_mut(id)?;
+                let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
+                if modern {
+                    if let Some(v) = &candidate {
+                        depth(v, 3)?;
+                    }
+                }
+                surface.data = candidate;
+                surface.has_data = true;
+            }
+            _ => self.surfaces.retain(|(existing, _)| existing != id),
         }
         Ok(())
     }
 
     pub fn messages(&self) -> Vec<Value> {
-        let mut messages = Vec::new();
-        for (id, surface) in &self.surfaces {
-            messages.push(surface.create.clone());
-            if !surface.components.is_empty() {
-                messages.push(serde_json::json!({
-                    "version": "v0.9",
-                    "updateComponents": {
-                        "surfaceId": id,
-                        "components": surface
-                            .components
-                            .iter()
-                            .map(|(_, component)| component.clone())
-                            .collect::<Vec<_>>(),
-                    },
-                }));
-            }
-            if surface.has_data {
-                let mut update = Map::new();
-                update.insert("surfaceId".into(), Value::String(id.clone()));
-                update.insert("path".into(), Value::String("/".into()));
-                if let Some(data) = &surface.data {
-                    update.insert("value".into(), data.clone());
-                }
-                messages.push(serde_json::json!({ "version": "v0.9", "updateDataModel": update }));
-            }
-        }
-        messages
+        let mut cursor = SnapshotCursor::default();
+        std::iter::from_fn(|| self.next_message(&mut cursor)).collect()
     }
 
     pub fn next_message(&self, cursor: &mut SnapshotCursor) -> Option<Value> {
@@ -314,7 +1019,7 @@ impl A2uiSnapshot {
                 0 => return Some(surface.create.clone()),
                 1 if !surface.components.is_empty() => {
                     return Some(serde_json::json!({
-                        "version": "v0.9",
+                        "version":surface.create["version"],
                         "updateComponents": {"surfaceId": id, "components": surface.components.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>()}
                     }));
                 }
@@ -325,7 +1030,9 @@ impl A2uiSnapshot {
                     if let Some(data) = &surface.data {
                         body.insert("value".into(), data.clone());
                     }
-                    return Some(serde_json::json!({"version":"v0.9","updateDataModel":body}));
+                    return Some(
+                        serde_json::json!({"version":surface.create["version"],"updateDataModel":body}),
+                    );
                 }
                 3 => {
                     cursor.surface += 1;
@@ -363,6 +1070,19 @@ impl SurfaceSnapshot {
         batch: &[Value],
         mut validate: impl FnMut(usize, &Value) -> std::result::Result<(), String>,
     ) -> Result<Vec<(String, Value)>> {
+        if self.create["version"] == "1.0" {
+            validate_nodes(
+                batch,
+                &self.create["createSurface"]["catalogId"],
+                &self.components,
+                validate,
+            )?;
+            // Each 1.0 definition has a unique ID and an explicit type.
+            return Ok(batch
+                .iter()
+                .map(|node| (node["id"].as_str().unwrap().to_owned(), node.clone()))
+                .collect());
+        }
         // Only the first definition of an ID in this batch can inherit from the
         // retained surface. Later replacements inherit from the staged entry.
         let mut needed = HashSet::new();

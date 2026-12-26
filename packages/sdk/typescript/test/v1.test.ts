@@ -1,3 +1,4 @@
+import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
@@ -43,6 +44,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     ['Badge', 'action.event.context', 'fields'],
     ['Badge', 'children', 'children'],
     ['Badge', 'dynamic', 'expression'],
+    ['Badge', 'catalogId', 'literal'],
   ]);
   const update = messages[1]!.updateComponents as { components: JsonValue[] };
   assert.deepEqual(update.components[1], custom.expected);
@@ -119,6 +121,45 @@ test('1.0 Basic Catalog maps headings, template references and checks', () => {
       components: expected,
     });
   }
+});
+
+test('direct Button declarations require an action', () => {
+  // @ts-expect-error A child does not specify what activating the button does.
+  const missing: import('../src/catalog.js').ButtonProps = { child: 'label' };
+  assert.equal(missing.action, undefined);
+  const event = { name: 'approve', userMessage: 'Approved' };
+  const functionCall = {
+    call: 'formatString',
+    args: { value: 'x' },
+    returnType: 'string' as const,
+  };
+  const accept = (action: import('../src/catalog.js').WireAction) => action;
+  accept({ event });
+  accept({ functionCall });
+  // @ts-expect-error An action must have exactly one variant.
+  accept({ event, functionCall });
+  // @ts-expect-error An action with no variant cannot be dispatched.
+  accept({});
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'Button',
+    props: { action: { event } },
+    slots: [
+      {
+        path: '/child',
+        kind: 'single',
+        nodes: [
+          { key: 'label', component: 'Text', props: { text: 'Approve' } },
+        ],
+      },
+    ],
+  };
+  const messages = new Reconciler([], '1.0').render(declaration);
+  const update = messages[1]!.updateComponents as {
+    components: { action?: unknown }[];
+  };
+  assert.deepEqual(update.components.at(-1)?.action, { event });
 });
 
 test('accessibility hidden accepts booleans, raw paths and boolean bindings', () => {
@@ -223,6 +264,380 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
+test('a rejected Basic declaration leaves the pending data change for retry', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
+  declaration.data = { n: 0 };
+  r.render(declaration);
+  declaration.data.n = 1;
+  for (const root of fixture('snapshot').invalidRoots)
+    assert.throws(
+      () => r.render({ ...declaration, root }),
+      JSON.stringify(root),
+    );
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
+    },
+  ]);
+});
+
+test('index scope follows every ordinary path after a Basic batch', () => {
+  const { messages, indexScope } = fixture('snapshot');
+  const create = (components: JsonValue[]) => ({
+    version: '1.0' as const,
+    createSurface: { ...messages[0].createSurface, components },
+  });
+  const snapshot = new A2uiSnapshot();
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  snapshot.apply(create(indexScope.initial));
+  const replay = snapshot.messages();
+  for (const node of indexScope.invalid) {
+    const nodes = indexScope.initial.map((v: { id: string }) =>
+      v.id === node.id ? node : v,
+    );
+    assert.throws(() => new A2uiSnapshot().apply(create(nodes)));
+    assert.throws(() => update([node]));
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  update(indexScope.corrected);
+});
+
+test('validate cycles after overlaying the full Basic batch', () => {
+  const { messages, graph } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  const createSurface = {
+    ...messages[0].createSurface,
+    components: graph.initial,
+  };
+  const update = (components: JsonValue[]) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: { surfaceId: 'main', components },
+    });
+  assert.throws(() =>
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        ...createSurface,
+        components: [graph.initial[1], ...graph.cycle],
+      },
+    }),
+  );
+  snapshot.apply({ version: '1.0', createSurface });
+  const replay = snapshot.messages();
+  assert.throws(() => update(graph.cycle));
+  assert.deepEqual(snapshot.messages(), replay);
+  update(graph.reversed);
+  assert.deepEqual(snapshot.messages()[1]!.updateComponents, {
+    surfaceId: 'main',
+    components: [graph.initial[0], ...graph.reversed.toReversed()],
+  });
+});
+
+test('non-finite data never commits a local reset or its replay', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const s = new A2uiSnapshot();
+  const render = (initial: JsonValue, resetKey: number) =>
+    r.render({
+      ...declaration,
+      locals: { amount: { initial, resetKey } },
+    });
+  assert.throws(() => render([Infinity], 0));
+  for (const message of render(1, 0)) s.apply(message);
+  const replay = s.messages();
+  for (const initial of [Infinity, -Infinity, NaN, { nested: [Infinity] }]) {
+    assert.throws(() => render(initial, 1));
+    assert.throws(() =>
+      s.apply({
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'main',
+          path: '/$local/amount',
+          value: initial,
+        },
+      }),
+    );
+    assert.deepEqual(s.messages(), replay);
+  }
+  assert.deepEqual(render(2, 1), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/$local/amount', value: 2 },
+    },
+  ]);
+});
+
+test('invalid Basic calls preserve sibling data for a corrected retry', () => {
+  const { declaration } = fixture('basic');
+  const { invalidInputs, retryInput } = fixture('snapshot');
+  const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
+  const snapshot = new A2uiSnapshot();
+  declaration.locals = {};
+  declaration.data.counter = 0;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  declaration.data.counter = 1;
+  const context =
+    declaration.root.slots[0].nodes.at(-1).props.action.event.context;
+  for (const input of invalidInputs) {
+    context.input = input;
+    assert.throws(() => r.render(declaration));
+  }
+  context.input = retryInput;
+  for (const message of r.render(declaration)) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages().at(-1)?.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: { ...declaration.data, $local: {} },
+  });
+});
+
+test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
+  const { messages, expectedData, contextMap } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) snapshot.apply(message);
+  snapshot.apply(contextMap);
+  const replay = snapshot.messages();
+  assert.deepEqual(replay[2]!.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: expectedData,
+  });
+  assert.throws(() => snapshot.apply(fixture('snapshot').invalidCustomCheck));
+  assert.deepEqual(snapshot.messages(), replay);
+  for (const node of fixture('snapshot').invalidComponents) {
+    assert.throws(
+      () =>
+        snapshot.apply({
+          version: '1.0',
+          updateComponents: { surfaceId: 'main', components: [node] },
+        }),
+      JSON.stringify(node),
+    );
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  const invalid = fixture('invalid');
+  for (const message of [...invalid.schema, ...invalid.state, messages[0]]) {
+    assert.throws(() => snapshot.apply(message));
+    assert.deepEqual(snapshot.messages(), replay);
+  }
+  const corrected = invalid.state.find(
+    (m: { updateComponents?: { components: { component: string }[] } }) =>
+      m.updateComponents?.components[0]?.component === 'Button',
+  );
+  corrected.updateComponents.components[0].action.event.context.input.args.value =
+    'ok';
+  const accepted = new A2uiSnapshot();
+  for (const message of [...replay, corrected]) accepted.apply(message);
+  const restored = new A2uiSnapshot();
+  for (const message of accepted.messages()) restored.apply(message);
+  assert.deepEqual(restored.messages(), accepted.messages());
+  const fresh = new A2uiSnapshot();
+  for (const message of replay) fresh.apply(message);
+  assert.deepEqual(fresh.messages(), replay);
+  for (let i = 0; i < 2; i++)
+    fresh.apply({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
+  fresh.apply({
+    version: 'v0.9',
+    createSurface: { surfaceId: 'main', catalogId: 'test' },
+  });
+  assert.equal(fresh.messages().length, 1);
+});
+
+test('1.0 data updates include explicit deletion and replace arrays', () => {
+  for (const { before, after, messages } of fixture('data-model')) {
+    const { declaration } = fixture('basic');
+    const r = new Reconciler([], '1.0');
+    r.render({ ...declaration, data: before });
+    assert.deepEqual(r.render({ ...declaration, data: after }), messages);
+  }
+});
+
+test('1.0 only charges newly allocated array gaps', () => {
+  const s = new A2uiSnapshot();
+  let data: JsonValue = 1;
+  for (let i = 0; i < 11; i++) data = [...Array(10000).fill(null), data];
+  const createSurface = {
+    surfaceId: 's',
+    catalogId: 'test',
+    dataModel: { rows: data },
+  };
+  assert.throws(() =>
+    s.apply({
+      version: '1.0',
+      createSurface: { ...createSurface, metadata: { extensions: [] } },
+    }),
+  );
+  s.apply({ version: '1.0', createSurface });
+  const patch = (key: string) =>
+    s.apply({
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's',
+        path: '/' + key + '/10000'.repeat(11),
+        value: 2,
+      },
+    });
+  patch('rows');
+  assert.throws(() => patch('missing'));
+});
+
+test('rejected custom component names do not commit sibling data', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  declaration.catalogId = 'urn:test';
+  declaration.root = { key: 'root', component: 'Panel', props: {} };
+  declaration.data = { z: 0 };
+  r.render(declaration);
+  declaration.data.z = 1;
+  for (const name of ['Surface', 'bad-name']) {
+    declaration.root.component = name;
+    assert.throws(() => r.render(declaration));
+  }
+  declaration.root.component = 'Panel';
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: declaration.surfaceId,
+        path: '/z',
+        value: 1,
+      },
+    },
+  ]);
+});
+
+test('1.0 retries sibling changes after an invalid reset', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  r.render(declaration);
+  declaration.data.n = 1;
+  const long = 'a'.repeat(1025);
+  declaration.locals[long] = { initial: 1 };
+  assert.throws(() => r.render(declaration));
+  delete declaration.locals[long];
+  assert.deepEqual(r.render(declaration), [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/n', value: 1 },
+    },
+  ]);
+});
+
+test('snapshot retains only current surface and component metadata', () => {
+  const { messages, replay } = fixture('snapshot').generations;
+  const snapshot = new A2uiSnapshot();
+  for (const message of messages) snapshot.apply(message);
+  assert.deepEqual(snapshot.messages(), replay);
+});
+
+test('model rows are independent JSON values even for shared inputs', () => {
+  for (const inline of [true, false]) {
+    const row = { n: 1 };
+    const dataModel = { rows: [row, row] };
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply({
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's',
+        catalogId: 'test',
+        ...(inline ? { dataModel } : {}),
+      },
+    });
+    if (!inline)
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 's', path: '/', value: dataModel },
+      });
+    snapshot.apply({
+      version: '1.0',
+      updateDataModel: { surfaceId: 's', path: '/rows/0/n', value: 2 },
+    });
+    assert.deepEqual(snapshot.messages().at(-1), {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's',
+        path: '/',
+        value: { rows: [{ n: 2 }, { n: 1 }] },
+      },
+    });
+  }
+});
+
+test('inline and incremental values leave room for their replay envelopes', () => {
+  function nested(depth: number) {
+    let value: JsonValue = 1;
+    while (depth-- > 0) value = { a: value };
+    return value;
+  }
+  for (const component of [false, true]) {
+    const limit = component ? 122 : 124;
+    for (const inline of [true, false]) {
+      const snapshot = new A2uiSnapshot();
+      const create = { surfaceId: 's', catalogId: 'custom' };
+      if (!inline) snapshot.apply({ version: '1.0', createSurface: create });
+      const apply = (depth: number) => {
+        const body: Record<string, JsonValue> = component
+          ? {
+              components: [
+                { id: 'root', component: 'Panel', payload: nested(depth) },
+              ],
+            }
+          : inline
+            ? { dataModel: nested(depth) }
+            : { path: '/a'.repeat(depth), value: 1 };
+        if (inline)
+          snapshot.apply({
+            version: '1.0',
+            createSurface: { ...create, ...body },
+          });
+        else if (component)
+          snapshot.apply({
+            version: '1.0',
+            updateComponents: { surfaceId: 's', ...body },
+          });
+        else
+          snapshot.apply({
+            version: '1.0',
+            updateDataModel: { surfaceId: 's', ...body },
+          });
+      };
+      const before = snapshot.messages();
+      assert.throws(() => apply(limit + 1), /depth/);
+      assert.deepEqual(snapshot.messages(), before);
+      apply(limit);
+      assert.equal(snapshot.messages().length, 2);
+    }
+  }
+});
+
+test('custom catalog static fields survive replay verbatim', () => {
+  const snapshot = new A2uiSnapshot();
+  const components = [
+    {
+      component: 'Inspector',
+      id: 'root',
+      catalogId: 'other',
+      payload: { '@call': 'marker', catalogId: 'other' },
+    },
+  ];
+  snapshot.apply({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: 'custom', components },
+  });
+  assert.deepEqual(snapshot.messages()[1], {
+    version: '1.0',
+    updateComponents: { surfaceId: 's', components },
+  });
+});
+
 test('1.0 treats undefined optional properties as omitted without accepting null', () => {
   const build = (explicit: boolean) => {
     const ui = new UI('main', BASIC_CATALOG);
@@ -266,4 +681,44 @@ test('previous templates cannot supply undeclared static children', () => {
     /undefined child reference/,
   );
   assert.deepEqual(r.render({ ...declaration, root: references }), []);
+});
+
+test('reject combined path and value depth before committing siblings', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  r.render({ ...declaration, data: { z: 0 } });
+  let deep: JsonValue = 0;
+  for (let i = 0; i < 124; i++) deep = { child: deep };
+  assert.throws(
+    () => r.render({ ...declaration, data: { a: deep, z: 1 } }),
+    /depth/,
+  );
+  assert.deepEqual(
+    r
+      .render({ ...declaration, data: { a: 1, z: 1 } })
+      .map((m) => m.updateDataModel),
+    [
+      { surfaceId: 'main', path: '/a', value: 1 },
+      { surfaceId: 'main', path: '/z', value: 1 },
+    ],
+  );
+});
+
+test('each common-field negative case admits its corrected control', () => {
+  for (const message of fixture('invalid').state) {
+    const body = message.createSurface ?? message.updateComponents;
+    const node = body?.components?.[1];
+    if (node?.component !== 'TextField' || node.id !== 'bad') continue;
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply(fixture('snapshot').messages[0]);
+    body.components[1] = {
+      id: node.id,
+      component: 'TextField',
+      label: node.label,
+      value: '',
+      '@accessibility': { hidden: false },
+      '@checks': [{ condition: { '@path': '/enabled' } }],
+    };
+    snapshot.apply(message);
+  }
 });

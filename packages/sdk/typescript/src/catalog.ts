@@ -43,9 +43,15 @@ export interface Checkable {
   validationErrors?: string[];
 }
 export interface EventAction {
-  event: { name: string; context?: Record<string, DynamicValue> };
+  event: {
+    name: string;
+    context?: Record<string, DynamicValue>;
+    userMessage?: DynamicString;
+  };
+  functionCall?: never;
 }
 export interface FunctionAction {
+  event?: never;
   functionCall: FunctionCall;
 }
 export type WireAction = EventAction | FunctionAction;
@@ -174,7 +180,7 @@ export interface DividerProps extends CommonProps {
 export interface ButtonProps extends CommonProps, Checkable {
   child: string;
   variant?: 'default' | 'primary' | 'borderless';
-  action?: WireAction;
+  action: WireAction;
 }
 export interface TextFieldProps extends CommonProps, Checkable {
   label: DynamicString;

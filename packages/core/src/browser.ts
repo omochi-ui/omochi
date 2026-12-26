@@ -10,6 +10,7 @@ export * from './prefix.js';
 export * from './data-path.js';
 export * from './json-size.js';
 export * from './data-patch.js';
+export { validCheckPattern } from './validation-pattern.js';
 export * from './gateway-v4.js';
 
 export * from './resource-protocol.js';
@@ -18,3 +19,13 @@ export {
   withComponentType,
   ownComponentType,
 } from './surface-message.js';
+export {
+  A2uiSnapshot,
+  parseSurfaceMessage,
+  validateCatalog,
+  validateBasicTree,
+  isNonConditionCall,
+  validMetadata,
+  validateReplayDepth,
+  type V1Message,
+} from './a2ui-snapshot.js';
