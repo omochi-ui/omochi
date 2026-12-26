@@ -159,3 +159,63 @@ fn sdk_sparse_confirmation_uses_only_current_drafts() {
         case["expectedInputs"]["rows"]
     );
 }
+
+#[test]
+fn removing_and_recreating_local_rows_revokes_previous_callbacks() {
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"]},
+            "components":[
+                {"id":"root","component":"Column","children":["pick","rows"]},
+                {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/items"},
+                 "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]},
+                {"id":"rows","component":"List","children":{"componentId":"save","path":"/items"}},
+                {"component":"Button","id":"save","child":"label","action":{"event":{
+                    "name":"save","context":{"input":{"@path":"."}}}}},
+                {"component":"Text","id":"label","text":{"@path":"."}}
+            ]
+        }}))
+        .unwrap();
+    let tree = panel.tree("main").unwrap();
+    let old = &tree.children[1].children[0].key;
+    assert!(panel.can_activate("main", old));
+    panel.edit("main", "pick", json!([])).unwrap();
+    panel.edit("main", "pick", json!(["B"])).unwrap();
+    assert!(panel.activate_instance("main", old).is_err());
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+        "B"
+    );
+    assert!(
+        matches!(panel.refresh_items("main"), [omochi_renderer_core::Item::Button { label, .. }] if label == "B")
+    );
+}
+
+#[test]
+fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"selection":"original"},
+        "components":[
+            {"id":"root","component":"Column","children":["name","rows","save"]},
+            {"id":"name","component":"TextField","label":"Name","value":{"@path":"/items/0/name"}},
+            {"id":"rows","component":"List","children":{"componentId":"select","path":"/items"}},
+            {"id":"select","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+            {"component":"Button","id":"save","child":"label","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/selection"}}}}},
+            {"component":"Text","id":"label","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "name", json!("A")).unwrap();
+    panel.edit("main", "select", json!("for A")).unwrap();
+    let tree = panel.tree("main").unwrap();
+    let key = &tree.children[1].children[0].key;
+    panel.apply(&patch("/items", Value::Null)).unwrap();
+    panel.apply(&patch("/items/0/name", json!("B"))).unwrap();
+    assert!(panel.edit_instance("main", key, json!("stale")).is_err());
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+        "original"
+    );
+}

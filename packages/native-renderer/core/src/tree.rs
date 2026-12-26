@@ -133,9 +133,19 @@ pub(super) struct Surface {
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
+    templates: HashSet<String>,
 }
 
 impl Surface {
+    pub fn replaces_rows(&self, path: &str) -> bool {
+        self.templates
+            .iter()
+            .any(|rows| crate::drafts::covers(path, rows))
+            || path
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| self.templates.contains(parent))
+    }
+
     pub fn input_scope(&self, key: &str) -> Option<&str> {
         match self.interactions.get(key)? {
             Interaction::Input { scope, .. } => Some(scope),
@@ -189,6 +199,7 @@ impl Surface {
             local: &local,
             interactions: HashMap::new(),
             aliases: HashMap::new(),
+            templates: HashSet::new(),
             ancestors: HashSet::new(),
             remaining: 100_000,
         };
@@ -200,6 +211,7 @@ impl Surface {
         let Builder {
             interactions,
             aliases,
+            templates,
             ..
         } = builder;
         local.retain(|k, _| interactions.contains_key(k));
@@ -225,6 +237,7 @@ impl Surface {
             local,
             interactions,
             aliases,
+            templates,
         })
     }
 }
@@ -237,6 +250,7 @@ struct Builder<'a> {
     local: &'a HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
+    templates: HashSet<String>,
     ancestors: HashSet<String>,
     remaining: usize,
 }
@@ -390,6 +404,7 @@ impl Builder<'_> {
                     }
                 } else {
                     let path = absolute(scope, children["path"].as_str().unwrap());
+                    self.templates.insert(path.clone());
                     let len = ctx
                         .lookup(&path)
                         .and_then(Value::as_array)

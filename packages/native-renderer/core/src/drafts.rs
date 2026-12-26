@@ -14,7 +14,7 @@ struct Edit {
     value: Value,
 }
 
-fn covers(parent: &str, path: &str) -> bool {
+pub(super) fn covers(parent: &str, path: &str) -> bool {
     path == parent
         || path
             .strip_prefix(parent)
@@ -129,8 +129,12 @@ impl Drafts {
         Ok(self)
     }
 
+    pub fn discard_scopes(&mut self, parent: &str) {
+        self.0.retain(|_, edit| !covers(parent, &edit.scope));
+    }
+
     pub fn edit(
-        &self,
+        mut self,
         confirmed: &Value,
         path: &str,
         scope: &str,
@@ -138,22 +142,20 @@ impl Drafts {
     ) -> Result<Self, String> {
         let path = absolute("", path);
         let mut target = path.clone();
-        let mut next = self.clone();
         for (key, entry) in &self.0 {
             if covers(&path, key) || covers(key, &path) {
                 if entry.scope != scope {
                     return Err("conflicting row for nested input".into());
                 }
-                if covers(&path, key) {
-                    next.0.remove(key);
-                } else {
+                if covers(key, &path) {
                     target.clone_from(key);
                 }
             }
         }
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
-        next.remember(
+        self.0.retain(|key, _| !covers(&path, key));
+        self.remember(
             confirmed,
             target.clone(),
             Edit {
@@ -161,7 +163,7 @@ impl Drafts {
                 scope: scope.to_owned(),
             },
         );
-        next.bounded()
+        self.bounded()
     }
 
     /// Return the candidate and the scopes whose mounted callbacks expire.
@@ -194,6 +196,10 @@ impl Drafts {
         let container = |v: &Value| v.is_object() || v.is_array();
         let parent = path.rsplit_once('/').unwrap().0;
         if before.pointer(&path).is_some_and(container)
+            || live
+                .as_ref()
+                .and_then(|v| v.pointer(&path))
+                .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
         {
@@ -311,6 +317,7 @@ mod tests {
                     let surface = &state.surfaces["main"];
                     let drafts = surface
                         .drafts
+                        .clone()
                         .edit(
                             surface.snapshot.data_model("main").unwrap(),
                             edit["path"].as_str().unwrap(),

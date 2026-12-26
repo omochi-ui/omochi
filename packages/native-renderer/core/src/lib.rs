@@ -275,6 +275,19 @@ impl Panel {
     pub fn handle(&self) -> PanelHandle {
         self.handle.clone()
     }
+    /// Refresh the borrowed compatibility rows after an edit through a shared
+    /// handle. Tree consumers can read the current hierarchy directly.
+    pub fn refresh_items(&mut self, surface: &str) -> &[Item] {
+        let mut items = Vec::new();
+        if let Some(s) = self.handle.0.read().unwrap().surfaces.get(surface) {
+            if let Some(root) = &s.root {
+                root.items(&mut items);
+            }
+            self.items.insert(surface.into(), items);
+        }
+        self.items(surface)
+    }
+
     pub fn items(&self, surface: &str) -> &[Item] {
         self.items
             .get(surface)
@@ -388,26 +401,38 @@ impl PanelHandle {
         };
         let value = inputs::normalize(kind, props, value)?;
         let mut local = s.local.clone();
-        let drafts = if let Some(path) = path {
+        let mut generation = s.generation;
+        let mut drafts = s.drafts.clone();
+        if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            s.drafts.edit(
+            if path != scope && s.replaces_rows(path) {
+                generation = state.next_generation;
+                drafts.discard_scopes(path);
+                local.retain(|key, _| {
+                    !s.input_scope(key)
+                        .is_some_and(|base| drafts::covers(path, base))
+                });
+            }
+            drafts = drafts.edit(
                 s.snapshot.data_model(surface).unwrap_or(&json!({})),
                 path,
                 scope,
                 &value,
-            )?
+            )?;
         } else {
             local.insert(key.to_owned(), (id.clone(), value));
-            s.drafts.clone()
-        };
+        }
         let updated = Surface::compile(
             s.snapshot.clone(),
             drafts,
-            s.generation,
+            generation,
             local,
             &state.settings,
         )?;
+        if generation != s.generation {
+            state.next_generation += 1;
+        }
         state.surfaces.insert(surface.into(), updated);
         Ok(())
     }
