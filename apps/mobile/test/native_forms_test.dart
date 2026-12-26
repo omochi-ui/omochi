@@ -718,11 +718,13 @@ void main() {
   for (final change in [
     'replace ID',
     'edit child then replace ID',
+    'reset picker then replace ID',
     'reconnect',
     'confirm',
   ]) {
     testWidgets('partial selection patch before $change', (tester) async {
-      final nested = change == 'edit child then replace ID';
+      final resetPicker = change == 'reset picker then replace ID';
+      final nested = change == 'edit child then replace ID' || resetPicker;
       final replace = nested || change == 'replace ID';
       if (nested) {
         tester.view.physicalSize = const Size(1600, 2400);
@@ -809,6 +811,14 @@ void main() {
       }
       update('choices/0', 'd');
       expect(model.get('/items/0/choices'), ['d', nested ? 'e' : 'c']);
+      if (resetPicker) {
+        await tester.pumpAndSettle();
+        for (final label in ['E', 'B']) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+        expect(model.get('/items/0/choices'), ['d', 'b']);
+      }
       if (replace) {
         update('id', 'B');
       } else {
@@ -899,6 +909,20 @@ void main() {
       update('id', 'B');
       expect(model.get('$base/extra'), ['d', 'b']);
     });
+
+    test(
+      'resetting a parent keeps older child edits and removes newer ones',
+      () {
+        begin(['a', 'b', 'c']);
+        edit('extra/1', 'old');
+        edit('extra', ['a', 'x', 'y']);
+        edit('extra/2', 'new');
+        update('extra/0', 'd');
+        edit('extra', ['d', 'old', 'c']);
+        update('id', 'B');
+        expect(model.get('$base/extra'), ['d', 'b', 'c']);
+      },
+    );
 
     test('replacement charges only the new rollback value', () {
       final large = 'x' * (2 * 1024 * 1024);
