@@ -11,6 +11,7 @@ use std::{
 #[derive(Args)]
 pub struct Options {
     /// Local catalog JSON; component names must be supported ASCII identifiers.
+    /// Relative references use the enclosing local schema resource URI, including nested $id values.
     /// Component-level anyOf and oneOf are unsupported.
     /// Use uniform items or named properties for child IDs and expressions.
     /// Bindings cannot select conversions by prefixItems or patternProperties.
@@ -600,17 +601,34 @@ fn validate_enums(schema: &Value) -> Result<()> {
     Ok(())
 }
 
-// Only unconditional references constrain the whole value. A reference
-// in a union must not rename literal keys in an alternative branch.
-fn expression_key(schema: &Value) -> Option<(&'static str, &'static str)> {
+// Retain the unconditional layers while rendering each part of a TypeScript
+// intersection. Different layers can describe the same nested property or item.
+fn type_layers<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
     if schema.get("if").is_some() || schema.get("then").is_some() {
-        return None;
+        return;
     }
-    match schema["$ref"].as_str().and_then(common_name) {
-        Some("DataBinding") => Some(("@path", "path")),
-        Some("FunctionCall") => Some(("@call", "call")),
-        _ => schema["allOf"].as_array()?.iter().find_map(expression_key),
+    layers.push(schema);
+    if let Some(parts) = schema["allOf"].as_array() {
+        for part in parts {
+            type_layers(part, layers);
+        }
     }
+}
+
+fn child_layers<'a>(layers: &[&'a Value], key: Option<&str>) -> Vec<&'a Value> {
+    let mut children = Vec::new();
+    for layer in layers {
+        let child = match key {
+            Some(name) => layer["properties"]
+                .get(name)
+                .or_else(|| layer.get("additionalProperties")),
+            None => layer.get("items"),
+        };
+        if let Some(child) = child {
+            type_layers(child, &mut children);
+        }
+    }
+    children
 }
 
 fn map_expression_constraints(schema: &mut Value, wire: &str, sdk: &str) {
@@ -638,14 +656,26 @@ fn map_expression_constraints(schema: &mut Value, wire: &str, sdk: &str) {
 }
 
 fn ty(schema: &Value, lang: Language) -> Result<String> {
-    // Map wire keys after gathering every conjunct, including constraints
-    // from separate component layers or local aliases of a common type.
+    let mut layers = Vec::new();
+    type_layers(schema, &mut layers);
+    ty_in_scope(schema, lang, &layers)
+}
+
+fn ty_in_scope(schema: &Value, lang: Language, scope: &[&Value]) -> Result<String> {
     let mut schema = schema.clone();
-    let inherited_type = expression_key(&schema).map(|(wire, sdk)| {
+    let expression_key =
+        scope
+            .iter()
+            .find_map(|layer| match layer["$ref"].as_str().and_then(common_name) {
+                Some("DataBinding") => Some(("@path", "path")),
+                Some("FunctionCall") => Some(("@call", "call")),
+                _ => None,
+            });
+    let inherited_type = expression_key.map(|(wire, sdk)| {
         map_expression_constraints(&mut schema, wire, sdk);
         "object"
     });
-    ty_schema(&normalize_conjunction(schema, inherited_type), lang)
+    ty_schema(&normalize_conjunction(schema, inherited_type), lang, scope)
 }
 fn common_type(name: &str) -> Option<[&'static str; 3]> {
     Some(match name {
@@ -668,7 +698,7 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
         _ => return None,
     })
 }
-fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
+fn ty_schema(schema: &Value, lang: Language, scope: &[&Value]) -> Result<String> {
     use Language::*;
     if schema.as_object().is_some_and(Map::is_empty) {
         return Ok(["unknown", "Any", "Value"][lang as usize].into());
@@ -683,7 +713,7 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
         let values = layers
             .iter()
             .filter(|s| s.get("if").is_none() && s.get("then").is_none())
-            .map(|s| ty(s, lang))
+            .map(|s| ty_schema(s, lang, scope))
             .collect::<Result<Vec<_>>>()?;
         if lang == Py {
             // Python has no intersection operator for types. Reuse a shared
@@ -724,7 +754,12 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
     {
         let values = union
             .iter()
-            .map(|s| ty(s, lang))
+            .map(|s| {
+                // A branch inherits surrounding constraints but never another alternative.
+                let mut branch = scope.to_vec();
+                type_layers(s, &mut branch);
+                ty_in_scope(s, lang, &branch)
+            })
             .collect::<Result<Vec<_>>>()?;
         return Ok(if lang == Rs {
             "Value".into()
@@ -780,7 +815,7 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
     }
     if schema["type"] == "array" {
         let item = match schema.get("items") {
-            Some(items) => ty(items, lang)?,
+            Some(items) => ty_in_scope(items, lang, &child_layers(scope, None))?,
             None => ["unknown", "Any", "Value"][lang as usize].into(),
         };
         return Ok(match lang {
@@ -826,7 +861,7 @@ fn ty_schema(schema: &Value, lang: Language) -> Result<String> {
                             if schema["properties"].get(key).is_none() {
                                 "unknown".into()
                             } else {
-                                ty(value, lang)?
+                                ty_in_scope(value, lang, &child_layers(scope, Some(key)))?
                             }
                         ))
                     })
@@ -2644,6 +2679,26 @@ mod tests {
                 format!(r#"{name} | {{ "{wire}": unknown }}"#)
             );
         }
+    }
+
+    #[test]
+    fn expression_constraints_follow_properties_split_across_object_layers() {
+        let opts = json!({"allOf":[
+            {"type":"object","properties":{
+                "source":common_ref("DataBinding"),
+                "summary":{"properties":{"@call":{"enum":["getName"]}},"required":["@call"]}
+            }},
+            {"type":"object","properties":{
+                "source":{"type":"object","properties":{"@path":{"enum":["/name"]}},"required":["@path"]},
+                "summary":common_ref("FunctionCall")
+            }}
+        ]});
+        let expected = r#"{ "source"?: DataBinding; "summary"?: { "call": "getName" } } & { "source"?: { "path": "/name" }; "summary"?: FunctionCall }"#;
+        assert_eq!(ty(&opts, Language::Ts).unwrap(), expected);
+        let mut sites = Sites::new();
+        wire_sites(&opts, "opts", &mut sites).unwrap();
+        assert_eq!(sites["opts.source"], "expression");
+        assert_eq!(sites["opts.summary"], "expression");
     }
 
     #[test]
