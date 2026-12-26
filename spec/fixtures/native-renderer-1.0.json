@@ -313,6 +313,16 @@
       ]
     },
     {
+      "event": {"name": "count", "userMessage": {"@call": "pluralize", "args": {"value": {"@path": "/value"}, "zero": "None", "one": "One", "other": "More"}}, "context": {"input": 42}},
+      "examples": [
+        {"value": null, "userMessage": "More", "context": {"input": 42}},
+        {"value": "", "userMessage": "More", "context": {"input": 42}},
+        {"value": "  ", "userMessage": "More", "context": {"input": 42}},
+        {"value": 0, "userMessage": "None", "context": {"input": 42}},
+        {"value": 1, "userMessage": "One", "context": {"input": 42}}
+      ]
+    },
+    {
       "event": {"name": "pluralize", "context": {"input": {"@call": "pluralize", "args": {"value": {"@path": "/value"}, "zero": "Empty", "one": "Single", "two": "Pair", "other": "Full"}}, "fallback": {"@call": "pluralize", "args": {"value": {"@path": "/value"}, "one": "Single", "other": "Full"}}}},
       "examples": [
         {"value": "0", "context": {"input": "Empty", "fallback": "Full"}},

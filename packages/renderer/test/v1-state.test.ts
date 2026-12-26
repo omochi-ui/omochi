@@ -1313,7 +1313,7 @@ test('formatting actions match the native renderer for resolved values', async (
       ButtonApi.schema,
     );
     t.after(() => binder.dispose());
-    for (const { value, context, blocked } of examples) {
+    for (const { value, context, blocked, userMessage } of examples) {
       renderer.apply([
         {
           version,
@@ -1328,7 +1328,9 @@ test('formatting actions match the native renderer for resolved values', async (
       expect(sent).toHaveLength(1);
       const action = (sent.pop() as { action: unknown }).action;
       expect(action).toMatchObject({ name: event.name, context });
-      expect(action).not.toHaveProperty('userMessage');
+      if (userMessage === undefined)
+        expect(action).not.toHaveProperty('userMessage');
+      else expect(action).toHaveProperty('userMessage', userMessage);
     }
   }
 });

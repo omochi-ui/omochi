@@ -28,10 +28,13 @@ pub(super) fn format(name: &str, args: &Value, locale: &Locale) -> Option<String
         }
         return date(value, pattern, locale);
     }
-    if matches!(name, "formatNumber" | "formatCurrency")
-        && (value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty()))
-    {
-        return Some(String::new());
+    if value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty()) {
+        // A cleared count selects the fallback even if a zero form is present.
+        return match name {
+            "pluralize" => args["other"].as_str().map(str::to_owned),
+            "formatNumber" | "formatCurrency" => Some(String::new()),
+            _ => None,
+        };
     }
     let mut number: Decimal = if let Some(n) = value.as_number() {
         n.to_string()

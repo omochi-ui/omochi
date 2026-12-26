@@ -1046,7 +1046,11 @@ fn formatting_actions_match_web_for_resolved_values_only() {
                 .unwrap_or_else(|| panic!("{case} {example}"));
             let action = &message["action"];
             assert_eq!(action["context"], example["context"], "{example}");
-            assert!(action.get("userMessage").is_none());
+            assert_eq!(
+                action.get("userMessage"),
+                example.get("userMessage"),
+                "{example}"
+            );
         }
     }
 }
