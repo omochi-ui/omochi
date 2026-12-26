@@ -721,12 +721,14 @@ void main() {
     'reset picker then replace ID',
     'reset child then reconnect',
     'reset both then reconnect',
+    'edit child twice and reset both then reconnect',
     'reconnect',
     'confirm',
   ]) {
     testWidgets('partial selection patch before $change', (tester) async {
       final resetPicker = change == 'reset picker then replace ID';
-      final resetBoth = change == 'reset both then reconnect';
+      final reedit = change == 'edit child twice and reset both then reconnect';
+      final resetBoth = change == 'reset both then reconnect' || reedit;
       final resetChild = change == 'reset child then reconnect';
       final childFirst = resetChild || resetBoth;
       final parentFirst = change == 'edit child then replace ID' || resetPicker;
@@ -820,6 +822,7 @@ void main() {
       if (childFirst) {
         await setChild('c');
         await changeChoice('C', 'E');
+        if (reedit) await setChild('d');
         await setChild('b');
       } else {
         await changeChoice('B', 'C');
