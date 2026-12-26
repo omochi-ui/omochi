@@ -150,3 +150,35 @@ models, edit is local, server is an update body without surfaceId, display
 is the visible model and input is the expected Save payload for @path "/"
 unless inputPath chooses a narrower reference. A blocked step gives the
 reason that no Action may be emitted. Local edit null deletes a property.
+
+### Ownership across templates
+
+Record all enclosing template occurrences at edit time. Each occurrence
+identifies a template, its resolved collection and a position or map key.
+An absolute binding or inner collection does not cancel an outer owner.
+Invalidate the edit if any owning row is replaced, removed or made
+ambiguous, even while its editor is hidden. Apply the same checks to
+ancestors of the write target. Reassigning the template to another
+collection invalidates ownership. Hiding the form alone does not.
+A standalone editor may explicitly replace a draft at the same path
+for the same confirmed record. Never merge conflicting parent and child
+edits across rows, or implicitly transfer an edit to a different row.
+A different row cannot submit a shared draft as its own. A form may still
+submit a collection containing each row's own fields. On reconnect require
+the same key or position and the entire confirmed row, even with an ID.
+
+Only string and number IDs identify records. The direct /$local/id key
+is independent of its siblings, unlike /id and /$local/order/id.
+Compare array holes as null. Remove unused local trailing slots on
+rollback, preserving server nulls and the indices of remaining edits.
+
+SDKs must protect possible input paths across data-preserving screen
+changes, including intermediate screens with no form. Consider rows that
+local writes can create. Check each intermediate model in delivery order.
+Prefer the usual order, defer independent changes that would temporarily
+collapse distinct anonymous rows, and reject unsafe transitions before
+committing any declaration or history.
+
+In fixtures/a2ui-v1/draft-ownership.json start a fresh surface per case.
+Edit and click use zero-based occurrences of component IDs. Apply server
+between edit and click, assert the displayed field and the Action context.
