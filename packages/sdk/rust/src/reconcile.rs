@@ -585,9 +585,10 @@ fn data_diff(
         return Ok(vec![]);
     }
     // Keep array positions stable when patching siblings of a live input.
-    if protected.contains(path)
-        && let (Some(left), Some(right)) = (before.and_then(Value::as_array), after.as_array())
-        && left.len() == right.len()
+    if let Some((left, right)) = before
+        .and_then(Value::as_array)
+        .zip(after.as_array())
+        .filter(|(left, right)| protected.contains(path) && left.len() == right.len())
     {
         let mut changes = Vec::new();
         for (index, (a, b)) in left.iter().zip(right).enumerate() {
