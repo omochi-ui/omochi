@@ -91,8 +91,12 @@ void main() {
     'rolling back a long chain preserves sparse rows up to the last write',
     () {
       final state = DraftState({'orders': [], 'selection': 'original'});
-      DraftChange edit(String? row) => (
-        value: 'edited',
+      DraftChange edit(
+        String? row, {
+        String? requires,
+        Object value = 'edited',
+      }) => (
+        value: value,
         source: source,
         owners: [
           if (row != null)
@@ -102,11 +106,15 @@ void main() {
               row: row,
             ),
         ],
-        requires: <String>{},
+        requires: {?requires},
         size: 1,
       );
       final plan = state.restore({
-        for (var i = 1; i <= 512; i++) '/n$i/0/name': edit('/n${i - 1}/0'),
+        // Alternate child writes and direct dependencies on a picker.
+        for (var i = 1; i <= 512; i++) ...{
+          '/picker$i': edit('/n${i - 1}/0', value: ['A']),
+          '/n$i/0/name': edit('/picker$i/0', requires: '/picker$i'),
+        },
         '/orders/3/name': edit('/n512/0'),
         '/orders/2/name': edit(null),
         '/selection': edit('/orders/1'),
