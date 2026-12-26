@@ -2,7 +2,7 @@ import { SessionFault } from './browser-session.js';
 import {
   isArrayIndex,
   MAX_PATH_INDICES,
-  MAX_V1_PATH_SEGMENTS,
+  v1PointerParts,
   pointerParts,
 } from './data-model.js';
 
@@ -20,23 +20,16 @@ export const PROHIBITED_KEYS: ReadonlySet<string> = new Set([
 
 /** 1.0 ignores empty segments but still bounds the original wire string. */
 export function dataPath(path: string, modern = false): readonly string[] {
-  if (path === '' || path === '/') return [];
-  if (typeof path !== 'string' || !path.startsWith('/'))
+  let parts: string[];
+  try {
+    parts = modern ? v1PointerParts(path) : pointerParts(path);
+  } catch {
     throw new SessionFault('ProtocolError');
-  const encoder = new TextEncoder();
-  if (modern && encoder.encode(path).length > 8192)
-    throw new SessionFault('ProtocolError');
-  const decoded = pointerParts(path);
-  const parts = modern ? decoded.filter(Boolean) : decoded;
-  if (parts.length > (modern ? MAX_V1_PATH_SEGMENTS : MAX_JSON_DEPTH))
-    throw new SessionFault('ProtocolError');
+  }
+  if (parts.length > MAX_JSON_DEPTH) throw new SessionFault('ProtocolError');
   let indices = 0;
   for (const part of parts) {
-    if (
-      PROHIBITED_KEYS.has(part) ||
-      (modern && encoder.encode(part).length > 1024)
-    )
-      throw new SessionFault('ProtocolError');
+    if (PROHIBITED_KEYS.has(part)) throw new SessionFault('ProtocolError');
     if (!modern && isArrayIndex(part)) indices += Number(part);
     if (indices > MAX_PATH_INDICES) throw new SessionFault('ProtocolError');
   }
