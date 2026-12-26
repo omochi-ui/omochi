@@ -1,3 +1,4 @@
+import { draftsFor } from '../src/drafts.js';
 import { readFileSync } from 'node:fs';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
@@ -1253,8 +1254,12 @@ for (const example of cases) {
       version,
       createSurface: { ...main, components, dataModel: example.initial },
     } as const;
-    renderer.apply([create]);
-    replay.apply([create]);
+    function apply(message: Parameters<typeof renderer.apply>[0][number]) {
+      renderer.apply([message]);
+      replay.apply([message]);
+    }
+    apply(create);
+    const serverModel = replay.processor.model.getSurface('main')!.dataModel;
     const surface = renderer.processor.model.getSurface('main')!;
     const binder = new GenericBinder<{ action: () => Promise<void> }>(
       new ComponentContext(surface, 'root'),
@@ -1268,12 +1273,13 @@ for (const example of cases) {
           version,
           updateDataModel: { surfaceId: 'main', ...server },
         } as const;
-        renderer.apply([update]);
-        replay.apply([update]);
+        apply(update);
       }
-      expect(
-        replay.processor.model.getSurface('main')!.dataModel.get('/'),
-      ).toEqual(confirmed);
+      expect(serverModel.get('/')).toEqual(confirmed);
+      const drafts = draftsFor(surface.dataModel);
+      expect(drafts.confirmed).toEqual(confirmed);
+      if (JSON.stringify(confirmed) === JSON.stringify(display))
+        expect(drafts.size).toBe(0);
       expect(surface.dataModel.get('/')).toEqual(display);
       await binder.snapshot.action();
       expect(sent.splice(0)).toEqual([

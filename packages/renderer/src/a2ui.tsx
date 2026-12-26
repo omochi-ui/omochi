@@ -1,3 +1,4 @@
+import { draftsFor } from './drafts.js';
 import {
   jsonBytes,
   parseSurfaceMessage,
@@ -128,6 +129,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     (action) => {
       if (closed || applying) return;
       const surface = processor.model.getSurface(action.surfaceId);
+      if (!surface || !draftsFor(surface.dataModel).ready) return;
       try {
         assertResolvedInput(action.context);
       } catch (failure) {
@@ -192,6 +194,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     },
     apply(messages: readonly ServerMessage[], budget?: RenderBudget) {
       if (closed) throw new Error('Renderer is closed');
+      if (applying) throw new Error('Reentrant renderer update');
       let changed = false;
       applying = true;
       try {
@@ -238,6 +241,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               processor.processMessages([
                 { ...message, updateComponents: { ...update, components } },
               ]);
+              draftsFor(surface.dataModel).version++;
             } else processor.processMessages([message]);
           } else if (
             'updateDataModel' in message &&

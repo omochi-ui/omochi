@@ -17,6 +17,10 @@ import {
   type RenderBudget,
 } from '@omochi-ui/core/browser';
 
+const modelLimit = 16 * 1024 * 1024;
+const draftLimit = 4 * 1024 * 1024;
+const fieldLimit = 10000;
+
 function pointer(path: string) {
   return dataPath(path, true)
     .map((key) => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'))
@@ -28,17 +32,23 @@ function covers(parent: string, path: string) {
 }
 
 // A local edit to an ID cannot grant ownership of another record.
-function ownerChanged(
-  path: string,
-  update: string,
-  before: DataModel,
-  value: unknown,
-) {
-  if (!update.endsWith('/id') || !covers(update.slice(0, -3), path))
-    return false;
+function affectedPath(update: string, before: DataModel, value: unknown) {
   const id = (v: unknown) =>
     typeof v === 'string' || typeof v === 'number' ? v : undefined;
-  return id(before.get(update)) !== id(value);
+  return update.endsWith('/id') && id(before.get(update)) !== id(value)
+    ? update.slice(0, update.lastIndexOf('/'))
+    : update;
+}
+
+function compose(
+  base: DataModel,
+  edits: Map<string, Draft>,
+  keys: JsonKeyPolicy,
+) {
+  if (!edits.size) return base.get('/');
+  const projection = new DataModel(base.get('/'));
+  for (const [key, edit] of edits) projection.set(key, edit.value, true);
+  return materializeJson(projection.get('/'), keys);
 }
 
 function equal(a: unknown, b: unknown): boolean {
@@ -76,7 +86,7 @@ function remember(
   const bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
   let total = bytes;
   for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
-  if (total > 4 * 1024 * 1024 || (!edits.has(path) && edits.size >= 10000))
+  if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
     throw new SessionFault('CapacityExceeded');
   edits.set(path, { value: materializeJson(value, 'literal'), bytes });
 }
@@ -148,7 +158,7 @@ class SurfaceDrafts {
     path: string,
     value: unknown,
     preserveNull: boolean | undefined,
-    apply: () => DataModel,
+    apply: (replacement?: unknown) => DataModel,
   ) {
     if (this.installingRoot && path === '/') {
       this.installingRoot = false;
@@ -166,8 +176,7 @@ class SurfaceDrafts {
       true,
       'literal',
     );
-    if (plan.byteSize > 16 * 1024 * 1024)
-      throw new SessionFault('CapacityExceeded');
+    if (plan.byteSize > modelLimit) throw new SessionFault('CapacityExceeded');
     const base = this.base ?? new DataModel(this.model.get('/'));
     const edits = new Map(this.edits);
     let parent = target;
@@ -184,7 +193,11 @@ class SurfaceDrafts {
         ? edit
         : nested(edits.get(parent)!.value, target.slice(parent.length), edit),
     );
-    this.publish(base, edits, apply);
+    // Removing a local addition must also remove any placeholder parents.
+    const restore = !present && !edits.has(parent) && this.edits.has(parent);
+    this.publish(base, edits, () =>
+      apply(restore ? compose(base, edits, 'literal') : undefined),
+    );
     return this.model;
   }
 
@@ -209,49 +222,65 @@ class SurfaceDrafts {
     const confirmed =
       this.base &&
       planDataPatch(this.confirmed, path, value !== null, value, true, keys);
-    if (confirmed && confirmed.byteSize > 16 * 1024 * 1024)
+    if (confirmed && confirmed.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
-    const release = budget?.reserve(wrapperBytes + live.byteSize);
-    let extra: (() => void) | undefined;
+    const old = this.base ?? this.model;
+    const affected = affectedPath(update, old, value);
+    const invalidates = (path: string) => covers(affected, path);
+    // An ID change can restore a much larger server record. Account for
+    // the record before allocating either candidate.
+    let bytes = live.byteSize;
+    if (confirmed && affected !== update) {
+      const row = old.get(affected);
+      if (row && typeof row === 'object') {
+        const accepted = planDataPatch(
+          row,
+          '/id',
+          value !== null,
+          value,
+          true,
+          keys,
+        );
+        const visible = this.model.get(affected);
+        const replaced =
+          visible && typeof visible === 'object'
+            ? planDataPatch(visible, '/id', value !== null, value, true, keys)
+                .byteSize
+            : 0;
+        bytes += accepted.byteSize - replaced;
+      }
+    }
+    if (bytes > modelLimit) throw new SessionFault('CapacityExceeded');
+    const release = budget?.reserve(wrapperBytes + bytes);
     try {
-      const old = this.base ?? this.model;
-      const fields = [...this.fields].filter(
-        (field) =>
-          covers(update, field.path) ||
-          ownerChanged(field.path, update, old, value),
+      const fields = [...this.fields].filter((field) =>
+        invalidates(field.path),
       );
       const edits = new Map(this.edits);
-      let root = live.materialize();
-      let base: DataModel | undefined;
-      if (confirmed && update) {
-        base = new DataModel(
-          confirmed.materialize() as Record<string, unknown>,
-        );
-        let rebuild = false;
+      const base =
+        confirmed && update
+          ? new DataModel(confirmed.materialize() as Record<string, unknown>)
+          : undefined;
+      let rebuild = false;
+      if (base) {
         for (const [key, edit] of edits) {
-          if (covers(update, key) || ownerChanged(key, update, old, value)) {
+          if (invalidates(key)) {
             edits.delete(key);
             rebuild = true;
-          } else if (covers(key, update)) {
+          } else if (covers(key, affected)) {
+            const next = base.get(affected);
             remember(
               edits,
               base,
               key,
-              nested(edit.value, update.slice(key.length), value ?? undefined),
+              nested(edit.value, affected.slice(key.length), next),
             );
+            rebuild = true;
           }
         }
-        if (rebuild) {
-          // Restore from accepted server data, never by undoing old edits.
-          const projection = new DataModel(base.get('/'));
-          for (const [key, edit] of edits)
-            projection.set(key, edit.value, true);
-          const size = measureJson(projection.get('/'), keys).byteSize;
-          if (size > live.byteSize)
-            extra = budget?.reserve(size - live.byteSize);
-          root = materializeJson(projection.get('/'), keys);
-        }
       } else edits.clear();
+      const root =
+        base && rebuild ? compose(base, edits, keys) : live.materialize();
       this.publish(base, edits, () => {
         this.installingRoot = true;
         apply(root);
@@ -261,7 +290,6 @@ class SurfaceDrafts {
         }
       });
     } finally {
-      extra?.();
       release?.();
     }
   }

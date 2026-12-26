@@ -250,5 +250,44 @@
         "input": { "$local": { "a": "", "b": "" } }
       }
     ]
+  },
+  {
+    "name": "restore null after local deletion",
+    "initial": { "items": [null] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "draft" },
+        "confirmed": { "items": [null] },
+        "display": { "items": [{ "name": "draft" }] },
+        "input": { "items": [{ "name": "draft" }] }
+      },
+      {
+        "edit": { "path": "/items/0/name", "value": null },
+        "confirmed": { "items": [null] },
+        "display": { "items": [null] },
+        "input": { "items": [null] }
+      }
+    ]
+  },
+  {
+    "name": "replace owner within an edited parent",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": {
+          "path": "/items",
+          "value": [{ "id": "A", "choices": ["a", "c"] }]
+        },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      }
+    ]
   }
 ]
