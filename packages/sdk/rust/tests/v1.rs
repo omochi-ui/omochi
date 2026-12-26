@@ -469,6 +469,9 @@ fn v1_data() {
         }
         declaration.data = case["before"].as_object().unwrap().clone();
         let initial = r.render(declaration.clone()).unwrap();
+        if let Some(expected) = case.get("initialMessages") {
+            assert_eq!(json!(initial), *expected);
+        }
         let mut client = omochi_ui::A2uiSnapshot::new();
         if let Some(edit) = case.get("edit") {
             for message in &initial {

@@ -197,6 +197,40 @@ try {
   for (let i = 0; i < 100 && !save(); i++) await Bun.sleep(20);
   assert.equal(save()?.action.context.input, 'Edited');
 
+  // Replay only SDK output. Enter both local edits through live controls.
+  remove();
+  const sparse = (await fixture('data-model')).find(
+    (test) =>
+      test.name ===
+      'submit a list with multiple gaps and confirm all rows except the first gap',
+  );
+  const start = sent.length;
+  for (const message of sparse.initialMessages) send(message);
+  const enter = (index, value) =>
+    tab.evaluate(`(() => {
+    const field = document.querySelectorAll('input')[${index}];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+  })()`);
+  await waitFor("document.querySelectorAll('input').length === 3");
+  await enter(0, 'Tea');
+  await waitFor("document.querySelectorAll('input').length === 6");
+  await enter(3, 'Edited');
+  await waitFor("document.querySelectorAll('input')[3]?.value === 'Edited'");
+  for (const message of sparse.messages) send(message);
+  await waitFor(
+    "!document.querySelector('input') && document.querySelector('button')?.innerText === 'Save'",
+  );
+  const saves = () =>
+    sent.slice(start).filter((m) => m.action?.name === 'save');
+  assert.equal(saves().length, 0);
+  await tab.evaluate("document.querySelector('button').click()");
+  for (let i = 0; i < 100 && !saves().length; i++) await Bun.sleep(20);
+  assert.deepEqual(
+    saves().map((m) => m.action.context.input),
+    [sparse.expectedInputs.rows],
+  );
+
   for (const [sample, dataModel, check] of [
     [
       list,

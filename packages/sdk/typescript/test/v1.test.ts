@@ -483,6 +483,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     catalogId,
     before,
     beforeSync,
+    initialMessages,
     edit,
     rejected,
     confirmed,
@@ -508,6 +509,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     if (locals) declaration.locals = locals;
     if (root) declaration.root = root;
     const initial = r.render({ ...declaration, data: before });
+    if (initialMessages) assert.deepEqual(initial, initialMessages);
     const client = new A2uiSnapshot();
     if (edit) {
       for (const message of initial) client.apply(message);

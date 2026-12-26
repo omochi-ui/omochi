@@ -56,7 +56,10 @@ for (const message of [
   snapshot.contextMap,
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
-  ...fixture('data-model').flatMap((test) => test.messages),
+  ...fixture('data-model').flatMap((test) => [
+    ...(test.initialMessages ?? []),
+    ...test.messages,
+  ]),
 ])
   validateBasicMessage(message);
 function validateBasicMessage(message) {
