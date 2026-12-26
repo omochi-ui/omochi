@@ -131,6 +131,7 @@ enum Command {
 }
 #[derive(Subcommand)]
 enum GenerateCommand {
+    /// Generate SDK bindings with the catalog's child references and dynamic fields.
     Catalog(catalog::Options),
 }
 #[derive(Subcommand)]

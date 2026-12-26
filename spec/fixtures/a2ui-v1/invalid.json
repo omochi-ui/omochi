@@ -92,5 +92,211 @@
         }
       }
     }
+  ],
+  "declarations": [
+    {
+      "component": "List",
+      "props": {
+        "children": {
+          "componentId": "missing",
+          "path": "/rows"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "List",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/rows",
+          "nodes": [
+            {
+              "key": "card",
+              "component": "Card",
+              "props": {
+                "child": "a"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "props": {
+        "catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "@catalogId": "wrong"
+      }
+    },
+    {
+      "props": {
+        "@metadata": {},
+        "metadata": {}
+      }
+    },
+    {
+      "props": {
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+      }
+    },
+    {
+      "props": {
+        "accessibility": {
+          "label": {
+            "call": "formatString",
+            "args": {
+              "value": {
+                "call": "formatString",
+                "args": {},
+                "catalogId": "wrong"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "slots": [
+        {
+          "path": "/id",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "data": {
+        "a": null
+      }
+    },
+    {
+      "data": {
+        "": 1
+      }
+    },
+    {
+      "locals": {
+        "form": {
+          "initial": null,
+          "resetKey": "2"
+        }
+      }
+    },
+    {
+      "data": {
+        "": {
+          "flag": 1
+        }
+      }
+    },
+    {
+      "component": "Card",
+      "props": {
+        "child": ""
+      },
+      "slots": []
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "@index",
+          "args": {},
+          "returnType": "number"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Slider",
+      "props": {
+        "value": {
+          "call": "add",
+          "args": {
+            "value": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          },
+          "returnType": "number"
+        }
+      },
+      "slots": []
+    },
+    {
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "list",
+          "nodes": [
+            {
+              "key": "items",
+              "component": "List",
+              "props": {},
+              "slots": [
+                {
+                  "path": "/children",
+                  "kind": "template",
+                  "dataPath": "/items",
+                  "nodes": [
+                    {
+                      "key": "item",
+                      "component": "Card",
+                      "props": {},
+                      "slots": [
+                        {
+                          "path": "/child",
+                          "kind": "single",
+                          "nodes": [
+                            {
+                              "key": "slider",
+                              "component": "Slider",
+                              "props": {
+                                "value": {
+                                  "call": "@index",
+                                  "args": {},
+                                  "returnType": "number"
+                                },
+                                "min": 0,
+                                "max": 100
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "alias",
+              "component": "Card",
+              "props": {
+                "child": "item"
+              }
+            }
+          ]
+        }
+      ]
+    }
   ]
 }

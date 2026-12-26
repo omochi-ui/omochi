@@ -19,7 +19,54 @@ ENV = {**os.environ, "MYPYPATH": str(SDK), "PYTHONPATH": str(SDK)}
 BADGE = {
     "properties": {
         "label": {"type": "string"},
+        "id": {"type": "string"},
+        "metadata": {"type": "string"},
+        "catalogId": {"type": "string"},
+        "target": {
+            "oneOf": [
+                {
+                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+                },
+                {"enum": [None]},
+            ]
+        },
+        "title": {
+            "anyOf": [
+                {"enum": [None]},
+                {
+                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+                },
+            ]
+        },
         "tone": {"enum": ["info", "warning"]},
+        "rule": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule"
+        },
+        "caption": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"
+        },
+        "byName": {
+            "type": "object",
+            "properties": {"fixed": {"type": "string"}},
+            "additionalProperties": {
+                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+            },
+        },
+        "byChild": {
+            "allOf": [
+                {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"
+                    },
+                },
+                {
+                    "type": "object",
+                    "properties": {"selected": {"type": "string"}},
+                    "additionalProperties": {"type": "string"},
+                },
+            ]
+        },
         "self": {"type": "string"},
         "data-label": {"type": "string"},
         "details": {"type": "object", "properties": {"key": {"type": "string"}}},
@@ -99,6 +146,30 @@ def check(checker: str, directory: Path) -> None:
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="omochi-catalog-typing-") as temporary:
+        scoped = Path(temporary) / "scoped-values"
+        scoped.mkdir()
+        subprocess.run(
+            [
+                str(CLI),
+                "generate",
+                "catalog",
+                "--catalog",
+                str(ROOT / "spec/fixtures/catalog-scoped-values/catalog.json"),
+                "--python",
+                str(scoped / "catalog.py"),
+            ],
+            check=True,
+        )
+        (scoped / "positive.py").write_text(
+            (ROOT / "tests/native/fixtures/catalog-scoped-values.py").read_text()
+        )
+        (scoped / "negative.py").write_text(
+            "from catalog import PanelProps\n"
+            'invalid: PanelProps = {"binding": None}  # error: missing required fields\n'
+        )
+        for checker in ("mypy", "pyright"):
+            check(checker, scoped)
+
         rejected = Path(temporary) / "reserved-key"
         rejected.mkdir()
         outputs = [
@@ -136,7 +207,105 @@ def main() -> None:
             ("single", {"Badge": BADGE}, "TestCatalog", None),
             (
                 "multiple",
-                {"Badge": BADGE, "Empty": {"properties": {}}},
+                {
+                    "Badge": BADGE,
+                    "RequiredOnly": {
+                        "required": ["metadata", "catalogId", "accessibility", "checks"]
+                    },
+                    "Target": {
+                        "allOf": [
+                            {
+                                "properties": {"id": {}, "component": {}},
+                                "additionalProperties": {
+                                    "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId"
+                                },
+                            },
+                            {
+                                "properties": {"target": {"type": "string"}},
+                                "required": ["another"],
+                            },
+                        ]
+                    },
+                    "Product": {
+                        "properties": {
+                            "@metadata": {"type": "object"},
+                            "@catalogId": {"type": "string"},
+                            "plain": {
+                                "$ref": "https://example.com/products.json#/$defs/Child"
+                            },
+                            "caption": {
+                                "$ref": "common_types.json#/$defs/DataBinding",
+                                "properties": {"@path": {"enum": ["/title", "/name"]}},
+                            },
+                            "groups": {
+                                "type": "array",
+                                "items": {
+                                    "oneOf": [
+                                        {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "common_types.json#/$defs/Child"
+                                            },
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "componentId": {
+                                                    "$ref": "common_types.json#/$defs/Child"
+                                                },
+                                                "path": {"type": "string"},
+                                            },
+                                            "required": ["componentId", "path"],
+                                        },
+                                    ]
+                                },
+                            },
+                            "targets": {
+                                "type": "array",
+                                "items": {
+                                    "oneOf": [
+                                        {"type": "boolean"},
+                                        {"$ref": "common_types.json#/$defs/Child"},
+                                    ]
+                                },
+                            },
+                            "@accessibility": {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"
+                            },
+                            "interaction": {
+                                "allOf": [
+                                    {
+                                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Action"
+                                    },
+                                    {"type": "object", "additionalProperties": {}},
+                                ]
+                            },
+                            "binding": {
+                                "oneOf": [
+                                    {"enum": ["on", "off"]},
+                                    {
+                                        "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+                                    },
+                                ]
+                            },
+                        },
+                        "required": ["@accessibility", "@metadata", "@catalogId"],
+                    },
+                    "Mixed": {
+                        "allOf": [
+                            {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon"
+                            },
+                            {"properties": {"accessibility": {"type": "object"}}},
+                        ]
+                    },
+                    "Empty": {
+                        "properties": {
+                            "checks": {"type": "string"},
+                            "accessibility": {"type": "string"},
+                        }
+                    },
+                },
                 "TestCatalog",
                 None,
             ),
@@ -145,17 +314,32 @@ def main() -> None:
         ]:
             directory = Path(temporary) / name
             directory.mkdir()
+            (directory / "common_types.json").write_text(
+                json.dumps(
+                    {
+                        "$id": "https://a2ui.org/specification/v1_0/common_types.json",
+                        "$defs": {
+                            "Child": {"type": "string"},
+                            "DataBinding": {"type": "object"},
+                        },
+                    }
+                )
+            )
             # Exercise Pyright's own targeted suppression independently of mypy's.
             (directory / "pyrightconfig.json").write_text(
                 json.dumps(
                     {
                         "enableTypeIgnoreComments": False,
+                        "extraPaths": [str(SDK)],
                     }
                 )
             )
             (directory / "input.json").write_text(
                 json.dumps(
                     {
+                        "$id": "https://example.com/products.json",
+                        "$defs": {"Child": {"type": "string"}},
+                        "protocolVersion": "1.0",
                         "catalogId": "urn:test:typing",
                         "title": title,
                         "components": components,
@@ -193,7 +377,50 @@ def main() -> None:
             if name == "multiple":
                 positive += 'other = TestCatalogUI("other", TESTCATALOG, lambda *args: "unused")\n'
                 positive += 'other.component("Empty", key="empty")\n'
-                positive += "assert other.build().root.slots[0].nodes[0].props == {}\n"
+                positive += """from omochi_ui.reconcile import Reconciler
+other.component("Empty", key="a", accessibility="private", checks="private")
+other.component("Empty", key="x61")
+other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
+    metadata="display", catalogId="private", target="x61", title={"path": "/title"},
+    byChild={"selected": "x61", "other": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
+other.component("RequiredOnly",key="c", metadata="display", catalogId="private", accessibility={},checks=[])
+other.component("Target",key="d", target="x61",another="x61")
+from catalog import ProductProps, MixedProps
+product: ProductProps = {"@accessibility":{"label":"Hi"}, "binding":{"path":"/input"},
+    "plain":"a", "caption":{"path":"/title"}, "groups":[["a"], {"componentId":"a","path":"a"}],
+    "@metadata":{"extensions":{"sample":True}}, "@catalogId":TESTCATALOG.id, "targets":[False, "a"],
+    "interaction":{"event":{"name":"go","context":{"@call":"@index","input":{"path":"/state"}}, "userMessage":{"path":"/name"}}}}
+other.component("Product",key="e", **product)
+mixed: MixedProps = {"accessibility":{"label":{"path":"literal"}}, "@accessibility":{"label":{"path":"/label"}}}
+other.component("Mixed",key="f", **mixed)
+declaration = other.build()
+assert declaration.root.slots[0].nodes[0].props == {}
+messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
+empty = messages[1]["updateComponents"]["components"][1]
+assert empty["checks"] == empty["accessibility"] == "private"
+badge = messages[1]["updateComponents"]["components"][3]
+assert badge["byChild"] == {"selected": "x783631", "other": "x783631"}
+assert badge["target"] == "x783631" and badge["title"] == {"@path": "/title"}
+required, target, encoded, both = messages[1]["updateComponents"]["components"][4:8]
+assert required["accessibility"] == {} and required["checks"] == []
+assert required["metadata"] == "display" and required["catalogId"] == "private"
+assert target["target"] == target["another"] == "x783631"
+assert encoded["@accessibility"]["label"] == "Hi"
+assert encoded["@metadata"] == {"extensions":{"sample":True}}
+assert encoded["@catalogId"] == TESTCATALOG.id
+assert encoded["targets"] == [False, "x61"]
+assert encoded["plain"] == "a" and encoded["caption"] == {"@path":"/title"}
+assert encoded["groups"] == [["x61"], {"componentId":"x61","path":"a"}]
+assert encoded["binding"] == {"@path":"/input"}
+assert encoded["interaction"]["event"]["context"] == {"@call":"@index","input":{"@path":"/state"}}
+assert encoded["interaction"]["event"]["userMessage"] == {"@path":"/name"}
+assert both["accessibility"]["label"] == {"path":"literal"}
+assert both["@accessibility"]["label"] == {"@path":"/label"}
+assert badge["metadata"] == "display" and badge["catalogId"] == "private"
+assert badge["rule"]["condition"] == {"@path": "/valid"}
+assert badge["caption"]["label"] == {"@path": "/title"}
+assert badge["byName"] == {"selected": "x783631", "fixed": "x61", "~3": "x61"}
+"""
                 negative += 'ui.component("Empty", key="extra", label="hello")  # error: wrong overload props\n'
             (directory / "positive.py").write_text(positive)
             (directory / "negative.py").write_text(negative)

@@ -1,45 +1,80 @@
+import * as v1 from './v1.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import { DeclarationError } from './errors.js';
+import type { WireVersion } from './types.js';
 import { setOwn } from './json.js';
 import type { A2UIMessage, JsonObject, JsonValue, NodeIR } from './types.js';
 
 export class SurfaceWire {
-  constructor(readonly surfaceId: string) {}
+  constructor(
+    readonly surfaceId: string,
+    readonly version: WireVersion,
+  ) {}
 
   create(catalogId: string): A2UIMessage {
     return {
-      version: 'v0.9',
+      version: this.version,
       createSurface: {
         surfaceId: this.surfaceId,
-        catalogId,
-        sendDataModel: true,
+        catalogId:
+          this.version === '1.0' && catalogId === BASIC_CATALOG.id
+            ? v1.BASIC_V1
+            : catalogId,
+        ...(this.version === 'v0.9' ? { sendDataModel: true } : {}),
       },
     };
   }
 
   components(components: JsonObject[]): A2UIMessage {
     return {
-      version: 'v0.9',
+      version: this.version,
       updateComponents: { surfaceId: this.surfaceId, components },
     };
   }
 
   data(path: string, value?: JsonValue): A2UIMessage {
     const update: JsonObject = { surfaceId: this.surfaceId, path };
-    if (value !== undefined) update.value = value;
-    return { version: 'v0.9', updateDataModel: update };
+    if (this.version === '1.0') {
+      const parts = path.slice(1).split('/');
+      const bytes = (s: string) => new TextEncoder().encode(s).length;
+      if (
+        value === null ||
+        (path === '/' &&
+          (!value || typeof value !== 'object' || Array.isArray(value))) ||
+        bytes(path) > 8192 ||
+        parts.length > 125 ||
+        (path !== '/' &&
+          parts.some(
+            (part) =>
+              !part ||
+              bytes(part.replaceAll('~1', '/').replaceAll('~0', '~')) > 1024 ||
+              ['__proto__', 'constructor', 'prototype'].includes(part),
+          ))
+      )
+        throw new DeclarationError('unrepresentable data patch');
+    }
+    if (value !== undefined || this.version === '1.0')
+      update.value = value ?? null;
+    return { version: this.version, updateDataModel: update };
   }
 
   delete(): A2UIMessage {
-    return { version: 'v0.9', deleteSurface: { surfaceId: this.surfaceId } };
+    return {
+      version: this.version,
+      deleteSurface: { surfaceId: this.surfaceId },
+    };
   }
 }
 
-// Component ids are surface-scoped and A2UI requires the root id to be "root".
-const componentId = (_surfaceId: string, key: string): string => key;
-
 export function flatten(
-  surfaceId: string,
+  version: WireVersion,
   root: NodeIR,
+  catalogId: string,
+  sites?: WireSites,
 ): Map<string, JsonObject> {
+  const modern = version === '1.0';
+  if (modern && root.key !== 'root')
+    throw new DeclarationError('expected root component');
   const result = new Map<string, JsonObject>();
   const setPointer = (
     object: JsonObject,
@@ -50,6 +85,8 @@ export function flatten(
       .split('/')
       .slice(1)
       .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+    if (modern && ['id', 'component', '@catalogId'].includes(parts[0] ?? ''))
+      throw new DeclarationError('reserved slot');
     if (!parts.length)
       throw new Error('slot path must be a non-root JSON Pointer');
     let target: JsonObject | JsonValue[] = object;
@@ -74,15 +111,31 @@ export function flatten(
     if (Array.isArray(target)) target[Number(last)] = value;
     else setOwn(target, last, value);
   };
+  const scopes = new Map<string, v1.IndexScope>();
   const visit = (node: NodeIR): string => {
-    const id = componentId(surfaceId, node.key);
+    const scope: v1.IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+    };
+    const id = modern ? v1.componentId(node.key) : node.key;
     const value: JsonObject = {
       id,
       component: node.component,
-      ...structuredClone(node.props),
+      ...(modern
+        ? v1.properties(
+            node.props,
+            node.component,
+            catalogId === BASIC_CATALOG.id ? v1.BASIC_V1 : catalogId,
+            scope,
+            sites,
+          )
+        : structuredClone(node.props)),
     };
     for (const slot of node.slots ?? []) {
       const ids = slot.nodes.map(visit);
+      if (modern && slot.kind !== 'template')
+        for (const id of ids) scope.children.push(id);
       if (slot.kind === 'single') {
         if (ids.length !== 1)
           throw new Error(
@@ -102,9 +155,13 @@ export function flatten(
         setPointer(value, slot.path, ids);
       }
     }
+    if (modern && result.has(id))
+      throw new DeclarationError('duplicate component key ' + node.key);
+    if (modern) scopes.set(id, scope);
     result.set(id, value);
     return id;
   };
   visit(root);
+  if (modern) v1.validateIndexScopes(scopes);
   return result;
 }

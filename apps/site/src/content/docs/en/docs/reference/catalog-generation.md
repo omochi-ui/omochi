@@ -78,8 +78,36 @@ so TypeScript accepts only `"b"`. Annotation-only siblings such as `description`
 do not change the type. Partial `required`, `properties` and `items` constraints
 use an object or array type guaranteed by the reference; required fields without
 a local property definition use `unknown` in TypeScript and retain their referenced
-type through the intersection. Each side resolves relative references from its own
-source file. Python and Rust use the `allOf` approximations described below.
+type through the intersection. Python and Rust use the `allOf` approximations
+described below.
+
+A relative `$ref` uses the enclosing schema's base URI. For example, if a schema
+inside `catalog.json` declares `"$id": "schemas/card.json"`, a reference to
+`target.json` inside that schema reads `schemas/target.json`. Without a new base
+URI, the same reference reads `target.json` next to the catalog. Even when the
+catalog's root `$id` is `https://example.org/catalog.json`, the reference inside
+the bundled schema reads the local `schemas/target.json`. The CLI does not fetch
+remote schemas.
+
+For the A2UI 1.0 common types `DataBinding` and `FunctionCall`, write constraints
+on `@path` and `@call` in the schema, including in separate `allOf` branches.
+Use `path` and `call` in SDK code. The generated bindings convert these keys
+when sending the expression.
+
+For example, the following definition accepts `{ path: "/name" }` or `null` in SDK
+code. The wire key is `@path`. The `required` constraint applies to objects.
+Add `"type": "object"` alongside `anyOf` to exclude `null`.
+
+```json
+{
+  "anyOf": [
+    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+    { "enum": [null] }
+  ],
+  "properties": { "@path": { "enum": ["/name"] } },
+  "required": ["@path"]
+}
+```
 
 Property and array-item schemas also combine adjacent constraints without a `$ref`.
 For example, `anyOf` accepting strings or numbers alongside `enum: ["allowed"]`
@@ -99,6 +127,14 @@ Component-level `anyOf` and `oneOf` are unsupported, including in nested `allOf`
 layers and resolved local references. Generation reports the component and union
 keyword before modifying any output. Unions within property schemas, including
 array items and nested object properties, remain supported.
+
+A property can accept either an array of child IDs or an object with a
+`componentId` child and a `path`. The generator distinguishes those shapes.
+Use uniform `items` for a list of children, or named `properties` for a mix
+of child IDs and labels. If a nonempty `prefixItems` or `patternProperties`
+appears, the generator rejects conversions in those entries or their
+`items` or `additionalProperties` fallback before writing any files. This
+prevents a literal label from being encoded as a child ID.
 
 Python has no intersection type operator for property-level `allOf`. If all
 remaining layers generate the same Python type, that type is used (including

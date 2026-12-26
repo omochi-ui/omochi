@@ -108,5 +108,338 @@
         ]
       }
     }
-  ]
+  ],
+  "declaration": {
+    "irVersion": "2",
+    "surfaceId": "main",
+    "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+    "root": {
+      "key": "root",
+      "component": "Column",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "list",
+          "nodes": [
+            {
+              "key": "hello",
+              "component": "Text",
+              "props": {
+                "text": "Hello"
+              }
+            },
+            {
+              "key": "input:temperature",
+              "component": "Slider",
+              "props": {
+                "min": 0,
+                "max": 100,
+                "value": {
+                  "path": "/$local/form/temperature"
+                }
+              }
+            },
+            {
+              "key": "action:run",
+              "component": "Button",
+              "props": {
+                "action": {
+                  "event": {
+                    "name": "run",
+                    "context": {
+                      "input": {
+                        "temperature": {
+                          "path": "/$local/form/temperature"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "slots": [
+                {
+                  "path": "/child",
+                  "kind": "single",
+                  "nodes": [
+                    {
+                      "key": "action:run:label",
+                      "component": "Text",
+                      "props": {
+                        "text": "Run"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "data": {
+      "inputs": {}
+    },
+    "locals": {
+      "form": {
+        "initial": {
+          "temperature": 50
+        }
+      }
+    },
+    "requiredCapabilities": []
+  },
+  "references": {
+    "key": "root",
+    "component": "Column",
+    "props": {},
+    "slots": [
+      {
+        "path": "/children",
+        "kind": "list",
+        "nodes": [
+          {
+            "key": "a",
+            "component": "Text",
+            "props": {
+              "text": "a"
+            }
+          },
+          {
+            "key": "x61",
+            "component": "Card",
+            "props": {
+              "child": "a"
+            }
+          },
+          {
+            "key": "b",
+            "component": "Button",
+            "props": {
+              "child": "x61",
+              "action": {
+                "event": {
+                  "name": "tap",
+                  "context": {
+                    "path": "literal"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "key": "d",
+            "component": "DateTimeInput",
+            "props": {
+              "value": "",
+              "label": {
+                "path": "/label"
+              }
+            }
+          },
+          {
+            "key": "l",
+            "component": "List",
+            "props": {},
+            "slots": [
+              {
+                "path": "/children",
+                "kind": "template",
+                "dataPath": "/items",
+                "nodes": [
+                  {
+                    "key": "s",
+                    "component": "Slider",
+                    "props": {
+                      "min": 0,
+                      "max": 100,
+                      "value": {
+                        "call": "@index",
+                        "args": {},
+                        "returnType": "number"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expectedReferences": [
+    {
+      "id": "x61",
+      "component": "Text",
+      "text": "a"
+    },
+    {
+      "id": "x783631",
+      "component": "Card",
+      "child": "x61"
+    },
+    {
+      "id": "x62",
+      "component": "Button",
+      "child": "x783631",
+      "action": {
+        "event": {
+          "name": "tap",
+          "context": {
+            "path": "literal"
+          }
+        }
+      }
+    },
+    {
+      "id": "x64",
+      "component": "DateTimeInput",
+      "value": "",
+      "label": {
+        "@path": "/label"
+      }
+    },
+    {
+      "id": "x73",
+      "component": "Slider",
+      "min": 0,
+      "max": 100,
+      "value": {
+        "@call": "@index",
+        "args": {}
+      }
+    },
+    {
+      "id": "x6c",
+      "component": "List",
+      "children": {
+        "componentId": "x73",
+        "path": "/items"
+      }
+    },
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "x61",
+        "x783631",
+        "x62",
+        "x64",
+        "x6c"
+      ]
+    }
+  ],
+  "custom": {
+    "props": {
+      "label": "Badge",
+      "dynamic": {
+        "path": "/title"
+      },
+      "@accessibility": {
+        "label": {
+          "path": "/title"
+        }
+      },
+      "children": [
+        "a"
+      ],
+      "meta": {
+        "path": "literal"
+      },
+      "metadata": "display",
+      "@metadata": {
+        "extensions": {
+          "sample": true
+        }
+      },
+      "@catalogId": "urn:test:catalog",
+      "targets": ["a", false, 2],
+      "panels": [
+        {
+          "child": "a",
+          "title": {
+            "path": "/title"
+          }
+        }
+      ],
+      "action": {
+        "event": {
+          "name": "tap",
+          "context": {
+            "@call": "@index",
+            "input": {
+              "path": "/title"
+            }
+          }
+        }
+      },
+      "accessibility": {
+        "label": "a"
+      },
+      "checks": [
+        {
+          "condition": {
+            "path": "literal"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "id": "x62",
+      "component": "Badge",
+      "label": "Badge",
+      "dynamic": {
+        "@path": "/title"
+      },
+      "@accessibility": {
+        "label": {
+          "@path": "/title"
+        }
+      },
+      "children": [
+        "x61"
+      ],
+      "meta": {
+        "path": "literal"
+      },
+      "metadata": "display",
+      "@metadata": {
+        "extensions": {
+          "sample": true
+        }
+      },
+      "@catalogId": "urn:test:catalog",
+      "targets": ["x61", false, 2],
+      "panels": [
+        {
+          "child": "x61",
+          "title": {
+            "@path": "/title"
+          }
+        }
+      ],
+      "action": {
+        "event": {
+          "name": "tap",
+          "context": {
+            "@call": "@index",
+            "input": {
+              "@path": "/title"
+            }
+          }
+        }
+      },
+      "accessibility": {
+        "label": "x61"
+      },
+      "checks": [
+        {
+          "condition": {
+            "path": "literal"
+          }
+        }
+      ]
+    }
+  }
 }
