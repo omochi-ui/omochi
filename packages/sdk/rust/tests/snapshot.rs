@@ -159,3 +159,28 @@ fn validated_replacements_check_every_entry_and_keep_first_id_order() {
     );
     assert_eq!(snapshot.messages().len(), 1);
 }
+
+#[test]
+fn composing_local_writes_leaves_replay_untouched_and_limits_total_gaps() {
+    use omochi_ui::data_path::overlay_model;
+    let mut snapshot = A2uiSnapshot::new();
+    let initial = json!({"rows":[{"note":"confirmed"}]});
+    snapshot
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":"test","dataModel":initial
+        }}))
+        .unwrap();
+    let replay = snapshot.messages();
+    let model = snapshot.data_model("main").unwrap();
+    let value = json!("draft");
+    let visible = overlay_model(
+        model.clone(),
+        [("/rows/2/note", &value), ("/rows/0/note", &Value::Null)],
+    )
+    .unwrap();
+    assert_eq!(visible, json!({"rows":[{},null,{"note":"draft"}]}));
+    let paths: Vec<_> = (0..11).map(|i| format!("/group{i}/10000")).collect();
+    assert!(overlay_model(model.clone(), paths.iter().map(|p| (p.as_str(), &value))).is_err());
+    assert_eq!(model, &initial);
+    assert_eq!(snapshot.messages(), replay);
+}

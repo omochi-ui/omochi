@@ -1,4 +1,6 @@
 //! Validate patch paths before SDK snapshot code can allocate sparse arrays.
+#[doc(hidden)]
+pub use crate::snapshot::overlay_model;
 use serde_json::Value;
 use std::io;
 

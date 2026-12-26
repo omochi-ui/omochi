@@ -43,10 +43,11 @@ fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
     let tree = panel.tree("main").unwrap();
     let handle = panel.handle();
     let field = &tree.children[0].key;
-    let button = &tree.children[1].key;
+    check(&panel, "A", json!(["a", "b"]));
     handle
         .edit_instance("main", field, json!(["a", "c"]))
         .unwrap();
+    check(&panel, "A", json!(["a", "c"]));
     panel
         .apply(&patch("/items/0/choices/0", json!("d")))
         .unwrap();
@@ -64,6 +65,9 @@ fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
             .is_err()
     );
     check(&panel, "A", json!(["d", "c"]));
+    let current = panel.tree("main").unwrap();
+    let field = &current.children[0].key;
+    let button = &current.children[1].key;
     panel.apply(&patch("/items/0/id", json!("B"))).unwrap();
     check(&panel, "B", json!(["d", "b"]));
     assert!(handle.activate_instance("main", button).is_err());
@@ -73,8 +77,8 @@ fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
 #[test]
 fn identical_server_root_revokes_mounted_instances_and_discards_drafts() {
     let mut panel = panel();
-    let tree = panel.tree("main").unwrap();
     panel.edit("main", "picker", json!(["c"])).unwrap();
+    let tree = panel.tree("main").unwrap();
     panel
         .apply(&patch(
             "/",

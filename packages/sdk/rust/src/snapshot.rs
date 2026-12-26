@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
@@ -156,10 +157,11 @@ fn assign(
 }
 
 fn update_at_pointer(
-    root: Option<&Value>,
+    root: Option<Cow<'_, Value>>,
     path: &str,
     value: Option<Value>,
     modern: bool,
+    remaining: &mut usize,
 ) -> Result<Option<Value>> {
     if path.len() > 8192 {
         return Err(Error::Protocol("path too long".into()));
@@ -181,7 +183,6 @@ fn update_at_pointer(
     if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
         return Err(Error::Protocol("path limit exceeded".into()));
     }
-    let mut remaining = 100_000;
     let check_index = |part: &str| -> Result<usize> {
         let invalid = || Error::Protocol("array index limit exceeded".into());
         if part.len() > 6 {
@@ -195,7 +196,7 @@ fn update_at_pointer(
         Ok(index)
     };
     let mut result = match root {
-        Some(existing) if is_container(existing) => existing.clone(),
+        Some(existing) if is_container(&existing) => existing.into_owned(),
         _ if !modern && is_array_index(&parts[0]) => Value::Array(Vec::new()),
         _ => Value::Object(Map::new()),
     };
@@ -210,14 +211,14 @@ fn update_at_pointer(
             };
             if modern && !child.is_some_and(is_container) {
                 if value.is_none() {
-                    return Ok(root.cloned().or_else(|| Some(serde_json::json!({}))));
+                    return Ok(Some(result));
                 }
                 if child.is_some_and(|v| !v.is_null()) {
                     return Err(Error::Protocol("cannot traverse scalar".into()));
                 }
             }
             let next_is_index = is_array_index(&parts[index + 1]);
-            current = descend(current, &parts[index], next_is_index, &mut remaining)?;
+            current = descend(current, &parts[index], next_is_index, remaining)?;
         }
         let last = parts.last().unwrap();
         if current.is_array() {
@@ -228,9 +229,31 @@ fn update_at_pointer(
                 ));
             }
         }
-        assign(current, last, value, &mut remaining)?;
+        assign(current, last, value, remaining)?;
     }
     Ok(Some(result))
+}
+
+/// Apply validated 1.0 bindings to one detached candidate, sharing the sparse
+/// allocation budget across all writes. No intermediate model is published.
+#[doc(hidden)]
+pub fn overlay_model<'a>(
+    mut root: Value,
+    edits: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> Result<Value> {
+    let mut remaining = 100_000;
+    for (path, value) in edits {
+        root = update_at_pointer(
+            Some(Cow::Owned(root)),
+            path,
+            (!value.is_null()).then(|| value.clone()),
+            true,
+            &mut remaining,
+        )?
+        .ok_or_else(|| Error::Protocol("missing data model".into()))?;
+    }
+    depth(&root, 3)?;
+    Ok(root)
 }
 
 pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
@@ -1071,6 +1094,12 @@ impl A2uiSnapshot {
         Ok(next)
     }
 
+    /// Borrow an accepted model without replaying or copying its components.
+    #[doc(hidden)]
+    pub fn data_model(&self, id: &str) -> Option<&Value> {
+        self.surfaces[self.index_of(id)?].1.data.as_ref()
+    }
+
     pub fn version(&self, id: &str) -> Option<&str> {
         self.surfaces[self.index_of(id)?].1.create["version"].as_str()
     }
@@ -1183,7 +1212,13 @@ impl A2uiSnapshot {
                     value = value.filter(|v| !v.is_null());
                 }
                 let surface = self.surface_mut(id)?;
-                let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
+                let candidate = update_at_pointer(
+                    surface.data.as_ref().map(Cow::Borrowed),
+                    path,
+                    value,
+                    modern,
+                    &mut 100_000,
+                )?;
                 if modern {
                     if let Some(v) = &candidate {
                         depth(v, 3)?;
