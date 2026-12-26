@@ -1,4 +1,5 @@
 import { basicCatalog as synchronousBasic } from '@a2ui/web_core/catalogs/basic/v1';
+import { templateIndex } from './templates.js';
 import { draftsFor } from './drafts.js';
 import {
   createFunctionImplementation,
@@ -190,9 +191,22 @@ export function guardActionInput(
       calls ||=
         !implementation ||
         implementation !== synchronousBasic.functions.get(value['@call']);
+      const name = value['@call'];
+      // Validate the entire offset, including nested call results. Omission
+      // is the only case in which the system function may default to zero.
+      if (name === '@index' && !('catalogId' in value)) {
+        changed = true;
+        const args =
+          'args' in value &&
+          value.args &&
+          typeof value.args === 'object' &&
+          'offset' in value.args
+            ? { offset: binding(guard(value.args.offset), name) }
+            : {};
+        return { '@call': templateIndex.name, catalogId, args };
+      }
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
-      const name = value['@call'];
       if (name === 'formatString' && 'value' in value.args) {
         const template = value.args.value;
         if (
@@ -203,17 +217,6 @@ export function guardActionInput(
         )
           templates.add(template['@path']);
         else interpolationReads(template, reads);
-      }
-      // Validate the entire offset, including nested call results. Omission
-      // is the only case in which the system function may default to zero.
-      if (name === '@index' && 'offset' in value.args) {
-        return {
-          ...value,
-          args: {
-            ...value.args,
-            offset: binding(guard(value.args.offset), name),
-          },
-        };
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.

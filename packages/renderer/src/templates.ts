@@ -6,12 +6,14 @@ import {
   V10_CHILD_REF_OPTIONS,
   type Catalog,
   type ComponentApi,
+  type DataContext,
 } from '@a2ui/web_core';
 import {
   A2uiRow,
   A2uiColumn,
   A2uiList,
 } from '@a2ui/web_core/catalogs/basic/v1';
+import { IndexImplementation } from '@a2ui/web_core/v1_0';
 import { z } from 'zod';
 import { pointer } from './drafts.js';
 
@@ -53,10 +55,62 @@ export function withTemplateRows<T extends ComponentApi>(
     return { ...api, schema };
   });
   if (!adapted) return catalog;
-  return Object.assign(catalog.copyWith({ components }), {
-    invoker: catalog.invoker,
-  });
+  const invoker: typeof catalog.invoker = (name, args, context, signal) => {
+    const scope =
+      name === 'formatString' &&
+      typeof args.value === 'string' &&
+      args.value.includes('@index')
+        ? indexedContext(context)
+        : context;
+    return scope && catalog.invoker(name, args, scope, signal);
+  };
+  return Object.assign(catalog.copyWith({ components }), { invoker });
 }
+
+// Web Core infers @index from a numeric last path segment. Map keys
+// identify the row but never encode its display position. Cache one lookup
+// per collection signal value, which Web Core replaces on every update.
+const positions = new WeakMap<object, Map<string, number>>();
+function indexedContext(context: DataContext) {
+  if (context.path === '/' || context.explicitIndex !== undefined)
+    return context;
+  const row = pointer(context.path);
+  const base = row.slice(0, row.lastIndexOf('/'));
+  const rows = getValue(context.dataModel.getSignal(base || '/'));
+  // A removed row's passive labels can re-evaluate before NodeResolver
+  // unmounts them. There is no current index for these labels.
+  if (
+    context.parent &&
+    context.isPassiveEvaluation &&
+    context.dataModel.get(row) === undefined &&
+    !(Array.isArray(rows) && /^\d+$/.test(row.slice(base.length + 1)))
+  )
+    return;
+  if (!rows || typeof rows !== 'object' || Array.isArray(rows)) return context;
+  let order = positions.get(rows);
+  if (!order) {
+    order = new Map();
+    for (const path of templateRows(base, rows)) order.set(path, order.size);
+    positions.set(rows, order);
+  }
+  const index = order.get(row);
+  return index === undefined ? context : context.nested('.', index);
+}
+
+// System calls bypass the catalog invoker. Forward direct uses to the same
+// implementation with the same scope as formatString's embedded calls.
+export const templateIndex = {
+  ...IndexImplementation,
+  name: 'omochiTemplateIndex',
+  execute(
+    args: Record<string, unknown>,
+    context: DataContext,
+    signal?: AbortSignal,
+  ) {
+    const scope = indexedContext(context);
+    return scope && IndexImplementation.execute(args, scope, signal);
+  },
+};
 
 export const templateChildren = createFunctionImplementation(
   {

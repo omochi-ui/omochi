@@ -33,6 +33,10 @@ function render(
       <SurfaceView processor={renderer.processor} surfaceId="main" />,
     ),
   );
+  const errors: string[] = [];
+  renderer.processor.model.getSurface('main')!.onError.subscribe((error) => {
+    errors.push(error.message);
+  });
   const settle = () =>
     Promise.all(
       [
@@ -43,6 +47,7 @@ function render(
     );
   return {
     container,
+    errors,
     settle,
     sent,
     replace(next: typeof components) {
@@ -253,6 +258,82 @@ test('mounted map rows bind escaped keys and react to collection changes', async
   view.update('/items', { soda: { name: 'Soda' } });
   await view.save(0, 'Soda');
 });
+
+for (const [first, second] of [
+  ['tea/~', 'coffee'],
+  ['17', '42'],
+] as const) {
+  test(`map template indices use display order for ${first} and ${second}`, async (t) => {
+    const message = {
+      '@call': 'formatString',
+      args: { value: 'Row: ${@index()}' },
+    };
+    const view = render(
+      [
+        template('root', 'row', '/items'),
+        {
+          id: 'row',
+          component: 'Column',
+          children: ['position', 'ordinal', 'save'],
+        },
+        { id: 'position', component: 'Text', text: message },
+        {
+          id: 'ordinal',
+          component: 'Text',
+          text: {
+            '@call': 'formatNumber',
+            args: { value: { '@call': '@index', args: {} } },
+          },
+        },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: {
+              name: 'save',
+              userMessage: message,
+              context: {
+                input: { '@path': 'name' },
+                position: { '@call': '@index', args: {} },
+                offset: { '@call': '@index', args: { offset: 2 } },
+              },
+            },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Save' },
+      ],
+      { items: { [first]: { name: 'Tea' }, [second]: { name: 'Coffee' } } },
+    );
+    t.after(view.dispose);
+    const check = async (index: number) => {
+      await view.settle();
+      const row = view.container.querySelectorAll('[role=listitem]')[index]!;
+      const count = view.sent.length;
+      row.querySelector('button')!.click();
+      await Promise.resolve();
+      expect(view.sent).toHaveLength(count + 1);
+      expect(view.sent.at(-1)).toMatchObject({
+        action: {
+          userMessage: 'Row: ' + index,
+          context: { input: 'Coffee', position: index, offset: index + 2 },
+        },
+      });
+      expect(row.textContent).toContain('Row: ' + index);
+      expect(
+        [...row.querySelectorAll('span')].some(
+          (span) => span.textContent === String(index),
+        ),
+      ).toBe(true);
+    };
+    await check(1);
+    view.update('/items', { [second]: { name: 'Coffee' } });
+    await check(0);
+    view.update('/items', [{ name: 'Tea' }, { name: 'Coffee' }]);
+    await check(1);
+    expect(view.errors).toEqual([]);
+  });
+}
 
 test('a labelled Row or Column renders a single accessible group', (t) => {
   for (const component of ['Row', 'Column']) {
