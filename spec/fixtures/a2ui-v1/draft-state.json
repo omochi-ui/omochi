@@ -414,5 +414,117 @@
         }
       }
     ]
+  },
+  {
+    "name": "ambiguous row replaced under an edited list",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": {
+          "path": "/items",
+          "value": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0", "value": { "n": 2, "note": "x" } },
+        "confirmed": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "deleting an absent branch does not duplicate a row",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 1, "note": "x", "detail": {} }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x", "detail": {} }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0/detail/missing", "value": null },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x", "detail": {} }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "draft", "detail": {} }
+          ]
+        }
+      }
+    ]
   }
 ]
