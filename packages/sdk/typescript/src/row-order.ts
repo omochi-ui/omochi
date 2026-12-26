@@ -3,13 +3,20 @@ import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
 type Change = { path: string; value?: JsonValue };
+export function rowId(value: JsonValue | undefined): JsonValue | undefined {
+  const id =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? value.id
+      : undefined;
+  return typeof id === 'string' || typeof id === 'number' ? id : undefined;
+}
+
 function identity(row: JsonValue) {
   if (
     !row ||
     typeof row !== 'object' ||
     Array.isArray(row) ||
-    typeof row.id === 'string' ||
-    typeof row.id === 'number'
+    rowId(row) !== undefined
   )
     return;
   // JSON object member order is not part of a row's identity.
@@ -96,13 +103,7 @@ export function orderRows(
   rows.forEach((row, index) => put(index, row));
   // Stable identified rows cannot collide here. Keep their validated
   // inner order without counting them towards the search budget.
-  const fixed = before.map(
-    (row) =>
-      row &&
-      typeof row === 'object' &&
-      !Array.isArray(row) &&
-      (typeof row.id === 'string' || typeof row.id === 'number'),
-  );
+  const fixed = before.map((row) => rowId(row) !== undefined);
   const ops = changes.map((change) => {
     const fields = change.path.slice(path.length + 1).split('/');
     const index = Number(fields.shift());
@@ -113,10 +114,36 @@ export function orderRows(
       fixed[index] = false;
     return { index, keys };
   });
-  const active: number[] = [],
-    independent: number[] = [];
-  ops.forEach(({ index }, i) => (fixed[index] ? independent : active).push(i));
-  if (!active.length) return changes;
+  // Two rows with different untouched fields can never collide.
+  // Search each group separately, preserving the slots of unrelated writes.
+  const changed = new Set<string | undefined>(ops.map((op) => op.keys[0]));
+  const groups = new Map<string | undefined, number[]>();
+  let group: number[] = [];
+  let last = -1;
+  ops.forEach(({ index }, i) => {
+    if (fixed[index]) return;
+    if (last !== index) {
+      const row = before[index];
+      const key =
+        !changed.has(undefined) &&
+        row &&
+        typeof row === 'object' &&
+        !Array.isArray(row)
+          ? identity(
+              Object.fromEntries(
+                Object.entries(row).filter(([k]) => !changed.has(k)),
+              ),
+            )
+          : changed.has(undefined)
+            ? undefined
+            : '{}';
+      group = groups.get(key) ?? [];
+      groups.set(key, group);
+      last = index;
+    }
+    group.push(i);
+  });
+  let active: number[] = [];
   const done = new Set<number>();
   const order: number[] = [];
   function remove(index: number) {
@@ -173,25 +200,24 @@ export function orderRows(
     failed.add(mask);
     return false;
   }
-  if (active.length <= 10) search(0);
-  else {
-    let pending = active;
-    for (let pass = 0; pending.length && pass < 32; pass++) {
-      const blocked = pending.filter((i) => !advance(i));
-      if (blocked.length === pending.length) break;
-      pending = blocked.reverse();
+  const result = changes.slice();
+  for (active of groups.values()) {
+    failed.clear();
+    order.length = 0;
+    if (active.length <= 10) search(0);
+    else {
+      let pending = active;
+      for (let pass = 0; pending.length && pass < 32; pass++) {
+        const blocked = pending.filter((i) => !advance(i));
+        if (blocked.length === pending.length) break;
+        pending = blocked.reverse();
+      }
     }
+    if (order.length !== active.length)
+      throw new DeclarationError('ambiguous intermediate array rows');
+    active.forEach((slot, i) => {
+      result[slot] = changes[order[i]!]!;
+    });
   }
-  if (order.length !== active.length)
-    throw new DeclarationError('ambiguous intermediate array rows');
-  const result: Change[] = [];
-  let cursor = 0;
-  for (const i of order) {
-    while (cursor < independent.length && independent[cursor]! < i)
-      result.push(changes[independent[cursor++]!]!);
-    result.push(changes[i]!);
-  }
-  while (cursor < independent.length)
-    result.push(changes[independent[cursor++]!]!);
   return result;
 }

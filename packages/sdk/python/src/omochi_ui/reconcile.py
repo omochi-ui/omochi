@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
@@ -20,6 +21,15 @@ from .wire import (
 __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 
+class _Owner(NamedTuple):
+    template: str
+    binding: str
+    row: str
+
+
+_Chain = tuple[_Owner, ...]
+
+
 @dataclass(slots=True)
 class _InputHistory:
     # Possible writes, never user values. A sparse write to index n
@@ -28,7 +38,16 @@ class _InputHistory:
     rows: set[str] = field(default_factory=set)
     ranges: dict[str, dict[str, int]] = field(default_factory=dict)
     # Absolute bindings can outlive the template rows that supplied them.
-    owners: dict[str, set[str]] = field(default_factory=dict)
+    owners: dict[str, set[_Chain]] = field(default_factory=dict)
+
+    def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
+        # Each occurrence has its own chain, including standalone editors.
+        for path, chains in list(self.owners.items()):
+            chains.difference_update({c for c in chains if any(map(expired, c))})
+            if not chains:
+                self.paths.discard(path)
+            if path not in self.paths:
+                del self.owners[path]
 
 
 @dataclass(slots=True)
@@ -106,16 +125,18 @@ def _bindings(
     # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
     created: set[str] = set()
-    templates: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    templates: dict[str, list[tuple[str, _Chain, str, str]]] = {}
     new_rows: dict[str, set[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
-    pending: list[tuple[str, str, tuple[str, ...]]] = [("root", "", ())]
-    visited: set[tuple[str, str, tuple[str, ...]]] = set()
+    pending: list[tuple[str, str, _Chain]] = [("root", "", ())]
+    visited: set[tuple[str, str, _Chain]] = set()
 
-    def visit_row(target: str, row: str, owners: tuple[str, ...]) -> None:
+    def visit_row(
+        target: str, row: str, owners: _Chain, template: str, binding: str
+    ) -> None:
         paths.add(row)
         created.add(row)
-        pending.append((target, row, owners + (row,)))
+        pending.append((target, row, owners + (_Owner(template, binding, row),)))
 
     def mark_row(collection: str, row: str) -> None:
         created.add(row)
@@ -123,8 +144,8 @@ def _bindings(
         if row in extra:
             return
         extra.add(row)
-        for target, owners in templates.get(collection, []):
-            visit_row(target, row, owners)
+        for target, owners, template, binding in templates.get(collection, []):
+            visit_row(target, row, owners, template, binding)
 
     # A confirmation list may outlive the editor that introduced the row.
     for row in inherited:
@@ -150,9 +171,7 @@ def _bindings(
             binding = _resolve(base, scope.binding)
             paths.add(binding)
             if history is not None:
-                for owner in owners:
-                    if not binding.startswith(owner + "/"):
-                        history.owners.setdefault(binding, set()).add(owner)
+                history.owners.setdefault(binding, set()).add(owners)
             if (
                 history is not None
                 and not scope.binding.startswith("/")
@@ -197,21 +216,21 @@ def _bindings(
             if prefix == "/$local" or prefix.startswith("/$local/"):
                 pending.append((target, "/$local", owners))
                 continue
-            templates.setdefault(prefix, []).append((target, owners))
+            templates.setdefault(prefix, []).append((target, owners, key, path))
             for row in new_rows.get(prefix, set()):
-                visit_row(target, row, owners)
+                visit_row(target, row, owners, key, path)
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 for i in range(len(rows)):
                     row = f"{prefix}/{i}"
-                    pending.append((target, row, owners + (row,)))
+                    pending.append((target, row, owners + (_Owner(key, path, row),)))
             elif isinstance(rows, dict):
                 for name in rows:
                     if not name:
                         continue
                     segment = name.replace("~", "~0").replace("/", "~1")
                     row = f"{prefix}/{segment}"
-                    pending.append((target, row, owners + (row,)))
+                    pending.append((target, row, owners + (_Owner(key, path, row),)))
     return paths, submitted, created
 
 
@@ -299,14 +318,26 @@ def _protect_inputs(
         protected.update(
             "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
         )
+
+    def rebound(owner: _Owner) -> bool:
+        scope = scopes.get(owner.template)
+        return bool(
+            scope
+            and scope.templates
+            and all(path != owner.binding for _, path in scope.templates)
+        )
+
     parents: set[str] = set()
     for path in protected:
         if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
             continue
         parents.add("")
-        for owner in inputs.owners.get(path, set()):
-            parents.add(owner)
-            parents.update(_ancestors(owner))
+        for chain in inputs.owners.get(path, set()):
+            if any(map(rebound, chain)):
+                raise DeclarationError("replacement would rebind an input")
+            for owner in chain:
+                parents.add(owner.row)
+                parents.update(_ancestors(owner.row))
         for parent in _ancestors(path):
             if (
                 _indexed_below(path, parent)
@@ -315,6 +346,7 @@ def _protect_inputs(
             ):
                 raise DeclarationError("draft parent may already be an array")
             parents.add(parent)
+    inputs.prune_owners(rebound)
     return _InputProtection(parents, inputs)
 
 
@@ -332,6 +364,7 @@ def _finish_inputs(
                 or row_id({"id": value}) is not ...
             ):
                 writes.add(parent)
+    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
     count = size = 0
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
         for path in list(paths):
@@ -343,13 +376,11 @@ def _finish_inputs(
             else:
                 count += 1
                 size += len(path.encode())
-    for path, owners in list(inputs.owners.items()):
-        owners.difference_update({row for row in owners if _submits_path(writes, row)})
-        if path not in inputs.paths or not owners:
-            del inputs.owners[path]
-        else:
-            count += len(owners)
-            size += sum(len(row.encode()) for row in owners)
+    for chains in inputs.owners.values():
+        for chain in chains:
+            for owner in chain:
+                count += 3
+                size += sum(len(part.encode()) for part in owner)
     for fields in inputs.ranges.values():
         count += len(fields)
         size += sum(len(suffix.encode()) for suffix in fields)
@@ -561,10 +592,13 @@ class Reconciler:
                                 del paths[path]
                             else:
                                 paths.remove(path)
-                for path, owners in list(history.owners.items()):
-                    owners.difference_update(
-                        {row for row in owners if not same_record(row)}
+                history.prune_owners(
+                    lambda owner: (
+                        not same_record(owner.row)
+                        or (
+                            _lookup(surface.data, owner.row) is not ...
+                            and _lookup(data, owner.row) is ...
+                        )
                     )
-                    if not owners or path not in history.paths:
-                        del history.owners[path]
+                )
             surface.data = deepcopy(data)

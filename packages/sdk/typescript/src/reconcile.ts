@@ -4,7 +4,7 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
-import { orderRows } from './row-order.js';
+import { orderRows, rowId } from './row-order.js';
 import type { IndexScope } from './v1.js';
 import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
@@ -18,12 +18,20 @@ import type {
 
 // Keep possible writes, never the user's values. A sparse write to index n
 // mounts rows [length, n) with the same relative template fields.
+type Owner = { template: string; binding: string; row: string };
+type Template = {
+  target: string;
+  owners: Owner[];
+  template: string;
+  binding: string;
+};
+
 interface InputHistory {
   paths: Set<string>;
   rows: Set<string>;
   ranges: Map<string, Map<string, number>>;
   // Absolute bindings can outlive the template rows that supplied them.
-  owners: Map<string, Set<string>>;
+  owners: Map<string, Map<string, Owner[]>>;
 }
 
 function emptyInputs(): InputHistory {
@@ -134,17 +142,20 @@ function inputPaths(
   // A picker or a write below a collection can populate it. Visit
   // its templates whether we found the template or the input first.
   const created = new Set<string>();
-  const templates = new Map<string, [string, string[]][]>();
+  const templates = new Map<string, Template[]>();
   const newRows = new Map<string, Set<string>>();
   // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
-  const pending: [string, string, string[]][] = [['root', '', []]];
+  const pending: [string, string, Owner[]][] = [['root', '', []]];
   let occurrences = 0;
 
-  function visitRow(target: string, row: string, owners: string[]) {
+  function mount({ target, owners, template, binding }: Template, row: string) {
+    pending.push([target, row, [...owners, { template, binding, row }]]);
+  }
+  function visitRow(edge: Template, row: string) {
     paths.add(row);
     created.add(row);
-    pending.push([target, row, [...owners, row]]);
+    mount(edge, row);
   }
   function rowsFor(collection: string) {
     let rows = newRows.get(collection);
@@ -159,8 +170,7 @@ function inputPaths(
     const rows = rowsFor(collection);
     if (rows.has(row)) return;
     rows.add(row);
-    for (const [target, owners] of templates.get(collection) ?? [])
-      visitRow(target, row, owners);
+    for (const edge of templates.get(collection) ?? []) visitRow(edge, row);
   }
   // A confirmation list may outlive the editor that introduced the row.
   for (const row of inherited)
@@ -187,12 +197,9 @@ function inputPaths(
       const bound = resolve(base, scope.binding);
       paths.add(bound);
       if (history) {
-        for (const owner of owners) {
-          if (bound.startsWith(owner + '/')) continue;
-          const rows = history.owners.get(bound) ?? new Set<string>();
-          rows.add(owner);
-          history.owners.set(bound, rows);
-        }
+        const chains = history.owners.get(bound) ?? new Map<string, Owner[]>();
+        chains.set(JSON.stringify(owners), owners);
+        history.owners.set(bound, chains);
       }
       if (history && !scope.binding.startsWith('/')) {
         const row = arrayRow(base);
@@ -238,22 +245,22 @@ function inputPaths(
         continue;
       }
       const targets = templates.get(prefix) ?? [];
-      targets.push([target, owners]);
+      const edge = { target, owners, template: id, binding: path };
+      targets.push(edge);
       templates.set(prefix, targets);
-      for (const row of newRows.get(prefix) ?? [])
-        visitRow(target, row, owners);
+      for (const row of newRows.get(prefix) ?? []) visitRow(edge, row);
       const rows = lookup(data, prefix);
       if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++) {
           const row = prefix + '/' + i;
-          pending.push([target, row, [...owners, row]]);
+          mount(edge, row);
         }
       } else if (object(rows)) {
         for (const key of Object.keys(rows)) {
           if (!key) continue;
           const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
           const row = prefix + '/' + segment;
-          pending.push([target, row, [...owners, row]]);
+          mount(edge, row);
         }
       }
     }
@@ -295,7 +302,7 @@ function protectInputs(
   for (const [path, fields] of previous.inputs.ranges)
     inputs.ranges.set(path, new Map(fields));
   for (const [path, rows] of previous.inputs.owners)
-    inputs.owners.set(path, new Set(rows));
+    inputs.owners.set(path, new Map(rows));
   const old = inputPaths(
     previous.components,
     previous.scopes,
@@ -342,13 +349,21 @@ function protectInputs(
         if (index >= start && index < end) include(index);
     }
   }
+  const rebound = ({ template, binding }: Owner) => {
+    const edges = scopes.get(template)?.templates;
+    return !!edges?.length && !edges.some(([, path]) => path === binding);
+  };
   const parents = new Set<string>();
   function protect(path: string) {
     if (!equal(lookup(previous.data, path), lookup(data, path))) return;
     parents.add('');
-    for (const owner of inputs.owners.get(path) ?? []) {
-      parents.add(owner);
-      for (const parent of ancestorsOf(owner)) parents.add(parent);
+    for (const chain of inputs.owners.get(path)?.values() ?? []) {
+      if (chain.some(rebound))
+        throw new DeclarationError('replacement would rebind an input');
+      for (const { row } of chain) {
+        parents.add(row);
+        for (const parent of ancestorsOf(row)) parents.add(parent);
+      }
     }
     for (const parent of ancestorsOf(path)) {
       if (
@@ -366,7 +381,19 @@ function protectInputs(
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+  pruneOwners(inputs, rebound);
   return { parents, inputs };
+}
+
+// Each occurrence has its own chain. Losing any enclosing row retires
+// that occurrence, but another row or a standalone editor may still write.
+function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
+  for (const [path, chains] of inputs.owners) {
+    for (const [key, chain] of chains)
+      if (chain.some(expired)) chains.delete(key);
+    if (!chains.size) inputs.paths.delete(path);
+    if (!inputs.paths.has(path)) inputs.owners.delete(path);
+  }
 }
 
 // A screen change alone retires nothing. Prune only paths overwritten by
@@ -388,6 +415,7 @@ function finishInputs(
     )
       writes.add(parent);
   }
+  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
   let count = 0,
     size = 0;
   const encoder = new TextEncoder();
@@ -401,19 +429,15 @@ function finishInputs(
       if (submitsPath(writes, path)) paths.delete(path);
       else charge(path);
     }
-  for (const [path, owners] of inputs.owners) {
-    for (const owner of owners)
-      if (submitsPath(writes, owner)) owners.delete(owner);
-    if (!inputs.paths.has(path) || !owners.size) inputs.owners.delete(path);
-    else for (const owner of owners) charge(owner);
-  }
+  for (const chains of inputs.owners.values())
+    for (const chain of chains.values())
+      for (const { row, template, binding } of chain) {
+        charge(row);
+        charge(template);
+        charge(binding);
+      }
   for (const fields of inputs.ranges.values())
     for (const suffix of fields.keys()) charge(suffix);
-}
-
-function rowId(value: JsonValue | undefined): JsonValue | undefined {
-  const id = object(value) ? value.id : undefined;
-  return typeof id === 'string' || typeof id === 'number' ? id : undefined;
 }
 
 function dataDiff(
@@ -614,7 +638,7 @@ export class Reconciler {
       if (!equal(surface.data, data)) {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
-        const { paths, rows, ranges, owners } = surface.inputs;
+        const { paths, rows, ranges } = surface.inputs;
         const sameRecord = (path: string) =>
           ['', ...ancestorsOf(path), path].every((key) =>
             equal(rowId(lookup(surface.data, key)), rowId(lookup(data, key))),
@@ -631,11 +655,13 @@ export class Reconciler {
             if (!sameRecord(path) || (!gaps && !equal(old, next)))
               group.delete(path);
           }
-        for (const [path, records] of owners) {
-          for (const record of records)
-            if (!sameRecord(record)) records.delete(record);
-          if (!paths.has(path) || !records.size) owners.delete(path);
-        }
+        pruneOwners(
+          surface.inputs,
+          ({ row }) =>
+            !sameRecord(row) ||
+            (lookup(surface.data, row) !== undefined &&
+              lookup(data, row) === undefined),
+        );
       }
       surface.data = clone(data);
     }

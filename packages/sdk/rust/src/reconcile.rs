@@ -8,6 +8,15 @@ use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+struct Owner {
+    template: String,
+    binding: String,
+    row: String,
+}
+
+type Chain = Vec<Owner>;
+
 // The SDK knows which declarations may still read a draft, not its value.
 #[derive(Clone, Default)]
 struct InputHistory {
@@ -16,7 +25,20 @@ struct InputHistory {
     // A sparse write to n mounts [length, n) with the same relative fields.
     ranges: BTreeMap<String, BTreeMap<String, usize>>,
     // Absolute bindings can outlive the template rows that supplied them.
-    owners: BTreeMap<String, BTreeSet<String>>,
+    owners: BTreeMap<String, BTreeSet<Chain>>,
+}
+
+impl InputHistory {
+    // A path can still be written by another row or a standalone editor.
+    fn prune_owners(&mut self, expired: impl Fn(&Owner) -> bool) {
+        self.owners.retain(|path, chains| {
+            chains.retain(|chain| !chain.iter().any(&expired));
+            if chains.is_empty() {
+                self.paths.remove(path);
+            }
+            self.paths.contains(path)
+        });
+    }
 }
 
 #[derive(Default)]
@@ -258,9 +280,10 @@ impl Reconciler {
                         .is_some_and(|(a, b)| a.len() == b.len());
                     if gaps { same_record(key) } else { same(key) }
                 });
-                inputs.owners.retain(|key, rows| {
-                    rows.retain(|row| same_record(row));
-                    inputs.paths.contains(key) && !rows.is_empty()
+                inputs.prune_owners(|owner| {
+                    !same_record(&owner.row)
+                        || (surface.data.pointer(&owner.row).is_some()
+                            && data.pointer(&owner.row).is_none())
                 });
             }
             surface.data = data;
@@ -326,7 +349,7 @@ struct Bindings {
     paths: BTreeSet<String>,
     submitted: BTreeSet<String>,
     created: BTreeSet<String>,
-    owners: BTreeMap<String, BTreeSet<String>>,
+    owners: BTreeMap<String, BTreeSet<Chain>>,
 }
 
 fn indexed_below(path: &str, parent: &str) -> bool {
@@ -338,26 +361,30 @@ fn indexed_below(path: &str, parent: &str) -> bool {
     )
 }
 
-fn occurrence<'a>(
+type Occurrence<'a> = (&'a str, String, Chain);
+
+struct Template<'a> {
+    template: &'a str,
+    binding: &'a str,
     target: &'a str,
-    row: String,
-    owners: &[String],
-) -> (&'a str, String, Vec<String>) {
-    let mut nested = owners.to_vec();
-    nested.push(row.clone());
-    (target, row, nested)
+    owners: Chain,
 }
 
-fn visit_row<'a>(
-    bindings: &mut Bindings,
-    pending: &mut Vec<(&'a str, String, Vec<String>)>,
-    target: &'a str,
-    row: &str,
-    owners: &[String],
-) {
-    bindings.paths.insert(row.to_owned());
-    bindings.created.insert(row.to_owned());
-    pending.push(occurrence(target, row.to_owned(), owners));
+impl<'a> Template<'a> {
+    fn occurrence(&self, row: String) -> Occurrence<'a> {
+        let mut nested = self.owners.clone();
+        nested.push(Owner {
+            template: self.template.to_owned(),
+            binding: self.binding.to_owned(),
+            row: row.clone(),
+        });
+        (self.target, row, nested)
+    }
+    fn visit_row(&self, bindings: &mut Bindings, pending: &mut Vec<Occurrence<'a>>, row: &str) {
+        bindings.paths.insert(row.to_owned());
+        bindings.created.insert(row.to_owned());
+        pending.push(self.occurrence(row.to_owned()));
+    }
 }
 
 fn protect_inputs(
@@ -450,13 +477,28 @@ fn protect_inputs(
             ));
         }
     }
+    let rebound = |owner: &Owner| {
+        scopes.get(&owner.template).is_some_and(|scope| {
+            !scope.templates.is_empty()
+                && !scope
+                    .templates
+                    .iter()
+                    .any(|(_, binding)| binding == &owner.binding)
+        })
+    };
     let mut parents = BTreeSet::new();
     for path in candidates {
         if !optional_equal(before.pointer(&path), after.pointer(&path)) {
             continue;
         }
         parents.insert(String::new());
-        for owner in inputs.owners.get(&path).into_iter().flatten() {
+        for source in inputs.owners.get(&path).into_iter().flatten().flatten() {
+            if rebound(source) {
+                return Err(Error::Declaration(
+                    "replacement would rebind an input".into(),
+                ));
+            }
+            let owner = &source.row;
             parents.insert(owner.clone());
             parents.extend(
                 owner
@@ -478,6 +520,7 @@ fn protect_inputs(
             parents.insert(parent.to_owned());
         }
     }
+    inputs.prune_owners(rebound);
     Ok(InputProtection { parents, inputs })
 }
 
@@ -501,17 +544,21 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
     inputs.paths.retain(|p| !submits_path(&writes, p));
     inputs.rows.retain(|p| !submits_path(&writes, p));
     inputs.ranges.retain(|p, _| !submits_path(&writes, p));
-    inputs.owners.retain(|path, rows| {
-        rows.retain(|row| !submits_path(&writes, row));
-        inputs.paths.contains(path) && !rows.is_empty()
-    });
+    inputs.prune_owners(|owner| submits_path(&writes, &owner.row));
     let mut size = 0;
     for (i, key) in inputs
         .paths
         .iter()
         .chain(&inputs.rows)
         .chain(inputs.ranges.keys())
-        .chain(inputs.owners.values().flatten())
+        .chain(
+            inputs
+                .owners
+                .values()
+                .flatten()
+                .flatten()
+                .flat_map(|owner| [&owner.row, &owner.template, &owner.binding]),
+        )
         .chain(inputs.ranges.values().flat_map(|fields| fields.keys()))
         .enumerate()
     {
@@ -533,7 +580,7 @@ fn input_paths(
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
     // its templates whether we found the template or the input first.
-    let mut templates: BTreeMap<String, Vec<(&str, Vec<String>)>> = BTreeMap::new();
+    let mut templates: BTreeMap<String, Vec<Template>> = BTreeMap::new();
     let mut new_rows: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     // A confirmation list may outlive the editor that introduced the row.
     for row in inherited {
@@ -548,7 +595,7 @@ fn input_paths(
     }
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
-    let mut pending = vec![("root", String::new(), Vec::<String>::new())];
+    let mut pending = vec![("root", String::new(), Chain::new())];
     let mut occurrences = 0;
     while let Some((id, base, owners)) = pending.pop() {
         let Some(node) = components.get(id) else {
@@ -569,15 +616,11 @@ fn input_paths(
         }
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
-            for owner in &owners {
-                if !binding.starts_with(&format!("{owner}/")) {
-                    bindings
-                        .owners
-                        .entry(binding.clone())
-                        .or_default()
-                        .insert(owner.clone());
-                }
-            }
+            bindings
+                .owners
+                .entry(binding.clone())
+                .or_default()
+                .insert(owners.clone());
             if !path.starts_with('/') {
                 if let Some((collection, index)) = array_row(&base) {
                     let start = match data.pointer(collection) {
@@ -602,8 +645,8 @@ fn input_paths(
                     .or_default()
                     .insert(row.to_owned())
                 {
-                    for (target, owners) in templates.get(collection).into_iter().flatten() {
-                        visit_row(&mut bindings, &mut pending, target, row, owners);
+                    for edge in templates.get(collection).into_iter().flatten() {
+                        edge.visit_row(&mut bindings, &mut pending, row);
                     }
                 }
             };
@@ -646,28 +689,29 @@ fn input_paths(
                 pending.push((target.as_str(), "/$local".to_owned(), owners.clone()));
                 continue;
             }
-            templates
-                .entry(prefix.clone())
-                .or_default()
-                .push((target, owners.clone()));
+            let edge = Template {
+                template: id,
+                binding: path,
+                target,
+                owners: owners.clone(),
+            };
             for row in new_rows.get(&prefix).into_iter().flatten() {
-                visit_row(&mut bindings, &mut pending, target, row, &owners);
+                edge.visit_row(&mut bindings, &mut pending, row);
             }
             match data.pointer(&prefix) {
                 Some(Value::Array(rows)) => {
-                    pending.extend(
-                        (0..rows.len())
-                            .map(|i| occurrence(target, format!("{prefix}/{i}"), &owners)),
-                    );
+                    pending
+                        .extend((0..rows.len()).map(|i| edge.occurrence(format!("{prefix}/{i}"))));
                 }
                 Some(Value::Object(rows)) => {
                     for name in rows.keys().filter(|key| !key.is_empty()) {
                         let segment = name.replace('~', "~0").replace('/', "~1");
-                        pending.push(occurrence(target, format!("{prefix}/{segment}"), &owners));
+                        pending.push(edge.occurrence(format!("{prefix}/{segment}")));
                     }
                 }
                 _ => {}
             }
+            templates.entry(prefix).or_default().push(edge);
         }
     }
     Ok(bindings)

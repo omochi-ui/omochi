@@ -375,6 +375,68 @@
       "sync": { "profile": { "id": "B", "name": "" } },
       "retry": { "profile": { "id": "B", "name": "", "optional": null } },
       "patches": [["/profile", { "id": "B", "name": "", "optional": null }]]
+    },
+    {
+      "source": "owned",
+      "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "via": { "profile": { "selection": "" }, "rows": [{ "id": "C" }] },
+      "retry": {
+        "profile": { "selection": "", "extra": null },
+        "rows": [{ "id": "C" }]
+      },
+      "patches": [["/profile", { "selection": "", "extra": null }]]
+    },
+    {
+      "source": "owned",
+      "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "sync": { "profile": { "selection": "" }, "rows": [{ "id": "C" }] },
+      "retry": {
+        "profile": { "selection": "", "extra": null },
+        "rows": [{ "id": "C" }]
+      },
+      "patches": [["/profile", { "selection": "", "extra": null }]]
+    },
+    {
+      "source": "rebound",
+      "loading": 0,
+      "before": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "unsafe": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "retry": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "patches": [["/profile/selection", "confirmed"]]
+    },
+    {
+      "source": "rebound",
+      "loading": 1,
+      "before": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "unsafe": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "retry": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "patches": [["/profile/selection", "confirmed"]]
     }
   ],
   "rows": [
@@ -777,6 +839,45 @@
         ["/rows/8/s", 1],
         ["/rows/9/s", 1]
       ]
+    },
+    {
+      "before": [
+        { "a": 0, "b": 0 },
+        { "a": 1, "b": 1 },
+        { "s": 0, "tag": 0 },
+        { "s": 0, "tag": 1 },
+        { "s": 0, "tag": 2 },
+        { "s": 0, "tag": 3 },
+        { "s": 0, "tag": 4 },
+        { "s": 0, "tag": 5 },
+        { "s": 0, "tag": 6 },
+        { "s": 0, "tag": 7 }
+      ],
+      "after": [
+        { "a": 1, "b": 1 },
+        { "a": 1, "b": 0 },
+        { "s": 1, "tag": 0 },
+        { "s": 1, "tag": 1 },
+        { "s": 1, "tag": 2 },
+        { "s": 1, "tag": 3 },
+        { "s": 1, "tag": 4 },
+        { "s": 1, "tag": 5 },
+        { "s": 1, "tag": 6 },
+        { "s": 1, "tag": 7 }
+      ],
+      "patches": [
+        ["/rows/0/b", 1],
+        ["/rows/1/b", 0],
+        ["/rows/0/a", 1],
+        ["/rows/2/s", 1],
+        ["/rows/3/s", 1],
+        ["/rows/4/s", 1],
+        ["/rows/5/s", 1],
+        ["/rows/6/s", 1],
+        ["/rows/7/s", 1],
+        ["/rows/8/s", 1],
+        ["/rows/9/s", 1]
+      ]
     }
   ],
   "views": {
@@ -871,6 +972,76 @@
                     ]
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "owned": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "rebound": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "afterRoot": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/other",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
               }
             ]
           }

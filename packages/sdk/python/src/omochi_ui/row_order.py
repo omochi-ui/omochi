@@ -113,9 +113,25 @@ def order_rows(
         if not keys or keys == ["id"]:
             fixed.discard(index)
         ops.append((index, keys))
-    active = [i for i, (index, _) in enumerate(ops) if index not in fixed]
-    if not active:
-        return changes
+    # Rows with different untouched fields can never collide.
+    changed = {keys[0] if keys else None for _, keys in ops}
+    groups: dict[Any, list[int]] = {}
+    previous = -1
+    group: list[int] = []
+    for i, (index, _) in enumerate(ops):
+        if index in fixed:
+            continue
+        if previous != index:
+            row = rows[index]
+            stable = (
+                {k: v for k, v in row.items() if k not in changed}
+                if isinstance(row, dict) and None not in changed
+                else {}
+            )
+            group = groups.setdefault(_key(stable), [])
+            previous = index
+        group.append(i)
+    active: list[int] = []
     done: set[int] = set()
     order: list[int] = []
 
@@ -159,26 +175,22 @@ def order_rows(
         failed.add(mask)
         return False
 
-    if len(active) <= 10:
-        search(0)
-    else:
-        # Bound retry work on long lists. One reverse pass handles a shift.
-        pending = active
-        for _ in range(32):
-            blocked = [i for i in pending if not advance(i)]
-            if not blocked or len(blocked) == len(pending):
-                break
-            pending = blocked[::-1]
-    if len(order) != len(active):
-        raise DeclarationError("ambiguous intermediate array rows")
-    # Merge independent writes in their usual order.
-    independent = [i for i, (index, _) in enumerate(ops) if index in fixed]
-    result = []
-    cursor = 0
-    for i in order:
-        while cursor < len(independent) and independent[cursor] < i:
-            result.append(changes[independent[cursor]])
-            cursor += 1
-        result.append(changes[i])
-    result.extend(changes[i] for i in independent[cursor:])
+    result = changes.copy()
+    for active in groups.values():
+        order.clear()
+        failed.clear()
+        if len(active) <= 10:
+            search(0)
+        else:
+            # Bound retry work on long lists. One reverse pass handles a shift.
+            pending = active
+            for _ in range(32):
+                blocked = [i for i in pending if not advance(i)]
+                if not blocked or len(blocked) == len(pending):
+                    break
+                pending = blocked[::-1]
+        if len(order) != len(active):
+            raise DeclarationError("ambiguous intermediate array rows")
+        for slot, op in zip(active, order, strict=True):
+            result[slot] = changes[op]
     return result

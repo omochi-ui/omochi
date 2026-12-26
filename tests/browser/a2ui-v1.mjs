@@ -266,7 +266,12 @@ try {
   for (const { name, server, display, context } of ownership.cases) {
     const { edit, click } = ownership;
     create(ownership.surface);
-    await waitFor(valueAt(edit.index) + ' === "original"');
+    // The previous surface can already display "original". Wait until
+    // the new button replaces the previous case's completion label too.
+    await waitFor(
+      valueAt(edit.index) +
+        ` === "original" && document.querySelector("button")?.innerText === "Save"`,
+    );
     await enter(edit.index, edit.value);
     await waitFor(valueAt(edit.index) + ' === ' + JSON.stringify(edit.value));
     send({ version: '1.0', updateDataModel: { surfaceId: 'main', ...server } });

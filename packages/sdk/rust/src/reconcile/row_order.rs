@@ -222,15 +222,43 @@ pub(super) fn order_rows(
             nested,
         });
     }
-    let (independent, active): (Vec<_>, Vec<_>) =
-        (0..ops.len()).partition(|&i| fixed[ops[i].index]);
-    if active.is_empty() {
+    // Rows with different untouched fields can never collide. Keep
+    // unrelated writes in their original slots across group boundaries.
+    let changed: HashSet<_> = ops.iter().filter_map(|op| op.keys.first()).collect();
+    let whole = ops.iter().any(|op| op.keys.is_empty());
+    let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
+    let mut start = 0;
+    while start < ops.len() {
+        let index = ops[start].index;
+        let mut end = start + 1;
+        while end < ops.len() && ops[end].index == index {
+            end += 1;
+        }
+        if !fixed[index] {
+            let mut stable = serde_json::Map::new();
+            if !whole {
+                if let Some(row) = rows[index].as_object() {
+                    stable.extend(
+                        row.iter()
+                            .filter(|(key, _)| !changed.contains(key))
+                            .map(|(k, v)| (k.clone(), v.clone())),
+                    );
+                }
+            }
+            groups
+                .entry(Value::Object(stable))
+                .or_default()
+                .extend(start..end);
+        }
+        start = end;
+    }
+    if groups.is_empty() {
         return Ok(changes);
     }
     let mut plan = Plan {
         rows,
         paths: protected,
-        active,
+        active: Vec::new(),
         protected: (0..before.len())
             .map(|i| protected.contains(&format!("{path}/{i}")))
             .collect(),
@@ -243,34 +271,33 @@ pub(super) fn order_rows(
     for i in 0..before.len() {
         plan.register(i);
     }
-    if plan.active.len() <= 10 {
-        plan.search(0, &mut HashSet::new());
-    } else {
-        // Bound retries on long lists. A reverse sweep handles a shift.
-        let mut pending = plan.active.clone();
-        for _ in 0..32 {
-            let len = pending.len();
-            pending.retain(|&i| plan.advance(i).is_none());
-            if pending.is_empty() || pending.len() == len {
-                break;
+    let mut order: Vec<usize> = (0..changes.len()).collect();
+    for group in groups.into_values() {
+        plan.order.clear();
+        plan.active = group;
+        if plan.active.len() <= 10 {
+            plan.search(0, &mut HashSet::new());
+        } else {
+            // Bound retries on long lists. A reverse sweep handles a shift.
+            let mut pending = plan.active.clone();
+            for _ in 0..32 {
+                let len = pending.len();
+                pending.retain(|&i| plan.advance(i).is_none());
+                if pending.is_empty() || pending.len() == len {
+                    break;
+                }
+                pending.reverse();
             }
-            pending.reverse();
+        }
+        if plan.order.len() != plan.active.len() {
+            return Err(Error::Declaration(
+                "ambiguous intermediate array rows".into(),
+            ));
+        }
+        for (&slot, &op) in plan.active.iter().zip(&plan.order) {
+            order[slot] = op;
         }
     }
-    if plan.order.len() != plan.active.len() {
-        return Err(Error::Declaration(
-            "ambiguous intermediate array rows".into(),
-        ));
-    }
-    let mut order = Vec::with_capacity(changes.len());
-    let mut fixed = independent.into_iter().peekable();
-    for i in plan.order {
-        while fixed.peek().is_some_and(|&k| k < i) {
-            order.push(fixed.next().unwrap());
-        }
-        order.push(i);
-    }
-    order.extend(fixed);
     let mut changes: Vec<_> = changes.into_iter().map(Some).collect();
     Ok(order
         .into_iter()
