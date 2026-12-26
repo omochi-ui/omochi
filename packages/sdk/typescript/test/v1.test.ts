@@ -859,3 +859,60 @@ test('generated Action calls protect arguments after the editor closes', () => {
   assert.throws(() => render(action.confirm, action.rejected));
   render(action.display, action.rejected);
 });
+
+test('drafts survive loading screens and each intermediate row update', () => {
+  const cases = fixture('draft-delivery');
+  const source = (name: string) =>
+    fixture('data-model').find((item: { name: string }) => item.name === name);
+  const patches = (messages: ReturnType<Reconciler['render']>) =>
+    messages.flatMap((m) => {
+      const p = m.updateDataModel as
+        { path: string; value: JsonValue } | undefined;
+      return p ? [[p.path, p.value]] : [];
+    });
+  for (const c of cases.transitions) {
+    const r = new Reconciler([], '1.0');
+    const { root, afterRoot } = source(c.source);
+    let previous = { ...fixture('basic').declaration, root, data: c.before };
+    r.render(previous);
+    for (let i = 0; i < c.loading; i++) {
+      previous = {
+        ...previous,
+        root: {
+          key: 'root',
+          component: 'Text',
+          props: { text: 'Loading ' + i },
+        },
+        data: c.via ?? c.before,
+      };
+      r.render(previous);
+    }
+    if (c.unsafe) {
+      assert.throws(
+        () => r.render({ ...previous, root: afterRoot, data: c.unsafe }),
+        /./,
+        c.source,
+      );
+      assert.deepEqual(r.render(previous), []);
+    }
+    assert.deepEqual(
+      patches(r.render({ ...previous, root: afterRoot, data: c.retry })),
+      c.patches,
+      c.source,
+    );
+  }
+  for (const c of cases.rows) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({
+        ...fixture('basic').declaration,
+        root: source('edit a sibling column').root,
+        data: { rows },
+      });
+    render(c.before);
+    if (c.patches === null) {
+      assert.throws(() => render(c.after));
+      assert.deepEqual(render(c.before), []);
+    } else assert.deepEqual(patches(render(c.after)), c.patches);
+  }
+});

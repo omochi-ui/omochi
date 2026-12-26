@@ -34,6 +34,7 @@ List<CatalogImplementation> nativeCatalogs(
   required bool Function() useHub,
   required NativeModalRegistry modals,
   required FormEdit onEdit,
+  required FormRead canRead,
   required bool Function(String) canPlay,
   required GatewayImageRequest Function(String, String) media,
 }) {
@@ -42,7 +43,7 @@ List<CatalogImplementation> nativeCatalogs(
 
   CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
-      'Button': nativeButton(base),
+      'Button': nativeButton(base, canRead),
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,

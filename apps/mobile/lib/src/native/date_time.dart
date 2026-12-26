@@ -72,7 +72,8 @@ class _WallTimeInputState extends State<WallTimeInput> {
     final model = surface.dataModel;
     final path = owner.dataContext.resolvePath(binding.path);
     final base = owner.dataContext.resolvePath('.');
-    final initial = draftBinding(model, base, path);
+    final owners = draftOwners(owner.dataContext);
+    final initial = draftBinding(model, base, path, owners: owners);
     final root = initial.rows == null ? model.get('/') : null;
     bool stillCurrent() {
       if (!mounted ||
@@ -85,7 +86,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
       // The resolved value alone cannot identify a row after a reorder.
       // Oversized snapshots are usable only while the root is unchanged.
       if (initial.rows == null) return identical(root, model.get('/'));
-      final next = draftBinding(model, base, path);
+      final next = draftBinding(model, base, path, owners: owners);
       return next.present == initial.present &&
           sameDraftRows(next.rows, initial.rows);
     }

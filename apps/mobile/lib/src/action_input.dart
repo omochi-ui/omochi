@@ -2,9 +2,15 @@ import 'package:a2ui_core/a2ui_core.dart';
 
 /// Evaluate the event in the clicked template instance, exactly once.
 class ActionInputFunction {
-  const ActionInputFunction(this.context, this.invoke, {this.functions});
+  const ActionInputFunction(
+    this.context,
+    this.invoke, {
+    this.functions,
+    this.checkRead,
+  });
   final DataContext context;
   final Set<String>? functions;
+  final void Function(String path)? checkRead;
   final Object? Function(String, Map<String, dynamic>, DataContext) invoke;
   Future<Object?> resolve(Object? value, [int depth = 0]) async {
     if (depth > 100) {
@@ -18,6 +24,7 @@ class ActionInputFunction {
     final binding = value['@path'];
     if (binding is String) {
       final path = context.resolvePath(binding);
+      checkRead?.call(path);
       if (!context.dataModel.hasPath(path)) {
         throw StateError('Missing action input reference: $binding');
       }
@@ -43,11 +50,32 @@ class ActionInputFunction {
       if (functions != null && !functions!.contains(name)) {
         throw StateError('Unsupported action input function: $name');
       }
-      final output = invoke(name, await _fields(args, depth), context);
+      final fields = await _fields(args, depth);
+      if (name == 'formatString' &&
+          checkRead != null &&
+          fields['value'] is String) {
+        _checkTemplate(ExpressionParser().parse(fields['value'] as String));
+      }
+      final output = invoke(name, fields, context);
       final result = output is Future ? await output : output;
       return result is ReadonlySignal ? result.value : result;
     }
     return _fields(value, depth);
+  }
+
+  // The catalog resolves interpolated paths internally. Check these reads
+  // with its parser as well as the explicit @path expressions above.
+  void _checkTemplate(Object? part) {
+    if (part is List) {
+      part.forEach(_checkTemplate);
+    } else if (part is Map) {
+      if (part['path'] case final String path) {
+        checkRead!(context.resolvePath(path));
+      }
+      if (part['args'] case final Map args) {
+        args.values.forEach(_checkTemplate);
+      }
+    }
   }
 
   /// The context is a collection of named expressions, never a binding or call.

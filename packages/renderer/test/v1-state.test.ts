@@ -1576,3 +1576,235 @@ test('local array growth exposes every gap to template editors', (t) => {
   ]);
   expect(draftsFor(model).confirmed).toEqual({ rows: [{}] });
 });
+
+const ownership = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../spec/fixtures/a2ui-v1/draft-ownership.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+
+for (const example of ownership.cases) {
+  test('nested editor ownership: ' + example.name, async (t) => {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      onMessage: (m) => sent.push(m),
+    });
+    t.after(() => renderer.close());
+    const { surface: initial, edit, click } = ownership;
+    renderer.apply([{ version, createSurface: { ...main, ...initial } }]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const model = surface.dataModel;
+    const outer = new ComponentContext(surface, 'inner', '/orders/0');
+    const field = new ComponentContext(
+      surface,
+      edit.id,
+      '/options/0',
+      outer.dataContext,
+    );
+    const owners = [
+      { template: 'root', binding: '/orders', row: outer.dataContext.path },
+      { template: 'inner', binding: '/options', row: field.dataContext.path },
+    ];
+    const drafts = draftsFor(model);
+    t.after(drafts.bindEditor(field.dataContext, owners));
+    const clock = drafts.field('/selection', owners);
+    t.after(clock.mount());
+    field.dataContext.set(
+      field.componentModel.properties.value['@path'],
+      edit.value,
+    );
+    expect(model.get('/selection')).toBe(edit.value);
+    expect(drafts.confirmed).toEqual(initial.dataModel);
+    const button = (order: string) => {
+      const parent = new ComponentContext(surface, 'inner', order);
+      const binder = new GenericBinder<{ action: () => Promise<void> }>(
+        new ComponentContext(
+          surface,
+          click.id,
+          '/options/0',
+          parent.dataContext,
+        ),
+        ButtonApi.schema,
+      );
+      t.after(() => binder.dispose());
+      return binder.snapshot.action;
+    };
+    await button('/orders/1')();
+    expect(sent).toHaveLength(0);
+    clock.incomplete(true);
+    renderer.apply([
+      { version, updateDataModel: { surfaceId: 'main', ...example.server } },
+    ]);
+    expect(model.get('/selection')).toBe(example.display);
+    expect(drafts.ready).toBe(example.display !== edit.value);
+    clock.incomplete(false);
+    await button('/orders/0')();
+    expect(sent).toEqual([
+      expect.objectContaining({
+        action: expect.objectContaining({ context: example.context }),
+      }),
+    ]);
+  });
+}
+
+test('template reassignment and hidden local replacement expire absolute edits', (t) => {
+  for (const replace of ['binding', 'rows', 'edit']) {
+    const renderer = setup();
+    t.after(() => renderer.close());
+    renderer.apply([
+      { version, createSurface: { ...main, ...ownership.surface } },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const model = surface.dataModel;
+    const field = new ComponentContext(surface, 'field', '/orders/0');
+    const drafts = draftsFor(model);
+    t.after(
+      drafts.bindEditor(field.dataContext, [
+        { template: 'root', binding: '/orders', row: '/orders/0' },
+      ]),
+    );
+    field.dataContext.set('/selection', 'edited');
+    const list = (path: string) => ({
+      component: 'List',
+      id: 'root',
+      children: { path, componentId: 'inner' },
+    });
+    const update = (component: ReturnType<typeof list> | typeof text) =>
+      renderer.apply([
+        {
+          version,
+          updateComponents: { surfaceId: 'main', components: [component] },
+        },
+      ]);
+    if (replace === 'binding') update(list('/options'));
+    else {
+      update({ ...text, id: 'root' });
+      expect(model.get('/selection')).toBe('edited');
+      if (replace === 'edit') model.set('/selection', 'new');
+      model.set('/orders', [{ id: 'B' }]);
+    }
+    expect(model.get('/selection')).toBe(
+      replace === 'edit' ? 'new' : 'original',
+    );
+  }
+});
+
+test('the server only invalidates the changed record and trims cancelled local tails', (t) => {
+  const other = { name: 'a', choices: [null, 'z'] };
+  const row = { id: 'A', note: 'edited' };
+  const examples = [
+    [
+      { $local: { id: 'A', note: '' } },
+      '/$local/note',
+      'draft',
+      '/$local/id',
+      'B',
+      { $local: { id: 'B', note: 'draft' } },
+    ],
+    [
+      { $local: { order: { id: 'A', note: '' } } },
+      '/$local/order/note',
+      'draft',
+      '/$local/order/id',
+      'B',
+      { $local: { order: { id: 'B', note: '' } } },
+    ],
+    [
+      { items: [{ id: ['X'], note: 'before' }] },
+      '/items/0/note',
+      'draft',
+      '/items/0/id',
+      ['X'],
+      { items: [{ id: ['X'], note: 'draft' }] },
+    ],
+    [
+      { items: [{ name: 'a', choices: [] }, other] },
+      '/items/1/name',
+      'draft',
+      '/items/0/choices/1',
+      'z',
+      { items: [other, other] },
+    ],
+    [
+      { items: [{ id: 'A' }] },
+      '/items',
+      [row, { id: 'B' }],
+      '/items/1/id',
+      null,
+      { items: [row] },
+    ],
+    [
+      { items: [null] },
+      '/items',
+      [null, { id: 'B' }, row],
+      '/items/1/id',
+      null,
+      { items: [null, null, row] },
+    ],
+  ] as const;
+  for (const [initial, edit, draft, path, value, expected] of examples) {
+    const renderer = setup();
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version,
+        createSurface: { ...main, dataModel: structuredClone(initial) },
+      },
+    ]);
+    const model = renderer.processor.model.getSurface('main')!.dataModel;
+    model.set(edit, draft);
+    renderer.apply([
+      { version, updateDataModel: { surfaceId: 'main', path, value } },
+    ]);
+    expect(model.get('/')).toEqual(expected);
+  }
+});
+
+test('a draft in a reverted local list cannot survive the change of its owner', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const dataModel = {
+    groups: [{ id: 'A' }],
+    choices: ['Red'],
+    selection: 'base',
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        ...main,
+        dataModel,
+        components: [{ ...text, id: 'root' }],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const model = surface.dataModel;
+  function edit(binding: string, path: string, value: unknown) {
+    const row = binding + '/0';
+    const editor = new ComponentContext(surface, 'root', row);
+    t.after(
+      draftsFor(model).bindEditor(editor.dataContext, [
+        { template: 'root', binding, row },
+      ]),
+    );
+    editor.dataContext.set(path, value);
+  }
+  edit('/groups', '/choices', ['Blue']);
+  edit('/choices', '/selection', 'for Blue');
+  expect(model.get('/selection')).toBe('for Blue');
+  renderer.apply([
+    {
+      version,
+      updateDataModel: { surfaceId: 'main', path: '/groups/0/id', value: 'B' },
+    },
+  ]);
+  expect(model.get('/choices')).toEqual(['Red']);
+  expect(model.get('/selection')).toBe('base');
+  expect(draftsFor(model).size).toBe(0);
+});

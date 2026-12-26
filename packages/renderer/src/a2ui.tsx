@@ -121,7 +121,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             processor.processMessages([
               { ...message, updateComponents: { ...update, components } },
             ]);
-            draftsFor(surface.dataModel).changed();
+            draftsFor(surface.dataModel).changed(components);
           } else processor.processMessages([message]);
           changed = true;
         }

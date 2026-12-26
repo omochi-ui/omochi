@@ -1,3 +1,5 @@
+mod row_order;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value;
@@ -10,9 +12,10 @@ use crate::wire::{SurfaceWire, WireVersion, flatten};
 // The SDK knows which declarations may still read a draft, not its value.
 #[derive(Clone, Default)]
 struct InputHistory {
-    submitted_drafts: BTreeSet<String>,
-    gap_samples: BTreeMap<String, BTreeSet<String>>,
-    selections: BTreeSet<String>,
+    paths: BTreeSet<String>,
+    rows: BTreeSet<String>,
+    // A sparse write to n mounts [length, n) with the same relative fields.
+    ranges: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 #[derive(Default)]
@@ -132,7 +135,9 @@ impl Reconciler {
             let before = &previous.data;
             protection = protect_inputs(previous, &components, &scopes, &after)?;
             let protected = &protection.parents;
-            for change in data_diff(Some(before), &after, "", protected)? {
+            let changes = data_diff(Some(before), &after, "", protected)?;
+            finish_inputs(&mut protection.inputs, &changes)?;
+            for change in changes {
                 if protected.contains(&change.path) {
                     return Err(Error::Declaration(
                         "replacement would reset an input".into(),
@@ -209,7 +214,11 @@ impl Reconciler {
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
-            surface.data = Value::Object(data);
+            let data = Value::Object(data);
+            if !json_equal(&surface.data, &data) {
+                surface.inputs = InputHistory::default();
+            }
+            surface.data = data;
         }
     }
 }
@@ -239,7 +248,7 @@ fn resolve(base: &str, path: &str) -> String {
 struct Bindings {
     paths: BTreeSet<String>,
     submitted: BTreeSet<String>,
-    selections: BTreeSet<String>,
+    created: BTreeSet<String>,
 }
 
 fn indexed_below(path: &str, parent: &str) -> bool {
@@ -255,15 +264,11 @@ fn visit_row<'a>(
     bindings: &mut Bindings,
     pending: &mut Vec<(&'a str, String)>,
     target: &'a str,
-    collection: &str,
     row: &str,
 ) {
-    // A picker can create arbitrary rows. A direct write, however, gives
-    // the exact base for the row's relative bindings and submitted fields.
     bindings.paths.insert(row.to_owned());
-    bindings.selections.insert(row.to_owned());
-    let base = if row == collection { "/$local" } else { row };
-    pending.push((target, base.to_owned()));
+    bindings.created.insert(row.to_owned());
+    pending.push((target, row.to_owned()));
 }
 
 fn protect_inputs(
@@ -273,67 +278,129 @@ fn protect_inputs(
     after: &Value,
 ) -> Result<InputProtection> {
     let before = &previous.data;
-    let mut submitted_drafts = BTreeSet::new();
-    let mut gap_samples = BTreeMap::new();
-    let mut old = input_paths(
+    let mut inputs = previous.inputs.clone();
+    let old = input_paths(
         &previous.components,
         &previous.scopes,
         before,
-        &previous.inputs.selections,
-        &BTreeMap::new(),
-        &mut BTreeMap::new(),
+        &inputs.rows,
+        &mut inputs.ranges,
     );
-    // A confirmation action can retain a selection without its picker or list.
-    old.selections
-        .extend(previous.inputs.selections.iter().cloned());
-    old.selections
-        .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
-    let mut current = input_paths(
-        components,
-        scopes,
-        after,
-        &old.selections,
-        &BTreeMap::new(),
-        &mut BTreeMap::new(),
-    );
-    let gaps = referenced_gap_rows(
-        &old.paths,
-        before,
-        after,
-        &current,
-        &previous.inputs.gap_samples,
-        &mut gap_samples,
-    );
-    restore_gap_inputs(&mut old.paths, &previous.inputs.gap_samples, &gaps);
-    if !gaps.is_empty() {
-        // Resolve the actual editor paths so submissions of a parent object
-        // or a selected child use the same rules as declared rows.
-        let expanded = input_paths(
-            &previous.components,
-            &previous.scopes,
-            before,
-            &previous.inputs.selections,
-            &gaps,
-            &mut gap_samples,
-        );
-        old.paths.extend(expanded.paths);
+    inputs.paths.extend(old.paths);
+    inputs.rows.extend(old.created);
+    let inherited = inputs
+        .rows
+        .iter()
+        .filter(|p| optional_equal(before.pointer(p), after.pointer(p)))
+        .cloned()
+        .collect();
+    let current = input_paths(components, scopes, after, &inherited, &mut BTreeMap::new());
+    let mut reads = current.paths;
+    reads.extend(current.submitted);
+    let read_parents: BTreeSet<_> = reads
+        .iter()
+        .flat_map(|field| {
+            field
+                .match_indices('/')
+                .skip(1)
+                .map(move |(i, _)| &field[..i])
+        })
+        .collect();
+    let mut indices: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for path in reads
+        .iter()
+        .map(String::as_str)
+        .chain(read_parents.iter().copied())
+    {
+        if let Some((collection, index)) = array_row(path) {
+            if inputs.ranges.contains_key(collection) {
+                indices.entry(collection).or_default().insert(index);
+            }
+        }
     }
-    old.paths
-        .extend(previous.inputs.submitted_drafts.iter().cloned());
-    // A row created by a closed editor may still be mounted in the list.
-    old.paths
-        .extend(old.selections.intersection(&current.paths).cloned());
-    let mut selections = std::mem::take(&mut current.selections);
-    let parents = draft_parents(&old.paths, current, before, after, &mut submitted_drafts)?;
-    selections.extend(submitted_drafts.intersection(&old.selections).cloned());
-    Ok(InputProtection {
-        parents,
-        inputs: InputHistory {
-            submitted_drafts,
-            gap_samples,
-            selections,
-        },
-    })
+    // Visit only addressed gaps and newly declared rows. One missing row
+    // represents the remainder of a submitted sparse range.
+    let mut candidates = inputs.paths.clone();
+    for (collection, fields) in &inputs.ranges {
+        let start = before
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let stop = after
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let whole = submits_path(&reads, collection);
+        for (suffix, &end) in fields {
+            if whole {
+                candidates
+                    .extend((start..stop.min(end)).map(|i| format!("{collection}/{i}{suffix}")));
+                if stop < end {
+                    candidates.insert(format!("{collection}/{}{suffix}", end - 1));
+                }
+            }
+            if let Some(requested) = indices.get(collection.as_str()) {
+                candidates.extend(
+                    requested
+                        .iter()
+                        .filter(|&&i| i >= start && i < end)
+                        .map(|i| format!("{collection}/{i}{suffix}")),
+                );
+            }
+        }
+    }
+    candidates.retain(|p| read_parents.contains(p.as_str()) || submits_path(&reads, p));
+    if let Some(builder) = before["inputs"].as_object() {
+        for key in builder.keys() {
+            candidates.insert(format!(
+                "/inputs/{}",
+                key.replace('~', "~0").replace('/', "~1")
+            ));
+        }
+    }
+    let mut parents = BTreeSet::new();
+    for path in candidates {
+        if !optional_equal(before.pointer(&path), after.pointer(&path)) {
+            continue;
+        }
+        for (i, _) in path.match_indices('/').skip(1) {
+            let parent = &path[..i];
+            if indexed_below(&path, parent)
+                && before.pointer(parent).is_none_or(Value::is_null)
+                && after.pointer(parent).is_some_and(Value::is_object)
+            {
+                return Err(Error::Declaration(
+                    "draft parent may already be an array".into(),
+                ));
+            }
+            parents.insert(parent.to_owned());
+        }
+    }
+    Ok(InputProtection { parents, inputs })
+}
+
+// Only actual overwrites retire hidden fields. Check the candidate budget
+// before replacing any live history.
+fn finish_inputs(inputs: &mut InputHistory, changes: &[Change]) -> Result<()> {
+    let writes = changes.iter().map(|c| c.path.clone()).collect();
+    inputs.paths.retain(|p| !submits_path(&writes, p));
+    inputs.rows.retain(|p| !submits_path(&writes, p));
+    inputs.ranges.retain(|p, _| !submits_path(&writes, p));
+    let mut size = 0;
+    for (i, key) in inputs
+        .paths
+        .iter()
+        .chain(&inputs.rows)
+        .chain(inputs.ranges.keys())
+        .chain(inputs.ranges.values().flat_map(|fields| fields.keys()))
+        .enumerate()
+    {
+        size += key.len();
+        if i >= 100000 || size > 4 * 1024 * 1024 {
+            return Err(Error::Declaration("draft history limit exceeded".into()));
+        }
+    }
+    Ok(())
 }
 
 fn input_paths(
@@ -341,8 +408,7 @@ fn input_paths(
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     data: &Value,
     inherited: &BTreeSet<String>,
-    gap_rows: &BTreeMap<String, BTreeSet<String>>,
-    samples: &mut BTreeMap<String, BTreeSet<String>>,
+    ranges: &mut BTreeMap<String, BTreeMap<String, usize>>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -376,31 +442,43 @@ fn input_paths(
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
             if !path.starts_with('/') {
-                if let Some(suffixes) = samples.get_mut(&base) {
-                    suffixes.insert(binding[base.len()..].to_owned());
+                if let Some((collection, index)) = array_row(&base) {
+                    let start = match data.pointer(collection) {
+                        Some(Value::Array(rows)) => rows.len(),
+                        None | Some(Value::Null) => 0,
+                        _ => index,
+                    };
+                    if index > start {
+                        ranges
+                            .entry(collection.to_owned())
+                            .or_default()
+                            .entry(binding[base.len()..].to_owned())
+                            .and_modify(|end| *end = (*end).max(index))
+                            .or_insert(index);
+                    }
                 }
             }
             let mut mark_row = |collection: &str, row: &str| {
-                bindings.selections.insert(row.to_owned());
+                bindings.created.insert(row.to_owned());
                 if new_rows
                     .entry(collection.to_owned())
                     .or_default()
                     .insert(row.to_owned())
                 {
                     for target in templates.get(collection).into_iter().flatten() {
-                        visit_row(&mut bindings, &mut pending, target, collection, row);
+                        visit_row(&mut bindings, &mut pending, target, row);
                     }
                 }
             };
             if node["component"] == "ChoicePicker" {
-                mark_row(&binding, &binding);
+                // A picker can populate an empty collection. Visit one representative.
+                mark_row(&binding, &format!("{binding}/0"));
             }
             for (i, _) in binding.match_indices('/').skip(1) {
                 let parent = &binding[..i];
                 let rows = data.pointer(parent);
-                if rows.is_none_or(Value::is_null) {
-                    mark_row(parent, parent);
-                } else if rows.is_some_and(Value::is_object)
+                if rows.is_none_or(Value::is_null)
+                    || rows.is_some_and(Value::is_object)
                     || (rows.is_some_and(Value::is_array) && indexed_below(&binding, parent))
                 {
                     let row = match binding[i + 1..].find('/') {
@@ -431,18 +509,9 @@ fn input_paths(
                 pending.push((target.as_str(), "/$local".to_owned()));
                 continue;
             }
-            if inherited.contains(&prefix) {
-                new_rows
-                    .entry(prefix.clone())
-                    .or_default()
-                    .insert(prefix.clone());
-            }
             templates.entry(prefix.clone()).or_default().push(target);
             for row in new_rows.get(&prefix).into_iter().flatten() {
-                visit_row(&mut bindings, &mut pending, target, &prefix, row);
-            }
-            if let Some(rows) = gap_rows.get(&prefix) {
-                pending.extend(rows.iter().map(|row| (target.as_str(), row.clone())));
+                visit_row(&mut bindings, &mut pending, target, row);
             }
             match data.pointer(&prefix) {
                 Some(Value::Array(rows)) => {
@@ -470,25 +539,6 @@ fn submits_path(submitted: &BTreeSet<String>, path: &str) -> bool {
             .any(|(i, _)| submitted.contains(&path[..i]))
 }
 
-fn restore_gap_inputs(
-    old: &mut BTreeSet<String>,
-    samples: &BTreeMap<String, BTreeSet<String>>,
-    gaps: &BTreeMap<String, BTreeSet<String>>,
-) {
-    // Only relative template bindings repeat. An absolute editor may
-    // target the sample itself without applying to any other row.
-    for (sample, suffixes) in samples {
-        let Some((collection, index)) = array_row(sample) else {
-            continue;
-        };
-        for row in gaps.get(collection).into_iter().flatten() {
-            if array_row(row).is_some_and(|(_, i)| i <= index) {
-                old.extend(suffixes.iter().map(|suffix| format!("{row}{suffix}")));
-            }
-        }
-    }
-}
-
 fn array_row(path: &str) -> Option<(&str, usize)> {
     let (collection, key) = path.rsplit_once('/')?;
     if !crate::snapshot::is_array_index(key) {
@@ -498,132 +548,8 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
-// Sparse writes mount editable null rows. Only revisit rows that a
-// live field or action can read.
-fn referenced_gap_rows(
-    old: &BTreeSet<String>,
-    data: &Value,
-    after: &Value,
-    current: &Bindings,
-    previous_samples: &BTreeMap<String, BTreeSet<String>>,
-    samples: &mut BTreeMap<String, BTreeSet<String>>,
-) -> BTreeMap<String, BTreeSet<String>> {
-    let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
-    for path in old.iter().chain(previous_samples.keys()) {
-        let Some((collection, index)) = array_row(path) else {
-            continue;
-        };
-        let Some(rows) = data.pointer(collection).and_then(Value::as_array) else {
-            continue;
-        };
-        // The creating write lies just outside the gap. A saved sample lies inside.
-        let end = index + usize::from(previous_samples.contains_key(path));
-        if end > rows.len() {
-            gaps.entry(collection.to_owned())
-                .and_modify(|gap| gap.end = gap.end.max(end))
-                .or_insert(rows.len()..end);
-        }
-    }
-    let mut referenced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if gaps.is_empty() {
-        return referenced;
-    }
-    // A submission of the entire list has no index. Check newly declared
-    // rows and use the last gap row to represent any still-absent suffix.
-    for (collection, gap) in &gaps {
-        if !submits_path(&current.submitted, collection) {
-            continue;
-        }
-        let paths = referenced.entry(collection.clone()).or_default();
-        let sample = format!("{collection}/{}", gap.end - 1);
-        if let Some(rows) = after.pointer(collection).and_then(Value::as_array) {
-            if rows.len() < gap.end {
-                samples.insert(
-                    sample.clone(),
-                    previous_samples.get(&sample).cloned().unwrap_or_default(),
-                );
-            }
-            paths.extend((gap.start..gap.end.min(rows.len())).map(|i| format!("{collection}/{i}")));
-        }
-        paths.insert(sample);
-    }
-    for field in current.paths.iter().chain(&current.submitted) {
-        let ends = field
-            .match_indices('/')
-            .skip(1)
-            .map(|(i, _)| i)
-            .chain([field.len()]);
-        for end in ends {
-            let Some((collection, index)) = array_row(&field[..end]) else {
-                continue;
-            };
-            if gaps.get(collection).is_some_and(|gap| gap.contains(&index)) {
-                referenced
-                    .entry(collection.to_owned())
-                    .or_default()
-                    .insert(field[..end].to_owned());
-            }
-        }
-    }
-    referenced
-}
-
-fn draft_parents(
-    old: &BTreeSet<String>,
-    current: Bindings,
-    before: &Value,
-    after: &Value,
-    submitted_drafts: &mut BTreeSet<String>,
-) -> Result<BTreeSet<String>> {
-    let mut candidates = old.clone();
-    // Builder inputs can also be consumed directly by action contexts.
-    if let Some(inputs) = before["inputs"].as_object() {
-        for key in inputs.keys() {
-            let path = format!("/inputs/{}", key.replace('~', "~0").replace('/', "~1"));
-            candidates.insert(path);
-        }
-    }
-    // Reading one selected item still depends on the entire edited selection.
-    let submitted_parents: BTreeSet<_> = current
-        .submitted
-        .iter()
-        .flat_map(|field| {
-            field
-                .match_indices('/')
-                .skip(1)
-                .map(move |(i, _)| &field[..i])
-        })
-        .collect();
-    let mut parents = BTreeSet::new();
-    for path in candidates {
-        // Missing in both declarations still permits a local edit.
-        if optional_equal(before.pointer(&path), after.pointer(&path)) {
-            let ancestors = path.match_indices('/').skip(1).map(|(i, _)| &path[..i]);
-            // A confirmation screen may remove an editor but still submit its
-            // value or a containing object. Read-only fields never create drafts.
-            if old.contains(&path) && !current.paths.contains(&path) {
-                if !submitted_parents.contains(path.as_str())
-                    && !submits_path(&current.submitted, &path)
-                {
-                    continue;
-                }
-                submitted_drafts.insert(path.clone());
-            }
-            for parent in ancestors {
-                // An indexed draft creates a missing or null parent as an array.
-                if indexed_below(&path, parent)
-                    && before.pointer(parent).is_none_or(Value::is_null)
-                    && after.pointer(parent).is_some_and(Value::is_object)
-                {
-                    return Err(Error::Declaration(
-                        "draft parent may already be an array".into(),
-                    ));
-                }
-                parents.insert(parent.to_owned());
-            }
-        }
-    }
-    Ok(parents)
+fn row_id(row: &Value) -> Option<&Value> {
+    row.get("id").filter(|id| id.is_number() || id.is_string())
 }
 
 fn data_diff(
@@ -651,12 +577,12 @@ fn data_diff(
             }
             let row_path = format!("{path}/{index}");
             // Patching just the ID would attach an unsent edit to another row.
-            if protected.contains(&row_path) && !optional_equal(a.get("id"), b.get("id")) {
+            if protected.contains(&row_path) && !optional_equal(row_id(a), row_id(b)) {
                 return Err(Error::Declaration("edited row identity changed".into()));
             }
             changes.extend(data_diff(Some(a), b, &row_path, protected)?);
         }
-        return Ok(changes);
+        return row_order::order_rows(left, path, protected, changes);
     }
     let empty = JsonObject::new();
     let creating = before.is_none_or(Value::is_null) && protected.contains(path);

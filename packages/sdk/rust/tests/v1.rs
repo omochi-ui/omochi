@@ -680,3 +680,79 @@ fn generated_action_protects_arguments_after_editor_closes() {
     assert!(render("confirm", "rejected").is_err());
     render("display", "rejected").unwrap();
 }
+
+#[test]
+fn draft_delivery() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-delivery.json"
+    ))
+    .unwrap();
+    let sources: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/data-model.json"
+    ))
+    .unwrap();
+    let source = |name: &str| sources.iter().find(|v| v["name"] == name).unwrap();
+    let patches = |messages: Vec<Value>| {
+        messages
+            .into_iter()
+            .filter_map(|m| {
+                m.get("updateDataModel")
+                    .map(|p| json!([p["path"], p["value"]]))
+            })
+            .collect::<Vec<_>>()
+    };
+    for c in cases["transitions"].as_array().unwrap() {
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let view = source(c["source"].as_str().unwrap());
+        let mut previous: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        previous.root = serde_json::from_value(view["root"].clone()).unwrap();
+        previous.data = c["before"].as_object().unwrap().clone();
+        r.render(previous.clone()).unwrap();
+        for i in 0..c["loading"].as_u64().unwrap() {
+            previous.root = serde_json::from_value(
+                json!({"key":"root","component":"Text","props":{"text":format!("Loading {i}")}}),
+            )
+            .unwrap();
+            if let Some(data) = c["via"].as_object() {
+                previous.data = data.clone();
+            }
+            r.render(previous.clone()).unwrap();
+        }
+        let mut confirm = previous.clone();
+        confirm.root = serde_json::from_value(view["afterRoot"].clone()).unwrap();
+        if let Some(bad) = c["unsafe"].as_object() {
+            confirm.data = bad.clone();
+            assert!(r.render(confirm.clone()).is_err(), "{c}");
+            assert!(r.render(previous).unwrap().is_empty());
+        }
+        confirm.data = c["retry"].as_object().unwrap().clone();
+        assert_eq!(
+            json!(patches(r.render(confirm).unwrap())),
+            c["patches"],
+            "{c}"
+        );
+    }
+    for c in cases["rows"].as_array().unwrap() {
+        let mut r = Reconciler::with_version([], WireVersion::V1);
+        let mut edits: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
+        edits.root =
+            serde_json::from_value(source("edit a sibling column")["root"].clone()).unwrap();
+        edits.data = json!({"rows":c["before"]}).as_object().unwrap().clone();
+        r.render(edits.clone()).unwrap();
+        let mut update = edits.clone();
+        update.data.insert("rows".into(), c["after"].clone());
+        if c["patches"].is_null() {
+            assert!(r.render(update).is_err(), "{c}");
+            assert!(r.render(edits).unwrap().is_empty());
+        } else {
+            assert_eq!(
+                json!(patches(r.render(update).unwrap())),
+                c["patches"],
+                "{c}"
+            );
+        }
+    }
+}

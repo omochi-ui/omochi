@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from itertools import chain
 from typing import Any
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
+from .row_order import order_rows, row_id
 from .snapshot import _is_array_index
 from .v1 import IndexScope
 from .wire import (
@@ -22,10 +22,11 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 @dataclass(slots=True)
 class _InputHistory:
-    # Potential writes that a confirmation screen can still submit.
-    submitted_drafts: set[str] = field(default_factory=set)
-    gap_samples: dict[str, set[str]] = field(default_factory=dict)
-    selections: set[str] = field(default_factory=set)
+    # Possible writes, never user values. A sparse write to index n
+    # mounts rows [length, n) with the same relative template fields.
+    paths: set[str] = field(default_factory=set)
+    rows: set[str] = field(default_factory=set)
+    ranges: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -96,35 +97,32 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
-    gap_rows: dict[str, set[str]] | None = None,
-    samples: dict[str, set[str]] | None = None,
+    ranges: dict[str, dict[str, int]] | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
     # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
-    selections: set[str] = set()
+    created: set[str] = set()
     templates: dict[str, list[str]] = {}
     new_rows: dict[str, set[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
 
-    def visit_row(target: str, collection: str, row: str) -> None:
-        # A picker can create arbitrary rows. A direct write, however, gives
-        # the exact base for the row's relative bindings and submitted fields.
+    def visit_row(target: str, row: str) -> None:
         paths.add(row)
-        selections.add(row)
-        pending.append((target, "/$local" if row == collection else row))
+        created.add(row)
+        pending.append((target, row))
 
     def mark_row(collection: str, row: str) -> None:
-        selections.add(row)
+        created.add(row)
         extra = new_rows.setdefault(collection, set())
         if row in extra:
             return
         extra.add(row)
         for target in templates.get(collection, []):
-            visit_row(target, collection, row)
+            visit_row(target, row)
 
     # A confirmation list may outlive the editor that introduced the row.
     for row in inherited:
@@ -143,16 +141,37 @@ def _bindings(
         if scope.binding is not None:
             binding = _resolve(base, scope.binding)
             paths.add(binding)
-            if samples and base in samples and not scope.binding.startswith("/"):
-                samples[base].add(binding[len(base) :])
+            if (
+                ranges is not None
+                and not scope.binding.startswith("/")
+                and (position := _array_row(base))
+            ):
+                collection, index = position
+                rows = _lookup(data, collection)
+                start = (
+                    len(rows)
+                    if isinstance(rows, (list, tuple))
+                    else 0
+                    if rows in (..., None)
+                    else index
+                )
+                if index > start:
+                    suffix = binding[len(base) :]
+                    fields = ranges.setdefault(collection, {})
+                    fields[suffix] = max(fields.get(suffix, 0), index)
             if component["component"] == "ChoicePicker":
-                mark_row(binding, binding)
+                # A picker can populate an empty collection. Visit one representative.
+                mark_row(binding, binding + "/0")
             for parent in _ancestors(binding):
                 rows = _lookup(data, parent)
-                if rows is ... or rows is None:
-                    mark_row(parent, parent)
-                elif isinstance(rows, dict) or (
-                    isinstance(rows, (list, tuple)) and _indexed_below(binding, parent)
+                if (
+                    rows is ...
+                    or rows is None
+                    or isinstance(rows, dict)
+                    or (
+                        isinstance(rows, (list, tuple))
+                        and _indexed_below(binding, parent)
+                    )
                 ):
                     row = parent + "/" + binding[len(parent) + 1 :].partition("/")[0]
                     if _lookup(data, row) is ...:
@@ -166,13 +185,9 @@ def _bindings(
             if prefix == "/$local" or prefix.startswith("/$local/"):
                 pending.append((target, "/$local"))
                 continue
-            if prefix in inherited:
-                new_rows.setdefault(prefix, set()).add(prefix)
             templates.setdefault(prefix, []).append(target)
             for row in new_rows.get(prefix, set()):
-                visit_row(target, prefix, row)
-            if gap_rows:
-                pending.extend((target, row) for row in gap_rows.get(prefix, set()))
+                visit_row(target, row)
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
@@ -182,7 +197,7 @@ def _bindings(
                         continue
                     segment = name.replace("~", "~0").replace("/", "~1")
                     pending.append((target, f"{prefix}/{segment}"))
-    return paths, submitted, selections
+    return paths, submitted, created
 
 
 def _ancestors(path: str) -> set[str]:
@@ -204,139 +219,104 @@ def _array_row(path: str) -> tuple[str, int] | None:
     return collection, int(key)
 
 
-def _referenced_gap_rows(
-    old: set[str],
-    previous: SurfaceSnapshot,
-    after: dict[str, Any],
-    fields: set[str],
-    submitted: set[str],
-    samples: dict[str, set[str]],
-) -> dict[str, set[str]]:
-    # Sparse writes mount editable null rows. Only revisit rows that a
-    # live field or action can read.
-    gaps: dict[str, range] = {}
-    for path in old | previous.inputs.gap_samples.keys():
-        row = _array_row(path)
-        if row is None:
-            continue
-        collection, index = row
-        # The creating write lies just outside the gap. A saved sample lies inside.
-        end = index + 1 if path in previous.inputs.gap_samples else index
-        rows = _lookup(previous.data, collection)
-        if isinstance(rows, (list, tuple)) and end > len(rows):
-            gaps[collection] = range(
-                len(rows), max(end, gaps.get(collection, range(0)).stop)
-            )
-    referenced: dict[str, set[str]] = {}
-    if not gaps:
-        return referenced
-    # A submission of the entire list has no index. Check newly declared
-    # rows and use the last gap row to represent any still-absent suffix.
-    for collection, gap in gaps.items():
-        if not _submits_path(submitted, collection):
-            continue
-        sample = f"{collection}/{gap.stop - 1}"
-        paths = {sample}
-        following = _lookup(after, collection)
-        if isinstance(following, (list, tuple)):
-            if len(following) < gap.stop:
-                samples[sample] = previous.inputs.gap_samples.get(sample, set()).copy()
-            paths.update(
-                f"{collection}/{i}"
-                for i in range(gap.start, min(len(following), gap.stop))
-            )
-        referenced[collection] = paths
-    for input_path in chain(fields, submitted):
-        for path in _ancestors(input_path) | {input_path}:
-            row = _array_row(path)
-            if row is None:
-                continue
-            collection, index = row
-            gap = gaps.get(collection)
-            if gap and index in gap:
-                referenced.setdefault(collection, set()).add(path)
-    # Only relative template bindings repeat. An absolute editor may
-    # target the sample itself without applying to any other row.
-    for sample, suffixes in previous.inputs.gap_samples.items():
-        collection, _, key = sample.rpartition("/")
-        for path in referenced.get(collection, set()):
-            if int(path.rpartition("/")[2]) <= int(key):
-                old.update(path + suffix for suffix in suffixes)
-    return referenced
-
-
 def _protect_inputs(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
 ) -> _InputProtection:
-    inputs = _InputHistory()
-    submitted_drafts = inputs.submitted_drafts
-    selections = inputs.selections
-    gap_samples = inputs.gap_samples
-    old, _, prior = _bindings(
-        previous.components, previous.scopes, previous.data, previous.inputs.selections
+    inputs = _InputHistory(
+        ranges={key: fields.copy() for key, fields in previous.inputs.ranges.items()}
     )
-    # A confirmation action can retain a selection without its picker or list.
-    prior.update(previous.inputs.selections)
+    paths, _, rows = _bindings(
+        previous.components,
+        previous.scopes,
+        previous.data,
+        previous.inputs.rows,
+        inputs.ranges,
+    )
+    inputs.paths = previous.inputs.paths | paths
+    inputs.rows = previous.inputs.rows | rows
     inherited = {
-        p for p in prior if _json_equal(_lookup(previous.data, p), _lookup(data, p))
+        p
+        for p in inputs.rows
+        if _json_equal(_lookup(previous.data, p), _lookup(data, p))
     }
-    fields, submitted, current = _bindings(components, scopes, data, inherited)
-    selections.update(current)
-    gaps = _referenced_gap_rows(old, previous, data, fields, submitted, gap_samples)
-    if gaps:
-        # Resolve the actual editor paths so submissions of a parent object
-        # or a selected child use the same rules as declared rows.
-        expanded, _, _ = _bindings(
-            previous.components,
-            previous.scopes,
-            previous.data,
-            previous.inputs.selections,
-            gaps,
-            gap_samples,
-        )
-        old.update(expanded)
-    old.update(previous.inputs.submitted_drafts)
-    # A row created by a closed editor may still be mounted in the list.
-    candidates = old | (inherited & fields)
+    active, submitted, _ = _bindings(components, scopes, data, inherited)
+    reads = active | submitted
+    read_parents = {parent for field in reads for parent in _ancestors(field)}
+    indices: dict[str, set[int]] = {}
+    for path in reads | read_parents:
+        if (position := _array_row(path)) and position[0] in inputs.ranges:
+            indices.setdefault(position[0], set()).add(position[1])
+
+    # Visit only addressed gaps or newly declared rows. One missing row
+    # represents the remainder of a submitted sparse range.
+    candidates = inputs.paths.copy()
+    for collection, fields in inputs.ranges.items():
+        prior = _lookup(previous.data, collection)
+        start = len(prior) if isinstance(prior, (list, tuple)) else 0
+        after = _lookup(data, collection)
+        whole = _submits_path(reads, collection)
+        for suffix, end in fields.items():
+            if whole:
+                stop = len(after) if isinstance(after, (list, tuple)) else 0
+                candidates.update(
+                    f"{collection}/{i}{suffix}" for i in range(start, min(stop, end))
+                )
+                if stop < end:
+                    candidates.add(f"{collection}/{end - 1}{suffix}")
+            candidates.update(
+                f"{collection}/{i}{suffix}"
+                for i in indices.get(collection, set())
+                if start <= i < end
+            )
+
+    protected = {
+        path
+        for path in candidates
+        if path in read_parents or _submits_path(reads, path)
+    }
     # Builder inputs can also be consumed directly by action contexts.
     builder_inputs = previous.data.get("inputs")
     if isinstance(builder_inputs, dict):
-        candidates.update(
+        protected.update(
             "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
         )
-    # Reading one selected item still depends on the entire edited selection.
-    submitted_parents = {parent for field in submitted for parent in _ancestors(field)}
     parents: set[str] = set()
-    for path in candidates:
-        # Absent in both declarations is also unchanged: a client may already
-        # have created the leaf locally.
-        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
-            ancestors = _ancestors(path)
-            # A confirmation screen may remove an editor but still submit its
-            # value or a containing object. Read-only fields never create drafts.
-            if path in old and path not in fields:
-                if path not in submitted_parents and not _submits_path(submitted, path):
-                    continue
-                submitted_drafts.add(path)
-                if path in inherited:
-                    selections.add(path)
-            for parent in ancestors:
-                # An indexed draft creates a missing or null parent as an array.
-                if (
-                    _indexed_below(path, parent)
-                    and _lookup(previous.data, parent) in (..., None)
-                    and isinstance(_lookup(data, parent), dict)
-                ):
-                    raise DeclarationError("draft parent may already be an array")
-                parents.add(parent)
+    for path in protected:
+        if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+            continue
+        for parent in _ancestors(path):
+            if (
+                _indexed_below(path, parent)
+                and _lookup(previous.data, parent) in (..., None)
+                and isinstance(_lookup(data, parent), dict)
+            ):
+                raise DeclarationError("draft parent may already be an array")
+            parents.add(parent)
     return _InputProtection(parents, inputs)
 
 
-def _row_id(value: Any) -> Any:
-    return value.get("id", ...) if isinstance(value, dict) else ...
+def _finish_inputs(inputs: _InputHistory, changes: list[tuple[str, bool, Any]]) -> None:
+    # Prune actual overwrites, not temporarily hidden fields.
+    writes = {path for path, _, _ in changes}
+    count = size = 0
+    for paths in (inputs.paths, inputs.rows, inputs.ranges):
+        for path in list(paths):
+            if _submits_path(writes, path):
+                if isinstance(paths, dict):
+                    del paths[path]
+                else:
+                    paths.remove(path)
+            else:
+                count += 1
+                size += len(path.encode())
+    for fields in inputs.ranges.values():
+        count += len(fields)
+        size += sum(len(suffix.encode()) for suffix in fields)
+    if count > 100000 or size > 4 * 1024 * 1024:
+        raise DeclarationError("draft history limit exceeded")
 
 
 def _data_diff(
@@ -359,10 +339,10 @@ def _data_diff(
                 continue
             row_path = f"{path}/{index}"
             # Patching just the ID would attach an unsent edit to another row.
-            if row_path in protected and not _json_equal(_row_id(left), _row_id(right)):
+            if row_path in protected and not _json_equal(row_id(left), row_id(right)):
                 raise DeclarationError("edited row identity changed")
             patches.extend(_data_diff(left, right, protected, row_path))
-        return patches
+        return order_rows(before, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
         before = {}
@@ -461,9 +441,9 @@ class Reconciler:
                 messages.append(wire.components(changed))
             protection = _protect_inputs(previous, components, scopes, declaration.data)
             protected = protection.parents
-            for path, has_value, value in _data_diff(
-                previous.data, declaration.data, protected
-            ):
+            changes = _data_diff(previous.data, declaration.data, protected)
+            _finish_inputs(protection.inputs, changes)
+            for path, has_value, value in changes:
                 if path in protected:
                     raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
@@ -502,4 +482,6 @@ class Reconciler:
     def sync_data(self, surface_id: str, data: dict[str, Any]) -> None:
         surface = self._surfaces.get(surface_id)
         if surface is not None:
+            if not _json_equal(surface.data, data):
+                surface.inputs = _InputHistory()
             surface.data = deepcopy(data)

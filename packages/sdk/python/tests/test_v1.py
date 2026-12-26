@@ -2,6 +2,7 @@ import json
 import unittest
 from dataclasses import replace
 from enum import IntEnum
+from itertools import permutations, product
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -729,6 +730,114 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(DeclarationError):
             render("confirm", "rejected")
         render("display", "rejected")
+
+    def test_draft_delivery(self) -> None:
+        cases = fixture("draft-delivery")
+        sources = {c.get("name"): c for c in fixture("data-model")}
+
+        def patches(messages: list[dict[str, Any]]) -> list[list[Any]]:
+            return [
+                [p["path"], p["value"]]
+                for m in messages
+                if (p := m.get("updateDataModel"))
+            ]
+
+        for c in cases["transitions"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                source = sources[c["source"]]
+                previous = Declaration(
+                    "main", BASIC_CATALOG.id, node(source["root"]), c["before"]
+                )
+                r.render(previous)
+                for i in range(c["loading"]):
+                    previous = replace(
+                        previous,
+                        root=Node("root", "Text", {"text": f"Loading {i}"}),
+                        data=c.get("via", c["before"]),
+                    )
+                    r.render(previous)
+                confirm = replace(previous, root=node(source["afterRoot"]))
+                if "unsafe" in c:
+                    with self.assertRaises(DeclarationError):
+                        r.render(replace(confirm, data=c["unsafe"]))
+                    self.assertEqual(r.render(previous), [])
+                self.assertEqual(
+                    patches(r.render(replace(confirm, data=c["retry"]))), c["patches"]
+                )
+
+        for c in cases["rows"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                edits = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(sources["edit a sibling column"]["root"]),
+                    {"rows": c["before"]},
+                )
+                r.render(edits)
+                updated = replace(edits, data={"rows": c["after"]})
+                if c["patches"] is None:
+                    with self.assertRaises(DeclarationError):
+                        r.render(updated)
+                    self.assertEqual(r.render(edits), [])
+                else:
+                    self.assertEqual(patches(r.render(updated)), c["patches"])
+
+    def test_all_small_anonymous_row_orders(self) -> None:
+        # An independent oracle for the public message sequence. Enumerate
+        # all orders of up to four writes and keep the first collision-free one.
+        source = next(
+            c for c in fixture("data-model") if c.get("name") == "edit a sibling column"
+        )
+        root = node(source["root"])
+        states = list(product(range(2), repeat=2))
+        for before, after in product(
+            permutations(states, 2), product(states, repeat=2)
+        ):
+            with self.subTest(before=before, after=after):
+                moves = [
+                    (i, j)
+                    for i, j in product(range(2), repeat=2)
+                    if before[i][j] != after[i][j]
+                ]
+                expected = None
+                for order in permutations(moves):
+                    rows = [list(row) for row in before]
+                    for i, j in order:
+                        rows[i][j] = after[i][j]
+                        if rows[0] == rows[1]:
+                            break
+                    else:
+                        expected = [
+                            (f"/rows/{i}/{'ab'[j]}", after[i][j]) for i, j in order
+                        ]
+                        break
+                r = Reconciler(version="1.0")
+                previous = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    root,
+                    {"rows": [dict(zip("ab", row, strict=True)) for row in before]},
+                )
+                r.render(previous)
+                updated = replace(
+                    previous,
+                    data={"rows": [dict(zip("ab", row, strict=True)) for row in after]},
+                )
+                if expected is None:
+                    with self.assertRaises(DeclarationError):
+                        r.render(updated)
+                    self.assertEqual(r.render(previous), [])
+                else:
+                    self.assertEqual(
+                        [
+                            (p["path"], p["value"])
+                            for m in r.render(updated)
+                            if (p := m.get("updateDataModel"))
+                        ],
+                        expected,
+                    )
 
     def test_data(self) -> None:
         for case in fixture("data-model"):

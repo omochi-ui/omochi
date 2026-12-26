@@ -39,10 +39,18 @@ export const actionVersion = createFunctionImplementation(
   {
     name: 'omochiActionVersion',
     returnType: 'any',
-    schema: z.object({ shifted: z.number(), button: z.number() }),
+    schema: z.object({
+      shifted: z.number(),
+      button: z.number(),
+      reads: z.array(z.string()),
+    }),
   },
-  ({ shifted, button }, context) =>
-    new ActionVersion(draftsFor(context.dataModel).capture(), shifted, button),
+  ({ shifted, button, reads }, context) =>
+    new ActionVersion(
+      draftsFor(context.dataModel).capture(context, reads),
+      shifted,
+      button,
+    ),
 );
 
 let nextButton = 0;
@@ -103,6 +111,7 @@ export function guardActionInput(
     functionCall?: object;
   };
   let changed = false;
+  const reads = new Set<string>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
@@ -115,7 +124,10 @@ export function guardActionInput(
   function guard(value: unknown, caller?: string): unknown {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map((v) => guard(v, caller));
-    if ('@path' in value) return caller ? binding(value, caller) : value;
+    if ('@path' in value) {
+      if (typeof value['@path'] === 'string') reads.add(value['@path']);
+      return caller ? binding(value, caller) : value;
+    }
     if ('@call' in value && typeof value['@call'] === 'string') {
       const implementation = functions.get(value['@call']);
       calls ||=
@@ -180,7 +192,7 @@ export function guardActionInput(
     context[0] = {
       '@call': actionVersion.name,
       catalogId,
-      args: { shifted, button: button ? ++nextButton : 0 },
+      args: { shifted, button: button ? ++nextButton : 0, reads: [...reads] },
     };
     changed = true;
   }

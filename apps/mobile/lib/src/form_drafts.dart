@@ -13,12 +13,14 @@ typedef _Edit = ({
   String component,
   String? options,
   DraftBinding binding,
+  Set<String> requires,
 });
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 
 typedef DraftRow = ({bool snapshot, String identity});
 typedef DraftBinding = ({
   String base,
+  List<DraftOwner> owners,
   Map<String, DraftRow>? rows,
   bool present,
 });
@@ -45,10 +47,15 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
-// Capture before the first write: null and an absent property are different
-// defaults. A map key identifies its row. For positional arrays, also check
-// the row's ID, or the original row when no ID is provided.
-DraftBinding draftBinding(core.DataModel model, String base, String path) {
+// Open pickers can use stable IDs. Reconnect must compare the entire
+// confirmed row at the same key/index, even when an ID is available.
+DraftBinding draftBinding(
+  core.DataModel model,
+  String base,
+  String path, {
+  List<DraftOwner> owners = const [],
+  Map<String, DraftRow>? snapshots,
+}) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   var size = 0;
@@ -60,26 +67,45 @@ DraftBinding draftBinding(core.DataModel model, String base, String path) {
   }
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
-  for (final target in {base, path}) {
+  final owned = {for (final owner in owners) owner.row, draftPath(base)};
+  for (final target in {...owned, path}) {
     var prefix = '';
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);
       prefix = '$prefix/$segment';
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      final key = row is Map ? row['id'] : null;
-      if (parent is! List && prefix != base && key is! num && key is! String) {
+      final key = row is Map && prefix != r'/$local' ? row['id'] : null;
+      final template = owned.contains(prefix);
+      if (template && !model.hasPath(prefix)) {
+        return (base: base, owners: owners, rows: null, present: present);
+      }
+      if (parent is! List && !template && key is! num && key is! String) {
         continue;
       }
-      final snapshot = parent is List && key is! String && key is! num;
+      final snapshot =
+          (parent is List || template) &&
+          (snapshots != null || key is! String && key is! num);
       if (size > 32768) continue;
-      final identity = jsonEncode([parent is List, snapshot ? row : key]);
-      size += prefix.length + identity.length;
+      final shared = snapshot ? snapshots : null;
+      final captured =
+          shared?[prefix] ??
+          (
+            snapshot: snapshot,
+            identity: jsonEncode([parent is List, snapshot ? row : key]),
+          );
+      size += prefix.length + captured.identity.length;
       if (size > 32768) continue;
-      rows[prefix] = (snapshot: snapshot, identity: identity);
+      shared?[prefix] = captured;
+      rows[prefix] = captured;
     }
   }
-  return (base: base, rows: size > 32768 ? null : rows, present: present);
+  return (
+    base: base,
+    owners: owners,
+    rows: size > 32768 ? null : rows,
+    present: present,
+  );
 }
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
@@ -137,8 +163,9 @@ class FormDrafts {
     core.ComponentModel component,
     String path,
     String base,
-    Object? value,
-  ) {
+    Object? value, {
+    List<DraftOwner> owners = const [],
+  }) {
     if (pending(id)) return;
     final model = surface.dataModel;
     final active =
@@ -152,9 +179,12 @@ class FormDrafts {
       eligible:
           (!picker || options != null) &&
           _matches(component.properties['value'], base, path),
-    ));
+    ), owners: owners);
+    // Check the final projection, including any removed owners, before
+    // either the live data or the set of edits becomes observable.
+    validateExpansion(surface, data: plan.data);
     core.batch(() {
-      if (value == null) {
+      if (plan.rebuild) {
         model.set('/', plan.data);
       } else {
         model.set(path, value);
@@ -162,6 +192,26 @@ class FormDrafts {
       _accept(id, active, plan.state);
       advanceDraftVersion(model);
     });
+  }
+
+  bool canRead(String id, List<DraftOwner> readers, String path) =>
+      _active[id]?.state.canRead(readers, path) ?? true;
+
+  ({Json data, void Function() commit})? planComponents(
+    String id,
+    core.DataModel model,
+    List<Json> components,
+  ) {
+    final active = _active[id];
+    final plan = active?.state.components(components);
+    if (active == null || plan == null) return null;
+    return (
+      data: plan.data,
+      commit: () {
+        model.set('/', plan.data);
+        _accept(id, active, plan.state);
+      },
+    );
   }
 
   bool _matches(Object? binding, String base, String path) =>
@@ -202,10 +252,17 @@ class FormDrafts {
     if (!allowRestore || draft == null || pending(id)) return;
     final state = draft.state;
     final edits = <String, _Edit>{};
+    final snapshots = <String, DraftRow>{};
     for (final entry in state.changes.entries.take(32)) {
       final path = entry.key;
       final source = entry.value.source;
-      final binding = draftBinding(state.confirmed, source.base, path);
+      final binding = draftBinding(
+        state.confirmed,
+        source.base,
+        path,
+        owners: entry.value.owners,
+        snapshots: snapshots,
+      );
       final original = state.confirmed.get(path);
       final value = entry.value.value;
       if (source.options != null && value is List) {
@@ -234,6 +291,7 @@ class FormDrafts {
         original: copy(original),
         value: copy(value),
         binding: binding,
+        requires: entry.value.requires,
         component: source.component,
         options: source.options,
       );
@@ -258,6 +316,7 @@ class FormDrafts {
     }
     Object? model = surface.dataModel.get('/');
     final result = <String, _Edit>{};
+    final snapshots = <String, DraftRow>{};
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
       final component = surface.componentsModel.get(edit.component);
@@ -266,6 +325,8 @@ class FormDrafts {
         surface.dataModel,
         edit.binding.base,
         entry.key,
+        owners: edit.binding.owners,
+        snapshots: snapshots,
       );
       if (edit.value == null ||
           component == null ||
@@ -307,17 +368,22 @@ class FormDrafts {
             'DateTimeInput')
           entry.key,
     };
-    while (clocks.isNotEmpty) {
-      final candidate = core.DataModel(model);
-      final rejected = <String>[];
-      try {
-        for (final path in clocks) {
-          if (!_validTime(surface, candidate, result[path]!)) {
-            rejected.add(path);
+    while (result.isNotEmpty) {
+      final rejected = <String>{
+        for (final entry in result.entries)
+          if (!entry.value.requires.every(result.containsKey)) entry.key,
+      };
+      if (rejected.isEmpty && clocks.isNotEmpty) {
+        final candidate = core.DataModel(model);
+        try {
+          for (final path in clocks) {
+            if (!_validTime(surface, candidate, result[path]!)) {
+              rejected.add(path);
+            }
           }
+        } finally {
+          candidate.dispose();
         }
-      } finally {
-        candidate.dispose();
       }
       if (rejected.isEmpty) break;
       for (final path in rejected) {
@@ -397,12 +463,21 @@ class FormDrafts {
       final active = _LiveForm(_pending[id]!.form, DraftState(model.get('/')));
       for (final entry in fields.entries) {
         final edit = entry.value;
-        active.state = active.state.edit(model, entry.key, edit.value, (
-          base: edit.binding.base,
-          component: edit.component,
-          options: edit.options,
-          eligible: true,
-        )).state;
+        active.state = active.state
+            .edit(
+              model,
+              entry.key,
+              edit.value,
+              (
+                base: edit.binding.base,
+                component: edit.component,
+                options: edit.options,
+                eligible: true,
+              ),
+              owners: edit.binding.owners,
+              requires: edit.requires,
+            )
+            .state;
       }
       core.batch(() {
         model.set('/', data);

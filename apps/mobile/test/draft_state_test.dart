@@ -17,6 +17,61 @@ void main() {
     options: null,
     eligible: false,
   );
+  test(
+    'rolling back an edited collection also releases its dependent inputs',
+    () {
+      final live = core.DataModel({
+        'groups': [
+          {'id': 'A'},
+        ],
+        'choices': ['Red'],
+        'selection': 'original',
+      });
+      var state = DraftState(live.get('/'));
+      void edit(String collection, String path, Object value) {
+        final plan = state.edit(
+          live,
+          path,
+          value,
+          source,
+          owners: [
+            (template: 'rows', collection: collection, row: '$collection/0'),
+          ],
+        );
+        state = plan.state;
+        live.set('/', plan.data);
+      }
+
+      edit('/groups', '/choices', ['Blue']);
+      edit('/choices', '/selection', 'for Blue');
+      final plan = state.server(live, {'path': '/groups/0/id', 'value': 'B'});
+      expect(plan.data['choices'], ['Red']);
+      expect(plan.data['selection'], 'original');
+      expect(plan.state.changes, isEmpty);
+    },
+  );
+  final delivery = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/draft-delivery.json').readAsStringSync(),
+  ) as Json;
+  for (final (index, example)
+      in (delivery['rows'] as List).cast<Json>().indexed) {
+    final patches = example['patches'] as List?;
+    if (patches == null) continue;
+    test('SDK row order retains the draft after each message $index', () {
+      final initial = {'rows': example['before']};
+      final live = core.DataModel(initial);
+      const path = '/rows/0/name';
+      var plan = DraftState(initial).edit(live, path, 'Tea', source);
+      live.set('/', plan.data);
+      for (final patch in patches.cast<List>()) {
+        plan = plan.state.server(live, {'path': patch[0], 'value': patch[1]});
+        live.set('/', plan.data);
+        expect(live.get(path), 'Tea');
+        expect(plan.state.confirmed.hasPath(path), isFalse);
+      }
+      expect(plan.state.confirmed.get('/rows'), example['after']);
+    });
+  }
   test('equivalent row pointers retain restore eligibility', () {
     final model = core.DataModel();
     var state = DraftState(model.get('/'));

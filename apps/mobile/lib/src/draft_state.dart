@@ -12,8 +12,15 @@ typedef DraftSource = ({
   String? options,
   bool eligible,
 });
-typedef DraftChange = ({Object? value, DraftSource source, int size});
-typedef DraftPlan = ({Json data, DraftState state});
+typedef DraftOwner = ({String template, String collection, String row});
+typedef DraftChange = ({
+  Object? value,
+  DraftSource source,
+  List<DraftOwner> owners,
+  Set<String> requires,
+  int size,
+});
+typedef DraftPlan = ({Json data, DraftState state, bool rebuild});
 
 String draftPath(String path) =>
     path.split('/').where((s) => s.isNotEmpty).map((s) => '/$s').join();
@@ -47,6 +54,7 @@ String _affected(
   Set<String> ambiguous,
 ) {
   final changedId =
+      path != r'/$local/id' &&
       path.endsWith('/id') &&
       (_id(before.get(path)) != _id(after.get(path)) ||
           _id(live.get(path)) != _id(after.get(path)));
@@ -88,6 +96,8 @@ class DraftState {
     String path,
     Object? value,
     DraftSource source,
+    List<DraftOwner> owners,
+    Set<String> requires,
   ) {
     final original = server.get(path);
     if (sameValue(original, value) && server.hasPath(path) == (value != null)) {
@@ -100,13 +110,66 @@ class DraftState {
         path.length +
         source.base.length +
         source.component.length +
+        requires.fold<int>(0, (n, key) => n + key.length) +
+        owners.fold<int>(
+          0,
+          (n, owner) =>
+              n +
+              owner.template.length +
+              owner.collection.length +
+              owner.row.length,
+        ) +
         (source.options?.length ?? 0) +
         (saved > next ? saved : next);
     if (size > maxSize ||
         !changes.containsKey(path) && changes.length >= maxFields) {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
-    changes[path] = (value: value, source: source, size: size);
+    changes[path] = (
+      value: value,
+      source: source,
+      owners: owners,
+      requires: requires,
+      size: size,
+    );
+  }
+
+  // A picker can supply a template's rows. An edit made under a new or
+  // replaced row must not survive the rollback of that picker.
+  Set<String> _requirements(core.DataModel live, List<DraftOwner> owners) {
+    final result = <String>{};
+    for (final owner in owners) {
+      var path = owner.row;
+      while (path.isNotEmpty) {
+        if (changes.containsKey(path)) {
+          if (!confirmed.hasPath(owner.row) ||
+              !sameValue(confirmed.get(owner.row), live.get(owner.row))) {
+            result.add(path);
+          }
+          break;
+        }
+        path = path.substring(0, path.lastIndexOf('/'));
+      }
+    }
+    return result;
+  }
+
+  static void _dropDependents(Map<String, DraftChange> edits) {
+    final dependents = <String, List<String>>{};
+    for (final entry in edits.entries) {
+      for (final path in entry.value.requires) {
+        (dependents[path] ??= []).add(entry.key);
+      }
+    }
+    final removed = [
+      for (final path in dependents.keys)
+        if (!edits.containsKey(path)) path,
+    ];
+    while (removed.isNotEmpty) {
+      for (final path in dependents[removed.removeLast()] ?? const <String>[]) {
+        if (edits.remove(path) != null) removed.add(path);
+      }
+    }
   }
 
   DraftPlan _plan(
@@ -114,9 +177,11 @@ class DraftState {
     Map<String, DraftChange> edits,
     Json? data,
   ) {
+    if (data == null) _dropDependents(edits);
     if (edits.values.fold(0, (sum, edit) => sum + edit.size) > maxSize) {
       throw core.A2uiDataError('Form edit limit exceeded');
     }
+    final rebuild = data == null;
     if (data == null) {
       // Recompose only when a write invalidated other paths. One pass over
       // disjoint active fields, regardless of the number of past edits.
@@ -130,15 +195,17 @@ class DraftState {
         projection.dispose();
       }
     }
-    return (data: data, state: DraftState._(server, edits));
+    return (data: data, state: DraftState._(server, edits), rebuild: rebuild);
   }
 
   DraftPlan edit(
     core.DataModel live,
     String pointer,
     Object? value,
-    DraftSource source,
-  ) {
+    DraftSource source, {
+    List<DraftOwner> owners = const [],
+    Set<String>? requires,
+  }) {
     final path = draftPath(pointer);
     final edits = Map.of(changes);
     final canonical = draftPath(source.base);
@@ -150,9 +217,24 @@ class DraftState {
       eligible: source.eligible,
     );
     var target = path;
-    for (final key in changes.keys) {
-      if ((_covers(path, key) || _covers(key, path)) &&
-          changes[key]!.source.base != base) {
+    var rebuild = value == null;
+    // A choice picker can replace a complete collection. Compare only the
+    // actual owning rows, including those whose editors are not mounted.
+    core.DataModel? replacement;
+    bool replaced(DraftOwner owner) {
+      if (!_covers(path, owner.row)) return false;
+      final next = replacement ??= core.DataModel({'v': value});
+      final row = '/v${owner.row.substring(path.length)}';
+      return !next.hasPath(row) ||
+          !sameValue(live.get(owner.row), next.get(row));
+    }
+
+    for (final entry in changes.entries) {
+      final key = entry.key;
+      final change = entry.value;
+      if (key != path &&
+          (_covers(path, key) || _covers(key, path)) &&
+          (change.source.base != base || !listEquals(change.owners, owners))) {
         throw core.A2uiDataError(
           'Conflicting row for a nested input',
           path: pointer,
@@ -162,8 +244,12 @@ class DraftState {
         edits.remove(key);
       } else if (_covers(key, path)) {
         target = key;
+      } else if (change.owners.any(replaced)) {
+        edits.remove(key);
+        rebuild = true;
       }
     }
+    replacement?.dispose();
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[target];
     final next = target == path
@@ -173,7 +259,11 @@ class DraftState {
             {'path': '/v${path.substring(target.length)}', 'value': value},
           )['v'];
     final owner = target == path ? source : prior!.source;
-    final binding = prior == null || prior.source == owner
+    final binding =
+        prior == null ||
+            prior.source == owner ||
+            prior.source.base != owner.base ||
+            !listEquals(prior.owners, owners)
         ? owner
         : (
             base: owner.base,
@@ -189,8 +279,57 @@ class DraftState {
           ? core.DataModel({'v': next}).get('/v')
           : next,
       binding,
+      owners,
+      requires ?? _requirements(live, owners),
     );
-    return _plan(confirmed, edits, value == null ? null : data);
+    return _plan(confirmed, edits, rebuild ? null : data);
+  }
+
+  // A different instance must not submit a shared field as its own. An
+  // action outside the template can still collect the entire form.
+  bool canRead(List<DraftOwner> readers, String pointer) {
+    if (readers.isEmpty) return true;
+    final path = draftPath(pointer);
+    for (final entry in changes.entries) {
+      if (!_covers(path, entry.key) && !_covers(entry.key, path)) continue;
+      for (final (index, owner) in entry.value.owners.indexed) {
+        if (index >= readers.length) break;
+        final reader = readers[index];
+        if (reader.row == owner.row) continue;
+        if (!_covers(path, reader.row) ||
+            !_covers(path, owner.row) ||
+            !_covers(owner.row, entry.key)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  DraftPlan? components(List<Json> components) {
+    final paths = <String, String>{
+      for (final component in components)
+        if (component['children'] case {'path': final String path})
+          component['id'] as String: path,
+    };
+    if (paths.isEmpty) return null;
+    final edits = Map.of(changes);
+    edits.removeWhere((_, change) {
+      var base = '/';
+      for (final owner in change.owners) {
+        final path = paths[owner.template];
+        if (path != null &&
+            draftPath(core.DataModel.resolvePath(path, base)) !=
+                owner.collection) {
+          return true;
+        }
+        base = owner.row;
+      }
+      return false;
+    });
+    return edits.length == changes.length
+        ? null
+        : _plan(confirmed, edits, null);
   }
 
   DraftPlan server(core.DataModel live, Json body) {
@@ -206,7 +345,13 @@ class DraftState {
       final key = entry.key;
       final change = entry.value;
       final base = draftPath(change.source.base);
-      if (ambiguous.any((row) => _covers(row, key) || _covers(row, base)) ||
+      if (change.owners.any(
+            (owner) =>
+                invalidated.any((row) => _covers(row, owner.row)) ||
+                _covers(owner.row, path) &&
+                    confirmed.hasPath(owner.row) != server.hasPath(owner.row),
+          ) ||
+          ambiguous.any((row) => _covers(row, key) || _covers(row, base)) ||
           _covers(affected, key) ||
           base.isNotEmpty && _covers(affected, base)) {
         edits.remove(key);
@@ -218,7 +363,15 @@ class DraftState {
         for (final row in replacements) {
           value.set('/v${row.substring(key.length)}', server.get(row));
         }
-        _put(edits, server, key, value.get('/v'), change.source);
+        _put(
+          edits,
+          server,
+          key,
+          value.get('/v'),
+          change.source,
+          change.owners,
+          change.requires,
+        );
         rebuild = true;
       }
     }
