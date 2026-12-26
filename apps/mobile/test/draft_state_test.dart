@@ -17,6 +17,22 @@ void main() {
     options: null,
     eligible: false,
   );
+  test('equivalent row pointers retain restore eligibility', () {
+    final model = core.DataModel();
+    var state = DraftState(model.get('/'));
+    for (final base in ['/items//0', '/items/0']) {
+      final plan = state.edit(model, '/items/0/note', base, (
+        base: base,
+        component: 'note',
+        options: null,
+        eligible: true,
+      ));
+      state = plan.state;
+      model.set('/', plan.data);
+      expect(state.changes.values.single.source.base, '/items/0');
+      expect(state.changes.values.single.source.eligible, isTrue);
+    }
+  });
   for (final example in examples.cast<Json>()) {
     test(example['name'] as String, () {
       var state = DraftState(example['initial']);

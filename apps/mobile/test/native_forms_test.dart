@@ -577,6 +577,9 @@ void main() {
       final model = hub.contextForSurface(counterId).dataModel;
       expect(model.get(note), alias ? 'still for A' : draft);
       if (resetId || confirmId) expect(model.get('/items/0/id'), 'B');
+      final stale = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+          .onPressed!;
       client.onMessage({
         'version': '1.0',
         'updateDataModel': {
@@ -585,7 +588,9 @@ void main() {
           'value': rowId,
         },
       });
+      stale();
       await tester.pumpAndSettle();
+      expect(client.scope!.actions, isEmpty);
       expect(model.get(note), original['note']);
       expect(model.hasPath(note), original.containsKey('note'));
       expect(
@@ -958,6 +963,7 @@ void main() {
           () => write(!childFirst, '/items/1'),
           throwsA(isA<core.A2uiDataError>()),
         );
+        write(!childFirst, '/items//0');
       }
     });
 
