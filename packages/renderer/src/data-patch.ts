@@ -1,4 +1,3 @@
-import { renewButtons } from './expressions.js';
 import { installCatalogValidation } from './catalog.js';
 import { rendererBatch } from './messages.js';
 import {
@@ -35,14 +34,13 @@ export function applyDirectDataPatch<T extends ComponentApi>(
     keys,
     jsonBytes(normalized) + 9,
     budget,
-    (value, reset) => {
+    (value) => {
       processor.processMessages([
         {
           ...normalized,
           updateDataModel: { ...normalized.updateDataModel, value },
         },
       ]);
-      if (reset) renewButtons(surface.componentsModel.values);
     },
   );
 }

@@ -351,7 +351,7 @@ class SurfaceDrafts {
   private fields = new Set<Field>();
   private liveBytes?: number;
   private writing = false;
-  private installingRoot = false;
+  private installingRoot?: { target: string; remount: boolean };
   private version = 0;
   private source: Owners = [];
 
@@ -406,7 +406,7 @@ class SurfaceDrafts {
       return;
     }
     this.publish(this.base, plan.edits, () => {
-      this.installingRoot = true;
+      this.installingRoot = { target: '', remount: false };
       this.model.set('/', plan.root);
       this.liveBytes = undefined;
     });
@@ -455,11 +455,16 @@ class SurfaceDrafts {
     path: string,
     value: unknown,
     preserveNull: boolean | undefined,
-    apply: (replacement?: unknown, remount?: boolean) => DataModel,
+    apply: (
+      replacement?: unknown,
+      remount?: boolean,
+      target?: string,
+    ) => DataModel,
   ) {
     if (this.installingRoot && path === '/') {
-      this.installingRoot = false;
-      return apply();
+      const { target, remount } = this.installingRoot;
+      this.installingRoot = undefined;
+      return apply(undefined, remount, target);
     }
     if (this.writing) throw new SessionFault('RenderError');
     const target = pointer(path.startsWith('/') ? path : '/' + path);
@@ -558,7 +563,7 @@ class SurfaceDrafts {
     keys: JsonKeyPolicy,
     wrapperBytes: number,
     budget: RenderBudget | undefined,
-    apply: (root: unknown, reset: boolean) => void,
+    apply: (root: unknown) => void,
   ) {
     if (this.writing) throw new SessionFault('RenderError');
     const update = pointer(path);
@@ -637,14 +642,17 @@ class SurfaceDrafts {
         }
       }
       this.publish(base, edits, () => {
-        this.installingRoot = true;
-        apply(
-          root,
-          !update ||
+        // Core publishes the projected root. Preserve the original path
+        // so expansion can still recognize a replaced map or row.
+        this.installingRoot = {
+          target: affected,
+          remount:
+            !update ||
             ambiguous.size > 0 ||
             Array.isArray(old.get(parentPath(update))) ||
             Array.isArray(value),
-        );
+        };
+        apply(root);
         this.liveBytes = projected.byteSize;
         this.resetFields(fields);
       });
@@ -674,7 +682,7 @@ class SurfaceDrafts {
         this.version++;
       });
     } finally {
-      this.installingRoot = false;
+      this.installingRoot = undefined;
       this.writing = false;
     }
   }

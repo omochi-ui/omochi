@@ -225,12 +225,15 @@ export function guardTemplateData<T extends ComponentApi>(
   }
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
-    const apply = (replacement?: unknown, remount = false) => {
+    const apply = (
+      replacement?: unknown,
+      remount = false,
+      target = path.startsWith('/') ? path : '/' + path,
+    ) => {
       if (replacement !== undefined) {
         path = '/';
         value = replacement;
       }
-      const target = path.startsWith('/') ? path : '/' + path;
       validateExpansion(
         surface,
         [],
