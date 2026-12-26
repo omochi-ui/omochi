@@ -812,11 +812,19 @@ test('the final clock value respects exact boundaries in the original zone', asy
       '13:00:50+09:00',
     ],
   ] as const) {
-    const view = clockView(value, {
-      min,
-      max,
-      enableDate: value.includes('T'),
-    });
+    // A zone-free wall time is a dynamic bound. Basic requires an offset
+    // on literal times, even when the current value already has a zone.
+    const view = value.includes('T')
+      ? clockView(value, { min, max })
+      : clockView(
+          value,
+          {
+            min: { '@path': '/min' },
+            max: { '@path': '/max' },
+            enableDate: false,
+          },
+          { min, max },
+        );
     t.after(view.dispose);
     await view.settle();
     await view.change('time', '15:30');
