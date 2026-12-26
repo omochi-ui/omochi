@@ -51,31 +51,24 @@ class ActionInputFunction {
         throw StateError('Unsupported action input function: $name');
       }
       final fields = await _fields(args, depth);
-      if (name == 'formatString' &&
-          checkRead != null &&
-          fields['value'] is String) {
-        _checkTemplate(ExpressionParser().parse(fields['value'] as String));
-      }
-      final output = invoke(name, fields, context);
+      // A nested formatter can expand another template fetched from data.
+      // Guard the catalog's actual reads, including those made by signals.
+      final callContext = name == 'formatString' && checkRead != null
+          ? DataContext(
+              _TemplateReads(context.dataModel, checkRead!),
+              invoke,
+              context.path,
+              parent: context.parent,
+              index: context.index,
+              protocolVersion: context.protocolVersion,
+              isUserActivated: context.isUserActivated,
+            )
+          : context;
+      final output = invoke(name, fields, callContext);
       final result = output is Future ? await output : output;
       return result is ReadonlySignal ? result.value : result;
     }
     return _fields(value, depth);
-  }
-
-  // The catalog resolves interpolated paths internally. Check these reads
-  // with its parser as well as the explicit @path expressions above.
-  void _checkTemplate(Object? part) {
-    if (part is List) {
-      part.forEach(_checkTemplate);
-    } else if (part is Map) {
-      if (part['path'] case final String path) {
-        checkRead!(context.resolvePath(path));
-      }
-      if (part['args'] case final Map args) {
-        args.values.forEach(_checkTemplate);
-      }
-    }
   }
 
   /// The context is a collection of named expressions, never a binding or call.
@@ -86,4 +79,29 @@ class ActionInputFunction {
       _key(entry.key as String): await resolve(entry.value, depth + 1),
   };
   String _key(String key) => key.startsWith('@@') ? key.substring(1) : key;
+}
+
+class _TemplateReads extends DataModel {
+  _TemplateReads(this.source, this.checkRead);
+
+  final DataModel source;
+  final void Function(String) checkRead;
+
+  @override
+  Object? get(String path) {
+    checkRead(path);
+    return source.get(path);
+  }
+
+  @override
+  bool hasPath(String path) {
+    checkRead(path);
+    return source.hasPath(path);
+  }
+
+  @override
+  ReadonlySignal<T?> watch<T extends Object?>(String path) {
+    checkRead(path);
+    return source.watch<T>(path);
+  }
 }

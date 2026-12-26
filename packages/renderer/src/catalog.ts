@@ -8,6 +8,11 @@ import {
   Catalog,
   type ComponentApi,
 } from '@a2ui/web_core';
+import {
+  bindTemplateRows,
+  templateChildren,
+  templateIndex,
+} from './templates.js';
 import { validateCatalog } from '@omochi-ui/core/browser';
 import {
   actionBinding,
@@ -96,7 +101,7 @@ export function validateComponentCatalog<T extends ComponentApi>(
           if (value === node.action) validation = { ...node, action: checked };
         }
         expressions.push(checked);
-        checkExpressions(checked);
+        const adapted = checkExpressions(checked);
         return behavior.type === 'ACTION'
           ? guardActionInput(
               value,
@@ -104,15 +109,15 @@ export function validateComponentCatalog<T extends ComponentApi>(
               functions,
               node.component === 'Button' && node.action === value,
             )
-          : value;
+          : adapted;
       }
       case 'STATIC':
         if (containsDirective(value)) hasOpaqueDirectives = true;
     }
     return value;
   }
-  function checkExpressions(value: unknown): void {
-    if (!value || typeof value !== 'object') return;
+  function checkExpressions(value: unknown): unknown {
+    if (!value || typeof value !== 'object') return value;
     if (
       '@path' in value &&
       (typeof value['@path'] !== 'string' || Object.keys(value).length !== 1)
@@ -124,15 +129,39 @@ export function validateComponentCatalog<T extends ComponentApi>(
       if ('catalogId' in value && value.catalogId !== id)
         throw new Error('function catalog mismatch');
       // Function argument names are not expression markers either.
-      if ('args' in value && value.args && typeof value.args === 'object') {
-        Object.values(value.args).forEach(checkExpressions);
-        return;
+      const args =
+        'args' in value && value.args && typeof value.args === 'object'
+          ? value.args
+          : undefined;
+      const next = args && checkFields(args);
+      if (value['@call'] === '@index' && !('catalogId' in value))
+        return {
+          '@call': templateIndex.name,
+          catalogId: bindingCatalogId,
+          args: { offset: 0, ...next },
+        };
+      if (args) return next === args ? value : { ...value, args: next };
+    }
+    return checkFields(value);
+  }
+  function checkFields(value: object) {
+    let copy: object | undefined;
+    for (const [key, item] of Object.entries(value)) {
+      const next = checkExpressions(item);
+      if (next !== item) {
+        copy ??= Array.isArray(value) ? [...value] : { ...value };
+        Reflect.set(copy, key, next);
       }
     }
-    Object.values(value).forEach(checkExpressions);
+    return copy ?? value;
   }
   const guarded = visit(node, root) as Record<string, unknown>;
-  return { expressions, hasOpaqueDirectives, guarded, validation };
+  return {
+    expressions,
+    hasOpaqueDirectives,
+    guarded: bindTemplateRows(api, guarded, bindingCatalogId),
+    validation,
+  };
 }
 
 function containsDirective(value: unknown): boolean {
@@ -191,7 +220,7 @@ export function installCatalogValidation<T extends ComponentApi>(
     id,
     '1.0',
     [],
-    [actionBinding, actionVersion],
+    [actionBinding, actionVersion, templateChildren, templateIndex],
   );
   const guardedNodes = new WeakMap<object, Record<string, unknown>>();
   const apply = processor['applyComponentUpdate'].bind(processor);

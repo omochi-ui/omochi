@@ -1135,14 +1135,18 @@ fn select_conversions<'a>(
     keyword: &str,
     path: &str,
     layers: &[&'a Value],
+    kind: Option<&str>,
 ) -> Result<Option<Vec<&'a Value>>> {
-    let binding = alternatives
+    let alternatives = alternatives
         .iter()
+        .filter(|(_, scope)| scope.applies_to(kind));
+    let binding = alternatives
+        .clone()
         .any(|(branch, _)| branch["$ref"].as_str().and_then(common_name) == Some("DataBinding"));
     let mut literal_string = false;
     let mut candidates = Vec::new();
     for (branch, scope) in alternatives {
-        let candidate = scope.conversions(path, layers.to_vec())?;
+        let candidate = scope.conversions(path, layers.to_vec(), kind)?;
         let sites = conversion_sites(&candidate, path)?;
         if sites.is_empty()
             && let Some(allows_string) = scalar_allows_string(branch)
@@ -1200,7 +1204,7 @@ fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
 }
 
 fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
-    let layers = Constraints::new(schemas).conversions(path, Vec::new())?;
+    let layers = Constraints::new(schemas).conversions(path, Vec::new(), None)?;
     layer_sites(&layers, path, out)
 }
 

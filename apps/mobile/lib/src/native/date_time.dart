@@ -101,8 +101,10 @@ class _WallTimeInputState extends State<WallTimeInput> {
     if (clock.hasEmptyRange) return;
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
-    final stopWatching = watchDraftVersion(model, () {
-      stale = initial.rows == null || !stillCurrent();
+    final stopWatching = watchDraftVersion(model, (ambiguous) {
+      final rows = initial.rows;
+      stale =
+          rows == null || rows.keys.any(ambiguous.contains) || !stillCurrent();
     });
     try {
       final current = clock.initial ?? DateTime.now();

@@ -10,6 +10,11 @@ import 'wall_clock.dart';
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 
+typedef FormUpdate = ({
+  Json data,
+  Set<String> ambiguous,
+  void Function() commit,
+});
 typedef DraftRow = ({bool snapshot, String identity});
 typedef DraftBinding = ({Map<String, DraftRow>? rows, bool present});
 
@@ -190,9 +195,9 @@ class FormDrafts {
   bool canRead(String id, List<DraftOwner> readers, String path) =>
       _active[id]?.state.canRead(readers, path) ?? true;
 
-  ({Json data, void Function() commit})? planComponents(
+  FormUpdate? planComponents(
     String id,
-    core.DataModel model,
+    core.DataModel Function() currentModel,
     List<Json> components,
   ) {
     final active = _active[id];
@@ -200,8 +205,10 @@ class FormDrafts {
     if (active == null || plan == null) return null;
     return (
       data: plan.data,
+      ambiguous: plan.ambiguous,
       commit: () {
-        model.set('/', plan.data);
+        // A transient cycle in the batch can detach and replace the model.
+        currentModel().set('/', plan.data);
         _accept(id, active, plan.state);
       },
     );
@@ -213,17 +220,25 @@ class FormDrafts {
       draftPath(core.DataModel.resolvePath(binding['@path'] as String, base)) ==
           draftPath(path);
 
-  ({Json data, void Function() commit}) planUpdate(
-    String id,
-    core.DataModel model,
-    Json body,
-  ) {
+  FormUpdate planUpdate(String id, core.DataModel model, Json body) {
     final active = _active[id];
-    if (active == null) {
-      return (data: patchedModel(model.get('/'), body), commit: () {});
+    if (active == null && !hasDraftWatchers(model)) {
+      return (
+        data: patchedModel(model.get('/'), body),
+        ambiguous: const <String>{},
+        commit: () {},
+      );
     }
-    final plan = active.state.server(model, body);
-    return (data: plan.data, commit: () => _accept(id, active, plan.state));
+    // A picker can be open before the form has any committed local edits.
+    final state = active?.state ?? DraftState(model.get('/'));
+    final plan = state.server(model, body);
+    return (
+      data: plan.data,
+      ambiguous: plan.ambiguous,
+      commit: () {
+        if (active != null) _accept(id, active, plan.state);
+      },
+    );
   }
 
   void checkForm(String id, core.SurfaceModel surface) {

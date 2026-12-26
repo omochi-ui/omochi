@@ -378,6 +378,35 @@ fn child_id(value: &Value) -> bool {
     value.as_str().is_some_and(crate::valid_identifier)
 }
 
+fn valid_clock_bound(value: &Value) -> bool {
+    use std::sync::LazyLock;
+    static DATE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})").unwrap());
+    static TIME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$").unwrap()
+    });
+    let Some(text) = value.as_str() else {
+        return expression(value);
+    };
+    let Some(parts) = DATE.captures(text) else {
+        return TIME.is_match(text);
+    };
+    let year: u32 = parts[1].parse().unwrap();
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match &parts[2] {
+        "02" if leap => "29",
+        "02" => "28",
+        "04" | "06" | "09" | "11" => "30",
+        "01" | "03" | "05" | "07" | "08" | "10" | "12" => "31",
+        _ => return false,
+    };
+    year != 0
+        && &parts[3] != "00"
+        && &parts[3] <= days
+        && (text.len() == 10
+            || (matches!(text.as_bytes()[10], b'T' | b't' | b' ') && TIME.is_match(&text[11..])))
+}
+
 fn valid_children(value: &Value) -> bool {
     match value {
         Value::Array(ids) => ids.iter().all(child_id),
@@ -463,7 +492,7 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
                     .all(|k| node.get(*k).is_none_or(Value::is_boolean))
                 && ["min", "max"]
                     .iter()
-                    .all(|k| node.get(*k).is_none_or(string_value))
+                    .all(|k| node.get(*k).is_none_or(valid_clock_bound))
         }
         "CheckBox" => boolean_value(value),
         "Slider" => {
@@ -674,6 +703,15 @@ fn can_be_boolean(value: &Value) -> bool {
         })
 }
 
+// Keep scope separate and split before decoding so escaped slashes stay in keys.
+fn merge_path(path: &str) -> Vec<&str> {
+    let mut parts = vec![if path.starts_with('/') { "/" } else { "." }];
+    if path != "." {
+        parts.extend(path.split('/').filter(|part| !part.is_empty()));
+    }
+    parts
+}
+
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
 pub(crate) fn non_condition_call(condition: &Value) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
@@ -709,22 +747,61 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             Some(_) => extension = true,
             None => {
                 if let Some(path) = item["@path"].as_str() {
-                    *paths.entry(path).or_insert(0usize) += 1;
+                    *paths.entry(merge_path(path)).or_insert(0usize) += 1;
                     continue;
                 }
-                for (key, value) in object {
+                for (wire, value) in object {
+                    let key = if wire.starts_with("@@") {
+                        &wire[1..]
+                    } else {
+                        wire
+                    };
                     if key == "valid" {
                         valid_path = value["@path"].as_str();
                     }
-                    if !keys.insert(key.as_str()) || (key == "valid" && !can_be_boolean(value)) {
+                    if !keys.insert(key) || (key == "valid" && !can_be_boolean(value)) {
                         return true;
                     }
                 }
             }
         }
     }
-    if valid_path.is_some_and(|path| path == "/" || paths.contains_key(path)) {
+    let valid = valid_path.map(merge_path);
+    if valid
+        .as_ref()
+        .is_some_and(|p| p == &["/"] || paths.contains_key(p))
+    {
         return true;
+    }
+    // Each ancestor operand must provide the next key of every descendant
+    // read. Repeated reads through one operand still supply that key once.
+    let mut forced = HashMap::new();
+    let lengths: HashSet<_> = paths.keys().map(Vec::len).collect();
+    for source in paths.keys().chain(&valid) {
+        if valid
+            .as_ref()
+            .is_some_and(|p| source.len() > p.len() && source.starts_with(p))
+        {
+            return true;
+        }
+        for i in 1..source.len() {
+            if !lengths.contains(&i) {
+                continue;
+            }
+            let parent = &source[..i];
+            if let Some(count) = paths.get(parent) {
+                let key = source[i].replace("~1", "/").replace("~0", "~");
+                if *count > 1
+                    || key == "valid"
+                    || keys.contains(key.as_str())
+                    || forced
+                        .insert(key, parent)
+                        .is_some_and(|seen| seen != parent)
+                {
+                    return true;
+                }
+            }
+        }
     }
     !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
 }

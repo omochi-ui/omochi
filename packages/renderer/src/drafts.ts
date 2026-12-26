@@ -1,6 +1,6 @@
 import {
   DataModel,
-  type DataContext,
+  DataContext,
   batchWrite,
   peekValue,
   setValue,
@@ -23,7 +23,7 @@ const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
 const fieldLimit = 10000;
 
-function pointer(path: string) {
+export function pointer(path: string) {
   return dataPath(path, true)
     .map((key) => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'))
     .join('');
@@ -68,6 +68,16 @@ function sameRows(a: Owners, b: Owners) {
   );
 }
 
+// A static child inherits its parent's path. A template edge introduces a
+// new owner even when its row has exactly the same path as its parent.
+const templateParents = new WeakSet<DataContext>();
+export function bindTemplate(context: DataContext) {
+  templateParents.add(context);
+  return () => {
+    templateParents.delete(context);
+  };
+}
+
 function foreignInput(
   context: DataContext,
   reads: (string | null)[],
@@ -76,7 +86,11 @@ function foreignInput(
   if (!edits.size || !reads.length) return false;
   const rows: string[] = [];
   for (let c: DataContext | undefined = context; c; c = c.parent)
-    if (c.path !== '/' && c.path !== c.parent?.path) rows.push(pointer(c.path));
+    if (
+      c.path !== '/' &&
+      (c.path !== c.parent?.path || (c.parent && templateParents.has(c.parent)))
+    )
+      rows.push(pointer(c.path));
   if (!rows.length) return false;
   rows.reverse();
   for (const read of reads) {
@@ -156,13 +170,16 @@ function overlay(
 function lookup(root: unknown, path: string) {
   let current = root;
   for (const part of dataPath(path, true)) {
-    if (
-      !current ||
-      typeof current !== 'object' ||
-      !Object.hasOwn(current, part)
+    if (!current || typeof current !== 'object') return undefined;
+    if (Object.hasOwn(current, part))
+      current = (current as Record<string, unknown>)[part];
+    else if (
+      Array.isArray(current) &&
+      isArrayIndex(part) &&
+      Number(part) < current.length
     )
-      return undefined;
-    current = (current as Record<string, unknown>)[part];
+      current = null;
+    else return undefined;
   }
   return current;
 }
@@ -387,10 +404,18 @@ class SurfaceDrafts {
     const edits = new Map(this.edits);
     for (const [key, edit] of edits)
       if (
-        edit.owners.some(
-          ({ template, binding }) =>
-            bindings.has(template) && bindings.get(template) !== binding,
-        )
+        edit.owners.some(({ template, binding }, index) => {
+          const next = bindings.get(template);
+          if (next === undefined) return false;
+          const base = new DataContext(
+            this.model,
+            edit.owners[index - 1]?.row ?? '/',
+          );
+          return (
+            pointer(base.resolvePath(next)) !==
+            pointer(base.resolvePath(binding))
+          );
+        })
       )
         edits.delete(key);
     if (edits.size === this.edits.size) return;

@@ -23,7 +23,7 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 class _Owner(NamedTuple):
     template: str
-    binding: str
+    base: str
     row: str
 
 
@@ -34,13 +34,13 @@ class _Template(NamedTuple):
     target: str
     owners: _Chain
     template: str
-    binding: str
+    base: str
 
     def occurrence(self, row: str) -> tuple[str, str, _Chain]:
         return (
             self.target,
             row,
-            self.owners + (_Owner(self.template, self.binding, row),),
+            self.owners + (_Owner(self.template, self.base, row),),
         )
 
 
@@ -50,7 +50,8 @@ class _InputHistory:
     # mounts rows [length, n) with the same relative template fields.
     paths: set[str] = field(default_factory=set)
     rows: set[str] = field(default_factory=set)
-    ranges: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Distinct screens can mount different owners at different endpoints.
+    ranges: dict[str, dict[str, set[int]]] = field(default_factory=dict)
     # Absolute bindings can outlive the template rows that supplied them.
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
 
@@ -201,7 +202,7 @@ def _bindings(
                 if index > start:
                     suffix = binding[len(base) :]
                     fields = history.ranges.setdefault(collection, {})
-                    fields[suffix] = max(fields.get(suffix, 0), index)
+                    fields.setdefault(suffix, set()).add(index)
             if component["component"] == "ChoicePicker":
                 # A picker can populate an empty collection. Visit one representative.
                 mark_row(binding, binding + "/0")
@@ -223,7 +224,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            edge = _Template(target, owners, key, path)
+            edge = _Template(target, owners, key, base)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
@@ -273,7 +274,7 @@ def _protect_inputs(
     data: dict[str, Any],
 ) -> _InputProtection:
     inputs = _InputHistory(
-        ranges={key: fields.copy() for key, fields in previous.inputs.ranges.items()},
+        ranges=deepcopy(previous.inputs.ranges),
         owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
     )
     paths, _, rows = _bindings(
@@ -300,31 +301,43 @@ def _protect_inputs(
 
     # Visit only addressed gaps or newly declared rows. One missing row
     # represents the remainder of a submitted sparse range.
-    candidates = inputs.paths.copy()
+    parents: set[str] = set()
+    protected = {
+        path
+        for path in inputs.paths
+        if path in read_parents or _submits_path(reads, path)
+    }
+    gap_sources: list[tuple[str, str]] = []
     for collection, fields in inputs.ranges.items():
         prior = _lookup(previous.data, collection)
         start = len(prior) if isinstance(prior, (list, tuple)) else 0
         after = _lookup(data, collection)
         whole = _submits_path(reads, collection)
-        for suffix, end in fields.items():
+        for suffix, ends in fields.items():
+            end = max(ends)
+            requested = {i for i in indices.get(collection, set()) if start <= i < end}
             if whole:
                 stop = len(after) if isinstance(after, (list, tuple)) else 0
-                candidates.update(
-                    f"{collection}/{i}{suffix}" for i in range(start, min(stop, end))
-                )
-                if stop < end:
-                    candidates.add(f"{collection}/{end - 1}{suffix}")
-            candidates.update(
-                f"{collection}/{i}{suffix}"
-                for i in indices.get(collection, set())
-                if start <= i < end
-            )
+                requested.update(range(start, min(stop, end)))
+                if max(start, stop) < end:
+                    requested.add(max(start, stop))
+            first = end
+            for i in requested:
+                row = f"{collection}/{i}"
+                field = row + suffix
+                if (
+                    whole or field in read_parents or _submits_path(reads, field)
+                ) and _lookup(data, field) is ...:
+                    protected.add(field)
+                    parents.add(row)
+                    first = min(first, i)
+            # The first protected gap intersects every relevant range.
+            # Check each endpoint's owners once, not once per gap.
+            for endpoint in ends:
+                if first < endpoint:
+                    source = f"{collection}/{endpoint}"
+                    gap_sources.append((source + suffix, source))
 
-    protected = {
-        path
-        for path in candidates
-        if path in read_parents or _submits_path(reads, path)
-    }
     # Builder inputs can also be consumed directly by action contexts.
     builder_inputs = previous.data.get("inputs")
     if isinstance(builder_inputs, dict):
@@ -337,20 +350,30 @@ def _protect_inputs(
         return bool(
             scope
             and scope.templates
-            and all(path != owner.binding for _, path in scope.templates)
+            and all(
+                _resolve(owner.base, path) != owner.row.rpartition("/")[0]
+                for _, path in scope.templates
+            )
         )
 
-    parents: set[str] = set()
+    def protect_owners(path: str, source: str | None = None) -> None:
+        for chain in inputs.owners.get(path, ()):
+            if source is not None and (not chain or chain[-1].row != source):
+                continue
+            if any(map(rebound, chain)):
+                raise DeclarationError("replacement would rebind an input")
+            # The addressed gap replaces the endpoint row. Keep outer owners.
+            for owner in chain if source is None else chain[:-1]:
+                parents.add(owner.row)
+                parents.update(_ancestors(owner.row))
+
+    for endpoint_path, source in gap_sources:
+        protect_owners(endpoint_path, source)
     for path in protected:
         if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
             continue
         parents.add("")
-        for chain in inputs.owners.get(path, set()):
-            if any(map(rebound, chain)):
-                raise DeclarationError("replacement would rebind an input")
-            for owner in chain:
-                parents.add(owner.row)
-                parents.update(_ancestors(owner.row))
+        protect_owners(path)
         for parent in _ancestors(path):
             if (
                 _indexed_below(path, parent)
@@ -395,8 +418,9 @@ def _finish_inputs(
                 count += 3
                 size += sum(len(part.encode()) for part in owner)
     for fields in inputs.ranges.values():
-        count += len(fields)
-        size += sum(len(suffix.encode()) for suffix in fields)
+        for suffix, ends in fields.items():
+            count += len(ends)
+            size += len(suffix.encode()) * len(ends)
     if count > 100000 or size > 4 * 1024 * 1024:
         raise DeclarationError("draft history limit exceeded")
 

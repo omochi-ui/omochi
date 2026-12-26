@@ -11,6 +11,7 @@ import {
   type ServerMessage,
 } from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
+import { withTemplateRows } from './templates.js';
 import { installCatalogValidation } from './catalog.js';
 import { orderComponentUpdates, validateExpansion } from './expansion.js';
 import { assertResolvedInput, renewButtons } from './expressions.js';
@@ -40,7 +41,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
   let applying = false;
   const listeners = new Set<() => void>();
   const processor = new MessageProcessor<ReactCatalogComponent>(
-    options.catalogs,
+    options.catalogs.map(withTemplateRows),
     (action) => {
       if (closed || applying) return;
       const surface = processor.model.getSurface(action.surfaceId);

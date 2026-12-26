@@ -789,8 +789,16 @@ class WireTests(unittest.TestCase):
                     previous, root=node(source.get("afterRoot", source["root"]))
                 )
                 if "unsafe" in c:
-                    with self.assertRaises(DeclarationError):
-                        r.render(replace(confirm, data=c["unsafe"]))
+                    unsafe_root = (
+                        node(c["unsafeRoot"]) if "unsafeRoot" in c else confirm.root
+                    )
+                    message = (
+                        "replacement would rebind an input"
+                        if "unsafeRoot" in c
+                        else "."
+                    )
+                    with self.assertRaisesRegex(DeclarationError, message):
+                        r.render(replace(confirm, root=unsafe_root, data=c["unsafe"]))
                     self.assertEqual(r.render(previous), [])
                 self.assertEqual(
                     patches(r.render(replace(confirm, data=c["retry"]))), c["patches"]

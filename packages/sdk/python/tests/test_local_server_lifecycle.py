@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from omochi_ui import LocalServerTransport
 from omochi_ui._native_local import request as native_request
 from omochi_ui.receive_queue import MAX_PENDING_MESSAGES
+from omochi_ui.v1 import BASIC_V1
 
 
 def action_frame() -> bytes:
@@ -27,6 +28,50 @@ def action_frame() -> bytes:
 
 
 class LocalServerLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unknown_surface_error_allows_a_following_click(self) -> None:
+        click = json.loads(action_frame())
+        click["version"] = "1.0"
+        error = {"surfaceId": "gone", "code": "OTHER", "message": "unavailable"}
+        for payload, accepted in [
+            ({"error": error}, True),
+            ({"error": {**error, "catalogId": None}}, True),
+            ({"error": {**error, "code": "VALIDATION_FAILED"}}, False),
+            (
+                {"action": {**click["action"], "surfaceId": "gone", "catalogId": None}},
+                False,
+            ),
+        ]:
+            with self.subTest(payload=payload):
+                transport = LocalServerTransport("errors")
+                self.addAsyncCleanup(transport.close)
+                transport._snapshot.apply(
+                    {
+                        "version": "1.0",
+                        "createSurface": {
+                            "surfaceId": "main",
+                            "catalogId": BASIC_V1,
+                            "components": [
+                                {
+                                    "id": "button",
+                                    "component": "Button",
+                                    "child": "label",
+                                    "action": {"event": {"name": "click"}},
+                                },
+                                {"id": "label", "component": "Text", "text": "Save"},
+                            ],
+                        },
+                    }
+                )
+                reader = asyncio.StreamReader()
+                for frame in ({"version": "1.0", **payload}, click):
+                    reader.feed_data((json.dumps(frame) + "\n").encode())
+                reader.feed_eof()
+                await transport._accept(reader, Mock())
+                if accepted:
+                    self.assertFalse(transport._queue.empty())
+                    self.assertEqual(await transport._queue.get(), click)
+                self.assertTrue(transport._queue.empty())
+
     async def test_close_joins_a_runnable_client_with_buffered_actions(self) -> None:
         transport = LocalServerTransport("closing")
         reader = asyncio.StreamReader()
