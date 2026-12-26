@@ -1,5 +1,4 @@
 import { SessionFault } from './browser-session.js';
-import { MAX_V1_PATH_SEGMENTS } from './data-model.js';
 import {
   MAX_JSON_DEPTH,
   MAX_REPLAY_DEPTH,
@@ -40,21 +39,11 @@ export function planDataPatch(
   value?: unknown,
   modern = false,
 ): DataPatchPlan {
-  const parts = dataPath(
-    modern ? path.replace(/\/+/g, '/').replace(/\/$/, '') : path,
-    modern,
-  );
+  const parts = dataPath(path, modern);
   if (modern) {
-    const encoder = new TextEncoder();
     if (
-      encoder.encode(path).length > 8192 ||
-      parts.length > MAX_V1_PATH_SEGMENTS ||
-      parts.some((part) => encoder.encode(part).length > 1024) ||
-      (!parts.length &&
-        (!present ||
-          !value ||
-          typeof value !== 'object' ||
-          Array.isArray(value)))
+      !parts.length &&
+      (!present || !value || typeof value !== 'object' || Array.isArray(value))
     )
       throw new SessionFault('ProtocolError');
     root ??= {};
