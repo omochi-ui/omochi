@@ -33,6 +33,12 @@ typedef _Original = ({
   int size,
 });
 
+String _normalized(String pointer) =>
+    pointer.split('/').where((s) => s.isNotEmpty).join('/');
+
+bool _covers(String parent, String target) =>
+    parent.isEmpty || target == parent || target.startsWith('$parent/');
+
 class _LiveForm {
   _LiveForm(this.form);
   String? form;
@@ -126,6 +132,17 @@ class _LiveForm {
       final count = _created[slot.path]?.count ?? 0;
       _created[slot.path] = (slot: slot, count: count + 1);
     }
+  }
+
+  void reset(String path) {
+    // The parent's original already includes edits made before its first
+    // write. Resetting it overwrites only the later edits below that path.
+    final parent = _normalized(path);
+    final overwritten = originals.keys
+        .skipWhile((key) => key != path)
+        .where((key) => _covers(parent, _normalized(key)))
+        .toList();
+    overwritten.forEach(remove);
   }
 
   void remove(String path) {
@@ -285,7 +302,7 @@ class FormDrafts {
     final value = model.get(path);
     final original = saved.value;
     if (_same(value, original) && model.hasPath(path) == saved.present) {
-      active.remove(path);
+      if (first != null) active.reset(path);
       if (active.originals.isEmpty) _active.remove(id);
       return;
     }
@@ -413,15 +430,11 @@ class FormDrafts {
     final active = _active[id];
     if (active == null) return (data: data, commit: () {});
 
-    String normalized(String pointer) =>
-        pointer.split('/').where((s) => s.isNotEmpty).join('/');
     final path = body['path'] as String? ?? '/';
-    final update = normalized(path);
+    final update = _normalized(path);
     bool affects(String pointer) {
-      final target = normalized(pointer);
-      return update.isEmpty ||
-          target == update ||
-          target.startsWith('$update/') ||
+      final target = _normalized(pointer);
+      return _covers(update, target) ||
           target.isNotEmpty && update.startsWith('$target/');
     }
 
@@ -432,7 +445,7 @@ class FormDrafts {
         ? !model.hasPath(path)
         : _same(model.get(path), value);
     final reset = active.originals.entries
-        .where((item) => normalized(item.key) == update)
+        .where((item) => _normalized(item.key) == update)
         .firstOrNull
         ?.value;
     // Validate the ordinary deletion first. Only the cleanup pass may
@@ -441,13 +454,10 @@ class FormDrafts {
       // Deleting an ancestor can also leave behind a locally created
       // container. Only clean up slots above the deleted path.
       final creation = active.originals.entries
-          .where((entry) {
-            final target = normalized(entry.key);
-            return target == update || target.startsWith('$update/');
-          })
+          .where((entry) => _covers(update, _normalized(entry.key)))
           .map((entry) => entry.value.creation)
           .whereType<FormCreation>()
-          .where((slot) => update.startsWith('${normalized(slot.path)}/'))
+          .where((slot) => update.startsWith('${_normalized(slot.path)}/'))
           .firstOrNull;
       if (creation != null) data = patchedModel(data, body, rollback: creation);
     }
@@ -463,8 +473,8 @@ class FormDrafts {
     for (final entry in active.originals.entries.toList().reversed) {
       final key = entry.key;
       final original = entry.value;
-      final target = normalized(key);
-      if (update.isEmpty || target == update || target.startsWith('$update/')) {
+      final target = _normalized(key);
+      if (_covers(update, target)) {
         removed.add(key);
         continue;
       }
@@ -479,7 +489,7 @@ class FormDrafts {
             !active.originals.keys.any(
               (child) =>
                   !removed.contains(child) &&
-                  normalized(child).startsWith('$target/'),
+                  _normalized(child).startsWith('$target/'),
             )) {
           removed.add(key);
           continue;
@@ -506,7 +516,7 @@ class FormDrafts {
       }
       final changed = original.guards.entries.any((guard) {
         if (!affects(guard.key)) return false;
-        final target = normalized(guard.key);
+        final target = _normalized(guard.key);
         // The live ID may already equal the server's new ID even though
         // this draft belongs to its predecessor.
         if (target == update && guard.value != null) {
