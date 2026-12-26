@@ -541,6 +541,7 @@ class SurfaceDrafts {
             ? patch.materialize()
             : undefined,
         discarded ||
+          !target ||
           Array.isArray(previous) ||
           Array.isArray(value) ||
           Array.isArray(this.model.get(parentPath(target))),

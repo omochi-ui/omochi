@@ -1814,6 +1814,9 @@ test('computed interpolation cannot claim a whole-list save', async (t) => {
   t.after(() => binder.dispose());
   await binder.snapshot.action();
   expect(sent).toHaveLength(0);
+  surface.dataModel.set('/template', '${/orders/1/id}');
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
 });
 
 test('local replacements and template changes revoke old row closures', async (t) => {
@@ -1838,6 +1841,16 @@ test('local replacements and template changes revoke old row closures', async (t
   const first = button();
   surface.dataModel.set('/orders', [{ id: 'C' }]);
   await first();
+  surface.dataModel.set('/orders', { zero: { id: 'C' } });
+  const beforeMap = button();
+  surface.dataModel.set('/orders', { zero: { id: 'D' } });
+  await beforeMap();
+  const beforeRoot = button();
+  surface.dataModel.set('/', {
+    ...ownership.surface.dataModel,
+    orders: [{ id: 'E' }],
+  });
+  await beforeRoot();
   expect(sent).toHaveLength(0);
   const second = button();
   renderer.apply([

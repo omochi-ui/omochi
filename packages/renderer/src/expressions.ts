@@ -46,15 +46,23 @@ export const actionVersion = createFunctionImplementation(
       button: z.number(),
       mount: z.number(),
       reads: z.array(z.string().nullable()),
+      templates: z.array(z.string()),
     }),
   },
-  ({ shifted, button, mount, reads }, context) =>
-    new ActionVersion(
-      draftsFor(context.dataModel).capture(context, reads),
+  ({ shifted, button, mount, reads, templates }, context) => {
+    const inputs = new Set(reads);
+    for (const path of templates)
+      interpolationReads(
+        context.dataModel.get(context.resolvePath(path)),
+        inputs,
+      );
+    return new ActionVersion(
+      draftsFor(context.dataModel).capture(context, [...inputs]),
       shifted,
       button,
       context.path === '/' ? undefined : mount,
-    ),
+    );
+  },
 );
 
 let nextButton = 0;
@@ -62,10 +70,11 @@ let nextButton = 0;
 // inside closures already handed to the host.
 export function renewButtons(components: Iterable<ComponentModel>) {
   for (const component of components) {
+    if (component.type !== 'Button') continue;
     const { action } = component.properties;
     const event = action?.event;
     const marker = event?.context?.[0];
-    if (marker?.['@call'] !== actionVersion.name || !marker.args.button)
+    if (marker?.['@call'] !== actionVersion.name || !marker.args?.button)
       continue;
     const next = { ...marker, args: { ...marker.args, mount: ++nextButton } };
     component.properties = {
@@ -157,6 +166,7 @@ export function guardActionInput(
   };
   let changed = false;
   const reads = new Set<string | null>();
+  const templates = new Set<string>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
@@ -181,8 +191,17 @@ export function guardActionInput(
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       const name = value['@call'];
-      if (name === 'formatString' && 'value' in value.args)
-        interpolationReads(value.args.value, reads);
+      if (name === 'formatString' && 'value' in value.args) {
+        const template = value.args.value;
+        if (
+          template &&
+          typeof template === 'object' &&
+          '@path' in template &&
+          typeof template['@path'] === 'string'
+        )
+          templates.add(template['@path']);
+        else interpolationReads(template, reads);
+      }
       // Validate the entire offset, including nested call results. Omission
       // is the only case in which the system function may default to zero.
       if (name === '@index' && 'offset' in value.args) {
@@ -244,6 +263,7 @@ export function guardActionInput(
         button: button ? ++nextButton : 0,
         mount: 0,
         reads: [...reads],
+        templates: [...templates],
       },
     };
     changed = true;
