@@ -198,3 +198,29 @@ test('accepts 1.0 surfaces and client actions while rejecting malformed envelope
   );
   assert.throws(() => validateClientMessage({ ...action, type: 'invoke' }));
 });
+
+test('1.0 service frames count nonempty keys and bound the original pointer', () => {
+  const frame = (path: string) => ({
+    kind: 'message',
+    message: {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value: 42 },
+    },
+  });
+  for (const path of [
+    '/'.repeat(129) + 'x',
+    '//x'.repeat(127),
+    '/'.repeat(8191) + 'x',
+    '//' + '~1'.repeat(1024),
+  ])
+    assert.deepEqual(parseServiceFrame(frame(path)), frame(path));
+  for (const path of [
+    '//x'.repeat(128),
+    '/'.repeat(8192) + 'x',
+    '//' + 'é'.repeat(513),
+    '/'.repeat(129) + 'constructor',
+  ])
+    assert.throws(() => parseServiceFrame(frame(path)), {
+      code: 'ProtocolError',
+    });
+});

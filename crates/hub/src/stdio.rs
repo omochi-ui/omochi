@@ -90,6 +90,14 @@ impl Backend {
                             continue;
                         }
                         let mut state = shared.state.lock().await;
+                        // LinesCodec already bounded the input. An absent delete must
+                        // still be a valid message, but has no delivery or replay cost.
+                        if let Some(id) = value.pointer("/deleteSurface/surfaceId").and_then(Value::as_str)
+                            && !state.scopes.contains_key(id)
+                        {
+                            A2uiSnapshot::new().apply(&value)?;
+                            continue;
+                        }
                         // Check both the live event and its materialized replay
                         // before replacing the current snapshot or scope.
                         let mut candidate = state.snapshot.clone();
@@ -97,8 +105,6 @@ impl Backend {
                         state.snapshot = candidate;
                         let surface = surface_id(&value).context("missing Surface")?.to_owned();
                         let scope = if value.get("deleteSurface").is_some() {
-                            // Validation above still runs for a no-op delete. Do not
-                            // charge subscribers for a surface they never received.
                             let Some(old) = state.scopes.remove(&surface) else { continue };
                             old.stop.cancel();
                             None
@@ -198,6 +204,28 @@ mod tests {
             CancellationToken::new(),
         );
         (task.await.unwrap(), backend.subscribe().await.snapshot)
+    }
+
+    #[tokio::test]
+    async fn absent_delete_validates_the_input_without_charging_a_delivery_scope() {
+        let create =
+            json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}});
+        let delete = |id: &str| json!({"version":"1.0","deleteSurface":{"surfaceId":id}});
+        let update = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/","value":{"x":42}}});
+        let (result, messages) = replay(&[
+            create.clone(),
+            delete(&"x".repeat(MAX_FRAME_BYTES / 2)),
+            update.clone(),
+        ])
+        .await;
+        result.unwrap();
+        assert_eq!(messages, [create, update]);
+
+        let mut malformed = delete("missing");
+        malformed["deleteSurface"]["extra"] = true.into();
+        for invalid in [malformed, delete(""), delete(&"x".repeat(MAX_FRAME_BYTES))] {
+            assert!(replay(&[invalid]).await.0.is_err());
+        }
     }
 
     #[tokio::test]

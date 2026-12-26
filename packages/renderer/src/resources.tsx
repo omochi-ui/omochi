@@ -21,6 +21,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
+import { rootRevision } from './data-patch.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -527,7 +528,11 @@ export function createV1Catalog(policy: ImagePolicy) {
         // updateComponents may replace the binding object just to change a
         // limit. Keep the mounted fields and hidden suffix on the same path.
         const path = context.componentModel.properties.value?.['@path'];
+        const revision = useSignalValue(
+          rootRevision(context.dataContext.dataModel),
+        );
         const binding = JSON.stringify([
+          revision,
           context.dataContext.path,
           typeof path === 'string'
             ? context.dataContext.resolvePath(path)
@@ -549,6 +554,21 @@ export function createV1Catalog(policy: ImagePolicy) {
             (field.type !== 'time' && field.type !== 'date')
           )
             return;
+          if (!props.enableTime) {
+            // Browsers permit typing past the picker bounds. Let the Basic
+            // handler commit valid dates (including a clear) only.
+            const day = field.value;
+            const min = calendarDate(field.min);
+            const max = calendarDate(field.max);
+            if (
+              day &&
+              (!calendarDate(day) || (min && day < min) || (max && day > max))
+            ) {
+              event.stopPropagation();
+              field.value = clock?.date ?? calendarDate(props.value) ?? '';
+            }
+            return;
+          }
           event.stopPropagation();
           const host = event.currentTarget as HTMLElement;
           const date =
@@ -583,7 +603,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             key={binding}
             implementation={v1.A2uiDateTimeInput}
             context={context}
-            captureChange={props.enableTime ? editClock : undefined}
+            captureChange={editClock}
             clockMin={props.min}
             clockMax={props.max}
             clockValue={
