@@ -352,8 +352,12 @@ fn trailing_slashes_and_current_row_are_shared_by_reads_edits_and_actions() {
         panel
             .edit_instance("main", &row.children[0].key, json!("edited"))
             .unwrap();
+        // A write to "." replaces the row. Only its current button may send.
+        let updated = panel.tree("main").unwrap();
+        let button = &updated.children[0].children[1];
+        assert_eq!(button.key == row.children[1].key, path != ".");
         let event = panel
-            .activate_instance("main", &row.children[1].key)
+            .activate_instance("main", &button.key)
             .unwrap()
             .unwrap();
         assert_eq!(event["action"]["context"]["input"], "edited");

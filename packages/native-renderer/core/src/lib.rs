@@ -435,14 +435,14 @@ impl PanelHandle {
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
             let revoke = s.revokes_row_callbacks(path, scope);
-            if revoke {
-                generation = state.next_generation;
-            }
-            // Editing the current scalar row keeps its own mounted editor,
-            // but other drafts must not follow the old value to the new row.
+            // Editing the current scalar row replaces its other drafts
+            // and callbacks only when the value actually changes.
             let replaces_rows = revoke || path == scope;
             if replaces_rows {
                 reset = drafts.discard_replaced_rows(confirmed, path, &value)?;
+                if revoke || !reset.is_empty() {
+                    generation = state.next_generation;
+                }
             }
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if replaces_rows {
@@ -462,6 +462,12 @@ impl PanelHandle {
             &state.settings,
         )?;
         updated.inherit_views(s, &reset);
+        if path.as_ref() == Some(scope)
+            && !reset.is_empty()
+            && let (Some(node), Some(old)) = (&mut updated.root, &s.root)
+        {
+            node.inherit_editor(old, key);
+        }
         if generation != s.generation {
             state.next_generation += 1;
         }

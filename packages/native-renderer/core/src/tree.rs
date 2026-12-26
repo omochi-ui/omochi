@@ -85,6 +85,26 @@ impl Node {
         (self.view_generation, path.trim_end_matches('#'))
     }
 
+    // An edit to "." resets the row. Retain focus on the editor that
+    // produced it, without transferring a press on any sibling button.
+    pub(super) fn inherit_editor(&mut self, old: &Node, key: &str) {
+        let path = self.view_key().1;
+        if old.view_key().1 != path || self.kind != old.kind || self.id != old.id {
+            return;
+        }
+        if key.strip_prefix('/') == Some(path) {
+            self.view_generation = old.view_generation;
+        } else if key
+            .strip_prefix('/')
+            .and_then(|k| k.strip_prefix(path))
+            .is_some_and(|tail| tail.starts_with('/'))
+        {
+            for (child, before) in self.children.iter_mut().zip(&old.children) {
+                child.inherit_editor(before, key);
+            }
+        }
+    }
+
     /// Marker for a visible, zero-based list item.
     pub fn list_marker(&self, index: usize) -> Option<String> {
         if self.kind != "List" || self.children.get(index)?.kind == "Missing" {

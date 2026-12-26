@@ -839,8 +839,26 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
             {"id":"label","component":"Text","text":"Save"}]
     }})).unwrap();
     panel.edit("main", "field", json!("for A")).unwrap();
-    for (name, input) in [("A", "for A"), ("B", "original")] {
-        panel.edit("main", "name", json!(name)).unwrap();
+    let start = panel.tree("main").unwrap();
+    panel.apply(&patch("/other", json!(["unrelated"]))).unwrap();
+    panel.apply(&patch("/other/0", json!("changed"))).unwrap();
+    for (name, input) in [("A", "for A"), ("B", "original"), ("BC", "original")] {
+        let before = panel.tree("main").unwrap();
+        let previous = &before.children[0].children;
+        panel
+            .edit_instance("main", &previous[0].key, json!(name))
+            .unwrap();
+        let after = panel.tree("main").unwrap();
+        let current = &after.children[0].children;
+        assert_eq!(
+            panel.activate_instance("main", &previous[2].key).is_ok(),
+            name == "A"
+        );
+        assert_eq!(
+            current[0].view_key(),
+            start.children[0].children[0].view_key()
+        );
+        assert_eq!(current[2].view_key() == previous[2].view_key(), name == "A");
         assert_eq!(
             panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
             json!({"id":name,"input":input})
