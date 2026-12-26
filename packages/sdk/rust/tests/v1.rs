@@ -514,7 +514,7 @@ fn v1_data() {
         if case.get("edit").is_some() {
             if case.get("afterRoot").is_some() {
                 declaration.data = case["rejected"].as_object().unwrap().clone();
-                assert!(r.render(declaration).is_err());
+                assert!(r.render(declaration.clone()).is_err());
             }
             for message in &changes {
                 client.apply(message).unwrap();
@@ -526,6 +526,16 @@ fn v1_data() {
                 Some(key) => &model[key.as_str().unwrap()],
             };
             assert_eq!(actual, &case["expectedInputs"]);
+            if let Some(confirmed) = case.get("confirmed") {
+                declaration.data = confirmed.as_object().unwrap().clone();
+                for message in r.render(declaration).unwrap() {
+                    client.apply(&message).unwrap();
+                }
+                assert_eq!(
+                    client.messages()[2]["updateDataModel"]["value"]["profile"],
+                    confirmed["profile"]
+                );
+            }
         }
         assert_eq!(Value::Array(changes), case["messages"]);
     }

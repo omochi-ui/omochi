@@ -26,7 +26,7 @@ class SurfaceSnapshot:
     components: dict[str, dict[str, Any]]
     scopes: dict[str, IndexScope]
     submitted_drafts: set[str]
-    gap_samples: set[str]
+    gap_samples: dict[str, set[str]]
     selections: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
@@ -85,6 +85,7 @@ def _bindings(
     data: dict[str, Any],
     inherited: set[str],
     gap_rows: dict[str, set[str]] | None = None,
+    samples: dict[str, set[str]] | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
@@ -130,6 +131,8 @@ def _bindings(
         if scope.binding is not None:
             binding = _resolve(base, scope.binding)
             paths.add(binding)
+            if samples and base in samples and not scope.binding.startswith("/"):
+                samples[base].add(binding[len(base) :])
             if component["component"] == "ChoicePicker":
                 mark_row(binding, binding)
             for parent in _ancestors(binding):
@@ -195,12 +198,12 @@ def _referenced_gap_rows(
     after: dict[str, Any],
     fields: set[str],
     submitted: set[str],
-    samples: set[str],
+    samples: dict[str, set[str]],
 ) -> dict[str, set[str]]:
     # Sparse writes mount editable null rows. Only revisit rows that a
     # live field or action can read.
     gaps: dict[str, range] = {}
-    for path in old | previous.gap_samples:
+    for path in old | previous.gap_samples.keys():
         row = _array_row(path)
         if row is None:
             continue
@@ -225,7 +228,7 @@ def _referenced_gap_rows(
         following = _lookup(after, collection)
         if isinstance(following, (list, tuple)):
             if len(following) < gap.stop:
-                samples.add(sample)
+                samples[sample] = previous.gap_samples.get(sample, set()).copy()
             paths.update(
                 f"{collection}/{i}"
                 for i in range(gap.start, min(len(following), gap.stop))
@@ -240,17 +243,13 @@ def _referenced_gap_rows(
             gap = gaps.get(collection)
             if gap and index in gap:
                 referenced.setdefault(collection, set()).add(path)
-    # Once the list closes, only the submitted paths on its sample survive.
-    # Restore those relative bindings as individual gap rows become relevant.
-    if previous.gap_samples:
-        for field in previous.submitted_drafts:
-            for sample in previous.gap_samples.intersection(
-                _ancestors(field) | {field}
-            ):
-                collection, _, key = sample.rpartition("/")
-                for path in referenced.get(collection, set()):
-                    if int(path.rpartition("/")[2]) <= int(key):
-                        old.add(path + field[len(sample) :])
+    # Only relative template bindings repeat. An absolute editor may
+    # target the sample itself without applying to any other row.
+    for sample, suffixes in previous.gap_samples.items():
+        collection, _, key = sample.rpartition("/")
+        for path in referenced.get(collection, set()):
+            if int(path.rpartition("/")[2]) <= int(key):
+                old.update(path + suffix for suffix in suffixes)
     return referenced
 
 
@@ -261,7 +260,7 @@ def _draft_parents(
     data: dict[str, Any],
     submitted_drafts: set[str],
     selections: set[str],
-    gap_samples: set[str],
+    gap_samples: dict[str, set[str]],
 ) -> set[str]:
     old, _, prior = _bindings(
         previous.components, previous.scopes, previous.data, previous.selections
@@ -283,6 +282,7 @@ def _draft_parents(
             previous.data,
             previous.selections,
             gaps,
+            gap_samples,
         )
         old.update(expanded)
     old.update(previous.submitted_drafts)
@@ -416,7 +416,7 @@ class Reconciler:
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         submitted_drafts: set[str] = set()
-        gap_samples: set[str] = set()
+        gap_samples: dict[str, set[str]] = {}
         selections: set[str] = set()
 
         if previous is not None and previous.catalog_id != declaration.catalog_id:

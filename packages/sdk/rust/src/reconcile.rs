@@ -12,7 +12,7 @@ struct Snapshot {
     components: BTreeMap<String, JsonObject>,
     scopes: BTreeMap<String, crate::v1::IndexScope>,
     submitted_drafts: BTreeSet<String>,
-    gap_samples: BTreeSet<String>,
+    gap_samples: BTreeMap<String, BTreeSet<String>>,
     selections: BTreeSet<String>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
@@ -95,7 +95,7 @@ impl Reconciler {
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         let mut submitted_drafts = BTreeSet::new();
-        let mut gap_samples = BTreeSet::new();
+        let mut gap_samples = BTreeMap::new();
         let mut selections = BTreeSet::new();
         if previous
             .as_ref()
@@ -126,6 +126,7 @@ impl Reconciler {
                     &before,
                     &previous.selections,
                     &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                 );
                 // A confirmation action can retain a selection without its picker or list.
                 old.selections.extend(previous.selections.iter().cloned());
@@ -137,6 +138,7 @@ impl Reconciler {
                     &after,
                     &old.selections,
                     &BTreeMap::new(),
+                    &mut BTreeMap::new(),
                 );
                 let gaps = referenced_gap_rows(
                     &old.paths,
@@ -146,12 +148,7 @@ impl Reconciler {
                     &previous.gap_samples,
                     &mut gap_samples,
                 );
-                restore_gap_inputs(
-                    &mut old.paths,
-                    &previous.submitted_drafts,
-                    &previous.gap_samples,
-                    &gaps,
-                );
+                restore_gap_inputs(&mut old.paths, &previous.gap_samples, &gaps);
                 if !gaps.is_empty() {
                     // Resolve the actual editor paths so submissions of a parent object
                     // or a selected child use the same rules as declared rows.
@@ -161,6 +158,7 @@ impl Reconciler {
                         &before,
                         &previous.selections,
                         &gaps,
+                        &mut gap_samples,
                     );
                     old.paths.extend(expanded.paths);
                 }
@@ -348,6 +346,7 @@ fn input_paths(
     data: &Value,
     inherited: &BTreeSet<String>,
     gap_rows: &BTreeMap<String, BTreeSet<String>>,
+    samples: &mut BTreeMap<String, BTreeSet<String>>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -380,6 +379,11 @@ fn input_paths(
         };
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
+            if !path.starts_with('/') {
+                if let Some(suffixes) = samples.get_mut(&base) {
+                    suffixes.insert(binding[base.len()..].to_owned());
+                }
+            }
             let mut mark_row = |collection: &str, row: &str| {
                 bindings.selections.insert(row.to_owned());
                 if new_rows
@@ -472,31 +476,18 @@ fn submits_path(submitted: &BTreeSet<String>, path: &str) -> bool {
 
 fn restore_gap_inputs(
     old: &mut BTreeSet<String>,
-    submitted_drafts: &BTreeSet<String>,
-    samples: &BTreeSet<String>,
+    samples: &BTreeMap<String, BTreeSet<String>>,
     gaps: &BTreeMap<String, BTreeSet<String>>,
 ) {
-    // Once the list closes, only the submitted paths on its sample survive.
-    // Restore those relative bindings as individual gap rows become relevant.
-    if !samples.is_empty() {
-        for field in submitted_drafts {
-            let ends = field
-                .match_indices('/')
-                .map(|(i, _)| i)
-                .chain([field.len()]);
-            for end in ends {
-                let sample = &field[..end];
-                if !samples.contains(sample) {
-                    continue;
-                }
-                let Some((collection, index)) = array_row(sample) else {
-                    continue;
-                };
-                for row in gaps.get(collection).into_iter().flatten() {
-                    if array_row(row).is_some_and(|(_, i)| i <= index) {
-                        old.insert(format!("{row}{}", &field[end..]));
-                    }
-                }
+    // Only relative template bindings repeat. An absolute editor may
+    // target the sample itself without applying to any other row.
+    for (sample, suffixes) in samples {
+        let Some((collection, index)) = array_row(sample) else {
+            continue;
+        };
+        for row in gaps.get(collection).into_iter().flatten() {
+            if array_row(row).is_some_and(|(_, i)| i <= index) {
+                old.extend(suffixes.iter().map(|suffix| format!("{row}{suffix}")));
             }
         }
     }
@@ -518,11 +509,11 @@ fn referenced_gap_rows(
     data: &Value,
     after: &Value,
     current: &Bindings,
-    previous_samples: &BTreeSet<String>,
-    samples: &mut BTreeSet<String>,
+    previous_samples: &BTreeMap<String, BTreeSet<String>>,
+    samples: &mut BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
-    for path in old.union(previous_samples) {
+    for path in old.iter().chain(previous_samples.keys()) {
         let Some((collection, index)) = array_row(path) else {
             continue;
         };
@@ -530,7 +521,7 @@ fn referenced_gap_rows(
             continue;
         };
         // The creating write lies just outside the gap. A saved sample lies inside.
-        let end = index + usize::from(previous_samples.contains(path));
+        let end = index + usize::from(previous_samples.contains_key(path));
         if end > rows.len() {
             gaps.entry(collection.to_owned())
                 .and_modify(|gap| gap.end = gap.end.max(end))
@@ -551,7 +542,10 @@ fn referenced_gap_rows(
         let sample = format!("{collection}/{}", gap.end - 1);
         if let Some(rows) = after.pointer(collection).and_then(Value::as_array) {
             if rows.len() < gap.end {
-                samples.insert(sample.clone());
+                samples.insert(
+                    sample.clone(),
+                    previous_samples.get(&sample).cloned().unwrap_or_default(),
+                );
             }
             paths.extend((gap.start..gap.end.min(rows.len())).map(|i| format!("{collection}/{i}")));
         }

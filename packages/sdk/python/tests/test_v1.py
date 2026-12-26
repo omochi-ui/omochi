@@ -800,6 +800,13 @@ class WireTests(unittest.TestCase):
                     model if key is None else model[key], case["expectedInputs"]
                 )
 
+                if "confirmed" in case:
+                    declaration.data = case["confirmed"]
+                    for message in reconciler.render(declaration):
+                        client.apply(message)
+                    value = client.messages()[2]["updateDataModel"]["value"]
+                    self.assertEqual(value["profile"], case["confirmed"]["profile"])
+
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}
         snapshot = A2uiSnapshot()

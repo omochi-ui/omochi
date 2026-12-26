@@ -4974,6 +4974,16 @@
               }
             },
             {
+              "key": "extra",
+              "component": "TextField",
+              "props": {
+                "label": "Extra",
+                "value": {
+                  "path": "/profile/rows/2/extra"
+                }
+              }
+            },
+            {
               "key": "list",
               "component": "List",
               "props": {},
@@ -5044,7 +5054,8 @@
           {
             "detail": {
               "name": "Confirmed"
-            }
+            },
+            "extra": "Only here"
           },
           {
             "sku": "Tea",
@@ -5162,6 +5173,37 @@
           ]
         }
       ]
+    },
+    "confirmed": {
+      "profile": {
+        "rows": [
+          {
+            "sku": "COF",
+            "name": "Coffee",
+            "detail": {
+              "name": "COF"
+            }
+          },
+          {
+            "detail": {
+              "name": "Edited"
+            }
+          },
+          {
+            "detail": {
+              "name": "Confirmed"
+            },
+            "extra": "Only here"
+          },
+          {
+            "sku": "Tea",
+            "detail": {
+              "name": "Tea"
+            }
+          }
+        ],
+        "optional": null
+      }
     }
   }
 ]

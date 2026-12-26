@@ -486,6 +486,7 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     beforeSync,
     edit,
     rejected,
+    confirmed,
     after,
     messages,
     expectedInputs,
@@ -547,6 +548,14 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
         expectedKey === null ? update.value : update.value[expectedKey],
         expectedInputs,
       );
+      if (confirmed) {
+        for (const message of r.render({ ...declaration, data: confirmed }))
+          client.apply(message);
+        const model = client.messages()[2]!.updateDataModel as {
+          value: Record<string, JsonValue>;
+        };
+        assert.deepEqual(model.value.profile, confirmed.profile);
+      }
     }
   }
 });
