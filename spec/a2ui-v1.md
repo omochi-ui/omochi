@@ -103,6 +103,10 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+A Basic check condition must return a boolean or a validation result.
+Reject a top-level omochiMergeObjects when its operands cannot supply a
+single boolean valid property. A binding may supply that property at
+runtime. Empty merges remain valid in action inputs and function arguments.
 
 ### State
 

@@ -1,8 +1,4 @@
-import {
-  Expr,
-  usesObjectMerge,
-  MERGE_OBJECTS_CAPABILITY,
-} from './expression.js';
+import { Expr, localReference, snapshotRoot } from './expression.js';
 import type {
   AudioPlayerProps,
   BasicComponentMap,
@@ -75,7 +71,6 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   private readonly bindings = new WeakSet<object>();
   private readonly locals: Record<string, LocalDeclaration> = {};
   private readonly uncontrolledInputNames = new Set<string>();
-  private readonly requiredCapabilities = new Set<string>();
   private readonly keys = new Set<string>(['root']);
   private autoKey = 0;
 
@@ -431,8 +426,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   }
 
   build(): Declaration {
-    if (usesObjectMerge(this.root as unknown as JsonValue))
-      this.requiredCapabilities.add(MERGE_OBJECTS_CAPABILITY);
+    const snapshot = snapshotRoot(this.root, this.bindings);
     const inputs = this.data.inputs as JsonObject;
     for (const name of Object.keys(inputs))
       if (!this.uncontrolledInputNames.has(name)) delete inputs[name];
@@ -440,10 +434,9 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       irVersion: '2',
       surfaceId: this.surfaceId,
       catalogId: this.catalog.id,
-      root: this.root,
+      ...snapshot,
       data: this.data,
       locals: clone(this.locals),
-      requiredCapabilities: [...this.requiredCapabilities].sort(),
     };
   }
 }
@@ -468,10 +461,13 @@ export class Local<T> {
       path: localPath(this.key, this.pointer),
     }) as ModelBinding<T>;
     this.bindings.add(binding);
-    return binding;
+    return localReference(binding, this.bindings);
   }
   value(): Expr<T> {
-    return Expr.reference<T>(localPath(this.key, this.pointer));
+    return localReference(
+      Expr.reference<T>(localPath(this.key, this.pointer)),
+      this.bindings,
+    );
   }
 }
 function localPath(key: string, path: string): string {

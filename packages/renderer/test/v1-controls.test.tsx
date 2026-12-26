@@ -228,6 +228,75 @@ function clockView(
   };
 }
 
+// Chromium can keep a partial segment without changing the DOM value.
+function simulatePartialInput(input: HTMLInputElement) {
+  const validity = { badInput: true };
+  Object.defineProperty(input, 'validity', { value: validity });
+  return validity;
+}
+
+for (const [type, enableDate, enableTime] of [
+  ['date', true, false],
+  ['date', true, true],
+  ['time', true, true],
+  ['time', false, true],
+] as const) {
+  test(`an unfinished ${type} blocks submission on blur (${enableDate && enableTime ? 'combined' : 'single'})`, async (t) => {
+    const view = clockView('', { enableDate, enableTime });
+    t.after(view.dispose);
+    await view.settle();
+    await view.submit('');
+    const input = view.field(type);
+    const validity = simulatePartialInput(input);
+    input.dispatchEvent(new Event('blur'));
+    await view.submit('', true);
+    if (enableDate && enableTime) {
+      await view.change(type === 'time' ? 'date' : 'time', '');
+      await view.submit('', true);
+    }
+    validity.badInput = false;
+    input.dispatchEvent(new Event('blur'));
+    await view.submit('');
+  });
+}
+
+for (const type of ['date', 'time'] as const) {
+  test(`clearing the last ${type} segment without change commits on blur`, async (t) => {
+    const initial = type === 'date' ? '2026-12-21' : '14:20:35Z';
+    const view = clockView(initial, {
+      enableDate: type === 'date',
+      enableTime: type === 'time',
+    });
+    t.after(view.dispose);
+    await view.settle();
+    const input = view.field(type);
+    const validity = simulatePartialInput(input);
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await view.submit(initial, true);
+    validity.badInput = false;
+    flushSync(() => input.dispatchEvent(new Event('blur')));
+    await view.settle();
+    await view.submit('');
+    if (type === 'time') {
+      await view.change('time', '15:30');
+      await view.submit('15:30:35Z');
+    }
+  });
+}
+
+test('a partial date cannot clear a previous value on change', async (t) => {
+  const view = clockView('2026-12-21', { enableTime: false });
+  t.after(view.dispose);
+  await view.settle();
+  const validity = simulatePartialInput(view.field('date'));
+  await view.change('date', '');
+  await view.submit('2026-12-21', true);
+  validity.badInput = false;
+  await view.change('date', '2026-12-22');
+  await view.submit('2026-12-22');
+});
+
 test('date-only edits reject out-of-range days before replacing the last valid value', async (t) => {
   const min = '2026-12-18';
   const max = '2026-12-24';
