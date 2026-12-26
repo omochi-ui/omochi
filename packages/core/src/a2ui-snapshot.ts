@@ -2,6 +2,7 @@ import {
   assertMessageSurfaceId,
   withComponentType,
 } from './surface-message.js';
+import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { updateAtPointer } from './data-model.js';
 import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH } from './data-path.js';
@@ -123,6 +124,7 @@ const nonConditionCalls = new Set([
   'pluralize',
   '@index',
   'openUrl',
+  'omochiNull',
 ]);
 
 export function isNonConditionCall(name: unknown): boolean {
@@ -234,7 +236,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
       return (
         only('value', 'pattern') &&
         stringValue(v) &&
-        typeof args.pattern === 'string'
+        validCheckPattern(args.pattern)
       );
     case 'length':
       return (
