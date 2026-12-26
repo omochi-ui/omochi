@@ -198,6 +198,17 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     assert!(action.get("metadata").is_none());
     s.click("Media");
     assert!(!s.has("Name: Miki"));
+    let previous = s.panel.tree("main").unwrap();
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/other/0","value":"new"
+        }}))
+        .unwrap();
+    let current = s.panel.tree("main").unwrap();
+    assert_ne!(previous.key, current.key);
+    assert_eq!(previous.view_key(), current.view_key());
+    s.frame(vec![]);
+    assert!(!s.has("Name: Miki"));
     s.click("Details");
     assert!(s.has("Close"));
     s.click("Close");

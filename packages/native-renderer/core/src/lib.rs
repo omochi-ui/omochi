@@ -14,7 +14,7 @@ use indexmap::IndexMap;
 use omochi_ui::data_path;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ops::Deref,
     sync::{Arc, RwLock},
 };
@@ -216,7 +216,7 @@ impl Panel {
                     .any(|wire| wire["id"].as_str() == Some(component))
             });
         }
-        let (drafts, remount) = match existing {
+        let (drafts, reset) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
                 let (candidate, reset) = s.drafts.server(
@@ -225,16 +225,15 @@ impl Panel {
                     body,
                 )?;
                 local.retain(|key, _| {
-                    !s.input_scope(key)
-                        .is_some_and(|scope| drafts::invalidated(&reset, scope))
+                    !s.input_affected(key, |scope| drafts::invalidated(&reset, scope))
                 });
-                (candidate, !reset.is_empty())
+                (candidate, reset)
             }
-            Some(s) => (s.drafts.clone(), false),
-            None => (drafts::Drafts::default(), true),
+            Some(s) => (s.drafts.clone(), BTreeSet::new()),
+            None => (drafts::Drafts::default(), BTreeSet::new()),
         };
         let generation = existing
-            .filter(|_| !remount)
+            .filter(|s| !s.revokes_callbacks(&reset))
             .map_or(state.next_generation, |s| s.generation);
         let mut surface = Surface::compile(
             Arc::new(snapshot),
@@ -259,6 +258,7 @@ impl Panel {
                     &state.settings,
                 )?;
             }
+            surface.inherit_views(old, &reset);
         }
         if surface.generation == state.next_generation {
             state.next_generation += 1;
@@ -344,16 +344,15 @@ impl Panel {
             .surfaces
             .iter()
             .map(|(id, s)| {
-                Ok((
-                    id.clone(),
-                    Surface::compile(
-                        s.snapshot.clone(),
-                        s.drafts.clone(),
-                        s.generation,
-                        s.local.clone(),
-                        &settings,
-                    )?,
-                ))
+                let mut next = Surface::compile(
+                    s.snapshot.clone(),
+                    s.drafts.clone(),
+                    s.generation,
+                    s.local.clone(),
+                    &settings,
+                )?;
+                next.inherit_views(s, &BTreeSet::new());
+                Ok((id.clone(), next))
             })
             .collect::<Result<IndexMap<_, _>, String>>()?;
         self.items = rebuilt
@@ -418,35 +417,35 @@ impl PanelHandle {
         };
         let value = inputs::normalize(kind, props, value)?;
         let mut local = s.local.clone();
+        let mut reset = BTreeSet::new();
         let mut generation = s.generation;
         let mut drafts = s.drafts.clone();
         if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            if s.replaces_rows(path, scope) {
-                generation = state.next_generation;
-                drafts.discard_scopes(path);
-                local.retain(|key, _| {
-                    !s.input_scope(key)
-                        .is_some_and(|base| drafts::covers(path, base))
-                });
-            }
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
+            if s.replaces_rows(path, scope) {
+                generation = state.next_generation;
+                reset.insert(path.clone());
+                drafts.discard_replaced_rows(confirmed, path, &value)?;
+                local.retain(|key, _| !s.input_affected(key, |base| drafts::covers(path, base)));
+            }
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if generation != s.generation {
-                drafts.prune_scopes(confirmed, &mut Default::default())?;
+                drafts.prune_scopes(confirmed, &s.drafts, &mut reset)?;
             }
         } else {
             local.insert(key.to_owned(), (id.clone(), value));
         }
-        let updated = Surface::compile(
+        let mut updated = Surface::compile(
             s.snapshot.clone(),
             drafts,
             generation,
             local,
             &state.settings,
         )?;
+        updated.inherit_views(s, &reset);
         if generation != s.generation {
             state.next_generation += 1;
         }

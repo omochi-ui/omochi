@@ -578,3 +578,176 @@ fn a_save_all_button_in_any_row_can_submit_the_whole_edited_list() {
         }
     }
 }
+
+#[test]
+fn nested_absolute_edits_belong_to_every_enclosing_row() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut panel = Panel::default();
+        let mut surface = fixture["surface"].clone();
+        surface["catalogId"] = json!(BASIC_CATALOG);
+        surface["surfaceId"] = json!("main");
+        panel
+            .apply(&json!({"version":"1.0","createSurface":surface}))
+            .unwrap();
+        let edit = &fixture["edit"];
+        let button = fixture["click"]["id"].as_str().unwrap();
+        panel
+            .edit("main", edit["id"].as_str().unwrap(), edit["value"].clone())
+            .unwrap();
+        let old = panel.tree("main").unwrap();
+        let row = &old.children[0].children[0];
+        let stale = &row.children[1].key;
+        assert_eq!(row.children[0].props["value"], edit["value"]);
+        let server = &case["server"];
+        panel
+            .apply(&patch(
+                server["path"].as_str().unwrap(),
+                server["value"].clone(),
+            ))
+            .unwrap();
+        let current = panel.tree("main").unwrap();
+        assert_eq!(
+            current.children[0].children[0].children[0].props["value"],
+            case["display"]
+        );
+        if case["display"] != edit["value"] {
+            assert!(panel.activate_instance("main", stale).is_err());
+        }
+        assert_eq!(
+            panel.activate("main", button).unwrap().unwrap()["action"]["context"],
+            case["context"]
+        );
+    }
+}
+
+#[test]
+fn a_hidden_template_cannot_reassign_a_shared_edit_on_local_replacement() {
+    let mut panel = Panel::default();
+    let root = json!({"id":"root","component":"Column","children":["pick","rows"]});
+    let update = |component: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[component]}});
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"items":["A"],"selection":"base"},
+        "components":[root,{"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/items"},
+            "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]},
+            {"id":"rows","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Column","children":["field","save"]},
+            {"id":"field","component":"TextField","label":"Value","value":{"@path":"/selection"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"id":{"@path":"."},"input":{"@path":"/selection"}}}}},
+            {"id":"label","component":"Text","text":"Save"}]
+    }})).unwrap();
+    panel.edit("main", "field", json!("for A")).unwrap();
+    panel
+        .apply(&update(
+            json!({"id":"root","component":"Column","children":["pick"]}),
+        ))
+        .unwrap();
+    panel.edit("main", "pick", json!(["B"])).unwrap();
+    panel.apply(&update(root)).unwrap();
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
+        json!({"id":"B","input":"base"})
+    );
+}
+
+#[test]
+fn standalone_edits_can_replace_the_same_binding_and_local_keys_are_independent() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"items":[{"id":"A","name":"orig"}],"$local":{"id":"A","note":""}},
+        "components":[{"id":"root","component":"List","children":{"componentId":"field","path":"/items"}},
+            {"id":"field","component":"TextField","label":"Name","value":{"@path":"name"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"name":{"@path":"/items/0/name"},"note":{"@path":"/$local/note"}}}}},
+            {"id":"label","component":"Text","text":"Save"}]
+    }})).unwrap();
+    panel.edit("main", "field", json!("first")).unwrap();
+    panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"Column","children":["direct","note","save"]},
+        {"id":"direct","component":"TextField","label":"Name","value":{"@path":"/items/0/name"}},
+        {"id":"note","component":"TextField","label":"Note","value":{"@path":"/$local/note"}}
+    ]}})).unwrap();
+    panel.edit("main", "direct", json!("second")).unwrap();
+    panel.edit("main", "note", json!("draft")).unwrap();
+    panel.apply(&patch("/$local/id", json!("B"))).unwrap();
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
+        json!({"name":"second","note":"draft"})
+    );
+    panel.apply(&patch("/items/0/id", json!("B"))).unwrap();
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["name"],
+        "orig"
+    );
+}
+
+#[test]
+fn a_second_order_cannot_submit_a_draft_owned_by_the_first_order() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
+    ))
+    .unwrap();
+    let mut surface = fixture["surface"].clone();
+    surface["catalogId"] = json!(BASIC_CATALOG);
+    surface["surfaceId"] = json!("main");
+    surface["dataModel"]["orders"] = json!([{"id":"A"},{"id":"B"}]);
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":surface}))
+        .unwrap();
+    let orders = panel.tree("main").unwrap().children;
+    let first = &orders[0].children[0].children;
+    let second = &orders[1].children[0].children;
+    panel
+        .edit_instance("main", &first[0].key, json!("for A"))
+        .unwrap();
+    assert!(panel.activate_instance("main", &first[1].key).is_ok());
+    assert!(panel.activate_instance("main", &second[1].key).is_err());
+    assert!(
+        panel
+            .edit_instance("main", &second[0].key, json!("for B"))
+            .is_err()
+    );
+}
+
+#[test]
+fn sdk_delivery_preserves_input_after_every_patch() {
+    let delivery: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-delivery.json"
+    ))
+    .unwrap();
+    for case in delivery["rows"].as_array().unwrap() {
+        let Some(steps) = case["patches"].as_array() else {
+            continue;
+        };
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"rows":case["before"]},
+            "components":[
+                {"id":"root","component":"Column","children":["editors","save"]},
+                {"id":"editors","component":"List","children":{"componentId":"editor","path":"/rows"}},
+                {"id":"editor","component":"TextField","label":"Name","value":{"@path":"name"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/rows"}}}}},
+                {"id":"label","component":"Text","text":"Save"}]
+        }})).unwrap();
+        let tree = panel.tree("main").unwrap();
+        panel
+            .edit_instance("main", &tree.children[0].children[0].key, json!("Tea"))
+            .unwrap();
+        for step in steps {
+            panel
+                .apply(&patch(step[0].as_str().unwrap(), step[1].clone()))
+                .unwrap();
+            let save = panel.activate("main", "save").unwrap().unwrap();
+            assert_eq!(
+                save["action"]["context"]["input"][0]["name"], "Tea",
+                "{case}"
+            );
+        }
+    }
+}

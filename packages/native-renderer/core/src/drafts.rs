@@ -38,6 +38,18 @@ struct Edit {
     value: Value,
 }
 
+impl Edit {
+    fn scopes(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.scope.as_str())
+            .chain(
+                self.templates
+                    .iter()
+                    .map(|template| template.scope.as_str()),
+            )
+            .filter(|scope| !scope.is_empty())
+    }
+}
+
 pub(super) fn covers(parent: &str, path: &str) -> bool {
     path == parent
         || path
@@ -281,8 +293,11 @@ impl Drafts {
             if edit.scope.is_empty() {
                 return true;
             }
-            if let Some(mounted) = owners.get(path.as_str()) {
-                return mounted.contains(edit.scope.as_str());
+            if owners
+                .get(path.as_str())
+                .is_some_and(|mounted| !mounted.contains(edit.scope.as_str()))
+            {
+                return false;
             }
             edit.templates.iter().all(|owner| {
                 templates
@@ -295,16 +310,25 @@ impl Drafts {
 
     // A row button can read a shared absolute field even when there is no
     // editor in the row. A surface-level confirmation can still read it.
-    pub fn foreign_input(&self, path: &str, scope: &str) -> bool {
-        if scope.is_empty() || self.edits.is_empty() {
+    pub fn foreign_input(&self, path: &str, scopes: &[&str]) -> bool {
+        if scopes.is_empty() || self.edits.is_empty() {
             return false;
         }
         let foreign = |key: &str, edit: &Edit| {
             // Reading the common list preserves each row's identity. A shared
             // field outside those rows would still be attributed to this button.
-            let whole_list =
-                covers(path, scope) && covers(path, &edit.scope) && covers(&edit.scope, key);
-            !whole_list && !covers(&edit.scope, scope) && !covers(scope, &edit.scope)
+            // Scopes are stored from innermost to outermost. Compare
+            // from the outside so shared absolute inner lists cannot
+            // hide a different parent (including a different list).
+            let owners: Vec<_> = edit.scopes().collect();
+            owners
+                .iter()
+                .rev()
+                .zip(scopes.iter().rev())
+                .any(|(owner, reader)| {
+                    owner != reader
+                        && !(covers(path, reader) && covers(path, owner) && covers(owner, key))
+                })
         };
         // A context may read a field, a member of it, or the whole form.
         std::iter::once(path)
@@ -317,8 +341,31 @@ impl Drafts {
                 .any(|(key, edit)| foreign(key, edit))
     }
 
+    pub fn replaces_owner(&self, path: &str) -> bool {
+        self.edits
+            .values()
+            .any(|edit| edit.scopes().any(|owner| covers(path, owner)))
+    }
+
+    pub fn discard_replaced_rows(
+        &mut self,
+        confirmed: &Value,
+        parent: &str,
+        replacement: &Value,
+    ) -> Result<(), String> {
+        let live = self.compose(confirmed.clone())?;
+        let replaced = |row: &str| {
+            covers(parent, row)
+                && !optional_equal(live.pointer(row), replacement.pointer(&row[parent.len()..]))
+        };
+        self.edits.retain(|_, edit| !edit.scopes().any(replaced));
+        self.rules.retain(|key, _| !replaced(&key.scope));
+        Ok(())
+    }
+
     pub fn discard_scopes(&mut self, parent: &str) {
-        self.edits.retain(|_, edit| !covers(parent, &edit.scope));
+        self.edits
+            .retain(|_, edit| !edit.scopes().any(|owner| covers(parent, owner)));
         self.rules.retain(|key, _| !covers(parent, &key.scope));
     }
 
@@ -334,7 +381,11 @@ impl Drafts {
         let mut target = path.clone();
         for (key, entry) in &self.edits {
             if covers(&path, key) || covers(key, &path) {
-                if entry.scope != scope {
+                // A standalone editor may replace this exact value. Never
+                // fold it into a draft originating in a different row.
+                if !(key == &path && scope.is_empty())
+                    && (entry.scope != scope || entry.templates != templates)
+                {
                     return Err("conflicting row for nested input".into());
                 }
                 if covers(key, &path) {
@@ -380,7 +431,9 @@ impl Drafts {
             Some(self.compose(before.clone())?)
         };
         let mut reset = ambiguous_rows(before, after, &path);
-        if let Some(record) = path.strip_suffix("/id") {
+        if path != "/$local/id"
+            && let Some(record) = path.strip_suffix("/id")
+        {
             let new = id(after.pointer(&path));
             if !optional_equal(new, id(before.pointer(&path)))
                 || live
@@ -423,7 +476,10 @@ impl Drafts {
         }
         let mut next = Self::default();
         for (key, edit) in &self.edits {
-            if covers(&path, key) || invalidated(&reset, key) || invalidated(&reset, &edit.scope) {
+            if covers(&path, key)
+                || invalidated(&reset, key)
+                || edit.scopes().any(|owner| invalidated(&reset, owner))
+            {
                 continue;
             }
             let value = visible.pointer(key).cloned().unwrap_or_default();
@@ -451,7 +507,7 @@ impl Drafts {
             }
         }
         if next.edits.len() < self.edits.len() {
-            next.prune_scopes(after, &mut reset)?;
+            next.prune_scopes(after, self, &mut reset)?;
         }
         for (binding, rule) in &self.rules {
             if next.touches(&binding.path) && !invalidated(&reset, &binding.scope) {
@@ -467,14 +523,35 @@ impl Drafts {
     pub fn prune_scopes(
         &mut self,
         confirmed: &Value,
+        prior: &Self,
         reset: &mut BTreeSet<String>,
     ) -> Result<(), String> {
         while self.edits.values().any(|e| !e.scope.is_empty()) {
             let projected = self.compose(confirmed.clone())?;
             let previous = self.edits.len();
+            // If an edited collection disappears, the server row at
+            // the same position may belong to a different selection.
+            let removed: BTreeMap<_, _> = prior
+                .edits
+                .iter()
+                .filter(|(key, _)| !self.edits.contains_key(*key))
+                .map(|(key, edit)| (key.as_str(), &edit.value))
+                .collect();
             self.edits.retain(|_, edit| {
-                if projected.pointer(&edit.scope).is_none() {
-                    reset.insert(edit.scope.clone());
+                if let Some(owner) = edit.scopes().find(|owner| {
+                    let current = projected.pointer(owner);
+                    current.is_none()
+                        || owner
+                            .match_indices('/')
+                            .map(|(end, _)| end)
+                            .chain([owner.len()])
+                            .any(|end| {
+                                removed.get(&owner[..end]).is_some_and(|value| {
+                                    !optional_equal(value.pointer(&owner[end..]), current)
+                                })
+                            })
+                }) {
+                    reset.insert(owner.to_owned());
                     return false;
                 }
                 true
@@ -545,6 +622,28 @@ mod tests {
             .unwrap();
         let (next, _) = drafts
             .server(&before, &before, &json!({"path":"/a/0/name","value":null}))
+            .unwrap();
+        assert!(next.is_empty());
+    }
+
+    #[test]
+    fn removing_an_edited_collection_revokes_the_dependent_row() {
+        let before = json!({"groups":[{"id":"A"}],"choices":["Red"],"selection":"base"});
+        let edits = Drafts::default()
+            .edit(&before, "/choices", "/groups/0", vec![], &json!(["Blue"]))
+            .unwrap()
+            .edit(
+                &before,
+                "/selection",
+                "/choices/0",
+                vec![],
+                &json!("for Blue"),
+            )
+            .unwrap();
+        let mut after = before.clone();
+        after["groups"][0]["id"] = json!("B");
+        let (next, _) = edits
+            .server(&before, &after, &json!({"path":"/groups/0/id","value":"B"}))
             .unwrap();
         assert!(next.is_empty());
     }

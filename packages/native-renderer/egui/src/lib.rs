@@ -75,6 +75,7 @@ pub fn show(ui: &mut Ui, panel: &Panel, surface_id: &str) -> Vec<Value> {
                         let icon = Node {
                             id: String::new(),
                             key: String::new(),
+                            view_generation: 0,
                             kind: "Image".into(),
                             props: serde_json::json!({"url":url,"variant":"icon","fit":"contain"}),
                             children: Vec::new(),
@@ -108,7 +109,7 @@ impl View<'_> {
         if node.kind == "Missing" {
             return;
         }
-        let id = self.mount.with(&node.key);
+        let id = self.mount.with(node.view_key());
         let r = ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
             let margin = match node.kind.as_str() {
                 "Row" | "Column" | "List" | "Modal" | "Tabs" => 0,

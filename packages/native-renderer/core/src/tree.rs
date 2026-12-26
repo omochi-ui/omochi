@@ -22,6 +22,9 @@ pub struct Notice {
 pub struct Node {
     pub id: String,
     pub key: String,
+    /// Presentation lifetime, independent of the callback capability.
+    #[serde(skip)]
+    pub view_generation: u64,
     pub kind: String,
     pub props: Value,
     pub children: Vec<Node>,
@@ -72,6 +75,16 @@ fn coerce_property(kind: &str, field: &str, value: &mut Value) {
 }
 
 impl Node {
+    /// The structural part starts at /root. Producer-ID collisions
+    /// append # to the callback only, outside the escaped occurrence key.
+    pub fn view_key(&self) -> (u64, &str) {
+        let path = self
+            .key
+            .split_once('/')
+            .map_or(self.key.as_str(), |(_, k)| k);
+        (self.view_generation, path.trim_end_matches('#'))
+    }
+
     /// Marker for a visible, zero-based list item.
     pub fn list_marker(&self, index: usize) -> Option<String> {
         if self.kind != "List" || self.children.get(index)?.kind == "Missing" {
@@ -131,6 +144,7 @@ enum Alias {
 #[derive(Default)]
 struct Mounts {
     actions: HashMap<String, Value>,
+    widgets: HashMap<String, String>,
     targets: HashMap<String, Target>,
 }
 #[derive(PartialEq)]
@@ -159,6 +173,7 @@ impl Surface {
     // occurrence disappears, changing generation prevents later key reuse.
     pub fn preserves_mounts(&self, previous: &Self) -> bool {
         self.templates == previous.templates
+            && self.mounts.widgets == previous.mounts.widgets
             && previous
                 .mounts
                 .targets
@@ -202,27 +217,103 @@ impl Surface {
         if discarded {
             self.drafts.prune_scopes(
                 self.snapshot.data_model(id).unwrap_or(&json!({})),
+                &previous.drafts,
                 &mut BTreeSet::new(),
             )?;
         }
         Ok(discarded || previous_local != self.local.len())
     }
 
+    // If there are buttons, their expressions can read through arbitrary
+    // ancestors. Revoke conservatively, independently of the view lifetime.
+    pub fn revokes_callbacks(&self, reset: &BTreeSet<String>) -> bool {
+        !reset.is_empty()
+            && (reset.contains("")
+                || !self.mounts.actions.is_empty()
+                || self
+                    .templates
+                    .values()
+                    .any(|t| crate::drafts::overlaps(reset, &t.path))
+                || self.mounts.targets.values().any(|t| {
+                    t.path
+                        .as_ref()
+                        .is_some_and(|p| crate::drafts::overlaps(reset, p))
+                }))
+    }
+
     pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
-        self.templates.values().any(|template| {
-            let rows = &template.path;
-            crate::drafts::covers(path, rows)
-                || (path != scope
-                    && path
-                        .rsplit_once('/')
-                        .is_some_and(|(parent, _)| parent == rows))
-        })
+        (path != scope && self.drafts.replaces_owner(path))
+            || self.templates.values().any(|template| {
+                let rows = &template.path;
+                crate::drafts::covers(path, rows)
+                    || (path != scope
+                        && path
+                            .rsplit_once('/')
+                            .is_some_and(|(parent, _)| parent == rows))
+            })
     }
 
     pub fn input_templates(&self, key: &str) -> Vec<Template> {
         key.rmatch_indices('/')
             .filter_map(|(end, _)| self.templates.get(&key[..end]).cloned())
             .collect()
+    }
+
+    pub fn input_affected(&self, key: &str, affected: impl Fn(&str) -> bool) -> bool {
+        self.input_scope(key).is_some_and(&affected)
+            || key.rmatch_indices('/').any(|(end, _)| {
+                self.templates
+                    .get(&key[..end])
+                    .is_some_and(|t| affected(&t.scope))
+            })
+    }
+
+    // A reset may revoke callbacks in one branch. Preserve view state on
+    // other branches, matching siblings by occurrence even after reordering.
+    pub fn inherit_views(&mut self, previous: &Surface, reset: &BTreeSet<String>) {
+        fn visit(
+            node: &mut Node,
+            old: &Node,
+            templates: &HashMap<String, Template>,
+            prior: &HashMap<String, Template>,
+            reset: &BTreeSet<String>,
+        ) {
+            if node.kind != old.kind || node.id != old.id {
+                return;
+            }
+            if node.children.is_empty() {
+                if matches!(node.kind.as_str(), "Tabs" | "Modal") {
+                    node.view_generation = old.view_generation;
+                }
+                return;
+            }
+            let key = format!("/{}", node.view_key().1);
+            let template = templates.get(&key);
+            if template != prior.get(&key) {
+                return;
+            }
+            node.view_generation = old.view_generation;
+            let siblings: HashMap<_, _> = old
+                .children
+                .iter()
+                .map(|child| (child.view_key().1, child))
+                .collect();
+            for (index, child) in node.children.iter_mut().enumerate() {
+                if let Some(list) = template
+                    && crate::drafts::invalidated(reset, &format!("{}/{index}", list.path))
+                {
+                    continue;
+                }
+                if let Some(before) = siblings.get(child.view_key().1) {
+                    visit(child, before, templates, prior, reset);
+                }
+            }
+        }
+        if !reset.contains("")
+            && let (Some(node), Some(old)) = (&mut self.root, &previous.root)
+        {
+            visit(node, old, &self.templates, &previous.templates, reset);
+        }
     }
 
     pub fn input_scope(&self, key: &str) -> Option<&str> {
@@ -366,6 +457,11 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    fn enclosing_scopes<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        key.rmatch_indices('/')
+            .filter_map(|(end, _)| self.templates.get(&key[..end]).map(|t| t.scope.as_str()))
+    }
+
     fn visit(
         &mut self,
         id: &str,
@@ -392,6 +488,7 @@ impl Builder<'_> {
         let mut node = Node {
             id: id.into(),
             key: public_key,
+            view_generation: self.generation,
             kind: "Missing".into(),
             props: json!({}),
             children: Vec::new(),
@@ -412,6 +509,9 @@ impl Builder<'_> {
             return Err(format!("cycle in component tree: {id}"));
         }
         node.kind = wire["component"].as_str().unwrap().into();
+        if matches!(node.kind.as_str(), "Tabs" | "Modal") {
+            self.mounts.widgets.insert(key.clone(), node.kind.clone());
+        }
         let ctx = Context {
             reads: None,
             index,
@@ -607,11 +707,15 @@ impl Builder<'_> {
                         ctx.eval(f).map(|_| Interaction::Local { url: None })
                     }
                 };
+                let scopes: Vec<_> = std::iter::once(scope)
+                    .chain(self.enclosing_scopes(&key))
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 let interaction = interaction.filter(|_| {
                     !reads
                         .borrow()
                         .iter()
-                        .any(|path| self.drafts.foreign_input(path, scope))
+                        .any(|path| self.drafts.foreign_input(path, &scopes))
                 });
                 if !reads.borrow().is_empty() {
                     self.reads.insert(key.clone(), reads.into_inner());
