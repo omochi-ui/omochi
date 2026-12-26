@@ -178,7 +178,7 @@ function ambiguousRows(before: DataModel, path: string, value: unknown) {
     const siblings = before.get<unknown>(prefix);
     const parent = prefix;
     prefix += '/' + key;
-    if (!Array.isArray(siblings) || siblings.length < 2) continue;
+    if (!Array.isArray(siblings) || !siblings.length) continue;
     updated ??= overlay(
       before,
       new Map([[path, { value: value ?? undefined, bytes: 0 }]]),
