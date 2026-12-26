@@ -1,6 +1,7 @@
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
+import '../draft_state.dart';
 import '../surface_update.dart';
 
 typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
@@ -9,10 +10,32 @@ typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
 // key denotes a single JSON Pointer segment. Keep the original model so edits,
 // absolute references and actions all address the same surface.
 final _instances = Expando<_Children>();
+final _templateIds = Expando<String>();
+
+// DataContext.parent preserves the actual expansion chain even when an
+// inner template starts again at an absolute collection path.
+List<DraftOwner> draftOwners(core.DataContext context) {
+  final owners = <DraftOwner>[];
+  while (context.parent != null) {
+    final parent = context.parent!;
+    final template = _templateIds[parent];
+    if (template != null) {
+      final row = draftPath(context.path);
+      owners.add((
+        template: template,
+        collection: row.substring(0, row.lastIndexOf('/')),
+        row: row,
+      ));
+    }
+    context = parent;
+  }
+  return owners.reversed.toList(growable: false);
+}
 
 // Core writes form edits straight to DataModel. Preflight those bindings
 // before a selection or a write to an array index creates any new children.
 typedef FormEdit = void Function(LayoutNode node, String path, Object? value);
+typedef FormRead = bool Function(LayoutNode node, String path);
 
 ComponentProps guardFormBinding(
   LayoutNode node,
@@ -28,12 +51,11 @@ ComponentProps guardFormBinding(
     ...props,
     'value': core.WritableBinding<Object?>(binding.value, (value) {
       try {
-        validateExpansion(context.surface, edit: (path: path, value: value));
+        onEdit(node, path, value);
       } on FormatException catch (error) {
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);
       }
-      onEdit(node, path, value);
     }, binding.path),
   });
 }
@@ -58,6 +80,9 @@ bool _canExpand(core.SurfaceModel surface) {
 List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   final context = parent.context!;
   final template = context.componentModel.properties['children'];
+  _templateIds[context.dataContext] = template is Map
+      ? parent.componentId
+      : null;
   if (template is! Map) {
     _instances[parent]?.clear();
     return props.children('children');

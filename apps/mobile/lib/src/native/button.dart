@@ -8,9 +8,13 @@ import '../action_input.dart';
 import '../context_codec.dart';
 import '../draft_state.dart';
 import '../messages.dart';
+import 'map_template.dart';
+
+class _OtherRow implements Exception {}
 
 ComponentWidgetBuilder nativeButton(
   CatalogImplementation catalog,
+  FormRead canRead,
 ) => (context, node, props, buildChild) {
   final owner = node.context!;
   final action = owner.componentModel.properties['action'] as Map?;
@@ -30,6 +34,11 @@ ComponentWidgetBuilder nativeButton(
         owner.dataContext.withUserActivation(),
         catalog.invoke,
         functions: catalog.functions.keys.toSet(),
+        checkRead: owner.dataContext.atLeastV10
+            ? (path) {
+                if (!canRead(node, path)) throw _OtherRow();
+              }
+            : null,
       );
       final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
       final input = await resolver.resolveFields(fields);
@@ -51,6 +60,8 @@ ComponentWidgetBuilder nativeButton(
                 : ComponentProps.asString(summary),
         },
       }, node.componentId);
+    } on _OtherRow {
+      return;
     } catch (error) {
       if (!context.mounted || node.disposed || owner.surface.isDisposed) return;
       await owner.surface.dispatchError(

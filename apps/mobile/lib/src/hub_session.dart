@@ -16,6 +16,7 @@ import 'log_redaction.dart';
 import 'native/catalog_actions.dart';
 import 'native/client.dart';
 import 'native/client_remote.dart';
+import 'native/map_template.dart';
 import 'native/modal.dart';
 import 'native/protocol.dart';
 import 'native/resource_image.dart';
@@ -187,6 +188,15 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
+          canRead: (node, path) {
+            final owner = node.context!;
+            final scope = _renderScopes[owner.surface.id];
+            return _drafts.canRead(
+              scope?.surfaceId ?? owner.surface.id,
+              draftOwners(owner.dataContext),
+              path,
+            );
+          },
           onEdit: (node, path, value) {
             final owner = node.context!;
             final scope = _renderScopes[owner.surface.id];
@@ -199,6 +209,7 @@ class HubSession extends ChangeNotifier {
               path,
               owner.dataContext.resolvePath('.'),
               value,
+              owners: draftOwners(owner.dataContext),
             );
           },
         ),
@@ -340,6 +351,9 @@ class HubSession extends ChangeNotifier {
                 ? body['catalogId'] as String
                 : existing!.defaultCatalog!.id,
           );
+          if (key == 'updateComponents') {
+            update = _drafts.planComponents(id, existing!.dataModel, validated);
+          }
           renderMessage = {
             ...renderMessage,
             key: {...renderMessage[key], 'components': validated},

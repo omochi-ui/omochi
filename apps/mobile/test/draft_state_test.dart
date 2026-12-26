@@ -17,6 +17,39 @@ void main() {
     options: null,
     eligible: false,
   );
+  test(
+    'rolling back an edited collection also releases its dependent inputs',
+    () {
+      final live = core.DataModel({
+        'groups': [
+          {'id': 'A'},
+        ],
+        'choices': ['Red'],
+        'selection': 'original',
+      });
+      var state = DraftState(live.get('/'));
+      void edit(String collection, String path, Object value) {
+        final plan = state.edit(
+          live,
+          path,
+          value,
+          source,
+          owners: [
+            (template: 'rows', collection: collection, row: '$collection/0'),
+          ],
+        );
+        state = plan.state;
+        live.set('/', plan.data);
+      }
+
+      edit('/groups', '/choices', ['Blue']);
+      edit('/choices', '/selection', 'for Blue');
+      final plan = state.server(live, {'path': '/groups/0/id', 'value': 'B'});
+      expect(plan.data['choices'], ['Red']);
+      expect(plan.data['selection'], 'original');
+      expect(plan.state.changes, isEmpty);
+    },
+  );
   test('equivalent row pointers retain restore eligibility', () {
     final model = core.DataModel();
     var state = DraftState(model.get('/'));
