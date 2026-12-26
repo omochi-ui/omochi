@@ -88,18 +88,32 @@ def _bindings(
     # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
     selections: set[str] = set()
-    waiting: dict[str, list[str]] = {}
+    templates: dict[str, list[str]] = {}
+    new_rows: dict[str, set[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
     pending = [("root", "")]
     visited: set[tuple[str, str]] = set()
 
-    def mark_collection(path: str) -> None:
-        selections.add(path)
-        if targets := waiting.pop(path, None):
-            # Relative editors use a local placeholder. Keep their collection so
-            # an action can submit a different field after the whole list closes.
-            paths.add(path)
-            pending.extend((target, "/$local") for target in targets)
+    def visit_row(target: str, collection: str, row: str) -> None:
+        # A picker can create arbitrary rows. A direct write, however, gives
+        # the exact base for the row's relative bindings and submitted fields.
+        paths.add(row)
+        selections.add(row)
+        pending.append((target, "/$local" if row == collection else row))
+
+    def mark_row(collection: str, row: str) -> None:
+        selections.add(row)
+        extra = new_rows.setdefault(collection, set())
+        if row in extra:
+            return
+        extra.add(row)
+        for target in templates.get(collection, []):
+            visit_row(target, collection, row)
+
+    # A confirmation list may outlive the editor that introduced the row.
+    for row in inherited:
+        if _lookup(data, row) is ...:
+            new_rows.setdefault(row.rpartition("/")[0], set()).add(row)
 
     while pending:
         key, base = pending.pop()
@@ -114,47 +128,40 @@ def _bindings(
             binding = _resolve(base, scope.binding)
             paths.add(binding)
             if component["component"] == "ChoicePicker":
-                mark_collection(binding)
+                mark_row(binding, binding)
             for parent in _ancestors(binding):
                 rows = _lookup(data, parent)
-                if (
-                    rows is ...
-                    or rows is None
-                    or (isinstance(rows, dict) and not rows)
-                    or (
-                        isinstance(rows, (list, tuple))
-                        and not rows
-                        and _indexed_below(binding, parent)
-                    )
+                if rows is ... or rows is None:
+                    mark_row(parent, parent)
+                elif isinstance(rows, dict) or (
+                    isinstance(rows, (list, tuple)) and _indexed_below(binding, parent)
                 ):
-                    mark_collection(parent)
+                    row = parent + "/" + binding[len(parent) + 1 :].partition("/")[0]
+                    if _lookup(data, row) is ...:
+                        mark_row(parent, row)
         submitted.update(_resolve(base, field) for field in scope.submitted)
         pending.extend((child, base) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            # Keep reachable rows created by an input that has since closed.
-            if prefix in inherited:
-                paths.add(prefix)
-                selections.add(prefix)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
                 pending.append((target, "/$local"))
                 continue
+            if prefix in inherited:
+                new_rows.setdefault(prefix, set()).add(prefix)
+            templates.setdefault(prefix, []).append(target)
+            for row in new_rows.get(prefix, set()):
+                visit_row(target, prefix, row)
             rows = _lookup(data, prefix)
-            if isinstance(rows, (list, tuple)) and rows:
+            if isinstance(rows, (list, tuple)):
                 pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
-            elif isinstance(rows, dict) and rows:
+            elif isinstance(rows, dict):
                 for name in rows:
                     if not name:
                         continue
                     segment = name.replace("~", "~0").replace("/", "~1")
                     pending.append((target, f"{prefix}/{segment}"))
-            elif prefix in selections:
-                paths.add(prefix)
-                pending.append((target, "/$local"))
-            else:
-                waiting.setdefault(prefix, []).append(target)
     return paths, submitted, selections
 
 
@@ -181,7 +188,7 @@ def _draft_parents(
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
     old.update(previous.submitted_drafts)
-    # A closed row creator leaves only its collection mounted in the list.
+    # A row created by a closed editor may still be mounted in the list.
     candidates = old | (inherited & fields)
     # Builder inputs can also be consumed directly by action contexts.
     inputs = previous.data.get("inputs")

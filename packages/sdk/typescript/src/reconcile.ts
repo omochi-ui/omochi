@@ -114,31 +114,39 @@ function inputPaths(
   // A picker or a write below a collection can populate it. Visit
   // its templates whether we found the template or the input first.
   const selections = new Set<string>();
-  const waiting = new Map<string, string[]>();
-  // Every editor in a map checks the same ancestor for emptiness.
-  // Enumerate its keys once per traversal, not once per row.
-  const maps = new WeakMap<JsonObject, string[]>();
-  function rowKeys(rows: JsonObject) {
-    let keys = maps.get(rows);
-    if (!keys) {
-      keys = Object.keys(rows);
-      maps.set(rows, keys);
-    }
-    return keys;
-  }
+  const templates = new Map<string, string[]>();
+  const newRows = new Map<string, Set<string>>();
   // The encoder records ordinary and template edges, including custom slots.
   const visited = new Map<string, Set<string>>();
   const pending: [string, string][] = [['root', '']];
-  function markCollection(path: string) {
-    selections.add(path);
-    const targets = waiting.get(path);
-    if (!targets) return;
-    // Relative editors use a local placeholder. Keep their collection so
-    // an action can submit a different field after the whole list closes.
-    paths.add(path);
-    for (const target of targets) pending.push([target, '/$local']);
-    waiting.delete(path);
+
+  function visitRow(target: string, collection: string, row: string) {
+    // A picker can create arbitrary rows. A direct write, however, gives
+    // the exact base for the row's relative bindings and submitted fields.
+    paths.add(row);
+    selections.add(row);
+    pending.push([target, row === collection ? '/$local' : row]);
   }
+  function rowsFor(collection: string) {
+    let rows = newRows.get(collection);
+    if (!rows) {
+      rows = new Set<string>();
+      newRows.set(collection, rows);
+    }
+    return rows;
+  }
+  function markRow(collection: string, row = collection) {
+    selections.add(row);
+    const rows = rowsFor(collection);
+    if (rows.has(row)) return;
+    rows.add(row);
+    for (const target of templates.get(collection) ?? [])
+      visitRow(target, collection, row);
+  }
+  // A confirmation list may outlive the editor that introduced the row.
+  for (const row of inherited)
+    if (lookup(data, row) === undefined)
+      rowsFor(row.slice(0, row.lastIndexOf('/'))).add(row);
   while (pending.length) {
     const [id, base] = pending.pop()!;
     const node = components.get(id);
@@ -152,50 +160,47 @@ function inputPaths(
     if (scope.binding !== undefined) {
       const bound = resolve(base, scope.binding);
       paths.add(bound);
-      if (node.component === 'ChoicePicker') markCollection(bound);
+      if (node.component === 'ChoicePicker') markRow(bound);
       for (const parent of ancestorsOf(bound)) {
         const rows = lookup(data, parent);
-        if (
-          rows == null ||
-          (object(rows) && !rowKeys(rows).length) ||
-          (Array.isArray(rows) && !rows.length && indexedBelow(bound, parent))
-        )
-          markCollection(parent);
+        if (rows == null) {
+          markRow(parent);
+        } else if (
+          object(rows) ||
+          (Array.isArray(rows) && indexedBelow(bound, parent))
+        ) {
+          const end = bound.indexOf('/', parent.length + 1);
+          const row = end < 0 ? bound : bound.slice(0, end);
+          if (lookup(data, row) === undefined) markRow(parent, row);
+        }
       }
     }
     for (const field of scope.submitted) submitted.add(resolve(base, field));
     for (const child of scope.children) pending.push([child, base]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
-      // A confirmation list can still depend on rows created by an
-      // input that is no longer mounted.
-      if (inherited.has(prefix)) {
-        paths.add(prefix);
-        selections.add(prefix);
-      }
       // Local rows are client-owned. A single representative preserves
       // absolute bindings without guessing their current count.
       if (prefix === '/$local' || prefix.startsWith('/$local/')) {
         pending.push([target, '/$local']);
         continue;
       }
+      if (inherited.has(prefix)) rowsFor(prefix).add(prefix);
+      const targets = templates.get(prefix) ?? [];
+      targets.push(target);
+      templates.set(prefix, targets);
+      for (const row of newRows.get(prefix) ?? [])
+        visitRow(target, prefix, row);
       const rows = lookup(data, prefix);
-      if (Array.isArray(rows) && rows.length) {
+      if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++)
           pending.push([target, prefix + '/' + i]);
-      } else if (object(rows) && rowKeys(rows).length) {
-        for (const key of rowKeys(rows)) {
+      } else if (object(rows)) {
+        for (const key of Object.keys(rows)) {
           if (!key) continue;
           const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
           pending.push([target, prefix + '/' + segment]);
         }
-      } else if (selections.has(prefix)) {
-        paths.add(prefix);
-        pending.push([target, '/$local']);
-      } else {
-        const targets = waiting.get(prefix) ?? [];
-        targets.push(target);
-        waiting.set(prefix, targets);
       }
     }
   }
@@ -232,7 +237,7 @@ function draftParents(
   for (const path of current.selections) selections.add(path);
   for (const path of previous.submittedDrafts) old.add(path);
   const candidates = new Set(old);
-  // A closed row creator leaves only its collection mounted in the list.
+  // A row created by a closed editor may still be mounted in the list.
   for (const path of prior) if (current.paths.has(path)) candidates.add(path);
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs)) {

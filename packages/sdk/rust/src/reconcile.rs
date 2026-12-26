@@ -132,7 +132,7 @@ impl Reconciler {
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
-                // A closed row creator leaves only its collection mounted in the list.
+                // A row created by a closed editor may still be mounted in the list.
                 old.paths
                     .extend(old.selections.intersection(&current.paths).cloned());
                 selections = std::mem::take(&mut current.selections);
@@ -301,6 +301,21 @@ fn indexed_below(path: &str, parent: &str) -> bool {
     )
 }
 
+fn visit_row<'a>(
+    bindings: &mut Bindings,
+    pending: &mut Vec<(&'a str, String)>,
+    target: &'a str,
+    collection: &str,
+    row: &str,
+) {
+    // A picker can create arbitrary rows. A direct write, however, gives
+    // the exact base for the row's relative bindings and submitted fields.
+    bindings.paths.insert(row.to_owned());
+    bindings.selections.insert(row.to_owned());
+    let base = if row == collection { "/$local" } else { row };
+    pending.push((target, base.to_owned()));
+}
+
 fn input_paths(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
@@ -310,7 +325,19 @@ fn input_paths(
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
     // its templates whether we found the template or the input first.
-    let mut waiting: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut templates: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut new_rows: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // A confirmation list may outlive the editor that introduced the row.
+    for row in inherited {
+        if data.pointer(row).is_none() {
+            if let Some((parent, _)) = row.rsplit_once('/') {
+                new_rows
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(row.clone());
+            }
+        }
+    }
     // The encoder records ordinary and template edges, including custom slots.
     let mut seen = BTreeSet::new();
     let mut pending = vec![("root", String::new())];
@@ -326,29 +353,36 @@ fn input_paths(
         };
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
-            let mut mark_collection = |path: &str| {
-                bindings.selections.insert(path.to_owned());
-                if let Some(targets) = waiting.remove(path) {
-                    // Relative editors use a local placeholder. Keep their collection so
-                    // an action can submit a different field after the whole list closes.
-                    bindings.paths.insert(path.to_owned());
-                    pending.extend(targets.into_iter().map(|id| (id, "/$local".to_owned())));
+            let mut mark_row = |collection: &str, row: &str| {
+                bindings.selections.insert(row.to_owned());
+                if new_rows
+                    .entry(collection.to_owned())
+                    .or_default()
+                    .insert(row.to_owned())
+                {
+                    for target in templates.get(collection).into_iter().flatten() {
+                        visit_row(&mut bindings, &mut pending, target, collection, row);
+                    }
                 }
             };
             if node["component"] == "ChoicePicker" {
-                mark_collection(&binding);
+                mark_row(&binding, &binding);
             }
             for (i, _) in binding.match_indices('/').skip(1) {
                 let parent = &binding[..i];
                 let rows = data.pointer(parent);
-                if rows.is_none_or(Value::is_null)
-                    || rows
-                        .and_then(Value::as_object)
-                        .is_some_and(JsonObject::is_empty)
-                    || (rows.and_then(Value::as_array).is_some_and(Vec::is_empty)
-                        && indexed_below(&binding, parent))
+                if rows.is_none_or(Value::is_null) {
+                    mark_row(parent, parent);
+                } else if rows.is_some_and(Value::is_object)
+                    || (rows.is_some_and(Value::is_array) && indexed_below(&binding, parent))
                 {
-                    mark_collection(parent);
+                    let row = match binding[i + 1..].find('/') {
+                        Some(end) => &binding[..i + 1 + end],
+                        None => &binding,
+                    };
+                    if data.pointer(row).is_none() {
+                        mark_row(parent, row);
+                    }
                 }
             }
             bindings.paths.insert(binding);
@@ -364,34 +398,35 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
-            // Keep reachable rows created by an input that has since closed.
-            if inherited.contains(&prefix) {
-                bindings.paths.insert(prefix.clone());
-                bindings.selections.insert(prefix.clone());
-            }
             // Local rows can be client-created. Use one representative so
             // absolute bindings remain reachable without assuming a count.
             if prefix == "/$local" || prefix.starts_with("/$local/") {
                 pending.push((target.as_str(), "/$local".to_owned()));
                 continue;
             }
+            if inherited.contains(&prefix) {
+                new_rows
+                    .entry(prefix.clone())
+                    .or_default()
+                    .insert(prefix.clone());
+            }
+            templates.entry(prefix.clone()).or_default().push(target);
+            for row in new_rows.get(&prefix).into_iter().flatten() {
+                visit_row(&mut bindings, &mut pending, target, &prefix, row);
+            }
             match data.pointer(&prefix) {
-                Some(Value::Array(rows)) if !rows.is_empty() => {
+                Some(Value::Array(rows)) => {
                     pending.extend(
                         (0..rows.len()).map(|i| (target.as_str(), format!("{prefix}/{i}"))),
                     );
                 }
-                Some(Value::Object(rows)) if !rows.is_empty() => {
+                Some(Value::Object(rows)) => {
                     for name in rows.keys().filter(|key| !key.is_empty()) {
                         let segment = name.replace('~', "~0").replace('/', "~1");
                         pending.push((target.as_str(), format!("{prefix}/{segment}")));
                     }
                 }
-                _ if bindings.selections.contains(&prefix) => {
-                    bindings.paths.insert(prefix);
-                    pending.push((target.as_str(), "/$local".to_owned()))
-                }
-                _ => waiting.entry(prefix).or_default().push(target),
+                _ => {}
             }
         }
     }
