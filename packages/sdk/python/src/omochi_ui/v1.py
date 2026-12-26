@@ -20,6 +20,26 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
+def _format_paths(value: Any) -> list[str]:
+    # A computed template or an embedded call can read any draft.
+    if not isinstance(value, str):
+        return ["/"]
+    paths = []
+    for part in value.replace(r"\${", "").split("${")[1:]:
+        token, end, _ = part.partition("}")
+        path = token.strip()
+        # Prefix a valid start so the pinned identifier table checks every
+        # non-separator as XID_Continue, including combining marks.
+        if (
+            not end
+            or not path
+            or not IDENTIFIER.fullmatch("_" + re.sub(r"[./-]", "", path))
+        ):
+            return ["/"]
+        paths.append(path)
+    return paths
+
+
 def _is_call(value: dict[str, Any]) -> bool:
     return (
         isinstance(value.get("call"), str)
@@ -49,21 +69,26 @@ def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
     return any(_has_void_call(item, catalog) for item in value.values())
 
 
-def expression(value: Any) -> Any:
+def expression(value: Any, submitted: list[str] | None = None) -> Any:
     if isinstance(value, list):
-        return [expression(item) for item in value]
+        return [expression(item, submitted) for item in value]
     if not isinstance(value, dict):
         return value
     if value.keys() == {"path"} and isinstance(value["path"], str):
+        if submitted is not None:
+            submitted.append(value["path"])
         return {"@path": value["path"]}
     if _is_call(value):
         result: dict[str, Any] = {"@call": value["call"]}
-        result["args"] = {k: expression(v) for k, v in value["args"].items()}
+        if submitted is not None and value["call"] == "formatString":
+            submitted.extend(_format_paths(value["args"].get("value")))
+        result["args"] = {k: expression(v, submitted) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
         return result
     return {
-        ("@" + k if k.startswith("@") else k): expression(v) for k, v in value.items()
+        ("@" + k if k.startswith("@") else k): expression(v, submitted)
+        for k, v in value.items()
     }
 
 
@@ -96,12 +121,6 @@ _DYNAMIC = {
     "DateTimeInput.max",
 }
 _CHILDREN = {
-    "Row.children.*",
-    "Column.children.*",
-    "List.children.*",
-    "Row.children.componentId",
-    "Column.children.componentId",
-    "List.children.componentId",
     "Card.child",
     "Tabs.tabs.*.child",
     "Modal.trigger",
@@ -328,15 +347,17 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    binding: str | None = None
+    submitted: list[str] = field(default_factory=list)
     children: list[str] = field(default_factory=list)
-    templates: list[str] = field(default_factory=list)
+    templates: list[tuple[str, str]] = field(default_factory=list)
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
     # An ordinary child ID can alias a template node. Follow all paths
     # from root that never cross a template edge, visiting each ID once.
     for scope in scopes.values():
-        for ref in (*scope.children, *scope.templates):
+        for ref in (*scope.children, *(key for key, _ in scope.templates)):
             if ref not in scopes:
                 raise DeclarationError("undefined child reference " + ref)
     pending = ["root"]
@@ -405,11 +426,14 @@ def properties(
         if name == component and catalog != BASIC_V1
     }
 
-    def child(value: Any, *, template: bool = False) -> Any:
+    def child(value: Any, *, template: str | None = None) -> Any:
         if not isinstance(value, str):
             return value
         key = component_id(value)
-        (scope.templates if template else scope.children).append(key)
+        if template is None:
+            scope.children.append(key)
+        else:
+            scope.templates.append((key, template))
         return key
 
     def segment(key: str) -> str:
@@ -427,7 +451,7 @@ def properties(
         if kind == "fields" and isinstance(value, dict):
             if any(_has_void_call(item, catalog) for item in value.values()):
                 raise DeclarationError("void call in action context")
-            result = {k: expression(v) for k, v in value.items()}
+            result = {k: expression(v, scope.submitted) for k, v in value.items()}
             for field_value in result.values():
                 _validate_calls(field_value, catalog, scope)
             return result
@@ -441,33 +465,50 @@ def properties(
                 path == "checks.*.condition" and "checks" not in custom
             ):
                 _validate_check_call(value, catalog)
-            # Generated Action sites pair functionCall with an event context.
-            action = (
-                site == "Button.action.functionCall"
-                if catalog == BASIC_V1
-                else path.endswith(".functionCall")
-                and custom.get(path.removesuffix(".functionCall") + ".event.context")
-                == "fields"
-            )
+
+            # Only generated Action sites pair these names with a context.
+            def in_action(suffix: str) -> bool:
+                if catalog == BASIC_V1:
+                    return site == "Button.action" + suffix
+                return (
+                    path.endswith(suffix)
+                    and custom.get(path.removesuffix(suffix) + ".event.context")
+                    == "fields"
+                )
+
+            action = in_action(".functionCall")
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
-            encoded = expression(value)
+            on_press = (
+                (catalog == BASIC_V1 and site == "Button.action.event.context.*")
+                or action
+                or in_action(".event.userMessage")
+            )
+            encoded = expression(value, scope.submitted if on_press else None)
+            if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
+                scope.binding = encoded["@path"]
             _validate_calls(encoded, catalog, scope)
             return encoded
-        if kind == "children":
+        if kind == "children" or (
+            catalog == BASIC_V1
+            and site in {"Row.children", "Column.children", "List.children"}
+        ):
             if isinstance(value, list):
                 return [child(v) for v in value]
             if isinstance(value, dict) and isinstance(value.get("componentId"), str):
                 return {
                     **value,
-                    "componentId": child(value["componentId"], template=True),
+                    "componentId": child(
+                        value["componentId"],
+                        template=value["path"]
+                        if isinstance(value.get("path"), str)
+                        else "",
+                    ),
                 }
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
-            return child(
-                value, template=catalog == BASIC_V1 and path == "children.componentId"
-            )
+            return child(value)
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):

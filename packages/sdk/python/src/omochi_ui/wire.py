@@ -85,7 +85,7 @@ def flatten(
     root: Node,
     catalog_id: str,
     sites: tuple[tuple[str, str, str], ...] = (),
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, v1.IndexScope]]:
     modern = version == "1.0"
     if modern and root.key != "root":
         raise DeclarationError("expected root component")
@@ -160,6 +160,7 @@ def flatten(
                     raise ValueError(
                         f"template slot {slot.path} requires one node and data_path"
                     )
+                scope.templates.append((ids[0], slot.data_path))
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids
@@ -186,4 +187,4 @@ def flatten(
                 _validate_basic_tree(result)
             except ValueError as error:
                 raise DeclarationError("cyclic Basic child reference") from error
-    return result
+    return result, scopes

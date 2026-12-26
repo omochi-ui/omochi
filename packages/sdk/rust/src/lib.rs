@@ -39,6 +39,8 @@ mod transport;
 mod v1;
 mod validation_pattern;
 #[cfg(feature = "embedded")]
+pub use v1::BASIC_V1;
+#[cfg(feature = "embedded")]
 mod wire;
 
 #[cfg(feature = "embedded")]

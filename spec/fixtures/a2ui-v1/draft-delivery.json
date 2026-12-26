@@ -1,0 +1,1144 @@
+{
+  "transitions": [
+    {
+      "source": "confirm profile",
+      "loading": 3,
+      "via": {
+        "profile": {
+          "name": "Initial",
+          "progress": 1
+        }
+      },
+      "before": {
+        "profile": {
+          "name": "Initial"
+        }
+      },
+      "unsafe": {
+        "profile": {
+          "name": "Initial",
+          "progress": 1,
+          "optional": null
+        }
+      },
+      "retry": {
+        "profile": {
+          "name": "Initial",
+          "progress": 1,
+          "optional": "ok"
+        }
+      },
+      "patches": [["/profile/optional", "ok"]]
+    },
+    {
+      "source": "confirm a new map row after closing both its editor and list",
+      "loading": 1,
+      "before": {
+        "profile": {}
+      },
+      "unsafe": {
+        "profile": {
+          "rows": {
+            "tea": {
+              "sku": "Tea",
+              "other": null
+            }
+          }
+        }
+      },
+      "retry": {
+        "profile": {
+          "rows": {
+            "tea": {
+              "sku": "Tea"
+            }
+          }
+        }
+      },
+      "patches": [["/profile/rows/tea/sku", "Tea"]]
+    },
+    {
+      "source": "confirm a new map row after closing both its editor and list",
+      "loading": 0,
+      "before": {
+        "profile": {
+          "rows": null
+        }
+      },
+      "unsafe": {
+        "profile": {
+          "rows": {
+            "tea": {
+              "sku": "Tea"
+            }
+          },
+          "optional": null
+        }
+      },
+      "retry": {
+        "profile": {
+          "rows": {
+            "tea": {
+              "sku": "Tea",
+              "name": "saved"
+            }
+          },
+          "optional": null
+        }
+      },
+      "patches": [
+        [
+          "/profile",
+          {
+            "rows": {
+              "tea": {
+                "sku": "Tea",
+                "name": "saved"
+              }
+            },
+            "optional": null
+          }
+        ]
+      ]
+    },
+    {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 0,
+      "before": {
+        "profile": {}
+      },
+      "unsafe": {
+        "profile": {
+          "rows": [
+            null,
+            null,
+            {
+              "sku": "Tea"
+            }
+          ]
+        }
+      },
+      "retry": {
+        "profile": {
+          "status": "ok"
+        }
+      },
+      "patches": [["/profile/status", "ok"]]
+    },
+    {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 2,
+      "before": {
+        "profile": {
+          "rows": null
+        }
+      },
+      "unsafe": {
+        "profile": {
+          "rows": [
+            null,
+            null,
+            {
+              "sku": "Tea"
+            }
+          ]
+        }
+      },
+      "retry": {
+        "profile": {
+          "rows": [
+            null,
+            {
+              "detail": {
+                "name": "saved"
+              }
+            },
+            {
+              "sku": "Tea"
+            }
+          ]
+        }
+      },
+      "patches": [
+        [
+          "/profile/rows",
+          [
+            null,
+            {
+              "detail": {
+                "name": "saved"
+              }
+            },
+            {
+              "sku": "Tea"
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1,
+      "before": {
+        "profile": {
+          "rows": []
+        }
+      },
+      "unsafe": {
+        "profile": {
+          "rows": [
+            null,
+            null,
+            {
+              "sku": "Tea"
+            }
+          ]
+        }
+      },
+      "retry": {
+        "profile": {
+          "rows": [],
+          "status": "ok"
+        }
+      },
+      "patches": [["/profile/status", "ok"]]
+    },
+    {
+      "source": "confirm profile",
+      "before": {
+        "profile": {
+          "name": "Initial"
+        }
+      },
+      "loading": 1,
+      "via": {
+        "profile": {
+          "name": "Initial",
+          "optional": null
+        }
+      },
+      "retry": {
+        "profile": {
+          "name": "Initial",
+          "optional": null,
+          "extra": null
+        }
+      },
+      "patches": [
+        [
+          "/profile",
+          {
+            "name": "Initial",
+            "optional": null,
+            "extra": null
+          }
+        ]
+      ]
+    },
+    {
+      "source": "absolute",
+      "before": { "selection": "", "rows": [{ "id": "A", "progress": 1 }] },
+      "loading": 0,
+      "retry": { "selection": "", "rows": [{ "id": "A", "progress": 2 }] },
+      "patches": [["/rows/0/progress", 2]]
+    },
+    {
+      "source": "absolute",
+      "before": { "selection": "", "rows": [{ "id": "A", "progress": 1 }] },
+      "loading": 2,
+      "unsafe": { "selection": "", "rows": [{ "id": "B", "progress": 1 }] },
+      "retry": { "selection": "", "rows": [{ "id": "A", "progress": 2 }] },
+      "patches": [["/rows/0/progress", 2]]
+    },
+    {
+      "source": "cross",
+      "before": {
+        "items": [{ "id": "i", "s": 1 }],
+        "selection": "",
+        "rows": [{ "id": "A" }, { "id": "B" }]
+      },
+      "loading": 0,
+      "unsafe": {
+        "items": [{ "id": "i", "s": 1 }],
+        "selection": "",
+        "rows": [{ "id": "X" }, { "id": "B" }]
+      },
+      "retry": {
+        "items": [{ "id": "i", "s": 2 }],
+        "selection": "",
+        "rows": [
+          { "id": "A", "s": 1 },
+          { "id": "B", "s": 1 }
+        ]
+      },
+      "patches": [
+        ["/items/0/s", 2],
+        ["/rows/0/s", 1],
+        ["/rows/1/s", 1]
+      ]
+    },
+    {
+      "source": "edit a sibling column",
+      "before": { "rows": { "x": { "id": "A", "name": "", "score": 1 } } },
+      "loading": 0,
+      "unsafe": { "rows": { "x": { "id": "B", "name": "", "score": 1 } } },
+      "retry": { "rows": { "x": { "id": "A", "name": "", "score": 2 } } },
+      "patches": [["/rows/x/score", 2]]
+    },
+    {
+      "source": "confirm profile",
+      "before": { "profile": { "name": "Initial" } },
+      "loading": 1,
+      "sync": { "profile": { "name": "Initial" }, "progress": 1 },
+      "unsafe": {
+        "profile": { "name": "Initial", "optional": null },
+        "progress": 1
+      },
+      "retry": {
+        "profile": { "name": "Initial", "optional": "ok" },
+        "progress": 1
+      },
+      "patches": [["/profile/optional", "ok"]]
+    },
+    {
+      "source": "confirm profile",
+      "before": { "profile": { "name": "Initial" } },
+      "loading": 1,
+      "sync": { "profile": { "name": "Synced" } },
+      "retry": { "profile": { "name": "Synced", "optional": null } },
+      "patches": [["/profile", { "name": "Synced", "optional": null }]]
+    },
+    {
+      "source": "nested",
+      "before": {
+        "rows": [
+          { "items": [{ "s": 1, "t": 1 }] },
+          { "items": [{ "s": 2, "t": 1 }] }
+        ]
+      },
+      "loading": 0,
+      "unsafe": {
+        "rows": [
+          { "items": [{ "s": 2, "t": 1 }] },
+          { "items": [{ "s": 2, "t": 1 }] }
+        ]
+      },
+      "retry": {
+        "rows": [
+          { "items": [{ "s": 2, "t": 2 }] },
+          { "items": [{ "s": 2, "t": 1 }] }
+        ]
+      },
+      "patches": [
+        ["/rows/0/items/0/t", 2],
+        ["/rows/0/items/0/s", 2]
+      ]
+    },
+    {
+      "source": "nested",
+      "before": {
+        "rows": [
+          { "items": [{ "s": 1 }, { "s": 2 }] },
+          { "items": [{ "s": 5 }] }
+        ]
+      },
+      "loading": 0,
+      "unsafe": {
+        "rows": [
+          { "items": [{ "s": 2 }, { "s": 1 }] },
+          { "items": [{ "s": 5 }] }
+        ]
+      },
+      "retry": {
+        "rows": [
+          { "items": [{ "s": 2 }, { "s": 3 }] },
+          { "items": [{ "s": 5 }] }
+        ]
+      },
+      "patches": [
+        ["/rows/0/items/1/s", 3],
+        ["/rows/0/items/0/s", 2]
+      ]
+    },
+    {
+      "source": "confirm profile",
+      "before": { "profile": { "id": "A", "name": "" } },
+      "loading": 1,
+      "via": { "profile": { "id": "B", "name": "" } },
+      "retry": { "profile": { "id": "B", "name": "", "optional": null } },
+      "patches": [["/profile", { "id": "B", "name": "", "optional": null }]]
+    },
+    {
+      "source": "confirm profile",
+      "before": { "profile": { "id": "A", "name": "" } },
+      "loading": 1,
+      "sync": { "profile": { "id": "B", "name": "" } },
+      "retry": { "profile": { "id": "B", "name": "", "optional": null } },
+      "patches": [["/profile", { "id": "B", "name": "", "optional": null }]]
+    },
+    {
+      "source": "owned",
+      "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "via": { "profile": { "selection": "" }, "rows": [{ "id": "C" }] },
+      "retry": {
+        "profile": { "selection": "", "extra": null },
+        "rows": [{ "id": "C" }]
+      },
+      "patches": [["/profile", { "selection": "", "extra": null }]]
+    },
+    {
+      "source": "owned",
+      "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "sync": { "profile": { "selection": "" }, "rows": [{ "id": "C" }] },
+      "retry": {
+        "profile": { "selection": "", "extra": null },
+        "rows": [{ "id": "C" }]
+      },
+      "patches": [["/profile", { "selection": "", "extra": null }]]
+    },
+    {
+      "source": "rebound",
+      "loading": 0,
+      "before": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "unsafe": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "retry": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "patches": [["/profile/selection", "confirmed"]]
+    },
+    {
+      "source": "rebound",
+      "loading": 1,
+      "before": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "unsafe": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "retry": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "patches": [["/profile/selection", "confirmed"]]
+    },
+    {
+      "source": "localRebound",
+      "loading": 0,
+      "before": { "profile": { "selection": "" } },
+      "unsafe": { "profile": { "selection": "" } },
+      "retry": { "profile": { "selection": "confirmed" } },
+      "patches": [["/profile/selection", "confirmed"]]
+    },
+    {
+      "source": "rebound",
+      "loading": 1,
+      "viaRoot": {
+        "key": "root",
+        "component": "TextField",
+        "props": { "label": "Name", "value": { "path": "/profile/selection" } }
+      },
+      "before": {
+        "profile": { "selection": "" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "via": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "retry": {
+        "profile": { "selection": "confirmed" },
+        "rows": [{ "id": "A" }],
+        "other": [{ "id": "B" }]
+      },
+      "patches": []
+    }
+  ],
+  "rows": [
+    {
+      "before": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "score": 2
+        },
+        {
+          "score": 3
+        }
+      ],
+      "patches": [
+        ["/rows/1/score", 3],
+        ["/rows/0/score", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "score": 2
+        },
+        {
+          "score": 3
+        }
+      ],
+      "after": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "patches": [
+        ["/rows/0/score", 1],
+        ["/rows/1/score", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        },
+        {
+          "score": 3
+        }
+      ],
+      "after": [
+        {
+          "score": 2
+        },
+        {
+          "score": 3
+        },
+        {
+          "score": 4
+        }
+      ],
+      "patches": [
+        ["/rows/2/score", 4],
+        ["/rows/1/score", 3],
+        ["/rows/0/score", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "score": 2
+        },
+        {
+          "score": 1
+        }
+      ],
+      "patches": null
+    },
+    {
+      "before": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "score": 2
+        },
+        {
+          "score": 2
+        }
+      ],
+      "patches": null
+    },
+    {
+      "before": [
+        {
+          "a": 1,
+          "b": 1
+        },
+        {
+          "a": 2,
+          "b": 1
+        }
+      ],
+      "after": [
+        {
+          "a": 2,
+          "b": 2
+        },
+        {
+          "a": 2,
+          "b": 1
+        }
+      ],
+      "patches": [
+        ["/rows/0/b", 2],
+        ["/rows/0/a", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "stats": {
+            "score": 1
+          }
+        },
+        {
+          "stats": {
+            "score": 2
+          }
+        }
+      ],
+      "after": [
+        {
+          "stats": {
+            "score": 2
+          }
+        },
+        {
+          "stats": {
+            "score": 3
+          }
+        }
+      ],
+      "patches": [
+        ["/rows/1/stats/score", 3],
+        ["/rows/0/stats/score", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "id": "a",
+          "score": 1
+        },
+        {
+          "id": "b",
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "id": "a",
+          "score": 2
+        },
+        {
+          "id": "b",
+          "score": 1
+        }
+      ],
+      "patches": [
+        ["/rows/0/score", 2],
+        ["/rows/1/score", 1]
+      ]
+    },
+    {
+      "before": [
+        {
+          "id": [],
+          "score": 1
+        },
+        {
+          "id": [],
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "id": [],
+          "score": 2
+        },
+        {
+          "id": [],
+          "score": 3
+        }
+      ],
+      "patches": [
+        ["/rows/1/score", 3],
+        ["/rows/0/score", 2]
+      ]
+    },
+    {
+      "before": [
+        {
+          "extra": 1,
+          "score": 1
+        },
+        {
+          "score": 1
+        }
+      ],
+      "after": [
+        {
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "patches": [
+        ["/rows/1/score", 2],
+        ["/rows/0/extra", null]
+      ]
+    },
+    {
+      "before": [
+        {
+          "score": 1,
+          "name": "filled"
+        },
+        {
+          "score": 2
+        }
+      ],
+      "after": [
+        null,
+        {
+          "score": 3
+        }
+      ],
+      "patches": null
+    },
+    {
+      "before": [
+        null,
+        {
+          "score": 1
+        }
+      ],
+      "after": [
+        {
+          "0": "zero",
+          "score": 1
+        },
+        {
+          "score": 2
+        }
+      ],
+      "patches": [
+        ["/rows/1/score", 2],
+        ["/rows/0/score", 1],
+        ["/rows/0/0", "zero"]
+      ]
+    },
+    {
+      "before": [
+        {
+          "score": 1
+        },
+        {
+          "score": 1.0,
+          "extra": 1
+        }
+      ],
+      "after": [
+        {
+          "score": 1
+        },
+        {
+          "score": 1.0
+        }
+      ],
+      "patches": null
+    },
+    {
+      "before": [
+        {
+          "id": "A",
+          "score": 1
+        },
+        {
+          "id": "B",
+          "score": 2
+        }
+      ],
+      "after": [
+        {
+          "id": "B",
+          "score": 1
+        },
+        {
+          "id": "A",
+          "score": 2
+        }
+      ],
+      "patches": null
+    },
+    {
+      "before": [
+        { "a": 0, "b": 0 },
+        { "a": 1, "b": 1 },
+        { "id": 0, "s": 0 },
+        { "id": 1, "s": 0 },
+        { "id": 2, "s": 0 },
+        { "id": 3, "s": 0 },
+        { "id": 4, "s": 0 },
+        { "id": 5, "s": 0 },
+        { "id": 6, "s": 0 }
+      ],
+      "after": [
+        { "a": 1, "b": 1 },
+        { "a": 1, "b": 0 },
+        { "id": 0, "s": 1 },
+        { "id": 1, "s": 1 },
+        { "id": 2, "s": 1 },
+        { "id": 3, "s": 1 },
+        { "id": 4, "s": 1 },
+        { "id": 5, "s": 1 },
+        { "id": 6, "s": 1 }
+      ],
+      "patches": [
+        ["/rows/0/b", 1],
+        ["/rows/1/b", 0],
+        ["/rows/0/a", 1],
+        ["/rows/2/s", 1],
+        ["/rows/3/s", 1],
+        ["/rows/4/s", 1],
+        ["/rows/5/s", 1],
+        ["/rows/6/s", 1],
+        ["/rows/7/s", 1],
+        ["/rows/8/s", 1]
+      ]
+    },
+    {
+      "before": [
+        { "a": 0, "b": 0 },
+        { "a": 1, "b": 1 },
+        { "id": 0, "s": 0 },
+        { "id": 1, "s": 0 },
+        { "id": 2, "s": 0 },
+        { "id": 3, "s": 0 },
+        { "id": 4, "s": 0 },
+        { "id": 5, "s": 0 },
+        { "id": 6, "s": 0 },
+        { "id": 7, "s": 0 }
+      ],
+      "after": [
+        { "a": 1, "b": 1 },
+        { "a": 1, "b": 0 },
+        { "id": 0, "s": 1 },
+        { "id": 1, "s": 1 },
+        { "id": 2, "s": 1 },
+        { "id": 3, "s": 1 },
+        { "id": 4, "s": 1 },
+        { "id": 5, "s": 1 },
+        { "id": 6, "s": 1 },
+        { "id": 7, "s": 1 }
+      ],
+      "patches": [
+        ["/rows/0/b", 1],
+        ["/rows/1/b", 0],
+        ["/rows/0/a", 1],
+        ["/rows/2/s", 1],
+        ["/rows/3/s", 1],
+        ["/rows/4/s", 1],
+        ["/rows/5/s", 1],
+        ["/rows/6/s", 1],
+        ["/rows/7/s", 1],
+        ["/rows/8/s", 1],
+        ["/rows/9/s", 1]
+      ]
+    },
+    {
+      "before": [
+        { "a": 0, "b": 0 },
+        { "a": 1, "b": 1 },
+        { "s": 0, "tag": 0 },
+        { "s": 0, "tag": 1 },
+        { "s": 0, "tag": 2 },
+        { "s": 0, "tag": 3 },
+        { "s": 0, "tag": 4 },
+        { "s": 0, "tag": 5 },
+        { "s": 0, "tag": 6 },
+        { "s": 0, "tag": 7 }
+      ],
+      "after": [
+        { "a": 1, "b": 1 },
+        { "a": 1, "b": 0 },
+        { "s": 1, "tag": 0 },
+        { "s": 1, "tag": 1 },
+        { "s": 1, "tag": 2 },
+        { "s": 1, "tag": 3 },
+        { "s": 1, "tag": 4 },
+        { "s": 1, "tag": 5 },
+        { "s": 1, "tag": 6 },
+        { "s": 1, "tag": 7 }
+      ],
+      "patches": [
+        ["/rows/0/b", 1],
+        ["/rows/1/b", 0],
+        ["/rows/0/a", 1],
+        ["/rows/2/s", 1],
+        ["/rows/3/s", 1],
+        ["/rows/4/s", 1],
+        ["/rows/5/s", 1],
+        ["/rows/6/s", 1],
+        ["/rows/7/s", 1],
+        ["/rows/8/s", 1],
+        ["/rows/9/s", 1]
+      ]
+    },
+    {
+      "before": [
+        { "score": 1 },
+        { "id": "stable", "score": 8 },
+        { "score": 2 }
+      ],
+      "after": [{ "score": 2 }, { "id": "stable", "score": 9 }, { "score": 3 }],
+      "patches": [
+        ["/rows/1/score", 9],
+        ["/rows/2/score", 3],
+        ["/rows/0/score", 2]
+      ]
+    }
+  ],
+  "views": {
+    "absolute": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": { "label": "Name", "value": { "path": "/selection" } }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "cross": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "list1",
+                "component": "List",
+                "props": {},
+                "slots": [
+                  {
+                    "kind": "template",
+                    "path": "/children",
+                    "dataPath": "/items",
+                    "nodes": [
+                      {
+                        "key": "editor",
+                        "component": "TextField",
+                        "props": {
+                          "label": "Name",
+                          "value": { "path": "/selection" }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "nested": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "list1",
+                "component": "List",
+                "props": {},
+                "slots": [
+                  {
+                    "kind": "template",
+                    "path": "/children",
+                    "dataPath": "items",
+                    "nodes": [
+                      {
+                        "key": "editor",
+                        "component": "TextField",
+                        "props": {
+                          "label": "Name",
+                          "value": { "path": "name" }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "owned": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "rebound": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "afterRoot": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/other",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "localRebound": {
+      "root": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/$local/rows",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "afterRoot": {
+        "key": "root",
+        "component": "List",
+        "props": {},
+        "slots": [
+          {
+            "kind": "template",
+            "path": "/children",
+            "dataPath": "/$local/other",
+            "nodes": [
+              {
+                "key": "editor",
+                "component": "TextField",
+                "props": {
+                  "label": "Name",
+                  "value": { "path": "/profile/selection" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

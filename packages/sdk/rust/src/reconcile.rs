@@ -1,3 +1,5 @@
+mod row_order;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value;
@@ -6,11 +8,52 @@ use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+struct Owner {
+    template: String,
+    binding: String,
+    row: String,
+}
+
+type Chain = Vec<Owner>;
+
+// The SDK knows which declarations may still read a draft, not its value.
+#[derive(Clone, Default)]
+struct InputHistory {
+    paths: BTreeSet<String>,
+    rows: BTreeSet<String>,
+    // A sparse write to n mounts [length, n) with the same relative fields.
+    ranges: BTreeMap<String, BTreeMap<String, usize>>,
+    // Absolute bindings can outlive the template rows that supplied them.
+    owners: BTreeMap<String, BTreeSet<Chain>>,
+}
+
+impl InputHistory {
+    // A path can still be written by another row or a standalone editor.
+    fn prune_owners(&mut self, expired: impl Fn(&Owner) -> bool) {
+        self.owners.retain(|path, chains| {
+            chains.retain(|chain| !chain.iter().any(&expired));
+            if chains.is_empty() {
+                self.paths.remove(path);
+            }
+            self.paths.contains(path)
+        });
+    }
+}
+
+#[derive(Default)]
+struct InputProtection {
+    parents: BTreeSet<String>,
+    inputs: InputHistory,
+}
+
 #[derive(Clone)]
 struct Snapshot {
     catalog_id: String,
     components: BTreeMap<String, JsonObject>,
-    data: JsonObject,
+    scopes: BTreeMap<String, crate::v1::IndexScope>,
+    inputs: InputHistory,
+    data: Value,
     locals: BTreeMap<String, LocalDeclaration>,
 }
 
@@ -62,12 +105,14 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        if self.version == WireVersion::V1 {
+        let scopes = if self.version == WireVersion::V1 {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
-            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
-        }
+            crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?
+        } else {
+            BTreeMap::new()
+        };
         let (component_values, components) = flatten(&declaration.root);
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
@@ -87,8 +132,10 @@ impl Reconciler {
                     .map_err(|reason| Error::Declaration(reason.into()))?;
             }
         }
-        let mut previous = self.surfaces.get(&surface_id).cloned();
+        let after = Value::Object(declaration.data.clone());
+        let mut previous = self.surfaces.get(&surface_id);
         let mut messages = vec![];
+        let mut protection = InputProtection::default();
         if previous
             .as_ref()
             .is_some_and(|value| value.catalog_id != declaration.catalog_id)
@@ -97,7 +144,8 @@ impl Reconciler {
             previous = None;
         }
         if let Some(previous) = previous {
-            if self.version == WireVersion::V1 && previous.data.get("") != declaration.data.get("")
+            if self.version == WireVersion::V1
+                && !optional_equal(previous.data.get(""), declaration.data.get(""))
             {
                 return Err(Error::Declaration("cannot patch the empty root key".into()));
             }
@@ -109,11 +157,27 @@ impl Reconciler {
             if !changed.is_empty() {
                 messages.push(wire.components(changed));
             }
-            for change in data_diff(
-                &Value::Object(previous.data),
-                &Value::Object(declaration.data.clone()),
+            let before = &previous.data;
+            if self.version == WireVersion::V1 {
+                protection = protect_inputs(previous, &components, &scopes, &after)?;
+            }
+            let protected = &protection.parents;
+            let changes = data_diff(
+                Some(before),
+                &after,
                 "",
-            ) {
+                protected,
+                self.version == WireVersion::V1,
+            )?;
+            if self.version == WireVersion::V1 {
+                finish_inputs(&mut protection.inputs, &changes, before)?;
+            }
+            for change in changes {
+                if protected.contains(&change.path) {
+                    return Err(Error::Declaration(
+                        "replacement would reset an input".into(),
+                    ));
+                }
                 messages.push(wire.data(&change.path, change.value)?);
             }
             let local_keys: BTreeSet<_> = previous
@@ -122,6 +186,7 @@ impl Reconciler {
                 .chain(declaration.locals.keys())
                 .cloned()
                 .collect();
+            let mut resets = BTreeSet::new();
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
@@ -133,6 +198,12 @@ impl Reconciler {
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
                 messages.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
+                resets.insert(path);
+            }
+            if !resets.is_empty() {
+                protection
+                    .inputs
+                    .prune_owners(|owner| submits_path(&resets, &owner.row));
             }
         } else {
             let values: Vec<_> = component_values
@@ -161,7 +232,9 @@ impl Reconciler {
             Snapshot {
                 catalog_id: declaration.catalog_id,
                 components,
-                data: declaration.data,
+                scopes,
+                inputs: protection.inputs,
+                data: after,
                 locals: declaration.locals,
             },
         );
@@ -183,6 +256,43 @@ impl Reconciler {
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
+            let data = Value::Object(data);
+            if !json_equal(&surface.data, &data) {
+                // A sync confirms only changed values. Other hidden inputs
+                // may still be needed by a later confirmation screen.
+                let same_record = |path: &str| {
+                    path.match_indices('/')
+                        .map(|(i, _)| &path[..i])
+                        .chain([path])
+                        .all(|key| {
+                            optional_equal(
+                                surface.data.pointer(key).and_then(row_id),
+                                data.pointer(key).and_then(row_id),
+                            )
+                        })
+                };
+                let same = |path: &String| {
+                    same_record(path)
+                        && optional_equal(surface.data.pointer(path), data.pointer(path))
+                };
+                let inputs = &mut surface.inputs;
+                inputs.paths.retain(same);
+                inputs.rows.retain(same);
+                inputs.ranges.retain(|key, _| {
+                    let gaps = surface
+                        .data
+                        .pointer(key)
+                        .and_then(Value::as_array)
+                        .zip(data.pointer(key).and_then(Value::as_array))
+                        .is_some_and(|(a, b)| a.len() == b.len());
+                    if gaps { same_record(key) } else { same(key) }
+                });
+                inputs.prune_owners(|owner| {
+                    !same_record(&owner.row)
+                        || (surface.data.pointer(&owner.row).is_some()
+                            && data.pointer(&owner.row).is_none())
+                });
+            }
             surface.data = data;
         }
     }
@@ -193,36 +303,537 @@ struct Change {
     value: Option<Value>,
 }
 
-fn data_diff(before: &Value, after: &Value, path: &str) -> Vec<Change> {
-    if before == after {
-        return vec![];
+// Compare an integer and float without rounding a large integer through f64.
+fn json_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
+            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
+            let f = f.as_f64().unwrap();
+            f.fract() == 0.0
+                && f as i128
+                    == n.as_i64()
+                        .map(i128::from)
+                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
+        }
+        _ => a == b,
     }
-    if let (Some(left), Some(right)) = (before.as_object(), after.as_object()) {
-        let keys: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
-        return keys
-            .into_iter()
-            .flat_map(|key| {
-                let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                match (left.get(&key), right.get(&key)) {
-                    (_, None) => vec![Change {
-                        path: child_path,
-                        value: None,
-                    }],
-                    (None, Some(value)) => vec![Change {
-                        path: child_path,
-                        value: Some(value.clone()),
-                    }],
-                    (Some(a), Some(b)) => data_diff(a, b, &child_path),
+}
+
+fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => json_equal(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn resolve(base: &str, path: &str) -> String {
+    if matches!(path, "" | ".") {
+        return base.to_owned();
+    }
+    let mut resolved = if path.starts_with('/') {
+        String::new()
+    } else {
+        base.to_owned()
+    };
+    for segment in path.split('/').filter(|s| !s.is_empty()) {
+        resolved.push('/');
+        resolved.push_str(segment);
+    }
+    resolved
+}
+
+#[derive(Default)]
+struct Bindings {
+    paths: BTreeSet<String>,
+    submitted: BTreeSet<String>,
+    created: BTreeSet<String>,
+    owners: BTreeMap<String, BTreeSet<Chain>>,
+}
+
+fn indexed_below(path: &str, parent: &str) -> bool {
+    crate::snapshot::is_array_index(
+        path[parent.len() + 1..]
+            .split('/')
+            .next()
+            .unwrap_or_default(),
+    )
+}
+
+type Occurrence<'a> = (&'a str, String, Chain);
+
+struct Template<'a> {
+    template: &'a str,
+    binding: &'a str,
+    target: &'a str,
+    owners: Chain,
+}
+
+impl<'a> Template<'a> {
+    fn occurrence(&self, row: String) -> Occurrence<'a> {
+        let mut nested = self.owners.clone();
+        nested.push(Owner {
+            template: self.template.to_owned(),
+            binding: self.binding.to_owned(),
+            row: row.clone(),
+        });
+        (self.target, row, nested)
+    }
+    fn visit_row(&self, bindings: &mut Bindings, pending: &mut Vec<Occurrence<'a>>, row: &str) {
+        bindings.paths.insert(row.to_owned());
+        bindings.created.insert(row.to_owned());
+        pending.push(self.occurrence(row.to_owned()));
+    }
+}
+
+fn protect_inputs(
+    previous: &Snapshot,
+    components: &BTreeMap<String, JsonObject>,
+    scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    after: &Value,
+) -> Result<InputProtection> {
+    let before = &previous.data;
+    let mut inputs = previous.inputs.clone();
+    let old = input_paths(
+        &previous.components,
+        &previous.scopes,
+        before,
+        &inputs.rows,
+        &mut inputs.ranges,
+    )?;
+    inputs.paths.extend(old.paths);
+    inputs.rows.extend(old.created);
+    for (path, owners) in old.owners {
+        inputs.owners.entry(path).or_default().extend(owners);
+    }
+    let inherited = inputs
+        .rows
+        .iter()
+        .filter(|p| optional_equal(before.pointer(p), after.pointer(p)))
+        .cloned()
+        .collect();
+    let current = input_paths(components, scopes, after, &inherited, &mut BTreeMap::new())?;
+    let mut reads = current.paths;
+    reads.extend(current.submitted);
+    let read_parents: BTreeSet<_> = reads
+        .iter()
+        .flat_map(|field| {
+            field
+                .match_indices('/')
+                .skip(1)
+                .map(move |(i, _)| &field[..i])
+        })
+        .collect();
+    let mut indices: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for path in reads
+        .iter()
+        .map(String::as_str)
+        .chain(read_parents.iter().copied())
+    {
+        if let Some((collection, index)) = array_row(path) {
+            if inputs.ranges.contains_key(collection) {
+                indices.entry(collection).or_default().insert(index);
+            }
+        }
+    }
+    // Visit only addressed gaps and newly declared rows. One missing row
+    // represents the remainder of a submitted sparse range.
+    let mut candidates = inputs.paths.clone();
+    for (collection, fields) in &inputs.ranges {
+        let start = before
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let stop = after
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let whole = submits_path(&reads, collection);
+        for (suffix, &end) in fields {
+            if whole {
+                candidates
+                    .extend((start..stop.min(end)).map(|i| format!("{collection}/{i}{suffix}")));
+                if stop < end {
+                    candidates.insert(format!("{collection}/{}{suffix}", end - 1));
                 }
-            })
-            .collect();
+            }
+            if let Some(requested) = indices.get(collection.as_str()) {
+                candidates.extend(
+                    requested
+                        .iter()
+                        .filter(|&&i| i >= start && i < end)
+                        .map(|i| format!("{collection}/{i}{suffix}")),
+                );
+            }
+        }
     }
-    vec![Change {
+    candidates.retain(|p| read_parents.contains(p.as_str()) || submits_path(&reads, p));
+    if let Some(builder) = before["inputs"].as_object() {
+        for key in builder.keys() {
+            candidates.insert(format!(
+                "/inputs/{}",
+                key.replace('~', "~0").replace('/', "~1")
+            ));
+        }
+    }
+    let rebound = |owner: &Owner| {
+        scopes.get(&owner.template).is_some_and(|scope| {
+            !scope.templates.is_empty()
+                && !scope
+                    .templates
+                    .iter()
+                    .any(|(_, binding)| binding == &owner.binding)
+        })
+    };
+    let mut parents = BTreeSet::new();
+    for path in candidates {
+        if !optional_equal(before.pointer(&path), after.pointer(&path)) {
+            continue;
+        }
+        parents.insert(String::new());
+        for source in inputs.owners.get(&path).into_iter().flatten().flatten() {
+            if rebound(source) {
+                return Err(Error::Declaration(
+                    "replacement would rebind an input".into(),
+                ));
+            }
+            let owner = &source.row;
+            parents.insert(owner.clone());
+            parents.extend(
+                owner
+                    .match_indices('/')
+                    .skip(1)
+                    .map(|(i, _)| owner[..i].to_owned()),
+            );
+        }
+        for (i, _) in path.match_indices('/').skip(1) {
+            let parent = &path[..i];
+            if indexed_below(&path, parent)
+                && before.pointer(parent).is_none_or(Value::is_null)
+                && after.pointer(parent).is_some_and(Value::is_object)
+            {
+                return Err(Error::Declaration(
+                    "draft parent may already be an array".into(),
+                ));
+            }
+            parents.insert(parent.to_owned());
+        }
+    }
+    inputs.prune_owners(rebound);
+    Ok(InputProtection { parents, inputs })
+}
+
+// Only actual overwrites retire hidden fields. Check the candidate budget
+// before replacing any live history.
+fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) -> Result<()> {
+    let mut writes: BTreeSet<_> = changes.iter().map(|c| c.path.clone()).collect();
+    // A changed record ID retires hidden inputs on the whole record.
+    for change in changes {
+        if let Some(parent) = change.path.strip_suffix("/id") {
+            if before.pointer(parent).and_then(row_id).is_some()
+                || change
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v.is_number() || v.is_string())
+            {
+                writes.insert(parent.to_owned());
+            }
+        }
+    }
+    inputs.paths.retain(|p| !submits_path(&writes, p));
+    inputs.rows.retain(|p| !submits_path(&writes, p));
+    inputs.ranges.retain(|p, _| !submits_path(&writes, p));
+    inputs.prune_owners(|owner| submits_path(&writes, &owner.row));
+    let mut size = 0;
+    for (i, key) in inputs
+        .paths
+        .iter()
+        .chain(&inputs.rows)
+        .chain(inputs.ranges.keys())
+        .chain(
+            inputs
+                .owners
+                .values()
+                .flatten()
+                .flatten()
+                .flat_map(|owner| [&owner.row, &owner.template, &owner.binding]),
+        )
+        .chain(inputs.ranges.values().flat_map(|fields| fields.keys()))
+        .enumerate()
+    {
+        size += key.len();
+        if i >= 100000 || size > 4 * 1024 * 1024 {
+            return Err(Error::Declaration("draft history limit exceeded".into()));
+        }
+    }
+    Ok(())
+}
+
+fn input_paths(
+    components: &BTreeMap<String, JsonObject>,
+    scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    data: &Value,
+    inherited: &BTreeSet<String>,
+    ranges: &mut BTreeMap<String, BTreeMap<String, usize>>,
+) -> Result<Bindings> {
+    let mut bindings = Bindings::default();
+    // A picker or a write below a collection can populate it. Visit
+    // its templates whether we found the template or the input first.
+    let mut templates: BTreeMap<String, Vec<Template>> = BTreeMap::new();
+    let mut new_rows: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // A confirmation list may outlive the editor that introduced the row.
+    for row in inherited {
+        if data.pointer(row).is_none() {
+            if let Some((parent, _)) = row.rsplit_once('/') {
+                new_rows
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(row.clone());
+            }
+        }
+    }
+    // The encoder records ordinary and template edges, including custom slots.
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![("root", String::new(), Chain::new())];
+    let mut occurrences = 0;
+    while let Some((id, base, owners)) = pending.pop() {
+        let Some(node) = components.get(id) else {
+            continue;
+        };
+        if !seen.insert((id, base.clone(), owners.clone())) {
+            continue;
+        }
+        let Some(scope) = scopes.get(id) else {
+            continue;
+        };
+        // Nested absolute collections can otherwise expand into a Cartesian product.
+        if scope.binding.is_some() || !scope.templates.is_empty() {
+            occurrences += 1;
+            if occurrences > 100000 {
+                return Err(Error::Declaration("draft history limit exceeded".into()));
+            }
+        }
+        if let Some(path) = &scope.binding {
+            let binding = resolve(&base, path);
+            bindings
+                .owners
+                .entry(binding.clone())
+                .or_default()
+                .insert(owners.clone());
+            if !path.starts_with('/') {
+                if let Some((collection, index)) = array_row(&base) {
+                    let start = match data.pointer(collection) {
+                        Some(Value::Array(rows)) => rows.len(),
+                        None | Some(Value::Null) => 0,
+                        _ => index,
+                    };
+                    if index > start {
+                        ranges
+                            .entry(collection.to_owned())
+                            .or_default()
+                            .entry(binding[base.len()..].to_owned())
+                            .and_modify(|end| *end = (*end).max(index))
+                            .or_insert(index);
+                    }
+                }
+            }
+            let mut mark_row = |collection: &str, row: &str| {
+                bindings.created.insert(row.to_owned());
+                if new_rows
+                    .entry(collection.to_owned())
+                    .or_default()
+                    .insert(row.to_owned())
+                {
+                    for edge in templates.get(collection).into_iter().flatten() {
+                        edge.visit_row(&mut bindings, &mut pending, row);
+                    }
+                }
+            };
+            if node["component"] == "ChoicePicker" {
+                // A picker can populate an empty collection. Visit one representative.
+                mark_row(&binding, &format!("{binding}/0"));
+            }
+            for (i, _) in binding.match_indices('/').skip(1) {
+                let parent = &binding[..i];
+                let rows = data.pointer(parent);
+                if rows.is_none_or(Value::is_null)
+                    || rows.is_some_and(Value::is_object)
+                    || (rows.is_some_and(Value::is_array) && indexed_below(&binding, parent))
+                {
+                    let row = match binding[i + 1..].find('/') {
+                        Some(end) => &binding[..i + 1 + end],
+                        None => &binding,
+                    };
+                    if data.pointer(row).is_none() {
+                        mark_row(parent, row);
+                    }
+                }
+            }
+            bindings.paths.insert(binding);
+        }
+        bindings
+            .submitted
+            .extend(scope.submitted.iter().map(|field| resolve(&base, field)));
+        pending.extend(
+            scope
+                .children
+                .iter()
+                .map(|key| (key.as_str(), base.clone(), owners.clone())),
+        );
+        for (target, path) in &scope.templates {
+            let prefix = resolve(&base, path);
+            let edge = Template {
+                template: id,
+                binding: path,
+                target,
+                owners: owners.clone(),
+            };
+            // Local rows can be client-created. Use one representative so
+            // absolute bindings remain reachable without assuming a count.
+            if prefix == "/$local" || prefix.starts_with("/$local/") {
+                pending.push(edge.occurrence(format!("{prefix}/0")));
+                continue;
+            }
+            for row in new_rows.get(&prefix).into_iter().flatten() {
+                edge.visit_row(&mut bindings, &mut pending, row);
+            }
+            match data.pointer(&prefix) {
+                Some(Value::Array(rows)) => {
+                    pending
+                        .extend((0..rows.len()).map(|i| edge.occurrence(format!("{prefix}/{i}"))));
+                }
+                Some(Value::Object(rows)) => {
+                    for name in rows.keys().filter(|key| !key.is_empty()) {
+                        let segment = name.replace('~', "~0").replace('/', "~1");
+                        pending.push(edge.occurrence(format!("{prefix}/{segment}")));
+                    }
+                }
+                _ => {}
+            }
+            templates.entry(prefix).or_default().push(edge);
+        }
+    }
+    Ok(bindings)
+}
+
+fn submits_path(submitted: &BTreeSet<String>, path: &str) -> bool {
+    submitted.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| submitted.contains(&path[..i]))
+}
+
+fn array_row(path: &str) -> Option<(&str, usize)> {
+    let (collection, key) = path.rsplit_once('/')?;
+    if !crate::snapshot::is_array_index(key) {
+        return None;
+    }
+    let index = key.parse::<usize>().ok()?;
+    (index <= 10000).then_some((collection, index))
+}
+
+fn row_id(row: &Value) -> Option<&Value> {
+    row.get("id").filter(|id| id.is_number() || id.is_string())
+}
+
+fn data_diff(
+    before: Option<&Value>,
+    after: &Value,
+    path: &str,
+    protected: &BTreeSet<String>,
+    modern: bool,
+) -> Result<Vec<Change>> {
+    if before.is_some_and(|v| json_equal(v, after)) {
+        return Ok(vec![]);
+    }
+    // A record ID change invalidates all its drafts, including map rows.
+    if protected.contains(path) && !optional_equal(before.and_then(row_id), row_id(after)) {
+        return Err(Error::Declaration("edited row identity changed".into()));
+    }
+    // Keep array positions stable when patching siblings of a live input.
+    if let Some((left, right)) = before
+        .and_then(Value::as_array)
+        .zip(after.as_array())
+        .filter(|(left, right)| protected.contains(path) && left.len() == right.len())
+    {
+        let mut changes = Vec::new();
+        for (index, (a, b)) in left.iter().zip(right).enumerate() {
+            if index > 10000 {
+                if !json_equal(a, b) {
+                    return Err(Error::Declaration("array index limit exceeded".into()));
+                }
+                continue;
+            }
+            let row_path = format!("{path}/{index}");
+            changes.extend(data_diff(Some(a), b, &row_path, protected, modern)?);
+        }
+        return row_order::order_rows(left, path, protected, changes);
+    }
+    let empty = JsonObject::new();
+    let creating = before.is_none_or(Value::is_null) && protected.contains(path);
+    let left = before
+        .and_then(Value::as_object)
+        .or(creating.then_some(&empty));
+    if let (Some(left), Some(right)) = (left, after.as_object()) {
+        if modern
+            && !path.is_empty()
+            // Preserve client edits on unchanged inputs. The wire codec
+            // rejects null writes and empty keys on individual fields.
+            && (!optional_equal(left.get(""),right.get(""))
+                || right
+                    .iter()
+                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protected.contains(path)
+        {
+            return Ok(vec![Change {
+                path: path.into(),
+                value: Some(after.clone()),
+            }]);
+        }
+        let mut keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
+        let first = if creating {
+            // A numeric first write would create an array on a client with no draft.
+            let key = keys
+                .iter()
+                .copied()
+                .find(|key| !crate::snapshot::is_array_index(key))
+                .ok_or_else(|| Error::Declaration("cannot create a protected object".into()))?;
+            keys.take(key)
+        } else {
+            None
+        };
+        let mut changes = Vec::new();
+        for key in first.into_iter().chain(keys) {
+            let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
+            match right.get(key) {
+                None => changes.push(Change {
+                    path: child_path,
+                    value: None,
+                }),
+                Some(value) => changes.extend(data_diff(
+                    left.get(key),
+                    value,
+                    &child_path,
+                    protected,
+                    modern,
+                )?),
+            }
+        }
+        return Ok(changes);
+    }
+    Ok(vec![Change {
         path: if path.is_empty() {
             "/".into()
         } else {
             path.into()
         },
         value: Some(after.clone()),
-    }]
+    }])
 }

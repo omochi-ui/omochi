@@ -452,12 +452,116 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   assert.equal(fresh.messages().length, 1);
 });
 
+test('protected array patches reject oversized indices without committing an earlier edit', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/0/name' } },
+  };
+  const rows = [{ name: 'Alice' }, ...Array(10001).fill(0)];
+  declaration.data = { rows };
+  const r = new Reconciler([], '1.0');
+  const client = new A2uiSnapshot();
+  for (const m of r.render(declaration)) client.apply(m);
+  rows[10000] = rows[10001] = 1;
+  assert.throws(() => r.render(declaration));
+  assert.throws(() => r.render(declaration));
+  rows[10001] = 0;
+  const changes = r.render(declaration);
+  assert.deepEqual(changes, [
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path: '/rows/10000', value: 1 },
+    },
+  ]);
+  client.apply(changes[0]!);
+});
+
 test('1.0 data updates include explicit deletion and replace arrays', () => {
-  for (const { before, after, messages } of fixture('data-model')) {
+  for (const {
+    catalogId,
+    before,
+    beforeSync,
+    initialMessages,
+    edit,
+    rejected,
+    confirmed,
+    after,
+    messages,
+    expectedInputs,
+    binding,
+    root,
+    viaRoot,
+    afterRoot,
+    locals,
+    expectedKey = 'inputs',
+  } of fixture('data-model')) {
     const { declaration } = fixture('basic');
+    if (catalogId) declaration.catalogId = catalogId;
     const r = new Reconciler([], '1.0');
-    r.render({ ...declaration, data: before });
-    assert.deepEqual(r.render({ ...declaration, data: after }), messages);
+    if (binding)
+      declaration.root = {
+        key: 'root',
+        component: 'TextField',
+        props: { label: 'Input', value: { path: binding } },
+      };
+    if (locals) declaration.locals = locals;
+    if (root) declaration.root = root;
+    const initial = r.render({ ...declaration, data: before });
+    if (initialMessages) assert.deepEqual(initial, initialMessages);
+    const client = new A2uiSnapshot();
+    if (edit) {
+      for (const message of initial) client.apply(message);
+      for (const message of Array.isArray(edit) ? edit : [edit])
+        client.apply(message);
+      const invalid = {
+        ...declaration,
+        root: afterRoot ?? declaration.root,
+        data: rejected,
+      };
+      if (beforeSync) {
+        const synced = new Reconciler([], '1.0');
+        synced.render({ ...declaration, data: beforeSync });
+        synced.syncData('main', before);
+        assert.throws(() => synced.render(invalid));
+      }
+      assert.throws(() => r.render(invalid));
+      assert.deepEqual(r.render({ ...declaration, data: before }), []);
+      if (viaRoot) {
+        const intermediate = { ...declaration, root: viaRoot, data: before };
+        for (const message of r.render(intermediate)) client.apply(message);
+        assert.throws(() => r.render(invalid));
+        assert.deepEqual(r.render(intermediate), []);
+      }
+    }
+    if (afterRoot) declaration.root = afterRoot;
+    const changes = r.render({ ...declaration, data: after });
+    assert.deepEqual(changes, messages);
+    if (edit) {
+      if (afterRoot) {
+        const unsafe = { ...declaration, data: rejected };
+        assert.throws(() => r.render(unsafe));
+        assert.deepEqual(r.render({ ...declaration, data: after }), []);
+        assert.throws(() => r.render(unsafe));
+      }
+      for (const message of changes) client.apply(message);
+      const update = client.messages()[2]!.updateDataModel as {
+        value: Record<string, JsonValue>;
+      };
+      assert.deepEqual(
+        expectedKey === null ? update.value : update.value[expectedKey],
+        expectedInputs,
+      );
+      if (confirmed) {
+        for (const message of r.render({ ...declaration, data: confirmed }))
+          client.apply(message);
+        const model = client.messages()[2]!.updateDataModel as {
+          value: Record<string, JsonValue>;
+        };
+        assert.deepEqual(model.value.profile, confirmed.profile);
+      }
+    }
   }
 });
 
@@ -729,5 +833,90 @@ test('each common-field negative case admits its corrected control', () => {
       '@checks': [{ condition: { '@path': '/enabled' } }],
     };
     snapshot.apply(message);
+  }
+});
+
+test('generated Action calls protect arguments after the editor closes', () => {
+  const { declaration, customAction: action } = fixture('basic');
+  declaration.catalogId = 'urn:test:form';
+  const r = new Reconciler([], '1.0');
+  const render = (root: Declaration['root'], data: Declaration['data']) =>
+    r.render({ ...declaration, root, data }, [
+      ['Form', 'value', 'expression'],
+      ['Form', 'summary.functionCall', 'expression'],
+      ['Form', 'summary.event.userMessage', 'expression'],
+      ['Form', 'onSave', 'literal'],
+      ['Form', 'onSave.functionCall', 'expression'],
+      ['Form', 'onSave.event', 'literal'],
+      ['Form', 'onSave.event.userMessage', 'expression'],
+      ['Form', 'onSave.event.context', 'fields'],
+    ]);
+  render(action.editor, action.before);
+  assert.throws(() => render(action.confirmMessage, action.rejected));
+  assert.throws(() => render(action.confirm, action.rejected));
+  assert.deepEqual(render(action.confirm, action.after), action.messages);
+  assert.throws(() => render(action.confirm, action.rejected));
+  render(action.display, action.rejected);
+});
+
+test('drafts survive loading screens and each intermediate row update', () => {
+  const cases = fixture('draft-delivery');
+  const source = (name: string) =>
+    fixture('data-model').find((item: { name: string }) => item.name === name);
+  const patches = (messages: ReturnType<Reconciler['render']>) =>
+    messages.flatMap((m) => {
+      const p = m.updateDataModel as
+        { path: string; value: JsonValue } | undefined;
+      return p ? [[p.path, p.value]] : [];
+    });
+  for (const c of cases.transitions) {
+    const r = new Reconciler([], '1.0');
+    const { root, afterRoot = root } =
+      cases.views[c.source] ?? source(c.source);
+    let previous = { ...fixture('basic').declaration, root, data: c.before };
+    r.render(previous);
+    for (let i = 0; i < c.loading; i++) {
+      previous = {
+        ...previous,
+        root: c.viaRoot ?? {
+          key: 'root',
+          component: 'Text',
+          props: { text: 'Loading ' + i },
+        },
+        data: c.via ?? c.before,
+      };
+      r.render(previous);
+    }
+    if (c.sync) {
+      r.syncData('main', c.sync);
+      previous = { ...previous, data: c.sync };
+    }
+    if (c.unsafe) {
+      assert.throws(
+        () => r.render({ ...previous, root: afterRoot, data: c.unsafe }),
+        /./,
+        c.source,
+      );
+      assert.deepEqual(r.render(previous), []);
+    }
+    assert.deepEqual(
+      patches(r.render({ ...previous, root: afterRoot, data: c.retry })),
+      c.patches,
+      c.source,
+    );
+  }
+  for (const c of cases.rows) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({
+        ...fixture('basic').declaration,
+        root: source('edit a sibling column').root,
+        data: { rows },
+      });
+    render(c.before);
+    if (c.patches === null) {
+      assert.throws(() => render(c.after));
+      assert.deepEqual(render(c.before), []);
+    } else assert.deepEqual(patches(render(c.after)), c.patches);
   }
 });

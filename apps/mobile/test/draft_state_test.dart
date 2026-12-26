@@ -50,6 +50,28 @@ void main() {
       expect(plan.state.changes, isEmpty);
     },
   );
+  final delivery = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/draft-delivery.json').readAsStringSync(),
+  ) as Json;
+  for (final (index, example)
+      in (delivery['rows'] as List).cast<Json>().indexed) {
+    final patches = example['patches'] as List?;
+    if (patches == null) continue;
+    test('SDK row order retains the draft after each message $index', () {
+      final initial = {'rows': example['before']};
+      final live = core.DataModel(initial);
+      const path = '/rows/0/name';
+      var plan = DraftState(initial).edit(live, path, 'Tea', source);
+      live.set('/', plan.data);
+      for (final patch in patches.cast<List>()) {
+        plan = plan.state.server(live, {'path': patch[0], 'value': patch[1]});
+        live.set('/', plan.data);
+        expect(live.get(path), 'Tea');
+        expect(plan.state.confirmed.hasPath(path), isFalse);
+      }
+      expect(plan.state.confirmed.get('/rows'), example['after']);
+    });
+  }
   test('equivalent row pointers retain restore eligibility', () {
     final model = core.DataModel();
     var state = DraftState(model.get('/'));

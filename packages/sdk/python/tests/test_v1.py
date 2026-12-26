@@ -1,6 +1,8 @@
 import json
 import unittest
+from dataclasses import replace
 from enum import IntEnum
+from itertools import permutations, product
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -621,16 +623,310 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual(len(fresh.messages()), 1)
 
+    def test_tuple_rows_preserve_unsubmitted_input(self) -> None:
+        root = Node(
+            "root", "TextField", {"label": "Name", "value": {"path": "/rows/0/name"}}
+        )
+        original = {"name": "Initial"}
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            root,
+            {"rows": (original,)},
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        declaration.data = {"rows": ({**original, "optional": None},)}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration)
+        declaration.data = {"rows": [original]}
+        self.assertEqual(reconciler.render(declaration), [])
+
+    def test_custom_nested_slot_preserves_relative_draft(self) -> None:
+        field = Node(
+            "field", "TextField", {"label": "Name", "value": {"path": "profile/name"}}
+        )
+        root = Node(
+            "root",
+            "Badge",
+            {"panels": [{}]},
+            [Slot("/panels/0/child", "single", [field])],
+        )
+        declaration = Declaration("main", "urn:test:catalog", root, {"profile": {}})
+        sites = (
+            ("Badge", "panels.*.child", "child"),
+            ("TextField", "value", "expression"),
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration, sites)
+        declaration.data = {"profile": {"optional": None}}
+        with self.assertRaises(DeclarationError):
+            reconciler.render(declaration, sites)
+
+    def test_protected_array_index_limit_preserves_pending_edits(self) -> None:
+        rows: list[Any] = [{"name": "Alice"}] + [0] * 10001
+        declaration = Declaration(
+            "main",
+            fixture("basic")["declaration"]["catalogId"],
+            Node(
+                "root",
+                "TextField",
+                {"label": "Name", "value": {"path": "/rows/0/name"}},
+            ),
+            {"rows": rows},
+        )
+        r = Reconciler(version="1.0")
+        client = A2uiSnapshot()
+        for message in r.render(declaration):
+            client.apply(message)
+        rows[10000] = rows[10001] = 1
+        for _ in range(2):
+            with self.assertRaises(DeclarationError):
+                r.render(declaration)
+        rows[10001] = 0
+        changes = r.render(declaration)
+        self.assertEqual(
+            changes,
+            [
+                {
+                    "version": "1.0",
+                    "updateDataModel": {
+                        "surfaceId": "main",
+                        "path": "/rows/10000",
+                        "value": 1,
+                    },
+                }
+            ],
+        )
+        client.apply(changes[0])
+
+    def test_generated_action_protects_arguments_after_editor_closes(self) -> None:
+        action = fixture("basic")["customAction"]
+        sites = (
+            ("Form", "value", "expression"),
+            ("Form", "summary.functionCall", "expression"),
+            ("Form", "summary.event.userMessage", "expression"),
+            ("Form", "onSave", "literal"),
+            ("Form", "onSave.functionCall", "expression"),
+            ("Form", "onSave.event", "literal"),
+            ("Form", "onSave.event.userMessage", "expression"),
+            ("Form", "onSave.event.context", "fields"),
+        )
+        reconciler = Reconciler(version="1.0")
+
+        def render(root: str, data: str) -> list[dict[str, Any]]:
+            declaration = Declaration(
+                "main", "urn:test:form", node(action[root]), action[data]
+            )
+            return reconciler.render(declaration, sites)
+
+        render("editor", "before")
+        with self.assertRaises(DeclarationError):
+            render("confirmMessage", "rejected")
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+        self.assertEqual(render("confirm", "after"), action["messages"])
+        with self.assertRaises(DeclarationError):
+            render("confirm", "rejected")
+        render("display", "rejected")
+
+    def test_draft_delivery(self) -> None:
+        cases = fixture("draft-delivery")
+        sources = {c.get("name"): c for c in fixture("data-model")}
+
+        def patches(messages: list[dict[str, Any]]) -> list[list[Any]]:
+            return [
+                [p["path"], p["value"]]
+                for m in messages
+                if (p := m.get("updateDataModel"))
+            ]
+
+        sources.update(cases["views"])
+        for c in cases["transitions"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                source = sources[c["source"]]
+                previous = Declaration(
+                    "main", BASIC_CATALOG.id, node(source["root"]), c["before"]
+                )
+                r.render(previous)
+                for i in range(c["loading"]):
+                    previous = replace(
+                        previous,
+                        root=node(c["viaRoot"])
+                        if "viaRoot" in c
+                        else Node("root", "Text", {"text": f"Loading {i}"}),
+                        data=c.get("via", c["before"]),
+                    )
+                    r.render(previous)
+                if "sync" in c:
+                    r.sync_data("main", c["sync"])
+                    previous = replace(previous, data=c["sync"])
+                confirm = replace(
+                    previous, root=node(source.get("afterRoot", source["root"]))
+                )
+                if "unsafe" in c:
+                    with self.assertRaises(DeclarationError):
+                        r.render(replace(confirm, data=c["unsafe"]))
+                    self.assertEqual(r.render(previous), [])
+                self.assertEqual(
+                    patches(r.render(replace(confirm, data=c["retry"]))), c["patches"]
+                )
+
+        for c in cases["rows"]:
+            with self.subTest(case=c):
+                r = Reconciler(version="1.0")
+                edits = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(sources["edit a sibling column"]["root"]),
+                    {"rows": c["before"]},
+                )
+                r.render(edits)
+                updated = replace(edits, data={"rows": c["after"]})
+                if c["patches"] is None:
+                    with self.assertRaises(DeclarationError):
+                        r.render(updated)
+                    self.assertEqual(r.render(edits), [])
+                else:
+                    self.assertEqual(patches(r.render(updated)), c["patches"])
+
+    def test_all_small_anonymous_row_orders(self) -> None:
+        # An independent oracle for the public message sequence. Enumerate
+        # all orders of up to four writes and keep the first collision-free one.
+        source = next(
+            c for c in fixture("data-model") if c.get("name") == "edit a sibling column"
+        )
+        root = node(source["root"])
+        states = list(product(range(2), repeat=2))
+        for before, after in product(
+            permutations(states, 2), product(states, repeat=2)
+        ):
+            with self.subTest(before=before, after=after):
+                moves = [
+                    (i, j)
+                    for i, j in product(range(2), repeat=2)
+                    if before[i][j] != after[i][j]
+                ]
+                expected = None
+                for order in permutations(moves):
+                    rows = [list(row) for row in before]
+                    for i, j in order:
+                        rows[i][j] = after[i][j]
+                        if rows[0] == rows[1]:
+                            break
+                    else:
+                        expected = [
+                            (f"/rows/{i}/{'ab'[j]}", after[i][j]) for i, j in order
+                        ]
+                        break
+                r = Reconciler(version="1.0")
+                previous = Declaration(
+                    "main",
+                    BASIC_CATALOG.id,
+                    root,
+                    {"rows": [dict(zip("ab", row, strict=True)) for row in before]},
+                )
+                r.render(previous)
+                updated = replace(
+                    previous,
+                    data={"rows": [dict(zip("ab", row, strict=True)) for row in after]},
+                )
+                if expected is None:
+                    with self.assertRaises(DeclarationError):
+                        r.render(updated)
+                    self.assertEqual(r.render(previous), [])
+                else:
+                    self.assertEqual(
+                        [
+                            (p["path"], p["value"])
+                            for m in r.render(updated)
+                            if (p := m.get("updateDataModel"))
+                        ],
+                        expected,
+                    )
+
     def test_data(self) -> None:
         for case in fixture("data-model"):
             ir = fixture("basic")["declaration"]
             declaration = Declaration(
-                "main", ir["catalogId"], node(ir["root"]), case["before"]
+                "main",
+                case.get("catalogId", ir["catalogId"]),
+                node(ir["root"]),
+                case["before"],
             )
             reconciler = Reconciler(version="1.0")
-            reconciler.render(declaration)
+            if "binding" in case:
+                declaration.root = Node(
+                    "root",
+                    "TextField",
+                    {"label": "Input", "value": {"path": case["binding"]}},
+                )
+            if "locals" in case:
+                declaration.locals = case["locals"]
+            if "root" in case:
+                declaration.root = node(case["root"])
+            initial = reconciler.render(declaration)
+            if "initialMessages" in case:
+                self.assertEqual(initial, case["initialMessages"])
+            client = A2uiSnapshot()
+            if "edit" in case:
+                for message in initial:
+                    client.apply(message)
+                edit = case["edit"]
+                for message in edit if isinstance(edit, list) else [edit]:
+                    client.apply(message)
+                rejected = replace(
+                    declaration,
+                    root=node(case["afterRoot"])
+                    if "afterRoot" in case
+                    else declaration.root,
+                    data=case["rejected"],
+                )
+                if "beforeSync" in case:
+                    synced = Reconciler(version="1.0")
+                    declaration.data = case["beforeSync"]
+                    synced.render(declaration)
+                    synced.sync_data("main", case["before"])
+                    with self.assertRaises(DeclarationError):
+                        synced.render(rejected)
+                with self.assertRaises(DeclarationError):
+                    reconciler.render(rejected)
+                declaration.data = case["before"]
+                self.assertEqual(reconciler.render(declaration), [])
+                if "viaRoot" in case:
+                    intermediate = replace(declaration, root=node(case["viaRoot"]))
+                    for message in reconciler.render(intermediate):
+                        client.apply(message)
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(intermediate), [])
+            if "afterRoot" in case:
+                declaration.root = node(case["afterRoot"])
             declaration.data = case["after"]
-            self.assertEqual(reconciler.render(declaration), case["messages"])
+            changes = reconciler.render(declaration)
+            self.assertEqual(changes, case["messages"])
+            if "edit" in case:
+                if "afterRoot" in case:
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(declaration), [])
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                for message in changes:
+                    client.apply(message)
+                model = client.messages()[2]["updateDataModel"]["value"]
+                key = case.get("expectedKey", "inputs")
+                self.assertEqual(
+                    model if key is None else model[key], case["expectedInputs"]
+                )
+
+                if "confirmed" in case:
+                    declaration.data = case["confirmed"]
+                    for message in reconciler.render(declaration):
+                        client.apply(message)
+                    value = client.messages()[2]["updateDataModel"]["value"]
+                    self.assertEqual(value["profile"], case["confirmed"]["profile"])
 
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}

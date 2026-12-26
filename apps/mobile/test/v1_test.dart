@@ -224,6 +224,64 @@ void main() {
       hub.dispose();
     });
   }
+  testWidgets('submit edited gap through SDK confirmation messages', (
+    tester,
+  ) async {
+    final sample = (fixture('data-model') as List).singleWhere(
+      (item) => item['name'] == 'submit a list with multiple gaps and confirm all rows except the first gap',
+    );
+    final client = TestClient();
+    final hub = session(client);
+    await hub.startNative();
+    addTearDown(() async {
+      await hub.stopNative();
+      hub.dispose();
+    });
+    final scope = TestScope('gaps');
+    client.scope = scope;
+    void replay(List messages) {
+      for (final message in messages) {
+        final key = (message as Map).keys.singleWhere(
+          (key) => key != 'version',
+        );
+        client.onMessage({
+          'version': message['version'],
+          key: {...message[key], 'surfaceId': counterId},
+        });
+        expect(hub.error, isNull);
+      }
+    }
+
+    replay(sample['initialMessages']);
+    final surface = hub.contextForSurface(counterId);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: surface)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fields = find.byType(modern.TextField);
+    expect(fields, findsNWidgets(3));
+    await tester.enterText(fields.first, 'Tea');
+    await tester.pumpAndSettle();
+    expect(fields, findsNWidgets(6));
+    await tester.enterText(fields.at(3), 'Edited');
+    await tester.pumpAndSettle();
+    expect(surface.dataModel.get('/profile/rows/1/detail/name'), 'Edited');
+    replay(sample['messages']);
+    await tester.pumpAndSettle();
+    expect(fields, findsNothing);
+    expect(scope.actions, isEmpty);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(
+      scope.actions.single['action']['context']['input'],
+      sample['expectedInputs']['rows'],
+    );
+    expect(hub.surfaceErrors, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final (i, entry) in (fixture('data-model') as List).indexed) {
     test('shared data-model updates $i preserve edits and replacements', () {
       final hub = HubSession();

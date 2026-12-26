@@ -42,18 +42,55 @@ fn has_void_call(value: &Value, catalog: &str, action: bool) -> bool {
     }
 }
 
-fn expression(value: &Value) -> Value {
+// A computed template or an embedded call can read any draft.
+fn format_paths(value: &Value) -> Vec<String> {
+    let Some(template) = value.as_str() else {
+        return vec!["/".into()];
+    };
+    let mut paths = Vec::new();
+    for part in template.replace(r"\${", "").split("${").skip(1) {
+        let Some((token, _)) = part.split_once('}') else {
+            return vec!["/".into()];
+        };
+        let path = token.trim();
+        if path.is_empty()
+            || !path
+                .chars()
+                .all(|c| unicode_ident::is_xid_continue(c) || "./-".contains(c))
+        {
+            return vec!["/".into()];
+        }
+        paths.push(path.to_owned());
+    }
+    paths
+}
+
+fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
     match value {
-        Value::Array(items) => Value::Array(items.iter().map(expression).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| expression(item, submitted.as_deref_mut()))
+                .collect(),
+        ),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
+            if let Some(paths) = submitted {
+                paths.push(value["path"].as_str().unwrap().to_owned());
+            }
             json!({"@path":value["path"]})
         }
         Value::Object(obj) if is_call(obj) => {
             let mut result = json!({"@call":value["call"]});
+            if let Some(paths) = submitted
+                .as_deref_mut()
+                .filter(|_| value["call"] == "formatString")
+            {
+                paths.extend(format_paths(&value["args"]["value"]));
+            }
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v)))
+                        .map(|(k, v)| (k.clone(), expression(v, submitted.as_deref_mut())))
                         .collect(),
                 );
             }
@@ -71,7 +108,7 @@ fn expression(value: &Value) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v),
+                        expression(v, submitted.as_deref_mut()),
                     )
                 })
                 .collect(),
@@ -80,11 +117,13 @@ fn expression(value: &Value) -> Value {
     }
 }
 
-#[derive(Default)]
-struct IndexScope {
+#[derive(Clone, Default)]
+pub(crate) struct IndexScope {
     uses_index: bool,
-    children: Vec<String>,
-    templates: Vec<String>,
+    pub(crate) binding: Option<String>,
+    pub(crate) submitted: Vec<String>,
+    pub(crate) children: Vec<String>,
+    pub(crate) templates: Vec<(String, String)>,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -116,14 +155,14 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     Ok(())
 }
 
-fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
+fn child(value: &mut Value, scope: &mut IndexScope, template: Option<String>) -> Result<()> {
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
         }
         let encoded = component_id(id);
-        if template {
-            scope.templates.push(encoded.clone());
+        if let Some(path) = template {
+            scope.templates.push((encoded.clone(), path));
         } else {
             scope.children.push(encoded.clone());
         }
@@ -165,7 +204,7 @@ fn encode(
                 if has_void_call(argument, catalog, false) {
                     return Err(Error::Declaration("void call in action context".into()));
                 }
-                *argument = expression(argument);
+                *argument = expression(argument, Some(&mut scope.submitted));
                 validate_calls(argument, catalog, scope)?;
             }
         }
@@ -222,30 +261,52 @@ fn encode(
         {
             validate_check_call(value, catalog)?;
         }
-        // Generated Action sites pair functionCall with an event context.
-        let action = if catalog == BASIC_V1 {
-            site == "Button.action.functionCall"
-        } else {
-            path.strip_suffix(".functionCall").is_some_and(|base| {
+        // Only generated Action sites pair these names with a context.
+        let in_action = |suffix: &str| {
+            path.strip_suffix(suffix).is_some_and(|base| {
+                if catalog == BASIC_V1 {
+                    return component == "Button" && base == "action";
+                }
                 let context = format!("{base}.event.context");
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
+        let action = in_action(".functionCall");
         if has_void_call(value, catalog, action) {
             return Err(Error::Declaration(
                 "void call outside Action.functionCall".into(),
             ));
         }
-        *value = expression(value);
+        *value = expression(
+            value,
+            ((catalog == BASIC_V1 && site == "Button.action.event.context.*")
+                || action
+                || in_action(".event.userMessage"))
+            .then_some(&mut scope.submitted),
+        );
+        if path == "value" {
+            scope.binding = value["@path"].as_str().map(str::to_owned);
+        }
         return validate_calls(value, catalog, scope);
     }
-    if kind == Some("children") {
+    if kind == Some("children")
+        || catalog == BASIC_V1
+            && matches!(
+                site.as_str(),
+                "Row.children" | "Column.children" | "List.children"
+            )
+    {
+        let row_path = value
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if let Some(items) = value.as_array_mut() {
             for item in items {
-                child(item, scope, false)?;
+                child(item, scope, None)?;
             }
         } else if let Some(id) = value.get_mut("componentId") {
-            child(id, scope, true)?;
+            child(id, scope, Some(row_path))?;
         }
         return Ok(());
     }
@@ -253,24 +314,14 @@ fn encode(
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
-                "Row.children.*"
-                    | "Column.children.*"
-                    | "List.children.*"
-                    | "Row.children.componentId"
-                    | "Column.children.componentId"
-                    | "List.children.componentId"
-                    | "Card.child"
+                "Card.child"
                     | "Tabs.tabs.*.child"
                     | "Modal.trigger"
                     | "Modal.content"
                     | "Button.child"
             )
     {
-        return child(
-            value,
-            scope,
-            catalog == BASIC_V1 && path == "children.componentId",
-        );
+        return child(value, scope, None);
     }
     match value {
         Value::Object(o) => {
@@ -468,11 +519,19 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
     Ok(())
 }
 
-pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
+pub(crate) fn encode_tree(
+    node: &mut Node,
+    catalog: &str,
+    sites: &CatalogSites,
+) -> Result<BTreeMap<String, IndexScope>> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
     for scope in scopes.values() {
-        for id in scope.children.iter().chain(&scope.templates) {
+        for id in scope
+            .children
+            .iter()
+            .chain(scope.templates.iter().map(|(id, _)| id))
+        {
             if !scopes.contains_key(id) {
                 return Err(Error::Declaration(format!(
                     "undefined child reference {id}"
@@ -487,15 +546,15 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     while let Some(id) = pending.pop() {
         if visited.insert(id.clone()) {
             let scope = scopes
-                .remove(&id)
+                .get(&id)
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
             }
-            pending.extend(scope.children);
+            pending.extend(scope.children.iter().cloned());
         }
     }
-    Ok(())
+    Ok(scopes)
 }
 
 fn visit(
@@ -537,7 +596,12 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind != "template" {
+            if slot.kind == "template" {
+                scope.templates.push((
+                    child.key.clone(),
+                    slot.data_path.clone().unwrap_or_default(),
+                ));
+            } else {
                 scope.children.push(child.key.clone());
             }
         }
@@ -568,7 +632,7 @@ mod tests {
         ))
         .unwrap();
         for case in values {
-            assert_eq!(expression(&case["input"]), case["expected"]);
+            assert_eq!(expression(&case["input"], None), case["expected"]);
         }
     }
 }

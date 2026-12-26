@@ -1,4 +1,8 @@
-import { isNonConditionCall, validCheckPattern } from '@omochi-ui/core/browser';
+import {
+  a2uiIdentifier,
+  isNonConditionCall,
+  validCheckPattern,
+} from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -20,6 +24,27 @@ export function componentId(key: string): string {
 // properties just as JSON does, before classifying bindings and checks.
 function definedEntries(value: JsonObject) {
   return Object.entries(value).filter(([, item]) => item !== undefined);
+}
+
+// A computed template or an embedded call can read any draft. Use the
+// existing whole-model dependency when no single pointer describes it.
+function formatPaths(value: JsonValue | undefined): string[] {
+  if (typeof value !== 'string') return ['/'];
+  const paths: string[] = [];
+  for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
+    const end = part.indexOf('}');
+    const path = part.slice(0, end).trim();
+    // A valid first character lets the pinned table check the remaining
+    // non-separators as XID_Continue, just as in the Python SDK.
+    if (
+      end < 0 ||
+      !path ||
+      !a2uiIdentifier.test('_' + path.replace(/[./-]/g, ''))
+    )
+      return ['/'];
+    paths.push(path);
+  }
+  return paths;
 }
 
 function isCall(
@@ -61,30 +86,41 @@ function hasVoidCall(
   return Object.values(value).some((item) => hasVoidCall(item, catalog));
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
+export function expression(value: JsonValue, submitted?: string[]): JsonValue {
+  if (Array.isArray(value)) return value.map((v) => expression(v, submitted));
   if (!value || typeof value !== 'object') return value;
   const entries = definedEntries(value);
   const keys = entries.map(([key]) => key);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+  if (
+    keys.length === 1 &&
+    keys[0] === 'path' &&
+    typeof value.path === 'string'
+  ) {
+    submitted?.push(value.path);
     return { '@path': value.path };
+  }
   if (isCall(value, keys)) {
     const result: JsonObject = { '@call': value.call };
-    result.args = fields(value.args);
+    if (submitted && value.call === 'formatString')
+      for (const path of formatPaths(value.args.value)) submitted.push(path);
+    result.args = fields(value.args, submitted);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
     entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item),
+      expression(item, submitted),
     ]),
   );
 }
 
-function fields(values: JsonObject): JsonObject {
+function fields(values: JsonObject, submitted?: string[]): JsonObject {
   return Object.fromEntries(
-    definedEntries(values).map(([key, value]) => [key, expression(value)]),
+    definedEntries(values).map(([key, value]) => [
+      key,
+      expression(value, submitted),
+    ]),
   );
 }
 
@@ -117,12 +153,6 @@ const dynamic = new Set([
   'DateTimeInput.max',
 ]);
 const children = new Set([
-  'Row.children.*',
-  'Column.children.*',
-  'List.children.*',
-  'Row.children.componentId',
-  'Column.children.componentId',
-  'List.children.componentId',
   'Card.child',
   'Tabs.tabs.*.child',
   'Modal.trigger',
@@ -141,15 +171,20 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  binding?: string;
+  submitted: string[];
   children: string[];
-  templates: string[];
+  templates: [string, string][];
 }
 
 // A node in a template slot can also be referenced by an ordinary child ID.
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
   for (const scope of scopes.values()) {
-    for (const id of [...scope.children, ...scope.templates]) {
+    for (const id of [
+      ...scope.children,
+      ...scope.templates.map(([key]) => key),
+    ]) {
       if (!scopes.has(id))
         throw new DeclarationError('undefined child reference ' + id);
     }
@@ -214,10 +249,11 @@ export function properties(
     for (const [name, field, kind] of sites)
       if (name === component) custom.set(field, kind);
   }
-  function child(value: JsonValue, template = false): JsonValue {
+  function child(value: JsonValue, template?: string): JsonValue {
     if (typeof value !== 'string') return value;
     const id = componentId(value);
-    (template ? scope.templates : scope.children).push(id);
+    if (template === undefined) scope.children.push(id);
+    else scope.templates.push([id, template]);
     return id;
   }
   function segment(key: string) {
@@ -243,7 +279,7 @@ export function properties(
     ) {
       if (Object.values(value).some((item) => hasVoidCall(item, catalog)))
         throw new DeclarationError('void call in action context');
-      const result = fields(value);
+      const result = fields(value, scope.submitted);
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
       return result;
@@ -259,17 +295,32 @@ export function properties(
         (path === 'checks.*.condition' && !custom.has('checks'))
       )
         validateCheckCall(value, catalog);
-      // Generated Action sites pair functionCall with an event context.
-      const action =
+      // Only generated Action sites pair these names with a context.
+      const inAction = (suffix: string) =>
         catalog === BASIC_V1
-          ? site === 'Button.action.functionCall'
-          : path.endsWith('.functionCall') &&
-            custom.get(
-              path.slice(0, -'.functionCall'.length) + '.event.context',
-            ) === 'fields';
+          ? site === 'Button.action' + suffix
+          : path.endsWith(suffix) &&
+            custom.get(path.slice(0, -suffix.length) + '.event.context') ===
+              'fields';
+      const action = inAction('.functionCall');
       if (hasVoidCall(value, catalog, action))
         throw new DeclarationError('void call outside Action.functionCall');
-      const result = expression(value);
+      const result = expression(
+        value,
+        (catalog === BASIC_V1 && site === 'Button.action.event.context.*') ||
+          action ||
+          inAction('.event.userMessage')
+          ? scope.submitted
+          : undefined,
+      );
+      if (
+        path === 'value' &&
+        result &&
+        typeof result === 'object' &&
+        !Array.isArray(result) &&
+        typeof result['@path'] === 'string'
+      )
+        scope.binding = result['@path'];
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -277,18 +328,25 @@ export function properties(
       (kind === 'child' || (catalog === BASIC_V1 && children.has(site))) &&
       typeof value === 'string'
     )
-      return child(
-        value,
-        catalog === BASIC_V1 && path === 'children.componentId',
-      );
-    if (kind === 'children') {
+      return child(value);
+    if (
+      kind === 'children' ||
+      (catalog === BASIC_V1 &&
+        ['Row.children', 'Column.children', 'List.children'].includes(site))
+    ) {
       if (Array.isArray(value)) return value.map((item) => child(item));
       if (
         value &&
         typeof value === 'object' &&
         typeof value.componentId === 'string'
       )
-        return { ...value, componentId: child(value.componentId, true) };
+        return {
+          ...value,
+          componentId: child(
+            value.componentId,
+            typeof value.path === 'string' ? value.path : '',
+          ),
+        };
     }
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));

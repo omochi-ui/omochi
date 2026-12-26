@@ -655,5 +655,112 @@
         }
       }
     ]
+  },
+  "customAction": {
+    "editor": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "value": {
+          "path": "/profile/url"
+        }
+      }
+    },
+    "display": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "summary": {
+          "functionCall": {
+            "path": "/profile/url"
+          },
+          "event": {
+            "userMessage": {
+              "path": "/profile/url"
+            }
+          }
+        }
+      }
+    },
+    "confirm": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "onSave": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": {
+                "path": "/profile/url"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      }
+    },
+    "before": {
+      "profile": {
+        "url": "https://example.org/old"
+      }
+    },
+    "rejected": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": null
+      }
+    },
+    "after": {
+      "profile": {
+        "url": "https://example.org/old",
+        "optional": "Added"
+      }
+    },
+    "messages": [
+      {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "main",
+          "components": [
+            {
+              "id": "root",
+              "component": "Form",
+              "onSave": {
+                "functionCall": {
+                  "@call": "openUrl",
+                  "args": {
+                    "url": {
+                      "@path": "/profile/url"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "version": "1.0",
+        "updateDataModel": {
+          "surfaceId": "main",
+          "path": "/profile/optional",
+          "value": "Added"
+        }
+      }
+    ],
+    "confirmMessage": {
+      "key": "root",
+      "component": "Form",
+      "props": {
+        "onSave": {
+          "event": {
+            "name": "save",
+            "userMessage": {
+              "path": "/profile/url"
+            }
+          }
+        }
+      }
+    }
   }
 }

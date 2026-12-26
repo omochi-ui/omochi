@@ -3,6 +3,7 @@ import {
   SessionFault,
   applyToRenderer,
   type A2uiMessage,
+  type V1Message,
   type ApplyResult,
   type ClientMessage,
   type LiveEvent,
@@ -295,7 +296,7 @@ export class RemoteHubSession implements LiveSession {
         this.wireState = wireState;
         let ready = false,
           bytes = 0;
-        let messages: A2uiMessage[] = [];
+        let messages: (A2uiMessage | V1Message)[] = [];
         heartbeat = setInterval(() => {
           // Local saturation is not a failed heartbeat. Retry on the next tick.
           if (
@@ -328,7 +329,7 @@ export class RemoteHubSession implements LiveSession {
           );
           const accepted = wireState.accept(frame);
           if (frame.kind === 'message') {
-            const message = frame.message as A2uiMessage;
+            const message = frame.message as A2uiMessage | V1Message;
             const surface = accepted.surface!;
             if (!this.options.owner && !admitted.has(surface))
               throw new SessionFault('ProtocolError');

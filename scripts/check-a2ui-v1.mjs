@@ -54,6 +54,10 @@ validateBasicMessage({
   },
 });
 for (const { server } of ownership.cases) validateDraftUpdate(server);
+const delivery = fixture('draft-delivery');
+for (const { patches } of [...delivery.transitions, ...delivery.rows])
+  for (const [path, value] of patches ?? [])
+    validateDraftUpdate({ path, value });
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
@@ -67,7 +71,10 @@ for (const message of [
   snapshot.contextMap,
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
-  ...fixture('data-model').flatMap((test) => test.messages),
+  ...fixture('data-model').flatMap((test) => [
+    ...(test.initialMessages ?? []),
+    ...test.messages,
+  ]),
 ])
   validateBasicMessage(message);
 function validateBasicMessage(message) {

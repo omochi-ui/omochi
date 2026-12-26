@@ -1,8 +1,11 @@
+import { isArrayIndex } from '@omochi-ui/core/browser';
 import {
   assertDeclarationSurfaceId,
   CapabilityError,
   DeclarationError,
 } from './errors.js';
+import { orderRows, rowId } from './row-order.js';
+import type { IndexScope } from './v1.js';
 import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
@@ -13,14 +16,55 @@ import type {
   JsonValue,
 } from './types.js';
 
+// Keep possible writes, never the user's values. A sparse write to index n
+// mounts rows [length, n) with the same relative template fields.
+type Owner = { template: string; binding: string; row: string };
+type Template = {
+  target: string;
+  owners: Owner[];
+  template: string;
+  binding: string;
+};
+
+interface InputHistory {
+  paths: Set<string>;
+  rows: Set<string>;
+  ranges: Map<string, Map<string, number>>;
+  // Absolute bindings can outlive the template rows that supplied them.
+  owners: Map<string, Map<string, Owner[]>>;
+}
+
+function emptyInputs(): InputHistory {
+  return {
+    paths: new Set(),
+    rows: new Set(),
+    ranges: new Map(),
+    owners: new Map(),
+  };
+}
+
 interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
+  scopes: Map<string, IndexScope>;
+  inputs: InputHistory;
   data: JsonObject;
   locals: Declaration['locals'];
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
+
+// Python and Rust compare Unicode scalars. The JS default compares UTF-16 units.
+function compareKeys(left: string, right: string): number {
+  let i = 0;
+  while (i < left.length && i < right.length) {
+    const a = left.codePointAt(i)!;
+    const b = right.codePointAt(i)!;
+    if (a !== b) return a - b;
+    i += a > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
+}
 
 function equal(
   left: JsonValue | undefined,
@@ -53,29 +97,422 @@ function equal(
 
 type DataChange = { path: string; value?: JsonValue };
 
+function object(value: JsonValue | undefined): value is JsonObject {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function lookup(data: JsonObject, path: string): JsonValue | undefined {
+  let value: JsonValue | undefined = data;
+  for (const segment of path.split('/').slice(1)) {
+    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(key))
+      value = value[Number(key)];
+    else if (object(value) && Object.hasOwn(value, key)) value = value[key];
+    else return undefined;
+  }
+  return value;
+}
+
+function resolve(base: string, path: string): string {
+  if (!path || path === '.') return base;
+  const prefix = path.startsWith('/') ? '' : base;
+  return (
+    prefix +
+    path
+      .split('/')
+      .filter(Boolean)
+      .map((part) => '/' + part)
+      .join('')
+  );
+}
+
+function indexedBelow(path: string, parent: string) {
+  return isArrayIndex(path.slice(parent.length + 1).split('/', 1)[0]!);
+}
+
+function inputPaths(
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
+  data: JsonObject,
+  inherited: Set<string>,
+  history?: InputHistory,
+) {
+  const paths = new Set<string>();
+  const submitted = new Set<string>();
+  // A picker or a write below a collection can populate it. Visit
+  // its templates whether we found the template or the input first.
+  const created = new Set<string>();
+  const templates = new Map<string, Template[]>();
+  const newRows = new Map<string, Set<string>>();
+  // The encoder records ordinary and template edges, including custom slots.
+  const visited = new Map<string, Set<string>>();
+  const pending: [string, string, Owner[]][] = [['root', '', []]];
+  let occurrences = 0;
+
+  function mount({ target, owners, template, binding }: Template, row: string) {
+    pending.push([target, row, [...owners, { template, binding, row }]]);
+  }
+  function visitRow(edge: Template, row: string) {
+    paths.add(row);
+    created.add(row);
+    mount(edge, row);
+  }
+  function rowsFor(collection: string) {
+    let rows = newRows.get(collection);
+    if (!rows) {
+      rows = new Set<string>();
+      newRows.set(collection, rows);
+    }
+    return rows;
+  }
+  function markRow(collection: string, row: string) {
+    created.add(row);
+    const rows = rowsFor(collection);
+    if (rows.has(row)) return;
+    rows.add(row);
+    for (const edge of templates.get(collection) ?? []) visitRow(edge, row);
+  }
+  // A confirmation list may outlive the editor that introduced the row.
+  for (const row of inherited)
+    if (lookup(data, row) === undefined)
+      rowsFor(row.slice(0, row.lastIndexOf('/'))).add(row);
+  while (pending.length) {
+    const [id, base, owners] = pending.pop()!;
+    const node = components.get(id);
+    if (!node) continue;
+    const seen = visited.get(id) ?? new Set<string>();
+    const occurrence = JSON.stringify([base, ...owners]);
+    if (seen.has(occurrence)) continue;
+    seen.add(occurrence);
+    visited.set(id, seen);
+    const scope = scopes.get(id);
+    if (!scope) continue;
+    // Nested absolute collections can otherwise expand into a Cartesian product.
+    if (
+      (scope.binding !== undefined || scope.templates.length) &&
+      ++occurrences > 100000
+    )
+      throw new DeclarationError('draft history limit exceeded');
+    if (scope.binding !== undefined) {
+      const bound = resolve(base, scope.binding);
+      paths.add(bound);
+      if (history) {
+        const chains = history.owners.get(bound) ?? new Map<string, Owner[]>();
+        chains.set(JSON.stringify(owners), owners);
+        history.owners.set(bound, chains);
+      }
+      if (history && !scope.binding.startsWith('/')) {
+        const row = arrayRow(base);
+        if (row) {
+          const rows = lookup(data, row.collection);
+          const start = Array.isArray(rows)
+            ? rows.length
+            : rows == null
+              ? 0
+              : row.index;
+          if (row.index > start) {
+            const suffix = bound.slice(base.length);
+            const fields =
+              history.ranges.get(row.collection) ?? new Map<string, number>();
+            fields.set(suffix, Math.max(row.index, fields.get(suffix) ?? 0));
+            history.ranges.set(row.collection, fields);
+          }
+        }
+      }
+      // A picker can populate an empty collection. Visit one representative.
+      if (node.component === 'ChoicePicker') markRow(bound, bound + '/0');
+      for (const parent of ancestorsOf(bound)) {
+        const rows = lookup(data, parent);
+        if (
+          rows == null ||
+          object(rows) ||
+          (Array.isArray(rows) && indexedBelow(bound, parent))
+        ) {
+          const end = bound.indexOf('/', parent.length + 1);
+          const row = end < 0 ? bound : bound.slice(0, end);
+          if (lookup(data, row) === undefined) markRow(parent, row);
+        }
+      }
+    }
+    for (const field of scope.submitted) submitted.add(resolve(base, field));
+    for (const child of scope.children) pending.push([child, base, owners]);
+    for (const [target, path] of scope.templates) {
+      const prefix = resolve(base, path);
+      const edge = { target, owners, template: id, binding: path };
+      // Local rows are client-owned. A single representative preserves
+      // absolute bindings without guessing their current count.
+      if (prefix === '/$local' || prefix.startsWith('/$local/')) {
+        mount(edge, prefix + '/0');
+        continue;
+      }
+      const targets = templates.get(prefix) ?? [];
+      targets.push(edge);
+      templates.set(prefix, targets);
+      for (const row of newRows.get(prefix) ?? []) visitRow(edge, row);
+      const rows = lookup(data, prefix);
+      if (Array.isArray(rows)) {
+        for (let i = 0; i < rows.length; i++) {
+          const row = prefix + '/' + i;
+          mount(edge, row);
+        }
+      } else if (object(rows)) {
+        for (const key of Object.keys(rows)) {
+          if (!key) continue;
+          const segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+          const row = prefix + '/' + segment;
+          mount(edge, row);
+        }
+      }
+    }
+  }
+  return { paths, submitted, created };
+}
+
+function ancestorsOf(path: string) {
+  const ancestors: string[] = [];
+  for (let i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1))
+    ancestors.push(path.slice(0, i));
+  return ancestors;
+}
+
+function submitsPath(submitted: Set<string>, path: string) {
+  return (
+    submitted.has('') ||
+    submitted.has(path) ||
+    ancestorsOf(path).some((p) => submitted.has(p))
+  );
+}
+
+function arrayRow(path: string) {
+  const last = path.lastIndexOf('/');
+  const key = path.slice(last + 1);
+  if (!isArrayIndex(key) || Number(key) > 10000) return;
+  return { collection: path.slice(0, last), index: Number(key) };
+}
+
+// Expand only rows addressed by the new screen, or rows the server now
+// declares. One absent row covers the rest of a submitted sparse range.
+function protectInputs(
+  previous: SurfaceSnapshot,
+  components: Map<string, JsonObject>,
+  scopes: Map<string, IndexScope>,
+  data: JsonObject,
+) {
+  const inputs = emptyInputs();
+  for (const [path, fields] of previous.inputs.ranges)
+    inputs.ranges.set(path, new Map(fields));
+  for (const [path, rows] of previous.inputs.owners)
+    inputs.owners.set(path, new Map(rows));
+  const old = inputPaths(
+    previous.components,
+    previous.scopes,
+    previous.data,
+    previous.inputs.rows,
+    inputs,
+  );
+  inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
+  inputs.rows = new Set([...previous.inputs.rows, ...old.created]);
+  const inherited = new Set<string>();
+  for (const path of inputs.rows)
+    if (equal(lookup(previous.data, path), lookup(data, path)))
+      inherited.add(path);
+  const current = inputPaths(components, scopes, data, inherited);
+  const reads = new Set([...current.paths, ...current.submitted]);
+  const readParents = new Set<string>();
+  const indices = new Map<string, Set<number>>();
+  for (const field of reads) {
+    for (const path of [...ancestorsOf(field), field]) {
+      if (path !== field) readParents.add(path);
+      const row = arrayRow(path);
+      if (row && inputs.ranges.has(row.collection)) {
+        const referenced = indices.get(row.collection) ?? new Set<number>();
+        referenced.add(row.index);
+        indices.set(row.collection, referenced);
+      }
+    }
+  }
+  const candidates = new Set(inputs.paths);
+  for (const [collection, fields] of inputs.ranges) {
+    const rows = lookup(previous.data, collection);
+    const start = Array.isArray(rows) ? rows.length : 0;
+    const next = lookup(data, collection);
+    const whole = submitsPath(reads, collection);
+    for (const [suffix, end] of fields) {
+      const include = (index: number) =>
+        candidates.add(collection + '/' + index + suffix);
+      if (whole) {
+        if (Array.isArray(next))
+          for (let i = start; i < Math.min(next.length, end); i++) include(i);
+        if (!Array.isArray(next) || next.length < end) include(end - 1);
+      }
+      for (const index of indices.get(collection) ?? [])
+        if (index >= start && index < end) include(index);
+    }
+  }
+  const rebound = ({ template, binding }: Owner) => {
+    const edges = scopes.get(template)?.templates;
+    return !!edges?.length && !edges.some(([, path]) => path === binding);
+  };
+  const parents = new Set<string>();
+  function protect(path: string) {
+    if (!equal(lookup(previous.data, path), lookup(data, path))) return;
+    parents.add('');
+    for (const chain of inputs.owners.get(path)?.values() ?? []) {
+      if (chain.some(rebound))
+        throw new DeclarationError('replacement would rebind an input');
+      for (const { row } of chain) {
+        parents.add(row);
+        for (const parent of ancestorsOf(row)) parents.add(parent);
+      }
+    }
+    for (const parent of ancestorsOf(path)) {
+      if (
+        indexedBelow(path, parent) &&
+        lookup(previous.data, parent) == null &&
+        object(lookup(data, parent))
+      )
+        throw new DeclarationError('draft parent may already be an array');
+      parents.add(parent);
+    }
+  }
+  for (const path of candidates)
+    if (readParents.has(path) || submitsPath(reads, path)) protect(path);
+  // Builder inputs can also be consumed directly by action contexts.
+  if (object(previous.data.inputs))
+    for (const key of Object.keys(previous.data.inputs))
+      protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+  pruneOwners(inputs, rebound);
+  return { parents, inputs };
+}
+
+// Each occurrence has its own chain. Losing any enclosing row retires
+// that occurrence, but another row or a standalone editor may still write.
+function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
+  for (const [path, chains] of inputs.owners) {
+    for (const [key, chain] of chains)
+      if (chain.some(expired)) chains.delete(key);
+    if (!chains.size) inputs.paths.delete(path);
+    if (!inputs.paths.has(path)) inputs.owners.delete(path);
+  }
+}
+
+// A screen change alone retires nothing. Prune only paths overwritten by
+// the actual delivery, and validate the candidate budget before publication.
+function finishInputs(
+  inputs: InputHistory,
+  changes: DataChange[],
+  before: JsonObject,
+) {
+  const writes = new Set(changes.map((change) => change.path));
+  // A changed record ID retires hidden inputs on the whole record.
+  for (const { path, value } of changes) {
+    if (!path.endsWith('/id')) continue;
+    const parent = path.slice(0, -3);
+    if (
+      rowId(lookup(before, parent)) !== undefined ||
+      typeof value === 'number' ||
+      typeof value === 'string'
+    )
+      writes.add(parent);
+  }
+  let count = 0,
+    size = 0;
+  const encoder = new TextEncoder();
+  function charge(path: string) {
+    size += encoder.encode(path).length;
+    if (++count > 100000 || size > 4 * 1024 * 1024)
+      throw new DeclarationError('draft history limit exceeded');
+  }
+  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+    for (const path of paths.keys()) {
+      if (submitsPath(writes, path)) paths.delete(path);
+    }
+  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
+  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+    for (const path of paths.keys()) charge(path);
+  for (const chains of inputs.owners.values())
+    for (const chain of chains.values())
+      for (const { row, template, binding } of chain) {
+        charge(row);
+        charge(template);
+        charge(binding);
+      }
+  for (const fields of inputs.ranges.values())
+    for (const suffix of fields.keys()) charge(suffix);
+}
+
 function dataDiff(
-  before: JsonValue,
+  before: JsonValue | undefined,
   after: JsonValue,
+  protectedParents: Set<string>,
+  modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
-  const beforeObject =
-    before !== null && typeof before === 'object' && !Array.isArray(before);
-  const afterObject =
-    after !== null && typeof after === 'object' && !Array.isArray(after);
-  if (beforeObject && afterObject) {
-    const left = before as JsonObject;
-    const right = after as JsonObject;
+  // A record ID change invalidates all its drafts, including map rows.
+  if (protectedParents.has(path) && !equal(rowId(before), rowId(after)))
+    throw new DeclarationError('edited row identity changed');
+  // Keep array positions stable when patching siblings of a live input.
+  if (
+    protectedParents.has(path) &&
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    before.length === after.length
+  )
+    return orderRows(
+      before,
+      path,
+      protectedParents,
+      before.flatMap((item, index) => {
+        if (index > 10000) {
+          if (!equal(item, after[index]))
+            throw new DeclarationError('array index limit exceeded');
+          return [];
+        }
+        const rowPath = `${path}/${index}`;
+        const next = after[index]!;
+        return dataDiff(item, next, protectedParents, modern, rowPath);
+      }),
+    );
+  const creating = before == null && protectedParents.has(path);
+  if (object(after) && (creating || object(before))) {
+    const left = before ?? {};
+    const right = after;
+    // A null patch deletes a field. Keep nullable fields by replacing only
+    // their server-owned parent, never the root containing client drafts.
+    if (
+      modern &&
+      path &&
+      // Unchanged input declarations can have different live values. Keep
+      // leaf patches here so the wire codec rejects unrepresentable edits.
+      (!equal(left[''], right['']) ||
+        Object.keys(right).some(
+          (key) => right[key] === null && left[key] !== null,
+        )) &&
+      !protectedParents.has(path)
+    )
+      return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
-    ].sort();
+    ].sort(modern ? compareKeys : undefined);
+    if (creating) {
+      // A numeric first write would create an array on a client with no draft.
+      const first = keys.findIndex((key) => !isArrayIndex(key));
+      if (first < 0)
+        throw new DeclarationError('cannot create a protected object');
+      if (first > 0) keys.unshift(...keys.splice(first, 1));
+    }
     return keys.flatMap((key) => {
       const escaped = key.replaceAll('~', '~0').replaceAll('/', '~1');
       const childPath = `${path}/${escaped}`;
       if (!Object.hasOwn(right, key)) return [{ path: childPath }];
-      if (!Object.hasOwn(left, key))
-        return [{ path: childPath, value: clone(right[key]!) }];
-      return dataDiff(left[key]!, right[key]!, childPath);
+      return dataDiff(
+        Object.hasOwn(left, key) ? left[key] : undefined,
+        right[key]!,
+        protectedParents,
+        modern,
+        childPath,
+      );
     });
   }
   return [{ path: path || '/', value: clone(after) }];
@@ -113,7 +550,7 @@ export class Reconciler {
         clone(local.initial),
       ]),
     );
-    const components = flatten(
+    const { components, scopes } = flatten(
       this.version,
       declaration.root,
       declaration.catalogId,
@@ -121,6 +558,7 @@ export class Reconciler {
     );
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
+    let inputs = emptyInputs();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -142,7 +580,22 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      for (const change of dataDiff(previous.data, declaration.data)) {
+      const protection =
+        this.version === '1.0'
+          ? protectInputs(previous, components, scopes, declaration.data)
+          : { parents: new Set<string>(), inputs };
+      inputs = protection.inputs;
+      const protectedParents = protection.parents;
+      const changes = dataDiff(
+        previous.data,
+        declaration.data,
+        protectedParents,
+        this.version === '1.0',
+      );
+      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
+      for (const change of changes) {
+        if (protectedParents.has(change.path))
+          throw new DeclarationError('replacement would reset an input');
         messages.push(wire.data(change.path, change.value));
       }
       const localKeys = [
@@ -150,7 +603,8 @@ export class Reconciler {
           ...Object.keys(previous.locals),
           ...Object.keys(declaration.locals),
         ]),
-      ].sort();
+      ].sort(this.version === '1.0' ? compareKeys : undefined);
+      const resets = new Set<string>();
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)
           ? previous.locals[key]
@@ -159,15 +613,21 @@ export class Reconciler {
           ? declaration.locals[key]
           : undefined;
         const path = `/$local/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
-        if (!after) messages.push(wire.data(path));
-        else if (!before || !equal(before.resetKey, after.resetKey))
-          messages.push(wire.data(path, clone(after.initial)));
+        if (after && before && equal(before.resetKey, after.resetKey)) continue;
+        messages.push(
+          after ? wire.data(path, clone(after.initial)) : wire.data(path),
+        );
+        resets.add(path);
       }
+      if (resets.size)
+        pruneOwners(inputs, ({ row }) => submitsPath(resets, row));
     }
 
     this.surfaces.set(surfaceId, {
       catalogId: declaration.catalogId,
       components,
+      scopes,
+      inputs,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });
@@ -180,7 +640,37 @@ export class Reconciler {
 
   syncData(surfaceId: string, data: JsonObject): void {
     const surface = this.surfaces.get(surfaceId);
-    if (surface) surface.data = clone(data);
+    if (surface) {
+      if (!equal(surface.data, data)) {
+        // A sync confirms only changed values. Other hidden inputs
+        // may still be needed by a later confirmation screen.
+        const { paths, rows, ranges } = surface.inputs;
+        const sameRecord = (path: string) =>
+          ['', ...ancestorsOf(path), path].every((key) =>
+            equal(rowId(lookup(surface.data, key)), rowId(lookup(data, key))),
+          );
+        for (const group of [paths, rows, ranges])
+          for (const path of group.keys()) {
+            const old = lookup(surface.data, path),
+              next = lookup(data, path);
+            const gaps =
+              group === ranges &&
+              Array.isArray(old) &&
+              Array.isArray(next) &&
+              old.length === next.length;
+            if (!sameRecord(path) || (!gaps && !equal(old, next)))
+              group.delete(path);
+          }
+        pruneOwners(
+          surface.inputs,
+          ({ row }) =>
+            !sameRecord(row) ||
+            (lookup(surface.data, row) !== undefined &&
+              lookup(data, row) === undefined),
+        );
+      }
+      surface.data = clone(data);
+    }
   }
 
   close(surfaceId: string): A2UIMessage[] {
