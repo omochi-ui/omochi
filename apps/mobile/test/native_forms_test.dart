@@ -719,13 +719,19 @@ void main() {
     'replace ID',
     'edit child then replace ID',
     'reset picker then replace ID',
+    'reset child then reconnect',
+    'reset both then reconnect',
     'reconnect',
     'confirm',
   ]) {
     testWidgets('partial selection patch before $change', (tester) async {
       final resetPicker = change == 'reset picker then replace ID';
-      final nested = change == 'edit child then replace ID' || resetPicker;
-      final replace = nested || change == 'replace ID';
+      final resetBoth = change == 'reset both then reconnect';
+      final resetChild = change == 'reset child then reconnect';
+      final childFirst = resetChild || resetBoth;
+      final parentFirst = change == 'edit child then replace ID' || resetPicker;
+      final replace = parentFirst || change == 'replace ID';
+      final nested = childFirst || parentFirst;
       if (nested) {
         tester.view.physicalSize = const Size(1600, 2400);
         addTearDown(tester.view.resetPhysicalSize);
@@ -798,26 +804,44 @@ void main() {
 
       replay(false);
       await _mount(tester, hub);
-      for (final label in ['B', 'C']) {
-        await tester.tap(find.text(label));
-        await tester.pumpAndSettle();
-      }
       final model = hub.contextForSurface(counterId).dataModel;
-      expect(model.get('/items/0/choices'), ['a', 'c']);
-      if (nested) {
-        await tester.enterText(find.byType(modern.TextField), 'e');
+      Future<void> setChild(String value) async {
+        await tester.enterText(find.byType(modern.TextField), value);
         await tester.pumpAndSettle();
-        expect(model.get('/items/0/choices'), ['a', 'e']);
       }
-      update('choices/0', 'd');
-      expect(model.get('/items/0/choices'), ['d', nested ? 'e' : 'c']);
-      if (resetPicker) {
-        await tester.pumpAndSettle();
-        for (final label in ['E', 'B']) {
+
+      Future<void> changeChoice(String from, String to) async {
+        for (final label in [from, to]) {
           await tester.tap(find.text(label));
           await tester.pumpAndSettle();
         }
-        expect(model.get('/items/0/choices'), ['d', 'b']);
+      }
+
+      if (childFirst) {
+        await setChild('c');
+        await changeChoice('C', 'E');
+        await setChild('b');
+      } else {
+        await changeChoice('B', 'C');
+        expect(model.get('/items/0/choices'), ['a', 'c']);
+        if (nested) await setChild('e');
+      }
+      final second = childFirst
+          ? 'b'
+          : nested
+          ? 'e'
+          : 'c';
+      expect(model.get('/items/0/choices'), ['a', second]);
+      update('choices/0', 'd');
+      expect(model.get('/items/0/choices'), ['d', second]);
+      if (resetPicker || resetBoth) {
+        await tester.pumpAndSettle();
+        if (resetBoth) {
+          await changeChoice('B', 'C');
+        } else {
+          await changeChoice('E', 'B');
+        }
+        expect(model.get('/items/0/choices'), ['d', resetBoth ? 'c' : 'b']);
       }
       if (replace) {
         update('id', 'B');
@@ -832,8 +856,10 @@ void main() {
           hub.dispose();
           return;
         }
-        expect(hub.canRestore(counterId), isTrue);
-        hub.reviewInput(counterId, restore: true);
+        expect(hub.canRestore(counterId), !resetChild);
+        if (hub.needsReview(counterId)) {
+          hub.reviewInput(counterId, restore: !resetChild);
+        }
         await _mount(tester, hub);
       }
       await tester.pumpAndSettle();
@@ -841,7 +867,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.scope!.actions.single['action']['context']['input'], {
         'id': replace ? 'B' : 'A',
-        'choices': ['d', replace ? 'b' : 'c'],
+        'choices': ['d', replace || resetChild ? 'b' : 'c'],
       });
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
@@ -923,6 +949,22 @@ void main() {
         expect(model.get('$base/extra'), ['d', 'b', 'c']);
       },
     );
+
+    for (final resetParent in [false, true]) {
+      test(
+        'a reset child predating its parent still rolls back (resetParent=$resetParent)',
+        () {
+          begin(['a', 'b']);
+          edit('extra/1', 'c');
+          edit('extra', ['a', 'e']);
+          edit('extra/1', 'b');
+          update('extra/0', 'd');
+          if (resetParent) edit('extra', ['d', 'c']);
+          update('id', 'B');
+          expect(model.get('$base/extra'), ['d', 'b']);
+        },
+      );
+    }
 
     test('replacement charges only the new rollback value', () {
       final large = 'x' * (2 * 1024 * 1024);
