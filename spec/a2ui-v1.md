@@ -200,15 +200,21 @@ unless inputPath chooses a narrower reference. A blocked step gives the
 reason that no Action may be emitted. Local edit null deletes a property.
 
 When testing the sparse list confirmation in [data-model.json](fixtures/a2ui-v1/data-model.json),
-replay `initialMessages`, enter the SKU and the name in the first gap using
-the live editors, then replay only `messages`. The `edit` entries describe
+replay `initialMessages` and enter `Tea` in SKU (row index 3). Enter
+`Edited` in the Name field of the first gap (row index 1), then replay
+only `messages`. The `edit` entries describe
 local input for SDK simulations. Including them in server replay would
 incorrectly confirm the drafts. Click Save once and check the entire typed
 row array, including the remaining null row.
 
-Run `bun run build:web` and `bun tests/browser/a2ui-v1.mjs` for Chromium.
-With the mobile test bridge configured, run `flutter test --no-pub
-test/draft_state_test.dart test/native_forms_test.dart test/v1_test.dart`
-from `apps/mobile`. For native validation, run `cargo test --locked
---manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core
--p omochi-renderer-ffi` from the repository root.
+The [native draft tests](../packages/native-renderer/core/tests/drafts.rs)
+also cover changes of owner, rejected updates and changing constraints
+after closing an editor. From the repository root, with the mobile test
+bridge configured, run the following checks.
+
+```sh
+bun run build:web
+bun tests/browser/a2ui-v1.mjs
+(cd apps/mobile && flutter test --no-pub test/draft_state_test.dart test/native_forms_test.dart test/v1_test.dart)
+cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core -p omochi-renderer-ffi -p omochi-renderer-egui
+```

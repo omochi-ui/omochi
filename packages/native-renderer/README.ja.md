@@ -22,12 +22,6 @@ Rust ホストは `Panel::capabilities()` の値を A2A メタデータに載せ
 
 部品の更新、ルートの置換、行の入れ替えがあったら、ツリーを取得し直して新しいキーでコールバックを登録します。旧キーでの操作が拒否されたら、その操作を破棄します。部品 ID で再試行すると別の行を対象にするおそれがあります。共有ハンドルで編集した後に互換 API の行を読み直すには、`panel.refresh_items(surface)` を使います。C インターフェースでは編集成功時に自動で更新します。
 
-[下書きのテスト](core/tests/drafts.rs)では、行の切り替え、更新の拒否、入力欄を閉じた後の制約変更、確認画面での送信値を検証します。リポジトリのルートで実行します。
-
-```sh
-cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core --test drafts
-```
-
 動画・音声の再生に Qt Widgets は Qt Multimedia を使います。egui、GPUI、Dear ImGui では実行環境のライブラリ検索パスに libmpv ABI 2 が必要です。利用可能なコーデックは各環境のメディアバックエンドに依存します。GPUI 0.2.2 と Dear ImGui はアクセシビリティのラベルと説明をツールチップに表示します。Qt Widgets と egui はコントロールのアクセシビリティ属性にも設定します。
 
 Qt Widgets と egui は `@accessibility.hidden` が有効な要素と子孫を、画面に表示したまま支援技術の読み上げ対象から外します。egui は `live` を AccessKit に渡します。Qt 6.8 以降は、テキスト、ラベル、説明の変更を指定された優先度で通知します。Qt の通知には編集中の入力値を含めません。
