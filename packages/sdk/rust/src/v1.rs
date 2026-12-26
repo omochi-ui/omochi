@@ -137,8 +137,8 @@ fn segment(key: &str) -> String {
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
-    if value["call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(&value["call"])
+    if value["@call"] == "@index"
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -217,11 +217,6 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if path == "@checks.*.condition"
-            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
-        {
-            validate_check_call(value, catalog)?;
-        }
         // Generated Action sites pair functionCall with an event context.
         let action = if catalog == BASIC_V1 {
             site == "Button.action.functionCall"
@@ -237,6 +232,11 @@ fn encode(
             ));
         }
         *value = expression(value);
+        if path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
+        {
+            validate_check_call(value, catalog)?;
+        }
         return validate_calls(value, catalog, scope);
     }
     if kind == Some("children") {
