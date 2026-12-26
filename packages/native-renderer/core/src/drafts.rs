@@ -283,6 +283,36 @@ impl Drafts {
         Ok(())
     }
 
+    // Hidden templates do not occur in the mounted tree, but their
+    // producer can redirect them before the next confirmation.
+    pub fn discard_rebound_templates(
+        &mut self,
+        batch: &[Value],
+        reset: &mut BTreeSet<String>,
+    ) -> bool {
+        let bindings: BTreeMap<_, _> = batch
+            .iter()
+            .filter_map(|node| {
+                let children = &node["children"];
+                children["componentId"].as_str()?;
+                Some((node["id"].as_str()?, children["path"].as_str()?))
+            })
+            .collect();
+        let count = self.edits.len();
+        self.edits.retain(|path, edit| {
+            let rebound = edit.templates.iter().any(|owner| {
+                bindings
+                    .get(owner.component.as_str())
+                    .is_some_and(|path| absolute(&owner.scope, path) != owner.path)
+            });
+            if rebound {
+                reset.insert(path.clone());
+            }
+            !rebound
+        });
+        self.edits.len() != count
+    }
+
     pub fn discard_rebound_inputs(
         &mut self,
         owners: &BTreeMap<&str, BTreeSet<&str>>,
@@ -352,15 +382,29 @@ impl Drafts {
         confirmed: &Value,
         parent: &str,
         replacement: &Value,
-    ) -> Result<(), String> {
+    ) -> Result<BTreeSet<String>, String> {
         let live = self.compose(confirmed.clone())?;
+        // Appending a selection does not replace earlier rows. Keep their
+        // presentation state even though callbacks get a new generation.
+        let reset = match (
+            live.pointer(parent).and_then(Value::as_array),
+            replacement.as_array(),
+        ) {
+            (Some(old), Some(new)) => old
+                .iter()
+                .enumerate()
+                .filter(|(i, row)| !optional_equal(Some(row), new.get(*i)))
+                .map(|(i, _)| format!("{parent}/{i}"))
+                .collect(),
+            _ => BTreeSet::from([parent.to_owned()]),
+        };
         let replaced = |row: &str| {
             covers(parent, row)
                 && !optional_equal(live.pointer(row), replacement.pointer(&row[parent.len()..]))
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
         self.rules.retain(|key, _| !replaced(&key.scope));
-        Ok(())
+        Ok(reset)
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
@@ -381,11 +425,9 @@ impl Drafts {
         let mut target = path.clone();
         for (key, entry) in &self.edits {
             if covers(&path, key) || covers(key, &path) {
-                // A standalone editor may replace this exact value. Never
-                // fold it into a draft originating in a different row.
-                if !(key == &path && scope.is_empty())
-                    && (entry.scope != scope || entry.templates != templates)
-                {
+                // Explicitly writing the same field gives it a new owner.
+                // Never merge nested values from different rows.
+                if key != &path && (entry.scope != scope || entry.templates != templates) {
                     return Err("conflicting row for nested input".into());
                 }
                 if covers(key, &path) {

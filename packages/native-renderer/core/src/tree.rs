@@ -254,18 +254,12 @@ impl Surface {
     }
 
     pub fn input_templates(&self, key: &str) -> Vec<Template> {
-        key.rmatch_indices('/')
-            .filter_map(|(end, _)| self.templates.get(&key[..end]).cloned())
-            .collect()
+        enclosing_templates(&self.templates, key).cloned().collect()
     }
 
     pub fn input_affected(&self, key: &str, affected: impl Fn(&str) -> bool) -> bool {
         self.input_scope(key).is_some_and(&affected)
-            || key.rmatch_indices('/').any(|(end, _)| {
-                self.templates
-                    .get(&key[..end])
-                    .is_some_and(|t| affected(&t.scope))
-            })
+            || enclosing_templates(&self.templates, key).any(|t| affected(&t.scope))
     }
 
     // A reset may revoke callbacks in one branch. Preserve view state on
@@ -456,12 +450,15 @@ struct Builder<'a> {
     remaining: usize,
 }
 
-impl Builder<'_> {
-    fn enclosing_scopes<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
-        key.rmatch_indices('/')
-            .filter_map(|(end, _)| self.templates.get(&key[..end]).map(|t| t.scope.as_str()))
-    }
+fn enclosing_templates<'a>(
+    templates: &'a HashMap<String, Template>,
+    key: &'a str,
+) -> impl Iterator<Item = &'a Template> {
+    key.rmatch_indices('/')
+        .filter_map(|(end, _)| templates.get(&key[..end]))
+}
 
+impl Builder<'_> {
     fn visit(
         &mut self,
         id: &str,
@@ -708,7 +705,7 @@ impl Builder<'_> {
                     }
                 };
                 let scopes: Vec<_> = std::iter::once(scope)
-                    .chain(self.enclosing_scopes(&key))
+                    .chain(enclosing_templates(&self.templates, &key).map(|t| t.scope.as_str()))
                     .filter(|s| !s.is_empty())
                     .collect();
                 let interaction = interaction.filter(|_| {

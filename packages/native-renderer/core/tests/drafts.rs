@@ -1,4 +1,4 @@
-use omochi_renderer_core::{BASIC_CATALOG, Panel};
+use omochi_renderer_core::{BASIC_CATALOG, Node, Panel};
 use serde_json::{Value, json};
 
 fn patch(path: &str, value: Value) -> Value {
@@ -579,6 +579,21 @@ fn a_save_all_button_in_any_row_can_submit_the_whole_edited_list() {
     }
 }
 
+fn occurrence<'a>(root: &'a Node, target: &Value) -> &'a Node {
+    let mut remaining = target["index"].as_u64().unwrap();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node.id == target["id"] {
+            if remaining == 0 {
+                return node;
+            }
+            remaining -= 1;
+        }
+        pending.extend(node.children.iter().rev());
+    }
+    panic!("absent occurrence: {target}");
+}
+
 #[test]
 fn nested_absolute_edits_belong_to_every_enclosing_row() {
     let fixture: Value = serde_json::from_str(include_str!(
@@ -594,14 +609,14 @@ fn nested_absolute_edits_belong_to_every_enclosing_row() {
             .apply(&json!({"version":"1.0","createSurface":surface}))
             .unwrap();
         let edit = &fixture["edit"];
-        let button = fixture["click"]["id"].as_str().unwrap();
+        let button = &fixture["click"];
+        let first = panel.tree("main").unwrap();
         panel
-            .edit("main", edit["id"].as_str().unwrap(), edit["value"].clone())
+            .edit_instance("main", &occurrence(&first, edit).key, edit["value"].clone())
             .unwrap();
         let old = panel.tree("main").unwrap();
-        let row = &old.children[0].children[0];
-        let stale = &row.children[1].key;
-        assert_eq!(row.children[0].props["value"], edit["value"]);
+        let stale = &occurrence(&old, button).key;
+        assert_eq!(occurrence(&old, edit).props["value"], edit["value"]);
         let server = &case["server"];
         panel
             .apply(&patch(
@@ -610,15 +625,15 @@ fn nested_absolute_edits_belong_to_every_enclosing_row() {
             ))
             .unwrap();
         let current = panel.tree("main").unwrap();
-        assert_eq!(
-            current.children[0].children[0].children[0].props["value"],
-            case["display"]
-        );
+        assert_eq!(occurrence(&current, edit).props["value"], case["display"]);
         if case["display"] != edit["value"] {
             assert!(panel.activate_instance("main", stale).is_err());
         }
         assert_eq!(
-            panel.activate("main", button).unwrap().unwrap()["action"]["context"],
+            panel
+                .activate_instance("main", &occurrence(&current, button).key)
+                .unwrap()
+                .unwrap()["action"]["context"],
             case["context"]
         );
     }
@@ -707,10 +722,16 @@ fn a_second_order_cannot_submit_a_draft_owned_by_the_first_order() {
         .unwrap();
     assert!(panel.activate_instance("main", &first[1].key).is_ok());
     assert!(panel.activate_instance("main", &second[1].key).is_err());
-    assert!(
+    panel
+        .edit_instance("main", &second[0].key, json!("for B"))
+        .unwrap();
+    assert!(panel.activate_instance("main", &first[1].key).is_err());
+    assert_eq!(
         panel
-            .edit_instance("main", &second[0].key, json!("for B"))
-            .is_err()
+            .activate_instance("main", &second[1].key)
+            .unwrap()
+            .unwrap()["action"]["context"]["input"],
+        "for B"
     );
 }
 
@@ -750,4 +771,56 @@ fn sdk_delivery_preserves_input_after_every_patch() {
             );
         }
     }
+}
+
+#[test]
+fn a_hidden_template_redirect_discards_its_edit_before_confirmation() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
+    ))
+    .unwrap();
+    let mut surface = fixture["surface"].clone();
+    surface["catalogId"] = json!(BASIC_CATALOG);
+    surface["surfaceId"] = json!("main");
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":surface}))
+        .unwrap();
+    panel.edit("main", "field", json!("for A")).unwrap();
+    let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
+    panel.apply(&update(json!([
+       {"id":"root","component":"Column","children":["confirm"]},
+       {"id":"confirm","component":"Button","child":"label","action":{"event":{"name":"confirm","context":{"input":{"@path":"/selection"}}}}}
+    ]))).unwrap();
+    let input = |p: &Panel| {
+        p.activate("main", "confirm").unwrap().unwrap()["action"]["context"]["input"].clone()
+    };
+    assert_eq!(input(&panel), "for A");
+    panel
+        .apply(&update(json!([
+           {"id":"inner","component":"List","children":{"componentId":"row","path":"/other"}}
+        ])))
+        .unwrap();
+    assert_eq!(input(&panel), "original");
+}
+
+#[test]
+fn appending_a_local_row_keeps_the_first_rows_view() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"]},
+        "components":[
+            {"id":"root","component":"Column","children":["pick","list"]},
+            {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/items"},"variant":"multipleSelection",
+             "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]},
+            {"id":"list","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Column","children":["label"]},
+            {"id":"label","component":"Text","text":{"@path":"."}}]
+    }})).unwrap();
+    let generation = |p: &Panel| p.tree("main").unwrap().children[1].children[0].view_generation;
+    let first = generation(&panel);
+    panel.edit("main", "pick", json!(["A", "B"])).unwrap();
+    assert_eq!(generation(&panel), first);
+    panel.edit("main", "pick", json!(["B"])).unwrap();
+    assert_ne!(generation(&panel), first);
 }

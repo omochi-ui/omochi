@@ -216,7 +216,7 @@ impl Panel {
                     .any(|wire| wire["id"].as_str() == Some(component))
             });
         }
-        let (drafts, reset) = match existing {
+        let (mut drafts, mut reset) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
                 let (candidate, reset) = s.drafts.server(
@@ -232,6 +232,15 @@ impl Panel {
             Some(s) => (s.drafts.clone(), BTreeSet::new()),
             None => (drafts::Drafts::default(), BTreeSet::new()),
         };
+        if let (Some(old), Some(batch)) = (existing, body["components"].as_array())
+            && drafts.discard_rebound_templates(batch, &mut reset)
+        {
+            drafts.prune_scopes(
+                snapshot.data_model(id).unwrap_or(&json!({})),
+                &old.drafts,
+                &mut reset,
+            )?;
+        }
         let generation = existing
             .filter(|s| !s.revokes_callbacks(&reset))
             .map_or(state.next_generation, |s| s.generation);
@@ -427,13 +436,14 @@ impl PanelHandle {
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
             if s.replaces_rows(path, scope) {
                 generation = state.next_generation;
-                reset.insert(path.clone());
-                drafts.discard_replaced_rows(confirmed, path, &value)?;
-                local.retain(|key, _| !s.input_affected(key, |base| drafts::covers(path, base)));
+                reset = drafts.discard_replaced_rows(confirmed, path, &value)?;
             }
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if generation != s.generation {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset)?;
+                local.retain(|key, _| {
+                    !s.input_affected(key, |base| drafts::invalidated(&reset, base))
+                });
             }
         } else {
             local.insert(key.to_owned(), (id.clone(), value));
