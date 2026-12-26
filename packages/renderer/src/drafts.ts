@@ -110,32 +110,42 @@ function remember(
   path: string,
   value: unknown,
 ) {
-  if (equal(base.get(path), value)) {
+  const original = base.get<unknown>(path);
+  if (equal(original, value)) {
     edits.delete(path);
     return;
   }
-  const original = base.get<unknown>(path);
   let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
-  // Keep the list shape, but share unchanged entries with the detached
-  // server baseline and charge only the privately retained payload.
-  if (Array.isArray(value) && Array.isArray(original)) {
-    for (const [i, item] of value.entries()) {
-      if (i < original.length && equal(item, original[i]))
-        bytes -= measureJson(item, 'literal').byteSize;
+  // Reuse every unchanged subtree of the detached baseline, including
+  // siblings nested inside list selections. Do not retain old baselines.
+  function retain(next: unknown, old: unknown): unknown {
+    if (equal(next, old)) {
+      bytes -= measureJson(next, 'literal').byteSize;
+      return old;
     }
+    if (Array.isArray(next))
+      return next.map((child, i) =>
+        retain(child, Array.isArray(old) ? old[i] : undefined),
+      );
+    if (next && typeof next === 'object')
+      return Object.fromEntries(
+        Object.entries(next).map(([key, child]) => [
+          key,
+          retain(
+            child,
+            old && typeof old === 'object' && Object.hasOwn(old, key)
+              ? (old as Record<string, unknown>)[key]
+              : undefined,
+          ),
+        ]),
+      );
+    return next;
   }
+  const stored = retain(value, original);
   let total = bytes;
   for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
   if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
     throw new SessionFault('CapacityExceeded');
-  const stored =
-    Array.isArray(value) && Array.isArray(original)
-      ? value.map((item, i) =>
-          i < original.length && equal(item, original[i])
-            ? original[i]
-            : materializeJson(item, 'literal'),
-        )
-      : materializeJson(value, 'literal');
   edits.set(path, { value: stored, bytes });
 }
 
@@ -151,6 +161,44 @@ function nested(value: unknown, suffix: string, next: unknown) {
     'literal',
   );
   return (plan.materialize() as { value: unknown }).value;
+}
+
+// When a leaf update makes two anonymous rows identical either position
+// could represent the old record. Invalidate both, regardless of patch order.
+function ambiguousRows(before: DataModel, path: string, value: unknown) {
+  const rows = new Set<string>();
+  let prefix = '';
+  for (const key of path.split('/').filter(Boolean)) {
+    const siblings = before.get<unknown>(prefix);
+    const parent = prefix;
+    prefix += '/' + key;
+    if (!Array.isArray(siblings) || siblings.length < 2) continue;
+    const row = before.get<unknown>(prefix);
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      ('id' in row &&
+        (typeof row.id === 'string' || typeof row.id === 'number'))
+    )
+      continue;
+    const suffix = path.slice(prefix.length);
+    const updated = overlay(
+      before,
+      new Map([[path, { value: value ?? undefined, bytes: 0 }]]),
+    );
+    let next = updated;
+    for (const part of dataPath(prefix, true))
+      next = (next as Record<string, unknown>)[part];
+    if (!suffix || equal(row, next)) continue;
+    for (const [index, other] of siblings.entries()) {
+      if (String(index) !== key && equal(next, other)) {
+        rows.add(prefix);
+        rows.add(parent + '/' + index);
+      }
+    }
+  }
+  return rows;
 }
 
 const states = new WeakMap<DataModel, SurfaceDrafts>();
@@ -298,8 +346,22 @@ class SurfaceDrafts {
     if (confirmed && confirmed.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
-    const affected = affectedPath(update, old, value);
-    const invalidates = (path: string) => covers(affected, path);
+    const affected =
+      update.endsWith('/id') && this.model.get(update) !== old.get(update)
+        ? update.slice(0, update.lastIndexOf('/'))
+        : affectedPath(update, old, value);
+    const ambiguous =
+      update && (this.base || this.fields.size)
+        ? ambiguousRows(old, update, value)
+        : new Set<string>();
+    const invalidates = (path: string) => {
+      if (covers(affected, path)) return true;
+      while (ambiguous.size && path) {
+        if (ambiguous.has(path)) return true;
+        path = path.slice(0, path.lastIndexOf('/'));
+      }
+      return false;
+    };
     const edits = new Map(this.edits);
     let ancestor: string | undefined;
     for (const key of edits.keys()) {
@@ -332,6 +394,11 @@ class SurfaceDrafts {
           ? new DataModel(confirmed.materialize() as Record<string, unknown>)
           : undefined;
       const root = projected.materialize();
+      if (base)
+        for (const [key, edit] of edits) {
+          if (key !== ancestor && edit.value && typeof edit.value === 'object')
+            remember(edits, base, key, edit.value);
+        }
       if (base && ancestor !== undefined) {
         let current = root;
         for (const part of dataPath(ancestor, true))

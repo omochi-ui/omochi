@@ -308,5 +308,111 @@
       }
     ],
     "inputPath": "/note"
+  },
+  {
+    "name": "ambiguous anonymous rows 0",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/0/n", "value": 2 },
+        "confirmed": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 2, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "ambiguous anonymous rows 1",
+    "initial": {
+      "items": [
+        { "n": 1, "note": "x" },
+        { "n": 2, "note": "x" }
+      ]
+    },
+    "steps": [
+      {
+        "edit": { "path": "/items/1/note", "value": "draft" },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 2, "note": "draft" }
+          ]
+        }
+      },
+      {
+        "server": { "path": "/items/1/n", "value": 1 },
+        "confirmed": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        },
+        "display": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        },
+        "input": {
+          "items": [
+            { "n": 1, "note": "x" },
+            { "n": 1, "note": "x" }
+          ]
+        }
+      }
+    ]
   }
 ]

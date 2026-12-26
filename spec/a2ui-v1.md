@@ -138,7 +138,8 @@ that disappear. Deletion removes local-only containers but preserves
 server siblings and explicit nulls. Replacing a root clears all drafts.
 Changing a record's confirmed string or numeric id invalidates edits for
 that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
-position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches, and
+position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
+makes two anonymous records identical, invalidate edits on both. Always
 use the full confirmed row to check a reconnect. A map key identifies its
 row. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative

@@ -30,7 +30,8 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
 class ActionVersion {
   constructor(
     readonly current: () => boolean,
-    readonly alias: string,
+    readonly shifted: number,
+    readonly button: number,
   ) {}
 }
 
@@ -38,21 +39,22 @@ export const actionVersion = createFunctionImplementation(
   {
     name: 'omochiActionVersion',
     returnType: 'any',
-    schema: z.object({ alias: z.string() }),
+    schema: z.object({ shifted: z.number(), button: z.number() }),
   },
-  ({ alias }, context) =>
-    new ActionVersion(draftsFor(context.dataModel).capture(), alias),
+  ({ shifted, button }, context) =>
+    new ActionVersion(draftsFor(context.dataModel).capture(), shifted, button),
 );
 
-export function currentAction(context: Record<string, unknown>) {
+let nextButton = 0;
+export function currentAction(
+  context: Record<string, unknown>,
+  currentButton?: number,
+) {
   const stamp = context[0];
   if (!(stamp instanceof ActionVersion)) return true;
-  delete context[0];
-  if (stamp.alias) {
-    context[0] = context[stamp.alias];
-    delete context[stamp.alias];
-  }
-  return stamp.current();
+  for (let i = 0; i < stamp.shifted; i++) context[i] = context[i + 1];
+  delete context[stamp.shifted];
+  return (!stamp.button || currentButton === stamp.button) && stamp.current();
 }
 
 // Web Core can coerce an absent argument to a default before an action is
@@ -94,6 +96,7 @@ export function guardActionInput(
   action: object,
   catalogId: string,
   functions: ReadonlyMap<string, unknown>,
+  button = false,
 ) {
   const { event, functionCall } = action as {
     event?: { context?: Record<string, unknown>; userMessage?: unknown };
@@ -167,18 +170,17 @@ export function guardActionInput(
     ('@path' in summary || '@call' in summary)
       ? binding(guard(summary))
       : summary;
-  if (calls) {
-    // Object.entries always visits integer keys before ordinary strings.
-    // Reserve the first slot, moving a literal user key out of its way.
-    let alias = '';
-    if (context && Object.hasOwn(context, '0')) {
-      alias = '_omochiVersion';
-      while (Object.hasOwn(context, alias)) alias += '_';
-      context[alias] = context[0];
-    }
-    context = {
-      ...context,
-      0: { '@call': actionVersion.name, catalogId, args: { alias } },
+  if (calls || button) {
+    // Integer names are evaluated first. Shift the contiguous prefix one
+    // place, preserving both expression order and all caller-supplied names.
+    context ??= {};
+    let shifted = 0;
+    while (Object.hasOwn(context, shifted)) shifted++;
+    for (let i = shifted; i > 0; i--) context[i] = context[i - 1];
+    context[0] = {
+      '@call': actionVersion.name,
+      catalogId,
+      args: { shifted, button: button ? ++nextButton : 0 },
     };
     changed = true;
   }
