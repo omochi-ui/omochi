@@ -8,44 +8,48 @@ export function validCheckPattern(pattern: unknown): boolean {
   // Escapes and character classes are atoms, even when they contain '+'.
   // Use fixed-width hex escapes across engines. A hyphen may be
   // escaped only inside a class. Escaped brackets never change scope.
+  const tokens: string[] = [];
   let classStart = -1;
-  let inClass = false;
-  const escapes =
-    /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?/gsu;
-  for (const match of pattern.matchAll(escapes)) {
+  let contentStart = -1;
+  // Read each class once, including its escaped delimiters. Both checks
+  // below use the same atom boundaries.
+  const parts =
+    /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\(\?[:!=]?|(?:[+*?]|\{\d+(?:,\d*)?\})\??|./gsu;
+  for (const match of pattern.matchAll(parts)) {
     const [token, escape] = match;
+    const start = match.index;
     if (token.startsWith('[')) {
-      if (inClass) return false;
-      inClass = true;
-      classStart = match.index + token.length;
-    } else if (token === ']') {
-      if (!inClass) return false;
-      inClass = false;
-    } else if (
-      inClass &&
-      (token === '&&' ||
-        token === '---' ||
-        (token === '--' && match.index !== classStart))
-    )
-      return false;
-    else if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
-    else if (
+      if (classStart !== -1) return false;
+      classStart = start;
+      contentStart = start + token.length;
+      continue;
+    }
+    if (token === ']') {
+      if (classStart === -1 || start === contentStart) return false;
+      tokens.push(pattern.slice(classStart, start + 1));
+      classStart = -1;
+      continue;
+    }
+    if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
+    if (
       escape &&
       !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
-      !(escape === '-' && inClass)
+      !(escape === '-' && classStart !== -1)
+    )
+      return false;
+    if (classStart === -1) tokens.push(token);
+    else if (
+      pattern.startsWith('&&', start) ||
+      pattern.startsWith('---', start) ||
+      (start !== contentStart && pattern.startsWith('--', start))
     )
       return false;
   }
-  const atoms = /\\.|\[(?:\\.|[^\]\\])*\]/gu;
-  for (const [atom] of pattern.matchAll(atoms))
-    if (atom === '[]' || atom === '[^]') return false;
-  const syntax = pattern.replace(atoms, 'x');
   // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
   const groups = [false];
   let closed = false;
   let quantified = false;
-  const tokens = /\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|./gsu;
-  for (const [token, min, range] of syntax.matchAll(tokens)) {
+  for (const token of tokens) {
     const repeat = '*+?{'.includes(token[0]);
     if (token === '(?') return false;
     if (token.startsWith('(')) groups.push(false);
@@ -54,6 +58,7 @@ export function validCheckPattern(pattern: unknown): boolean {
       groups[groups.length - 1] ||= closed;
     } else if (repeat) {
       if (quantified || token === '{') return false;
+      const [, min, range] = /^\{([0-9]+)(,[0-9]*)?\}/.exec(token) ?? [];
       const upper = range === undefined ? min : range.slice(1);
       const max = token[0] === '?' ? 1 : upper ? Number(upper) : Infinity;
       if (Number(min) > 65535 || Number(upper) > 65535 || (closed && max > 1))
@@ -63,12 +68,12 @@ export function validCheckPattern(pattern: unknown): boolean {
     if (token !== ')') closed = false;
     quantified = repeat;
   }
-  return safeRepeats(pattern);
+  return safeRepeats(pattern, tokens);
 }
 
 // The input has already passed the bounded syntax check. Test character
 // classes only against single code points at interval boundaries.
-function safeRepeats(pattern: string) {
+function safeRepeats(pattern: string, tokens: string[]) {
   // Include both sides of every non-ASCII \s interval, even when
   // neither character appears literally in the declaration.
   const points = new Set([
@@ -98,10 +103,6 @@ function safeRepeats(pattern: string) {
     points.add(n);
     if (n < 0x10ffff) points.add(n + 1);
   }
-  const tokens =
-    pattern.match(
-      /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|./gsu,
-    ) ?? [];
   const overlap = (a: Set<number>, b: Set<number>) =>
     [...a].some((n) => b.has(n));
   let i = 0,
