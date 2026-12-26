@@ -313,6 +313,46 @@ test('direct TextField declarations require a value', () => {
   assert.equal(missing.value, undefined);
 });
 
+test('a missing slot index is rejected before a JSON round trip or diff commit', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const render = (index: number) =>
+    r.render({
+      ...declaration,
+      root: {
+        key: 'root',
+        component: 'Column',
+        props: {},
+        slots: [
+          {
+            kind: 'single',
+            path: '/children/' + index,
+            nodes: [{ key: 'a', component: 'Text', props: { text: 'A' } }],
+          },
+        ],
+      },
+    });
+  assert.throws(() => render(1), DeclarationError);
+  const messages = render(0);
+  const snapshot = new A2uiSnapshot();
+  for (const message of JSON.parse(JSON.stringify(messages)))
+    snapshot.apply(message);
+  assert.deepEqual(render(0), []);
+  const replay = snapshot.messages();
+  const children = new Array(2);
+  children[1] = 'x61';
+  assert.throws(() =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [{ id: 'root', component: 'Column', children }],
+      },
+    }),
+  );
+  assert.deepEqual(snapshot.messages(), replay);
+});
+
 test('a rejected Basic declaration leaves the pending data change for retry', () => {
   const { declaration } = fixture('basic');
   const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');

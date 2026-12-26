@@ -146,6 +146,16 @@ function canBeBoolean(value: unknown): boolean {
   );
 }
 
+// Keep relative paths distinct until a template provides their row scope.
+// Split before decoding so an escaped slash remains part of a key.
+function mergePath(path: string): string {
+  const parts = path.split('/').filter(Boolean);
+  if (path.startsWith('/')) return parts.length ? '/' + parts.join('/') : '';
+  return parts.length && !(parts.length === 1 && parts[0] === '.')
+    ? './' + parts.join('/')
+    : '.';
+}
+
 // A shallow merge must be able to supply one boolean valid property.
 // Paths and extension functions have unknown keys until evaluation.
 function canMergeValidationResult(args: unknown): boolean {
@@ -171,7 +181,7 @@ function canMergeValidationResult(args: unknown): boolean {
       if (nonConditionCalls.has(call) || booleanCalls.has(call)) return false;
       extension = true;
     } else if (typeof item['@path'] === 'string') {
-      const path = item['@path'];
+      const path = mergePath(item['@path']);
       paths.set(path, (paths.get(path) ?? 0) + 1);
     } else {
       for (const [key, value] of Object.entries(item)) {
@@ -182,13 +192,26 @@ function canMergeValidationResult(args: unknown): boolean {
           record(value) &&
           typeof value['@path'] === 'string'
         )
-          validPath = value['@path'];
+          validPath = mergePath(value['@path']);
         keys.add(key);
       }
     }
   }
-  if (validPath !== undefined && (validPath === '/' || paths.has(validPath)))
-    return false;
+  if (validPath !== undefined) {
+    if (!validPath) return false;
+    for (const [path, count] of paths) {
+      if (path === validPath || path.startsWith(validPath + '/')) return false;
+      // Reading /result/valid forces /result to contribute the same key.
+      if (validPath.startsWith(path + '/')) {
+        const key = validPath.slice(path.length + 1).split('/', 1)[0]!;
+        if (
+          count > 1 ||
+          keys.has(key.replaceAll('~1', '/').replaceAll('~0', '~'))
+        )
+          return false;
+      }
+    }
+  }
   return extension || keys.has('valid') || [...paths.values()].includes(1);
 }
 
@@ -397,12 +420,39 @@ function childId(value: unknown) {
   return typeof value === 'string' && identifier.test(value);
 }
 function validChildren(value: unknown) {
-  return Array.isArray(value)
-    ? value.every(childId)
-    : record(value) &&
-        Object.keys(value).length === 2 &&
-        childId(value.componentId) &&
-        typeof value.path === 'string';
+  if (Array.isArray(value)) {
+    // for..of visits holes, which JSON would serialize as invalid null IDs.
+    for (const child of value) if (!childId(child)) return false;
+    return true;
+  }
+  return (
+    record(value) &&
+    Object.keys(value).length === 2 &&
+    childId(value.componentId) &&
+    typeof value.path === 'string'
+  );
+}
+
+// Basic applies date, time or date-time formats to literal bounds only.
+function validClockBound(value: unknown): boolean {
+  if (typeof value !== 'string') return expression(value);
+  let time = value;
+  if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
+    const date = value.slice(0, 10);
+    const parsed = new Date(date);
+    if (
+      date.startsWith('0000') ||
+      !Number.isFinite(parsed.valueOf()) ||
+      parsed.toISOString().slice(0, 10) !== date
+    )
+      return false;
+    if (value.length === 10) return true;
+    if (!/[Tt ]/.test(value[10]!)) return false;
+    time = value.slice(11);
+  }
+  return /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+    time,
+  );
 }
 
 function validBasicProperties(kind: string, node: Record<string, unknown>) {
@@ -481,7 +531,7 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
         ['enableDate', 'enableTime'].every(
           (k) => !(k in node) || typeof node[k] === 'boolean',
         ) &&
-        ['min', 'max'].every((k) => !(k in node) || stringValue(node[k]))
+        ['min', 'max'].every((k) => !(k in node) || validClockBound(node[k]))
       );
     case 'CheckBox':
       return booleanValue(v);

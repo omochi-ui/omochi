@@ -408,6 +408,14 @@ def _can_be_boolean(value: Any) -> bool:
     )
 
 
+def _merge_path(path: str) -> tuple[str, ...]:
+    # Separate relative paths until we know the template scope.
+    parts = tuple(p.replace("~1", "/").replace("~0", "~") for p in path.split("/") if p)
+    if path.startswith("/"):
+        return ("/", *parts)
+    return (".",) if parts == (".",) else (".", *parts)
+
+
 def _non_condition_call(condition: dict[str, Any]) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
@@ -416,7 +424,7 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
     pending = [condition]
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
-    paths: Counter[str] = Counter()
+    paths: Counter[tuple[str, ...]] = Counter()
     valid_path = None
     extension = False
     while pending:
@@ -438,7 +446,7 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
                 return True
             extension = True
         elif isinstance(item.get("@path"), str):
-            paths[item["@path"]] += 1
+            paths[_merge_path(item["@path"])] += 1
         else:
             if not keys.isdisjoint(item) or (
                 "valid" in item and not _can_be_boolean(item["valid"])
@@ -447,8 +455,16 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
             if isinstance(item.get("valid"), dict):
                 valid_path = item["valid"].get("@path")
             keys.update(item)
-    if isinstance(valid_path, str) and (valid_path == "/" or valid_path in paths):
-        return True
+    if isinstance(valid_path, str):
+        source = _merge_path(valid_path)
+        if source == ("/",):
+            return True
+        for path, count in paths.items():
+            if path[: len(source)] == source:
+                return True
+            # The source forces this operand to contain its next key.
+            if source[: len(path)] == path and (count > 1 or source[len(path)] in keys):
+                return True
     return not extension and "valid" not in keys and 1 not in paths.values()
 
 
