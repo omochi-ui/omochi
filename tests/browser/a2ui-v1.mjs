@@ -261,6 +261,75 @@ try {
     assert.equal(events().length, 1, id);
     return events()[0].action.context;
   };
+  // A partially typed native date and an empty date both serialize as ''.
+  // Drive the segmented control with real keys so Chromium sets badInput.
+  const dateInput = "document.querySelector('input[type=date]')";
+  const dateForm = (name, enableTime, day) => {
+    create({
+      dataModel: { day },
+      components: [
+        { id: 'root', component: 'Column', children: ['date', 'save'] },
+        {
+          id: 'date',
+          component: 'DateTimeInput',
+          enableDate: true,
+          enableTime,
+          value: { '@path': '/day' },
+        },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: { event: { name, context: { input: { '@path': '/day' } } } },
+        },
+        { id: 'label', component: 'Text', text: name },
+      ],
+    });
+    return waitFor(
+      `${dateInput}?.value === ${JSON.stringify(day)} && document.querySelector('button')?.innerText === ${JSON.stringify(name)}`,
+    );
+  };
+  const press = async (key, windowsVirtualKeyCode) => {
+    const digit = key.length === 1;
+    for (const type of ['keyDown', 'keyUp']) {
+      await tab.command('Input.dispatchKeyEvent', {
+        type,
+        key,
+        windowsVirtualKeyCode,
+        code: digit ? 'Digit' + key : key,
+        ...(digit && type === 'keyDown' ? { text: key } : {}),
+      });
+    }
+  };
+  const beforeDates = sent.length;
+  for (const enableTime of [false, true]) {
+    const name = enableTime ? 'combined' : 'dateOnly';
+    await dateForm(name, enableTime, '');
+    assert.deepEqual(await clickSave(name + ' empty'), { input: '' });
+    await tab.evaluate(`${dateInput}.focus()`);
+    await press('1', 49);
+    await press('2', 50);
+    await tab.evaluate("document.querySelector('button').focus()");
+    assert.equal(await tab.evaluate(`${dateInput}.validity.badInput`), true);
+    await tab.evaluate("document.querySelector('button').click()");
+  }
+  await dateForm('clearDate', false, '2026-12-21');
+  await tab.evaluate(`${dateInput}.focus()`);
+  for (let i = 0; i < 3; i++) {
+    if (i) await press('ArrowRight', 39);
+    await press('Delete', 46);
+  }
+  await tab.evaluate("document.querySelector('button').focus()");
+  assert.deepEqual(await clickSave('cleared'), { input: '' });
+  // The clear action is a socket barrier for both blocked clicks.
+  assert.deepEqual(
+    sent
+      .slice(beforeDates)
+      .filter((m) => m.action)
+      .map((m) => m.action.name),
+    ['dateOnly', 'combined', 'clearDate'],
+  );
+
   const valueAt = (index) =>
     `document.querySelectorAll("input")[${index}]?.value`;
   for (const { name, server, display, context } of ownership.cases) {
