@@ -340,7 +340,7 @@ fn properties(
 
 // Preserve Unicode literals and ranges. Restrict only the shorthand
 // escapes to their Web Core definitions, including inside a class.
-fn web_pattern(token: &str) -> std::borrow::Cow<'_, str> {
+fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
     use regex::Regex;
     use std::sync::LazyLock;
     static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]").unwrap());
@@ -351,6 +351,7 @@ fn web_pattern(token: &str) -> std::borrow::Cow<'_, str> {
             m[0].to_owned()
         }
         r"\b" if in_class => r"\x08".to_owned(),
+        escape if !expand_classes => escape.to_owned(),
         r"\w" => "[A-Za-z0-9_]".to_owned(),
         r"\W" => "[^A-Za-z0-9_]".to_owned(),
         r"\d" => "[0-9]".to_owned(),
@@ -470,10 +471,12 @@ fn valid_pattern(pattern: &str) -> bool {
         return false;
     }
     // Parse the syntax without expanding counted repeats into a matcher.
+    // Keep \d, \s and \w intact here so the parser rejects them as range
+    // endpoints. Expanding them into nested classes would hide invalid ranges.
     // Rust has no lookahead operator. Only individual atoms are compiled below.
     regex_syntax::Parser::new()
         .parse(
-            &web_pattern(pattern)
+            &web_pattern(pattern, false)
                 .replace("(?=", "(?:")
                 .replace("(?!", "(?:"),
         )
@@ -502,7 +505,7 @@ fn safe_repeats(pattern: &str) -> bool {
         if token == "." {
             return Regex::new(r"[^\n\r\u2028\u2029]").ok();
         }
-        Regex::new(&web_pattern(token)).ok()
+        Regex::new(&web_pattern(token, true)).ok()
     }
     for n in pattern.chars().map(u32::from).chain(
         HEX.find_iter(pattern)

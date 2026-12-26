@@ -250,6 +250,42 @@
         "value": {
           "path": "/input"
         },
+        "validationRegexp": "^[\\d\\s-]+$",
+        "label": "Phone"
+      }
+    },
+    "expected": [
+      {
+        "component": "TextField",
+        "id": "root",
+        "value": {
+          "@path": "/input"
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "regex",
+              "args": {
+                "pattern": "^[\\d\\s-]+$",
+                "value": {
+                  "@path": "/input"
+                }
+              }
+            }
+          }
+        ],
+        "label": "Phone"
+      }
+    ]
+  },
+  {
+    "root": {
+      "key": "root",
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
         "validationRegexp": "^\\\\A[^0-9]+$",
         "label": "Literal backslash"
       }
