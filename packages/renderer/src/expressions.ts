@@ -45,7 +45,7 @@ export const actionVersion = createFunctionImplementation(
       shifted: z.number(),
       button: z.number(),
       mount: z.number(),
-      reads: z.array(z.string()),
+      reads: z.array(z.string().nullable()),
     }),
   },
   ({ shifted, button, mount, reads }, context) =>
@@ -81,16 +81,16 @@ export function renewButtons(components: Iterable<ComponentModel>) {
   }
 }
 
-function interpolationReads(value: unknown, reads: Set<string>) {
+function interpolationReads(value: unknown, reads: Set<string | null>) {
   if (typeof value !== 'string') {
-    reads.add('/');
+    reads.add(null);
     return;
   }
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
     // Embedded calls may read several paths.
-    reads.add(end < 0 || !path || path.includes('(') ? '/' : path);
+    reads.add(end < 0 || !path || path.includes('(') ? null : path);
   }
 }
 
@@ -156,7 +156,7 @@ export function guardActionInput(
     functionCall?: object;
   };
   let changed = false;
-  const reads = new Set<string>();
+  const reads = new Set<string | null>();
   let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;

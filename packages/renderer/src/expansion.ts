@@ -1,4 +1,4 @@
-import { currentAction } from './expressions.js';
+import { currentAction, renewButtons } from './expressions.js';
 import { draftsFor } from './drafts.js';
 import {
   DataContext,
@@ -223,7 +223,7 @@ export function guardTemplateData<T extends ComponentApi>(
   }
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
-    const apply = (replacement?: unknown) => {
+    const apply = (replacement?: unknown, remount = false) => {
       if (replacement !== undefined) {
         path = '/';
         value = replacement;
@@ -234,7 +234,9 @@ export function guardTemplateData<T extends ComponentApi>(
         );
         return candidate.set(path, value, preserveNull);
       });
-      return set(path, value, preserveNull);
+      const updated = set(path, value, preserveNull);
+      if (remount) renewButtons(surface.componentsModel.values);
+      return updated;
     };
     return surface.protocolVersion === '1.0'
       ? draftsFor(model).write(path, value, preserveNull, apply)

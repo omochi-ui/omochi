@@ -1779,3 +1779,82 @@ test('reject a template rebind before committing an oversized projection', (t) =
   expect(surface.dataModel.get('/selection')).toBe('small');
   expect(drafts.size).toBe(2);
 });
+
+test('computed interpolation cannot claim a whole-list save', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const initial = structuredClone(ownership.surface);
+  initial.dataModel.orders.push({ id: 'B' });
+  initial.dataModel.template = '${/orders/0/note}';
+  initial.components.find(
+    (c: { id: string }) => c.id === 'save',
+  ).action.event.context = {
+    input: {
+      '@call': 'formatString',
+      args: { value: { '@path': '/template' } },
+    },
+  };
+  renderer.apply([{ version, createSurface: { ...main, ...initial } }]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const editor = new ComponentContext(surface, 'field', '/orders/0');
+  t.after(
+    draftsFor(surface.dataModel).bindEditor(editor.dataContext, [
+      { template: 'root', binding: '/orders', row: '/orders/0' },
+    ]),
+  );
+  editor.dataContext.set('note', 'for A');
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'save', '/orders/1'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(0);
+});
+
+test('local replacements and template changes revoke old row closures', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  renderer.apply([
+    { version, createSurface: { ...main, ...ownership.surface } },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const button = () => {
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'save', '/options/0'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    return binder.snapshot.action;
+  };
+  const first = button();
+  surface.dataModel.set('/orders', [{ id: 'C' }]);
+  await first();
+  expect(sent).toHaveLength(0);
+  const second = button();
+  renderer.apply([
+    {
+      version,
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            component: 'List',
+            id: 'root',
+            children: { componentId: 'inner', path: '/other' },
+          },
+        ],
+      },
+    },
+  ]);
+  await second();
+  expect(sent).toHaveLength(0);
+});

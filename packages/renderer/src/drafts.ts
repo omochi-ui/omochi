@@ -70,7 +70,7 @@ function sameRows(a: Owners, b: Owners) {
 
 function foreignInput(
   context: DataContext,
-  reads: string[],
+  reads: (string | null)[],
   edits: Map<string, Draft>,
 ) {
   if (!edits.size || !reads.length) return false;
@@ -80,14 +80,21 @@ function foreignInput(
   if (!rows.length) return false;
   rows.reverse();
   for (const read of reads) {
-    const path = pointer(context.resolvePath(read));
+    // An unknown dependency (computed interpolation) cannot claim
+    // the whole-list exception merely because it might read any path.
+    const path = read === null ? '' : pointer(context.resolvePath(read));
     for (const [key, edit] of edits) {
       if (!covers(path, key) && !covers(key, path)) continue;
       for (const [index, { row }] of edit.owners.entries()) {
         const reader = rows[index];
         if (reader === undefined || reader === row) continue;
         // A whole-list save carries each input under its own row.
-        if (!covers(path, reader) || !covers(path, row) || !covers(row, key))
+        if (
+          read === null ||
+          !covers(path, reader) ||
+          !covers(path, row) ||
+          !covers(row, key)
+        )
           return true;
       }
     }
@@ -405,7 +412,7 @@ class SurfaceDrafts {
     });
   }
 
-  capture(context: DataContext, reads: string[]) {
+  capture(context: DataContext, reads: (string | null)[]) {
     const version = this.version;
     const ready = this.ready && !foreignInput(context, reads, this.edits);
     return () => ready && this.ready && version === this.version;
@@ -448,7 +455,7 @@ class SurfaceDrafts {
     path: string,
     value: unknown,
     preserveNull: boolean | undefined,
-    apply: (replacement?: unknown) => DataModel,
+    apply: (replacement?: unknown, remount?: boolean) => DataModel,
   ) {
     if (this.installingRoot && path === '/') {
       this.installingRoot = false;
@@ -533,6 +540,10 @@ class SurfaceDrafts {
           : patch?.createsGaps
             ? patch.materialize()
             : undefined,
+        discarded ||
+          Array.isArray(previous) ||
+          Array.isArray(value) ||
+          Array.isArray(this.model.get(parentPath(target))),
       );
       this.liveBytes = restore ? undefined : bytes;
       this.resetFields(fields);

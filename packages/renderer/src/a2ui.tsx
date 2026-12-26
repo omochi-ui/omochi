@@ -20,7 +20,7 @@ import {
   prepareSurfaceMessage,
 } from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
-import { assertResolvedInput } from './expressions.js';
+import { assertResolvedInput, renewButtons } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -251,6 +251,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
                 { ...message, updateComponents: { ...update, components } },
               ]);
               drafts.changed(plan);
+              renewButtons(surface.componentsModel.values);
             } else processor.processMessages([message]);
           } else if (
             'updateDataModel' in message &&
