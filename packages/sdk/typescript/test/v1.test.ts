@@ -388,7 +388,7 @@ test('a missing slot index is rejected before a JSON round trip or diff commit',
     snapshot.apply(message);
   assert.deepEqual(render(0), []);
   const replay = snapshot.messages();
-  const children = new Array(2);
+  const children: string[] = [];
   children[1] = 'x61';
   assert.throws(() =>
     snapshot.apply({
