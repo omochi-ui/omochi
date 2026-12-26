@@ -1,0 +1,19 @@
+[
+  { "component": "Leaf", "id": "x61", "text": "A" },
+  {
+    "component": "Panel",
+    "id": "x62",
+    "direct": "x61",
+    "bundled": "x61",
+    "pointer": "x61",
+    "plain": "a",
+    "binding": { "@path": "/name" },
+    "summary": { "@call": "required", "args": { "value": { "@path": "/name" } } },
+    "maybe": null,
+    "options": {
+      "pick.*~": [{ "@path": "/nested" }],
+      "byName": { "chosen": { "@call": "required", "args": { "value": { "@path": "/name" } } } }
+    },
+    "checks": { "@path": "/ordinary", "path": "/literal" }
+  }
+]

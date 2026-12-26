@@ -146,6 +146,30 @@ def check(checker: str, directory: Path) -> None:
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="omochi-catalog-typing-") as temporary:
+        scoped = Path(temporary) / "scoped-values"
+        scoped.mkdir()
+        subprocess.run(
+            [
+                str(CLI),
+                "generate",
+                "catalog",
+                "--catalog",
+                str(ROOT / "spec/fixtures/catalog-scoped-values/catalog.json"),
+                "--python",
+                str(scoped / "catalog.py"),
+            ],
+            check=True,
+        )
+        (scoped / "positive.py").write_text(
+            (ROOT / "tests/native/fixtures/catalog-scoped-values.py").read_text()
+        )
+        (scoped / "negative.py").write_text(
+            "from catalog import PanelProps\n"
+            'invalid: PanelProps = {"binding": None}  # error: missing required fields\n'
+        )
+        for checker in ("mypy", "pyright"):
+            check(checker, scoped)
+
         rejected = Path(temporary) / "reserved-key"
         rejected.mkdir()
         outputs = [
