@@ -222,7 +222,6 @@ fn schemas(key: &str, value: &Value) -> Schemas {
 }
 
 // Resolve relative resource names against the containing schema's URI.
-// A URI is only an index key here; file reads still use the original path.
 fn resource_id(base: &str, name: &str) -> String {
     let name = name.trim_end_matches('#');
     if url::Url::parse(name).is_ok() {
@@ -344,11 +343,24 @@ impl<'a> Document<'a> {
                 if file.starts_with("http:") || file.starts_with("https:") {
                     bail!("unresolved schema reference {reference}");
                 }
-                path = self
-                    .path
-                    .parent()
-                    .context("schema document has no parent directory")?
-                    .join(file)
+                // A bundled file resource can change the base directory.
+                // For symbolic IDs keep looking for vendored files beside
+                // the document, without fetching the remote resource.
+                let local = match url::Url::parse(&id) {
+                    Ok(uri) if uri.scheme() == "file" => {
+                        if uri.has_host() {
+                            bail!("non-local schema reference {reference}");
+                        }
+                        uri.to_file_path()
+                            .map_err(|_| anyhow::anyhow!("invalid schema file URI: {id}"))?
+                    }
+                    _ => self
+                        .path
+                        .parent()
+                        .context("schema document has no parent directory")?
+                        .join(file),
+                };
+                path = local
                     .canonicalize()
                     .with_context(|| format!("unresolved schema reference {reference}"))?;
                 external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
@@ -1734,6 +1746,40 @@ mod tests {
         });
         let resolved = resolve(&input, Path::new("input.json")).unwrap();
         assert_eq!(resolved["properties"]["label"]["type"], "string");
+    }
+
+    #[test]
+    fn external_refs_follow_the_bundled_file_resource_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let schemas = dir.path().join("schemas");
+        std::fs::create_dir(&schemas).unwrap();
+        std::fs::write(dir.path().join("target.json"), r#"{"type":"string"}"#).unwrap();
+        std::fs::write(schemas.join("target.json"), common_ref("Child").to_string()).unwrap();
+        let catalog = json!({
+            "$defs": {"card": {
+                "$id":"schemas/card.json",
+                "properties":{"target":{"$ref":"target.json"}}
+            }},
+            "components": {
+                "Card":{"$ref":"schemas/card.json"},
+                "Direct":{"properties":{"target":{"$ref":"target.json"}}}
+            }
+        });
+        let resolved = resolve(&catalog, &dir.path().join("catalog.json")).unwrap();
+        let components = &resolved["components"];
+        assert_eq!(
+            components["Card"]["properties"]["target"],
+            common_ref("Child")
+        );
+        assert_eq!(
+            components["Direct"]["properties"]["target"]["type"],
+            "string"
+        );
+        let model = model(resolved, None, String::new()).unwrap();
+        for lang in [Language::Ts, Language::Py, Language::Rs] {
+            let code = render(&model, lang).unwrap();
+            assert_eq!(code.matches(r#""target", "child""#).count(), 1, "{code}");
+        }
     }
 
     #[test]
