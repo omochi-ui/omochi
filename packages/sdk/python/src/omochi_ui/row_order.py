@@ -77,83 +77,88 @@ def _apply(
 
 def _collision_groups(
     rows: list[Any],
-    changes: list[_Change],
+    after: list[Any] | tuple[Any, ...],
     ops: list[tuple[int, list[str]]],
     fixed: set[int],
 ) -> list[list[int]]:
-    # In each column, connect every old value to its replacement. A row
-    # stays in the same connected component after any subset of writes.
-    # Within a nested column, contents can change in stages. Keep its
-    # container type, including a missing object created from null.
-    nested = {keys[0] for i, keys in ops if i not in fixed and len(keys) > 1}
+    # Split only containers with writes below them. Intern each segment
+    # under its parent so escaped keys and nested paths remain distinct.
+    children: dict[tuple[int, str], int] = {}
+    branches: set[int] = set()
 
-    def label_value(key: str, value: Any) -> Any:
-        if key in nested:
-            if value is None or isinstance(value, dict):
-                return frozenset()
-            if isinstance(value, (list, tuple)):
-                return ()
-        return _key(value)
+    def child(parent: int, key: str) -> int:
+        return children.setdefault((parent, key), len(children) + 1)
 
-    columns: dict[str, dict[Any, list[Any]]] = {}
-    ignored: set[str] = set()
-    for (index, keys), (_, present, value) in zip(ops, changes, strict=True):
+    for index, keys in ops:
         if index in fixed:
             continue
-        if not keys:
-            return [[i for i, (row, _) in enumerate(ops) if row not in fixed]]
-        key, row = keys[0], rows[index]
-        if (
-            not isinstance(row, dict)
-            or key not in row
-            or (len(keys) == 1 and not present)
-        ):
-            ignored.add(key)
-            continue
-        if len(keys) > 1:
-            continue
-        old, new = label_value(key, row[key]), label_value(key, value)
-        links = columns.setdefault(key, {})
-        links.setdefault(old, []).append(new)
-        links.setdefault(new, []).append(old)
+        column = 0
+        for key in keys:
+            branches.add(column)
+            column = child(column, key)
 
-    # Use small labels, so a large value never gets copied into every row.
-    classes: dict[tuple[str, Any], int] = {}
-    for key, links in columns.items():
-        for first in links:
-            label = len(classes)
-            pending = [first]
-            while pending:
-                current = pending.pop()
-                if (key, current) not in classes:
-                    classes[key, current] = label
-                    pending.extend(links[current])
+    labels: dict[tuple[int, Any], int] = {}
+    links: list[list[int]] = [[]]  # Label zero denotes absence, not null.
 
-    groups: dict[Any, list[int]] = {}
-    previous = -1
-    group: list[int] = []
+    def collect(column: int, value: Any, cells: dict[int, int]) -> None:
+        if column in branches:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    collect(child(column, key), item, cells)
+                value = {}
+            elif isinstance(value, (list, tuple)):
+                for i, item in enumerate(value):
+                    collect(child(column, str(i)), item, cells)
+                value = []
+        label = labels.setdefault((column, _key(value)), len(links))
+        if label == len(links):
+            links.append([])
+        cells[column] = label
+
+    # Disjoint writes leave each path at either its old or new value.
+    # Connecting those values gives a signature invariant at every step.
+    signatures: dict[int, list[int]] = {}
+    for index, _ in ops:
+        if index in fixed or index in signatures:
+            continue
+        before_cells: dict[int, int] = {}
+        after_cells: dict[int, int] = {}
+        collect(0, rows[index], before_cells)
+        collect(0, after[index], after_cells)
+        signatures[index] = list(before_cells.values())
+        for column in before_cells.keys() | after_cells.keys():
+            old = before_cells.get(column, 0)
+            new = after_cells.get(column, 0)
+            if old != new:
+                links[old].append(new)
+                links[new].append(old)
+
+    classes = [-1] * len(links)
+    for first in range(len(links)):
+        if classes[first] != -1:
+            continue
+        pending = [first]
+        while pending:
+            current = pending.pop()
+            if classes[current] == -1:
+                classes[current] = first
+                pending.extend(links[current])
+
+    groups: dict[frozenset[int], list[int]] = {}
+    # Omit the component containing absence for both present and missing keys.
+    by_row = {
+        row: groups.setdefault(frozenset(classes[v] for v in values if classes[v]), [])
+        for row, values in signatures.items()
+    }
     for i, (index, _) in enumerate(ops):
-        if index in fixed:
-            continue
-        if previous != index:
-            row = rows[index]
-            stable = set()
-            if isinstance(row, dict):
-                for key, item in row.items():
-                    if key not in ignored:
-                        stable.add(
-                            classes.setdefault(
-                                (key, label_value(key, item)), len(classes)
-                            )
-                        )
-            group = groups.setdefault(frozenset(stable), [])
-            previous = index
-        group.append(i)
+        if index not in fixed:
+            by_row[index].append(i)
     return list(groups.values())
 
 
 def order_rows(
     before: list[Any] | tuple[Any, ...],
+    after: list[Any] | tuple[Any, ...],
     path: str,
     protected: set[str],
     changes: list[_Change],
@@ -235,7 +240,7 @@ def order_rows(
         return False
 
     result = list(enumerate(changes))
-    for active in _collision_groups(rows, changes, ops, fixed):
+    for active in _collision_groups(rows, after, ops, fixed):
         order.clear()
         failed.clear()
         if len(active) <= 10:

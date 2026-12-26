@@ -84,103 +84,98 @@ function apply(
   return result;
 }
 
-// Connect old and new values per column. A row stays in the same
-// component after any subset of writes, so different signatures cannot
-// collide. Omit columns that can appear or disappear.
+// Split only containers with writes below them. Intern each segment
+// under its parent so escaped keys and nested paths remain distinct.
 function collisionGroups(
   rows: JsonValue[],
-  changes: Change[],
+  after: JsonValue[],
   ops: { index: number; keys: string[] }[],
   fixed: boolean[],
 ) {
-  // A nested write may change the contents in stages, or create an object
-  // from null. The container's type still separates it from scalar values.
-  const nested = new Set<string>();
-  for (const { index, keys } of ops)
-    if (!fixed[index] && keys.length > 1) nested.add(keys[0]!);
-  function labelValue(key: string, value: JsonValue) {
-    if (nested.has(key) && typeof value === 'object')
-      return Array.isArray(value) ? '[]' : '{}';
-    return canonical(value);
+  const children = new Map<string, number>();
+  const branches = new Set<number>();
+  function child(parent: number, key: string) {
+    const edge = parent + '/' + key;
+    const id = children.get(edge) ?? children.size + 1;
+    children.set(edge, id);
+    return id;
   }
-  const ignored = new Set<string>();
-  const columns = new Map<string, Map<string, string[]>>();
-  for (const [i, { index, keys }] of ops.entries()) {
+  for (const { index, keys } of ops) {
     if (fixed[index]) continue;
-    const key = keys[0];
-    if (key === undefined)
-      return [ops.flatMap((op, j) => (fixed[op.index] ? [] : [j]))];
-    const row = rows[index];
-    const value = changes[i]!.value;
-    if (
-      (keys.length === 1 && value === undefined) ||
-      !row ||
-      typeof row !== 'object' ||
-      Array.isArray(row) ||
-      !Object.hasOwn(row, key)
-    ) {
-      ignored.add(key);
-      continue;
-    }
-    if (keys.length > 1) continue;
-    const links = columns.get(key) ?? new Map<string, string[]>();
-    columns.set(key, links);
-    const old = labelValue(key, row[key]!);
-    const next = labelValue(key, value!);
-    for (const [a, b] of [
-      [old, next],
-      [next, old],
-    ] as const) {
-      const edges = links.get(a) ?? [];
-      edges.push(b);
-      links.set(a, edges);
+    let column = 0;
+    for (const key of keys) {
+      branches.add(column);
+      column = child(column, key);
     }
   }
-  // Use small labels, so a large value never gets copied into every row.
-  const classes = new Map<string, Map<string, number>>();
-  let nextLabel = 0;
-  for (const [key, links] of columns) {
-    const representatives = new Map<string, number>();
-    classes.set(key, representatives);
-    for (const first of links.keys()) {
-      if (representatives.has(first)) continue;
-      const label = nextLabel++;
-      const pending = [first];
-      while (pending.length) {
-        const current = pending.pop()!;
-        if (representatives.has(current)) continue;
-        representatives.set(current, label);
-        for (const next of links.get(current)!) pending.push(next);
+  const labels = new Map<string, number>();
+  const links: number[][] = [[]]; // Label zero denotes absence, not null.
+  function collect(
+    column: number,
+    value: JsonValue,
+    cells: Map<number, number>,
+  ) {
+    if (branches.has(column) && value && typeof value === 'object') {
+      for (const [key, item] of Object.entries(value))
+        collect(child(column, key), item, cells);
+      value = Array.isArray(value) ? [] : {};
+    }
+    const token = column + '/' + canonical(value);
+    let label = labels.get(token);
+    if (label === undefined) {
+      label = links.length;
+      links.push([]);
+      labels.set(token, label);
+    }
+    cells.set(column, label);
+  }
+
+  // Disjoint writes leave each path at either its old or new value.
+  // Connecting those values gives a signature invariant at every step.
+  const signatures = new Map<number, number[]>();
+  for (const { index } of ops) {
+    if (fixed[index] || signatures.has(index)) continue;
+    const left = new Map<number, number>();
+    const right = new Map<number, number>();
+    collect(0, rows[index]!, left);
+    collect(0, after[index]!, right);
+    signatures.set(index, [...left.values()]);
+    for (const column of new Set([...left.keys(), ...right.keys()])) {
+      const old = left.get(column) ?? 0;
+      const next = right.get(column) ?? 0;
+      if (old !== next) {
+        links[old]!.push(next);
+        links[next]!.push(old);
       }
     }
   }
 
-  const groups = new Map<string, number[]>();
-  let group: number[] = [];
-  let last = -1;
-  ops.forEach(({ index }, i) => {
-    if (fixed[index]) return;
-    if (last !== index) {
-      const row = rows[index];
-      const stable: number[] = [];
-      if (row && typeof row === 'object' && !Array.isArray(row)) {
-        for (const key of Object.keys(row).sort()) {
-          if (ignored.has(key)) continue;
-          const value = labelValue(key, row[key]!);
-          const labels = classes.get(key) ?? new Map<string, number>();
-          classes.set(key, labels);
-          const label = labels.get(value) ?? nextLabel++;
-          labels.set(value, label);
-          stable.push(label);
-        }
-      }
-      const signature = JSON.stringify(stable);
-      group = groups.get(signature) ?? [];
-      groups.set(signature, group);
-      last = index;
+  const classes = new Array<number>(links.length).fill(-1);
+  for (let first = 0; first < links.length; first++) {
+    if (classes[first] !== -1) continue;
+    const pending = [first];
+    while (pending.length) {
+      const current = pending.pop()!;
+      if (classes[current] !== -1) continue;
+      classes[current] = first;
+      for (const next of links[current]!) pending.push(next);
     }
-    group.push(i);
-  });
+  }
+
+  // Omit the component containing absence for both present and missing keys.
+  const groups = new Map<string, number[]>();
+  const byRow = new Map<number, number[]>();
+  for (const [index, values] of signatures) {
+    const signature = values
+      .map((v) => classes[v]!)
+      .filter(Boolean)
+      .sort((a, b) => a - b)
+      .join(',');
+    const group = groups.get(signature) ?? [];
+    groups.set(signature, group);
+    byRow.set(index, group);
+  }
+  ops.forEach(({ index }, i) => byRow.get(index)?.push(i));
   return groups.values();
 }
 
@@ -188,6 +183,7 @@ function collisionGroups(
 // determines the same model regardless of the order that led to it.
 export function orderRows(
   before: JsonValue[],
+  after: JsonValue[],
   path: string,
   protectedPaths: Set<string>,
   changes: Change[],
@@ -276,7 +272,7 @@ export function orderRows(
     return false;
   }
   const result = changes.map((change, rank) => ({ change, rank }));
-  for (active of collisionGroups(rows, changes, ops, fixed)) {
+  for (active of collisionGroups(rows, after, ops, fixed)) {
     failed.clear();
     order.length = 0;
     if (active.length <= 10) search(0);

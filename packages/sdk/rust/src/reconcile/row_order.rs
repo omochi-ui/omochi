@@ -173,81 +173,114 @@ impl Plan<'_> {
     }
 }
 
-// In each column, connect old and new values. Each row stays in the
-// same component after any subset of writes. Omit columns that can
-// appear or disappear.
+// Split only containers with writes below them. Intern each segment
+// under its parent so escaped keys and nested paths remain distinct.
+#[derive(Default)]
+struct Columns {
+    children: HashMap<(usize, String), usize>,
+    branches: HashSet<usize>,
+    labels: HashMap<(usize, Value), usize>,
+}
+
+impl Columns {
+    fn child(&mut self, parent: usize, key: String) -> usize {
+        let next = self.children.len() + 1;
+        *self.children.entry((parent, key)).or_insert(next)
+    }
+
+    fn collect(&mut self, column: usize, value: &Value, cells: &mut HashMap<usize, usize>) {
+        let mut token = match value {
+            Value::Object(fields) if self.branches.contains(&column) => {
+                for (key, item) in fields {
+                    let child = self.child(column, key.clone());
+                    self.collect(child, item, cells);
+                }
+                Value::Object(Default::default())
+            }
+            Value::Array(items) if self.branches.contains(&column) => {
+                for (i, item) in items.iter().enumerate() {
+                    let child = self.child(column, i.to_string());
+                    self.collect(child, item, cells);
+                }
+                Value::Array(Vec::new())
+            }
+            item => item.clone(),
+        };
+        normalize(&mut token);
+        let next = self.labels.len() + 1;
+        let label = *self.labels.entry((column, token)).or_insert(next);
+        cells.insert(column, label);
+    }
+}
+
 fn collision_groups(
     rows: &[Value],
-    changes: &[Change],
+    after: &[Value],
     ops: &[Operation],
     fixed: &[bool],
 ) -> Vec<Vec<usize>> {
-    // Nested writes may change contents in stages or create an object
-    // from null. Still distinguish containers from scalars in that column.
-    let nested: HashSet<_> = ops
-        .iter()
-        .filter(|op| !fixed[op.index] && op.keys.len() > 1)
-        .map(|op| op.keys[0].as_str())
-        .collect();
-    let object = Value::Object(Default::default());
-    let array = Value::Array(Vec::new());
-    fn label_value<'a>(
-        value: &'a Value,
-        nested: bool,
-        object: &'a Value,
-        array: &'a Value,
-    ) -> &'a Value {
-        match value {
-            Value::Null | Value::Object(_) if nested => object,
-            Value::Array(_) if nested => array,
-            _ => value,
-        }
-    }
-    let mut columns: HashMap<&str, HashMap<Value, Vec<Value>>> = HashMap::new();
-    let mut ignored = HashSet::new();
-    for (op, change) in ops.iter().zip(changes) {
+    let mut columns = Columns::default();
+    for op in ops {
         if fixed[op.index] {
             continue;
         }
-        let Some(key) = op.keys.first() else {
-            return vec![(0..ops.len()).filter(|&i| !fixed[ops[i].index]).collect()];
-        };
-        let Some(old) = rows[op.index].get(key) else {
-            ignored.insert(key);
-            continue;
-        };
-        if op.keys.len() > 1 {
+        let mut column = 0;
+        for key in &op.keys {
+            columns.branches.insert(column);
+            column = columns.child(column, key.clone());
+        }
+    }
+    // Disjoint writes leave each path at either its old or new value.
+    // Connecting those values gives a signature invariant at every step.
+    let mut links = vec![Vec::new()]; // Label zero denotes absence, not null.
+    let mut signatures = HashMap::new();
+    for op in ops {
+        let index = op.index;
+        if fixed[index] || signatures.contains_key(&index) {
             continue;
         }
-        let Some(new) = &change.value else {
-            ignored.insert(key);
-            continue;
+        let mut left = HashMap::new();
+        let mut right = HashMap::new();
+        columns.collect(0, &rows[index], &mut left);
+        columns.collect(0, &after[index], &mut right);
+        links.resize_with(columns.labels.len() + 1, Vec::new);
+        let mut connect = |old: usize, new: usize| {
+            if old != new {
+                links[old].push(new);
+                links[new].push(old);
+            }
         };
-        let container = nested.contains(key.as_str());
-        let old = label_value(old, container, &object, &array);
-        let mut new = label_value(new, container, &object, &array).clone();
-        normalize(&mut new);
-        let links = columns.entry(key).or_default();
-        links.entry(old.clone()).or_default().push(new.clone());
-        links.entry(new).or_default().push(old.clone());
+        for (&column, &old) in &left {
+            connect(old, right.remove(&column).unwrap_or(0));
+        }
+        for new in right.into_values() {
+            connect(0, new);
+        }
+        signatures.insert(index, left.into_values().collect::<Vec<_>>());
     }
-    // Use small labels, so a large value never gets copied into every row.
-    let mut classes = HashMap::new();
-    for (&key, links) in &columns {
-        for first in links.keys() {
-            let label = classes.len();
-            let mut pending = vec![first];
-            while let Some(current) = pending.pop() {
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    classes.entry((key, current))
-                {
-                    entry.insert(label);
-                    pending.extend(&links[current]);
-                }
+    let mut classes = vec![usize::MAX; links.len()];
+    for first in 0..links.len() {
+        if classes[first] != usize::MAX {
+            continue;
+        }
+        let mut pending = vec![first];
+        while let Some(current) = pending.pop() {
+            if classes[current] == usize::MAX {
+                classes[current] = first;
+                pending.extend(&links[current]);
             }
         }
     }
+
+    // Omit the component containing absence for both present and missing keys.
     let mut groups: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    for signature in signatures.values_mut() {
+        for label in signature.iter_mut() {
+            *label = classes[*label];
+        }
+        signature.retain(|&label| label != 0);
+        signature.sort_unstable();
+    }
     let mut start = 0;
     while start < ops.len() {
         let index = ops[start].index;
@@ -256,19 +289,10 @@ fn collision_groups(
             end += 1;
         }
         if !fixed[index] {
-            let mut stable = Vec::new();
-            if let Some(row) = rows[index].as_object() {
-                for (key, value) in row {
-                    if !ignored.contains(key) {
-                        let value =
-                            label_value(value, nested.contains(key.as_str()), &object, &array);
-                        let label = classes.len();
-                        stable.push(*classes.entry((key.as_str(), value)).or_insert(label));
-                    }
-                }
-            }
-            stable.sort_unstable();
-            groups.entry(stable).or_default().extend(start..end);
+            groups
+                .entry(signatures[&index].clone())
+                .or_default()
+                .extend(start..end);
         }
         start = end;
     }
@@ -277,6 +301,7 @@ fn collision_groups(
 
 pub(super) fn order_rows(
     before: &[Value],
+    after: &[Value],
     path: &str,
     protected: &BTreeSet<String>,
     changes: Vec<Change>,
@@ -324,7 +349,7 @@ pub(super) fn order_rows(
             nested,
         });
     }
-    let groups = collision_groups(&rows, &changes, &ops, &fixed);
+    let groups = collision_groups(&rows, after, &ops, &fixed);
     if groups.is_empty() {
         return Ok(changes);
     }
