@@ -751,6 +751,8 @@ class WireTests(unittest.TestCase):
             if "root" in case:
                 declaration.root = node(case["root"])
             initial = reconciler.render(declaration)
+            if "initialMessages" in case:
+                self.assertEqual(initial, case["initialMessages"])
             client = A2uiSnapshot()
             if "edit" in case:
                 for message in initial:
@@ -790,6 +792,9 @@ class WireTests(unittest.TestCase):
             self.assertEqual(changes, case["messages"])
             if "edit" in case:
                 if "afterRoot" in case:
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(declaration), [])
                     with self.assertRaises(DeclarationError):
                         reconciler.render(rejected)
                 for message in changes:

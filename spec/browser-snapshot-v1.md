@@ -268,3 +268,12 @@ all charges release on throw, another service remains ready, and native bypass
 retains its previous path behavior. Use the actual installed MessageProcessor.
 Include create-only surfaces, explicit object data, invalid scalar roots and
 recreation after deletion. Check delivery limits at the boundary and one byte over.
+
+### A2UI 1.0 form updates
+
+Use the [renderer draft rules](a2ui-v1.md#renderer-drafts) before publishing
+a normalized root. Validate the real path against the live model and the
+confirmed model. Remove stale row edits and local-only containers when
+recomposing. Reserve scratch space before materializing, release it on all
+exits and keep retained draft data separate from the delivery budget.
+A normalized partial write is not an authoritative root replacement.

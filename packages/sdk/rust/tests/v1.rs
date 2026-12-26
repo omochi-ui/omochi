@@ -470,6 +470,9 @@ fn v1_data() {
         }
         declaration.data = case["before"].as_object().unwrap().clone();
         let initial = r.render(declaration.clone()).unwrap();
+        if let Some(expected) = case.get("initialMessages") {
+            assert_eq!(json!(initial), *expected);
+        }
         let mut client = omochi_ui::A2uiSnapshot::new();
         if let Some(edit) = case.get("edit") {
             for message in &initial {
@@ -513,8 +516,11 @@ fn v1_data() {
         let changes = r.render(declaration.clone()).unwrap();
         if case.get("edit").is_some() {
             if case.get("afterRoot").is_some() {
-                declaration.data = case["rejected"].as_object().unwrap().clone();
-                assert!(r.render(declaration.clone()).is_err());
+                let mut rejected = declaration.clone();
+                rejected.data = case["rejected"].as_object().unwrap().clone();
+                assert!(r.render(rejected.clone()).is_err());
+                assert!(r.render(declaration.clone()).unwrap().is_empty());
+                assert!(r.render(rejected).is_err());
             }
             for message in &changes {
                 client.apply(message).unwrap();

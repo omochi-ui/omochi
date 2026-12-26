@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import 'models.dart';
+import 'draft_state.dart';
 import 'form_drafts.dart';
 import 'surface_update.dart';
 import 'log_redaction.dart';
@@ -149,7 +150,7 @@ class HubSession extends ChangeNotifier {
     late final core.MessageProcessor<ComponentImplementation> processor;
     renderer = processor = core.MessageProcessor<ComponentImplementation>(
       onAction: (a) {
-        if (_disposed || !identical(renderer, processor)) return;
+        if (_disposed || _applying || !identical(renderer, processor)) return;
         try {
           _submit({'action': a.toJson()});
         } catch (e) {
@@ -185,18 +186,18 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
-          onEdit: (node, path, write) {
+          onEdit: (node, path, value) {
             final owner = node.context!;
             final scope = _renderScopes[owner.surface.id];
             if (owner.surface.isDisposed) return;
-            if (scope == null) return write();
+            if (node.disposed || _applying) return;
             _drafts.edit(
-              scope.surfaceId,
+              scope?.surfaceId ?? owner.surface.id,
               owner.surface,
               owner.componentModel,
               path,
               owner.dataContext.resolvePath('.'),
-              write,
+              value,
             );
           },
         ),
@@ -245,7 +246,18 @@ class HubSession extends ChangeNotifier {
     _receivedData[replacement] = _receivedData[surface];
   }
 
+  bool _applying = false;
   void receive(Object value) {
+    if (_applying) throw StateError("Reentrant renderer update");
+    _applying = true;
+    try {
+      _receive(value);
+    } finally {
+      _applying = false;
+    }
+  }
+
+  void _receive(Object value) {
     try {
       if (value is String && utf8.encode(value).length > 4 * 1024 * 1024) {
         throw FormatException(messages.errorOversizedMessage);
@@ -368,10 +380,17 @@ class HubSession extends ChangeNotifier {
       }
       if (existing != null &&
           (key == 'deleteSurface' || key == 'createSurface')) {
-        _drafts.retract(id, existing);
+        _drafts.retract(
+          id,
+          existing,
+          allowRestore: _renderScopes.containsKey(existing.id),
+        );
       }
       renderer.processMessages(renderMessage);
       update?.commit();
+      if (key == 'updateDataModel' || key == 'updateComponents') {
+        advanceDraftVersion(renderer.model.getSurface(renderId)!.dataModel);
+      }
       // Snapshot replay sends create, definitions, and the root model as
       // separate frames. An empty initial model still counts as received.
       if (key == 'createSurface' && body.containsKey('dataModel') ||

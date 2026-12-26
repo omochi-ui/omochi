@@ -1,3 +1,5 @@
+import { basicCatalog as synchronousBasic } from '@a2ui/web_core/catalogs/basic/v1';
+import { draftsFor } from './drafts.js';
 import {
   createFunctionImplementation,
   isSignal,
@@ -21,6 +23,38 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
   if (children && typeof children === 'object')
     for (const item of Object.values(children))
       assertInputExpressionDepth(item, depth + 1);
+}
+
+// The binder resolves event fields in order and may await a catalog call.
+// Capture a private, non-JSON marker before evaluating those expressions.
+class ActionVersion {
+  constructor(
+    readonly current: () => boolean,
+    readonly shifted: number,
+    readonly button: number,
+  ) {}
+}
+
+export const actionVersion = createFunctionImplementation(
+  {
+    name: 'omochiActionVersion',
+    returnType: 'any',
+    schema: z.object({ shifted: z.number(), button: z.number() }),
+  },
+  ({ shifted, button }, context) =>
+    new ActionVersion(draftsFor(context.dataModel).capture(), shifted, button),
+);
+
+let nextButton = 0;
+export function currentAction(
+  context: Record<string, unknown>,
+  currentButton?: number,
+) {
+  const stamp = context[0];
+  if (!(stamp instanceof ActionVersion)) return true;
+  for (let i = 0; i < stamp.shifted; i++) context[i] = context[i + 1];
+  delete context[stamp.shifted];
+  return (!stamp.button || currentButton === stamp.button) && stamp.current();
 }
 
 // Web Core can coerce an absent argument to a default before an action is
@@ -62,12 +96,14 @@ export function guardActionInput(
   action: object,
   catalogId: string,
   functions: ReadonlyMap<string, unknown>,
+  button = false,
 ) {
   const { event, functionCall } = action as {
     event?: { context?: Record<string, unknown>; userMessage?: unknown };
     functionCall?: object;
   };
   let changed = false;
+  let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
     return {
@@ -81,6 +117,10 @@ export function guardActionInput(
     if (Array.isArray(value)) return value.map((v) => guard(v, caller));
     if ('@path' in value) return caller ? binding(value, caller) : value;
     if ('@call' in value && typeof value['@call'] === 'string') {
+      const implementation = functions.get(value['@call']);
+      calls ||=
+        !implementation ||
+        implementation !== synchronousBasic.functions.get(value['@call']);
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       const name = value['@call'];
@@ -122,7 +162,7 @@ export function guardActionInput(
       event: { ...event, context: { ...event.context, input: depthError } },
     };
   }
-  const context = event.context && fields(event.context);
+  let context = event.context && fields(event.context);
   const summary = event.userMessage;
   const userMessage =
     summary &&
@@ -130,6 +170,20 @@ export function guardActionInput(
     ('@path' in summary || '@call' in summary)
       ? binding(guard(summary))
       : summary;
+  if (calls || button) {
+    // Integer names are evaluated first. Shift the contiguous prefix one
+    // place, preserving both expression order and all caller-supplied names.
+    context ??= {};
+    let shifted = 0;
+    while (Object.hasOwn(context, shifted)) shifted++;
+    for (let i = shifted; i > 0; i--) context[i] = context[i - 1];
+    context[0] = {
+      '@call': actionVersion.name,
+      catalogId,
+      args: { shifted, button: button ? ++nextButton : 0 },
+    };
+    changed = true;
+  }
   if (!changed) return action;
   return {
     ...action,

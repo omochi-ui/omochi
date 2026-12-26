@@ -35,6 +35,14 @@ function fixture(name) {
   assert(remaining.delete(file), file);
   return JSON.parse(readFileSync(join(dir, file)));
 }
+// Only server steps describe wire updates. Entries named edit are renderer operations.
+for (const { steps } of fixture('draft-state'))
+  for (const { server } of steps)
+    if (server)
+      validateBasicMessage({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'main', ...server },
+      });
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
@@ -50,7 +58,10 @@ for (const message of [
   snapshot.contextMap,
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
-  ...fixture('data-model').flatMap((test) => test.messages),
+  ...fixture('data-model').flatMap((test) => [
+    ...(test.initialMessages ?? []),
+    ...test.messages,
+  ]),
 ])
   validateBasicMessage(message);
 function validateBasicMessage(message) {

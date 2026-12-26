@@ -1008,3 +1008,5 @@ objects/decoder RSS are measured diagnostically, not asserted equal to wire budg
 Direct build JS/WASM must import no Node builtin and fetch no static-host app-data
 API. Keep native local browser integration and packaging checks passing at every
 milestone; M5 only verifies these specified contracts, not chooses new ones.
+
+For A2UI 1.0 form updates follow the [renderer patch boundary](browser-snapshot-v1.md#a2ui-10-form-updates).

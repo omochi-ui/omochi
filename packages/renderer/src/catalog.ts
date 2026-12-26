@@ -9,7 +9,11 @@ import {
   type ComponentApi,
 } from '@a2ui/web_core';
 import { validateCatalog } from '@omochi-ui/core/browser';
-import { actionBinding, guardActionInput } from './expressions.js';
+import {
+  actionBinding,
+  actionVersion,
+  guardActionInput,
+} from './expressions.js';
 
 /** Follow the same typed expression sites as Web Core's component binder.
  * A static JSON field can contain objects shaped like calls. */
@@ -94,7 +98,12 @@ export function validateComponentCatalog<T extends ComponentApi>(
         expressions.push(checked);
         checkExpressions(checked);
         return behavior.type === 'ACTION'
-          ? guardActionInput(value, bindingCatalogId, functions)
+          ? guardActionInput(
+              value,
+              bindingCatalogId,
+              functions,
+              node.component === 'Button' && node.action === value,
+            )
           : value;
       }
       case 'STATIC':
@@ -178,7 +187,12 @@ export function installCatalogValidation<T extends ComponentApi>(
   let id = 'urn:omochi-ui:action-bindings';
   while (processor.catalogs.some((catalog) => catalog.id === id))
     id += ':local';
-  const bindings = new Catalog<T>(id, '1.0', [], [actionBinding]);
+  const bindings = new Catalog<T>(
+    id,
+    '1.0',
+    [],
+    [actionBinding, actionVersion],
+  );
   const guardedNodes = new WeakMap<object, Record<string, unknown>>();
   const apply = processor['applyComponentUpdate'].bind(processor);
   processor['applyComponentUpdate'] = (

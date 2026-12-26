@@ -1,3 +1,4 @@
+import { draftsFor } from '../src/drafts.js';
 import { readFileSync } from 'node:fs';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
@@ -5,6 +6,7 @@ import { A2uiSnapshot } from '@omochi-ui/core/browser';
 import {
   Catalog,
   ComponentContext,
+  createFunctionImplementation,
   GenericBinder,
   MessageProcessor,
   NodeResolver,
@@ -765,9 +767,12 @@ test('action context names are literal and only their values are expressions', a
     create(path);
     const surface = renderer.processor.model.getSurface('main')!;
     const model = surface.componentsModel.get('root')!;
-    expect(JSON.stringify(model.properties.action.event.context)).toBe(
-      JSON.stringify(context(path)),
-    );
+    const declared = { ...model.properties.action.event.context };
+    if (target === catalog) {
+      expect(declared[0]['@call']).toBe('omochiActionVersion');
+      delete declared[0];
+    }
+    expect(JSON.stringify(declared)).toBe(JSON.stringify(context(path)));
     const binder = new GenericBinder<{ action: () => Promise<void> }>(
       new ComponentContext(surface, 'root'),
       target === catalog ? ButtonApi.schema : component.schema,
@@ -1333,4 +1338,241 @@ test('formatting actions match the native renderer for resolved values', async (
       else expect(action).toHaveProperty('userMessage', userMessage);
     }
   }
+});
+
+const cases = JSON.parse(
+  readFileSync(
+    new URL('../../../spec/fixtures/a2ui-v1/draft-state.json', import.meta.url),
+    'utf8',
+  ),
+);
+for (const example of cases) {
+  test('draft state: ' + example.name, async (t) => {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      onMessage: (message) => sent.push(message),
+    });
+    const replay = setup();
+    t.after(() => {
+      renderer.close();
+      replay.close();
+    });
+    const components = [
+      {
+        id: 'root',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: {
+            name: 'save',
+            context: { input: { '@path': example.inputPath ?? '/' } },
+          },
+        },
+      },
+      text,
+    ];
+    const create = {
+      version,
+      createSurface: { ...main, components, dataModel: example.initial },
+    } as const;
+    function apply(message: Parameters<typeof renderer.apply>[0][number]) {
+      renderer.apply([message]);
+      replay.apply([message]);
+    }
+    apply(create);
+    const serverModel = replay.processor.model.getSurface('main')!.dataModel;
+    const surface = renderer.processor.model.getSurface('main')!;
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    for (const {
+      edit,
+      server,
+      confirmed,
+      display,
+      input,
+      blocked,
+    } of example.steps) {
+      if (edit) surface.dataModel.set(edit.path, edit.value);
+      else {
+        const update = {
+          version,
+          updateDataModel: { surfaceId: 'main', ...server },
+        } as const;
+        apply(update);
+      }
+      expect(serverModel.get('/')).toEqual(confirmed);
+      const drafts = draftsFor(surface.dataModel);
+      expect(drafts.confirmed).toEqual(confirmed);
+      if (JSON.stringify(confirmed) === JSON.stringify(display))
+        expect(drafts.size).toBe(0);
+      expect(surface.dataModel.get('/')).toEqual(display);
+      await binder.snapshot.action();
+      if (blocked) {
+        expect(sent).toHaveLength(0);
+        continue;
+      }
+      expect(sent.splice(0)).toEqual([
+        expect.objectContaining({
+          action: expect.objectContaining({
+            surfaceId: 'main',
+            name: 'save',
+            context: { input },
+          }),
+        }),
+      ]);
+    }
+  });
+}
+
+test('an asynchronous Action cannot cross an edit or record change', async (t) => {
+  const sent: unknown[] = [];
+  const custom = new Catalog(
+    'urn:wait',
+    '1.0',
+    [catalog.components.get('Button')!, catalog.components.get('Text')!],
+    [
+      createFunctionImplementation(
+        { name: 'wait', schema: z.object({}), returnType: 'any' },
+        () => Promise.resolve('ok'),
+      ),
+    ],
+  );
+  const renderer = createA2uiRenderer({
+    catalogs: [custom],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const context = {
+    _omochiVersion: 'literal',
+    0: { '@path': '/id' },
+    1: { '@call': 'wait', args: {} },
+    input: { '@path': '/id' },
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        surfaceId: 'main',
+        catalogId: custom.id,
+        dataModel: { id: 'A' },
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'save', context } },
+          },
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  const pending = binder.snapshot.action();
+  renderer.apply([
+    {
+      version,
+      updateDataModel: { surfaceId: 'main', path: '/id', value: 'B' },
+    },
+  ]);
+  await pending;
+  expect(sent).toHaveLength(0);
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    action: {
+      context: { _omochiVersion: 'literal', 0: 'B', 1: 'ok', input: 'B' },
+    },
+  });
+  const stale = binder.snapshot.action;
+  for (const replacement of [
+    {
+      id: 'root',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'save', context: { input: 'changed' } } },
+    },
+    {
+      id: 'root',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'review', context } },
+    },
+    { id: 'root', component: 'Text', text: 'Done' },
+  ]) {
+    renderer.apply([
+      {
+        version,
+        updateComponents: { surfaceId: 'main', components: [replacement] },
+      },
+    ]);
+    await stale();
+    expect(sent).toHaveLength(1);
+  }
+});
+
+test('deleting local ancestors restores null and sizes the recomposed root before publication', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const initial = { items: [null] };
+  renderer.apply([{ version, createSurface: { ...main, dataModel: initial } }]);
+  const model = renderer.processor.model.getSurface('main')!.dataModel;
+  const path = '/items/0/detail/name';
+  model.set(path, 'draft');
+  model.set('/items/0/detail', null);
+  expect(model.get('/')).toEqual(initial);
+  model.set(path, 'draft');
+  const update = {
+    version,
+    updateDataModel: { surfaceId: 'main', path, value: null },
+  } as const;
+  const bytes = JSON.stringify({
+    version,
+    updateDataModel: { surfaceId: 'main', path: '/', value: initial },
+  }).length;
+  expect(() =>
+    renderer.apply([update], {
+      reserve(count) {
+        expect(count).toBe(bytes);
+        throw new Error('full');
+      },
+    }),
+  ).toThrow('full');
+  expect(model.get(path)).toBe('draft');
+  renderer.apply([update], {
+    reserve(count) {
+      expect(count).toBe(bytes);
+      return () => {};
+    },
+  });
+  expect(model.get('/')).toEqual(initial);
+});
+
+test('local array growth exposes every gap to template editors', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  renderer.apply([
+    { version, createSurface: { ...main, dataModel: { rows: [{}] } } },
+  ]);
+  const model = renderer.processor.model.getSurface('main')!.dataModel;
+  model.set('/rows/3/sku', 'Tea');
+  expect(Object.keys(model.get('/rows')!)).toEqual(['0', '1', '2', '3']);
+  expect(model.get('/rows/1')).toBeNull();
+  model.set('/rows/1/detail/name', 'Edited');
+  expect(model.get('/rows')).toEqual([
+    {},
+    { detail: { name: 'Edited' } },
+    null,
+    { sku: 'Tea' },
+  ]);
+  expect(draftsFor(model).confirmed).toEqual({ rows: [{}] });
 });

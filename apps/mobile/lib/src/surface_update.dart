@@ -274,21 +274,12 @@ void validateExpansion(
   }
 }
 
-// The first absent or null slot turned into a container by a form write,
-// or the array that the write extended.
-typedef FormCreation = ({String path, int depth, bool present, int? length});
-
 // Core's patch semantics differ for object deletion and sparse arrays. Build a
 // replacement root without writing into the renderer's live data on failure.
-Json patchedModel(
-  Object? current,
-  Json body, {
-  bool preserveNull = false,
-  FormCreation? rollback,
-}) {
+Json patchedModel(Object? current, Json body, {bool preserveNull = false}) {
   final path = body['path'] ?? '/';
   final value = body['value'];
-  // Local rollback can restore a present null. A wire null deletes a key.
+  // Local restoration can restore a present null. A wire null deletes a key.
   final deleting = value == null && !preserveNull;
   if (!body.containsKey('value') ||
       path is! String ||
@@ -316,25 +307,13 @@ Json patchedModel(
     if (deleting && node == null) return null;
     final key = parts[depth];
     final last = depth + 1 == parts.length;
-    final created = rollback != null && depth >= rollback.depth;
-    // Collapse only empty containers introduced by this edit. A subsequent
-    // server write may have added siblings that must survive rollback.
-    Object? child(Object? current) {
-      final next = patch(current, depth + 1);
-      if (created &&
-          (next is List && next.isEmpty || next is Map && next.isEmpty)) {
-        return null;
-      }
-      return next;
-    }
-
     if (node is List || node == null && numeric.hasMatch(key)) {
       final list = node is List ? List<dynamic>.of(node) : <dynamic>[];
       final index = int.tryParse(key);
       if (!numeric.hasMatch(key) ||
           index == null ||
           index > 10000 ||
-          last && deleting && !created) {
+          last && deleting) {
         _invalid();
       }
       if (index >= list.length) {
@@ -343,13 +322,7 @@ Json patchedModel(
         if (gaps < 0) _invalid();
         list.length = index + 1;
       }
-      list[index] = child(list[index]);
-      if (created) {
-        final length = depth == rollback.depth ? rollback.length ?? 0 : 0;
-        while (list.length > length && list.last == null) {
-          list.removeLast();
-        }
-      }
+      list[index] = patch(list[index], depth + 1);
       return list;
     }
     if (node != null && node is! Map) {
@@ -359,17 +332,10 @@ Json patchedModel(
     final map = node is Map
         ? Map<String, dynamic>.from(node)
         : <String, dynamic>{};
-    if (created) {
-      final next = child(map[key]);
-      if (next != null || depth == rollback.depth && rollback.present) {
-        map[key] = next;
-      } else {
-        map.remove(key);
-      }
-    } else if (deleting && last) {
+    if (deleting && last) {
       map.remove(key);
     } else if (!deleting || map[key] != null) {
-      map[key] = child(map[key]);
+      map[key] = patch(map[key], depth + 1);
     }
     return map;
   }

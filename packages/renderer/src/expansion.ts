@@ -1,3 +1,5 @@
+import { currentAction } from './expressions.js';
+import { draftsFor } from './drafts.js';
 import {
   DataContext,
   DataModel,
@@ -197,14 +199,33 @@ export function guardTemplateData<T extends ComponentApi>(
   const model = surface.dataModel;
   if (guarded.has(model)) return;
   guarded.add(model);
+  // Consume the private marker before Web Core notifies any listener,
+  // including processors installed directly by a host.
+  const dispatch = surface.dispatchAction.bind(surface);
+  surface.dispatchAction = (payload, id, metadata) => {
+    const context = payload?.event?.context ?? payload?.context;
+    const button =
+      surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
+        ?.args?.button;
+    if (!draftsFor(model).ready || (context && !currentAction(context, button)))
+      return Promise.resolve();
+    return dispatch(payload, id, metadata);
+  };
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
-    validateExpansion(surface, [], () => {
-      const candidate = new DataModel(
-        path === '/' || path === '' ? {} : model.get('/'),
-      );
-      return candidate.set(path, value, preserveNull);
-    });
-    return set(path, value, preserveNull);
+    const apply = (replacement?: unknown) => {
+      if (replacement !== undefined) {
+        path = '/';
+        value = replacement;
+      }
+      validateExpansion(surface, [], () => {
+        const candidate = new DataModel(
+          path === '/' || path === '' ? {} : model.get('/'),
+        );
+        return candidate.set(path, value, preserveNull);
+      });
+      return set(path, value, preserveNull);
+    };
+    return draftsFor(model).write(path, value, preserveNull, apply);
   };
 }
