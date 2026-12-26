@@ -391,11 +391,12 @@ class WireTests(unittest.TestCase):
 
     def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
         r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
-        root = Node("root", "Text", {"text": "A"})
+        case = fixture("snapshot")
+        root = node(case["mergedRoot"])
         d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
         r.render(d)
         d.data["n"] = 1
-        for invalid in fixture("snapshot")["invalidRoots"]:
+        for invalid in case["invalidRoots"]:
             d.root = node(invalid)
             with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
                 r.render(d)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from collections.abc import Container
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -414,7 +415,10 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
     # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
     pending = [condition]
     keys: set[str] = set()
-    dynamic = False
+    # Repeated paths must be empty, and a boolean cannot also be an operand.
+    paths: Counter[str] = Counter()
+    valid_path = None
+    extension = False
     while pending:
         item = pending.pop()
         if not isinstance(item, dict):
@@ -429,17 +433,23 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
             if "valid" in keys:
                 return True
             keys.add("valid")
-        elif isinstance(call, str) or "@path" in item:
+        elif isinstance(call, str):
             if call in NON_CONDITION_CALLS or call in ("and", "or", "not"):
                 return True
-            dynamic = True
+            extension = True
+        elif isinstance(item.get("@path"), str):
+            paths[item["@path"]] += 1
         else:
             if not keys.isdisjoint(item) or (
                 "valid" in item and not _can_be_boolean(item["valid"])
             ):
                 return True
+            if isinstance(item.get("valid"), dict):
+                valid_path = item["valid"].get("@path")
             keys.update(item)
-    return not dynamic and "valid" not in keys
+    if isinstance(valid_path, str) and (valid_path == "/" or valid_path in paths):
+        return True
+    return not extension and "valid" not in keys and 1 not in paths.values()
 
 
 def properties(

@@ -656,7 +656,10 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
     }
     let mut pending = vec![condition];
     let mut keys = HashSet::new();
-    let mut dynamic = false;
+    // Repeated paths must be empty, and a boolean cannot also be an operand.
+    let mut paths = HashMap::new();
+    let mut valid_path = None;
+    let mut extension = false;
     while let Some(item) = pending.pop() {
         let Some(object) = item.as_object() else {
             return true;
@@ -676,10 +679,16 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             Some(name) if non_condition_scalar(name) || matches!(name, "and" | "or" | "not") => {
                 return true;
             }
-            Some(_) => dynamic = true,
-            None if object.contains_key("@path") => dynamic = true,
+            Some(_) => extension = true,
             None => {
+                if let Some(path) = item["@path"].as_str() {
+                    *paths.entry(path).or_insert(0usize) += 1;
+                    continue;
+                }
                 for (key, value) in object {
+                    if key == "valid" {
+                        valid_path = value["@path"].as_str();
+                    }
                     if !keys.insert(key.as_str()) || (key == "valid" && !can_be_boolean(value)) {
                         return true;
                     }
@@ -687,7 +696,10 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             }
         }
     }
-    !dynamic && !keys.contains("valid")
+    if valid_path.is_some_and(|path| path == "/" || paths.contains_key(path)) {
+        return true;
+    }
+    !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {

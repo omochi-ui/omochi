@@ -152,7 +152,11 @@ function canMergeValidationResult(args: unknown): boolean {
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
-  let dynamic = false;
+  // A repeated binding must be empty to avoid duplicate keys. A binding
+  // used for valid must be boolean and cannot also be an object operand.
+  const paths = new Map<string, number>();
+  let validPath: string | undefined;
+  let extension = false;
   while (pending.length) {
     const item = pending.pop();
     if (!record(item)) return false;
@@ -163,22 +167,29 @@ function canMergeValidationResult(args: unknown): boolean {
     } else if (typeof call === 'string' && validationCalls.has(call)) {
       if (keys.has('valid')) return false;
       keys.add('valid');
-    } else if (typeof call === 'string' || '@path' in item) {
-      if (
-        typeof call === 'string' &&
-        (nonConditionCalls.has(call) || booleanCalls.has(call))
-      )
-        return false;
-      dynamic = true;
+    } else if (typeof call === 'string') {
+      if (nonConditionCalls.has(call) || booleanCalls.has(call)) return false;
+      extension = true;
+    } else if (typeof item['@path'] === 'string') {
+      const path = item['@path'];
+      paths.set(path, (paths.get(path) ?? 0) + 1);
     } else {
       for (const [key, value] of Object.entries(item)) {
         if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
           return false;
+        if (
+          key === 'valid' &&
+          record(value) &&
+          typeof value['@path'] === 'string'
+        )
+          validPath = value['@path'];
         keys.add(key);
       }
     }
   }
-  return dynamic || keys.has('valid');
+  if (validPath !== undefined && (validPath === '/' || paths.has(validPath)))
+    return false;
+  return extension || keys.has('valid') || [...paths.values()].includes(1);
 }
 
 export function isNonConditionCall(name: unknown, args?: unknown): boolean {

@@ -193,19 +193,19 @@ fn v1_catalog() {
 #[test]
 fn rejected_basic_declaration_preserves_unsent_data() {
     let mut r = Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
+    let case: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
     let mut d: Declaration = serde_json::from_value(json!({
         "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
         "locals": {}, "requiredCapabilities": [],
-        "root": {"key": "root", "component": "Text", "props": {"text": "A"}},
+        "root": case["mergedRoot"],
         "data": {"n": 0}
     }))
     .unwrap();
     r.render(d.clone()).unwrap();
     d.data.insert("n".into(), json!(1));
-    let case: Value = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
-    ))
-    .unwrap();
     for root in case["invalidRoots"].as_array().unwrap() {
         let mut invalid = d.clone();
         invalid.root = serde_json::from_value(root.clone()).unwrap();
