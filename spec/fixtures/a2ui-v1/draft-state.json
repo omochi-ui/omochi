@@ -1,0 +1,254 @@
+[
+  {
+    "name": "replace the owner after patching a selection",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "confirm only the remaining difference",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "c"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "c"] }] }
+      }
+    ]
+  },
+  {
+    "name": "child parent child reset",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["x", "y"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["x", "y"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["x", "y"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "b" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["x", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["x", "b"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/0", "value": "d" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["d", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["d", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["d", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["d", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["d", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "server owns a repeated path and a delayed echo",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices/1", "value": "b" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices", "value": ["a", "d"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "d"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "d"] }] }
+      },
+      {
+        "server": { "path": "/items/0/choices", "value": ["a", "c"] },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "display": { "items": [{ "id": "A", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "A", "choices": ["a", "c"] }] }
+      }
+    ]
+  },
+  {
+    "name": "a local ID does not assign the next owner",
+    "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      },
+      {
+        "edit": { "path": "/items/0/choices/1", "value": "c" },
+        "confirmed": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "c"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "c"] }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "B" },
+        "confirmed": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "display": { "items": [{ "id": "B", "choices": ["a", "b"] }] },
+        "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
+      }
+    ]
+  },
+  {
+    "name": "anonymous sibling and parent replacement",
+    "initial": { "items": [{ "note": "a" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/note", "value": "b" },
+        "confirmed": { "items": [{ "note": "a" }] },
+        "display": { "items": [{ "note": "b" }] },
+        "input": { "items": [{ "note": "b" }] }
+      },
+      {
+        "server": { "path": "/items/0/n", "value": 1 },
+        "confirmed": { "items": [{ "note": "a", "n": 1 }] },
+        "display": { "items": [{ "note": "b", "n": 1 }] },
+        "input": { "items": [{ "note": "b", "n": 1 }] }
+      },
+      {
+        "server": { "path": "/items/0", "value": { "note": "a", "n": 1 } },
+        "confirmed": { "items": [{ "note": "a", "n": 1 }] },
+        "display": { "items": [{ "note": "a", "n": 1 }] },
+        "input": { "items": [{ "note": "a", "n": 1 }] }
+      }
+    ]
+  },
+  {
+    "name": "escaped key and explicit null",
+    "initial": { "a/b": { "~": null } },
+    "steps": [
+      {
+        "edit": { "path": "/a~1b/~0", "value": "draft" },
+        "confirmed": { "a/b": { "~": null } },
+        "display": { "a/b": { "~": "draft" } },
+        "input": { "a/b": { "~": "draft" } }
+      },
+      {
+        "server": { "path": "/a~1b/other", "value": true },
+        "confirmed": { "a/b": { "~": null, "other": true } },
+        "display": { "a/b": { "~": "draft", "other": true } },
+        "input": { "a/b": { "~": "draft", "other": true } }
+      },
+      {
+        "server": { "path": "/a~1b/~0", "value": null },
+        "confirmed": { "a/b": { "other": true } },
+        "display": { "a/b": { "other": true } },
+        "input": { "a/b": { "other": true } }
+      }
+    ]
+  },
+  {
+    "name": "discard local containers",
+    "initial": { "items": [] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "draft" },
+        "confirmed": { "items": [] },
+        "display": { "items": [{ "name": "draft" }] },
+        "input": { "items": [{ "name": "draft" }] }
+      },
+      {
+        "server": { "path": "/items/0/name", "value": null },
+        "confirmed": { "items": [] },
+        "display": { "items": [] },
+        "input": { "items": [] }
+      }
+    ]
+  },
+  {
+    "name": "reset only one local key",
+    "initial": { "$local": { "a": "", "b": "" } },
+    "steps": [
+      {
+        "edit": { "path": "/$local/a", "value": "a" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "a", "b": "" } },
+        "input": { "$local": { "a": "a", "b": "" } }
+      },
+      {
+        "edit": { "path": "/$local/b", "value": "b" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "a", "b": "b" } },
+        "input": { "$local": { "a": "a", "b": "b" } }
+      },
+      {
+        "server": { "path": "/$local/a", "value": "" },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "", "b": "b" } },
+        "input": { "$local": { "a": "", "b": "b" } }
+      },
+      {
+        "server": { "path": "/", "value": { "$local": { "a": "", "b": "" } } },
+        "confirmed": { "$local": { "a": "", "b": "" } },
+        "display": { "$local": { "a": "", "b": "" } },
+        "input": { "$local": { "a": "", "b": "" } }
+      }
+    ]
+  }
+]

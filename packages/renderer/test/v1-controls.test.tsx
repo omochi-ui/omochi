@@ -599,3 +599,19 @@ test('editing the clock preserves seconds and the offset through submission', as
     }
   }
 });
+
+test('a partial clock blocks Save until completed or invalidated by its owner', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z', {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  view.container.querySelector('button')!.click();
+  await Promise.resolve();
+  expect(view.sent).toHaveLength(0);
+  view.update('/id', 'B');
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('14:20');
+  await view.submit('2026-12-21T14:20:35Z');
+});

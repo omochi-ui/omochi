@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { A2uiSnapshot } from '@omochi-ui/core/browser';
@@ -1218,3 +1219,72 @@ test('1.0 expression depth follows the invoked action even with identical event 
   for (const message of errors)
     expect(message).toContain('maximum expression depth');
 });
+
+const cases = JSON.parse(
+  readFileSync(
+    new URL('../../../spec/fixtures/a2ui-v1/draft-state.json', import.meta.url),
+    'utf8',
+  ),
+);
+for (const example of cases) {
+  test('draft state: ' + example.name, async (t) => {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      onMessage: (message) => sent.push(message),
+    });
+    const replay = setup();
+    t.after(() => {
+      renderer.close();
+      replay.close();
+    });
+    const components = [
+      {
+        id: 'root',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: { name: 'save', context: { input: { '@path': '/' } } },
+        },
+      },
+      text,
+    ];
+    const create = {
+      version,
+      createSurface: { ...main, components, dataModel: example.initial },
+    } as const;
+    renderer.apply([create]);
+    replay.apply([create]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    for (const { edit, server, confirmed, display, input } of example.steps) {
+      if (edit) surface.dataModel.set(edit.path, edit.value);
+      else {
+        const update = {
+          version,
+          updateDataModel: { surfaceId: 'main', ...server },
+        } as const;
+        renderer.apply([update]);
+        replay.apply([update]);
+      }
+      expect(
+        replay.processor.model.getSurface('main')!.dataModel.get('/'),
+      ).toEqual(confirmed);
+      expect(surface.dataModel.get('/')).toEqual(display);
+      await binder.snapshot.action();
+      expect(sent.splice(0)).toEqual([
+        expect.objectContaining({
+          action: expect.objectContaining({
+            surfaceId: 'main',
+            name: 'save',
+            context: { input },
+          }),
+        }),
+      ]);
+    }
+  });
+}

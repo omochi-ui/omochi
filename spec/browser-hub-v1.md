@@ -1011,3 +1011,12 @@ objects/decoder RSS are measured diagnostically, not asserted equal to wire budg
 Direct build JS/WASM must import no Node builtin and fetch no static-host app-data
 API. Keep native local browser integration and packaging checks passing at every
 milestone; M5 only verifies these specified contracts, not chooses new ones.
+
+### A2UI 1.0 form updates
+
+Use the [renderer draft rules](a2ui-v1.md#renderer-drafts) before publishing
+a normalized root. Validate the real path against the live model and the
+confirmed model. Remove stale row edits and local-only containers when
+recomposing. Reserve scratch space before materializing, release it on all
+exits and keep retained draft data separate from the delivery budget.
+A normalized partial write is not an authoritative root replacement.
