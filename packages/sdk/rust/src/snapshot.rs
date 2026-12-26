@@ -723,11 +723,16 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
                     *paths.entry(merge_path(path)).or_insert(0usize) += 1;
                     continue;
                 }
-                for (key, value) in object {
+                for (wire, value) in object {
+                    let key = if wire.starts_with("@@") {
+                        &wire[1..]
+                    } else {
+                        wire
+                    };
                     if key == "valid" {
                         valid_path = value["@path"].as_str();
                     }
-                    if !keys.insert(key.as_str()) || (key == "valid" && !can_be_boolean(value)) {
+                    if !keys.insert(key) || (key == "valid" && !can_be_boolean(value)) {
                         return true;
                     }
                 }
