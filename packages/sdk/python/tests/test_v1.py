@@ -162,6 +162,25 @@ class WireTests(unittest.TestCase):
         text = messages[1]["updateComponents"]["components"][0]
         self.assertEqual(text["@accessibility"]["hidden"], {"@path": "/visible"})
 
+    def test_built_props_are_detached_after_binding_validation(self) -> None:
+        source = UI("a", BASIC_CATALOG, lambda *_: "unused")
+        foreign = source.local("expired", True).bind()
+        source.build()
+        target = UI("b", BASIC_CATALOG, lambda *_: "unused")
+        visible = target.local("visible", False).bind()
+        checks = [{"condition": visible}]
+        access = {"hidden": visible}
+        target.text_field("name", label="Name", checks=checks, accessibility=access)
+        declaration = target.build()
+        checks[0]["condition"] = foreign
+        access["hidden"] = foreign
+        messages = Reconciler(version="1.0").render(declaration)
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(field["@checks"][0]["condition"], {"@path": "/$local/visible"})
+        self.assertEqual(
+            field["@accessibility"]["hidden"], {"@path": "/$local/visible"}
+        )
+
     def test_structured_validation_binding(self) -> None:
         class Status(TypedDict):
             valid: bool

@@ -248,6 +248,28 @@ test('date-only edits reject out-of-range days before replacing the last valid v
   }
 });
 
+test('date-only bounds allow typing a second digit before restoring on blur', async (t) => {
+  const view = clockView('2026-12-21', {
+    enableTime: false,
+    min: '2026-12-18',
+  });
+  t.after(view.dispose);
+  await view.settle();
+  const date = view.field('date');
+  date.focus();
+  await view.change('date', '2026-12-02');
+  expect(date.value).toBe('2026-12-02');
+  expect(view.model.get('/$local/book')).toBe('2026-12-21');
+  await view.change('date', '2026-12-23');
+  date.blur();
+  await view.submit('2026-12-23');
+  date.focus();
+  await view.change('date', '2026-12-15');
+  date.blur();
+  expect(date.value).toBe('2026-12-23');
+  await view.submit('2026-12-23');
+});
+
 test('a root replacement discards both incomplete fields even if the timestamp stays the same', async (t) => {
   const book = '2026-12-21T14:20:35Z';
   const view = clockView(book, {}, { id: 'A' });

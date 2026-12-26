@@ -93,16 +93,18 @@ class _LiveForm {
     String path,
     Object? value,
     bool present,
-    Map<String, Object?> guards, [
+    Map<String, Object?> guards, {
     FormCreation? creation,
-  ]) {
+    int pendingSizeChange = 0,
+  }) {
     final size =
         path.length + jsonEncode(value).length + jsonEncode(guards).length;
     // Bound even a long-lived surface that continually changes bindings.
     // Reject before writing if the next edit could not be rolled back.
     final previous = originals[path];
     if ((previous == null && originals.length >= 10000) ||
-        _size - (previous?.size ?? 0) + size > 4 * 1024 * 1024) {
+        _size + pendingSizeChange - (previous?.size ?? 0) + size >
+            4 * 1024 * 1024) {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
     return (
@@ -114,7 +116,10 @@ class _LiveForm {
     );
   }
 
-  void add(String path, _Original original) {
+  void put(String path, _Original original) {
+    // Replacing an existing entry preserves insertion order. A later
+    // edit of a child must still roll back before its parent.
+    _release(originals[path]);
     _size += original.size;
     originals[path] = original;
     if (original.creation case final slot?) {
@@ -124,7 +129,11 @@ class _LiveForm {
   }
 
   void remove(String path) {
-    final original = originals.remove(path);
+    _release(originals.remove(path));
+    edits.remove(path);
+  }
+
+  void _release(_Original? original) {
     _size -= original?.size ?? 0;
     if (original?.creation case final slot?) {
       final count = _created[slot.path]!.count;
@@ -134,7 +143,6 @@ class _LiveForm {
         _created[slot.path] = (slot: slot, count: count - 1);
       }
     }
-    edits.remove(path);
   }
 }
 
@@ -271,7 +279,7 @@ class FormDrafts {
           model.get(path),
           initial!.present,
           guards,
-          active.createdSlot(model, path),
+          creation: active.createdSlot(model, path),
         );
     write();
     final value = model.get(path);
@@ -282,7 +290,7 @@ class FormDrafts {
       return;
     }
     _active[id] = active;
-    if (first == null) active.add(path, saved);
+    if (first == null) active.put(path, saved);
     // A path omitted at its first write has no pre-edit row snapshot.
     if (initial == null || old == null && fields.length >= 32) return;
     final picker = component.type == 'ChoicePicker';
@@ -429,14 +437,26 @@ class FormDrafts {
         ?.value;
     // Validate the ordinary deletion first. Only the cleanup pass may
     // trim an array, and then only the tail introduced by the local edit.
-    if (value == null && reset?.creation != null) {
-      data = patchedModel(data, body, rollback: reset!.creation);
+    if (value == null) {
+      // Deleting an ancestor can also leave behind a locally created
+      // container. Only clean up slots above the deleted path.
+      final creation = active.originals.entries
+          .where((entry) {
+            final target = normalized(entry.key);
+            return target == update || target.startsWith('$update/');
+          })
+          .map((entry) => entry.value.creation)
+          .whereType<FormCreation>()
+          .where((slot) => update.startsWith('${normalized(slot.path)}/'))
+          .firstOrNull;
+      if (creation != null) data = patchedModel(data, body, rollback: creation);
     }
     final restoring =
         reset != null &&
         (value == null ? !reset.present : _same(reset.value, value));
     final removed = <String>{};
     final rebased = <String, _Original>{};
+    var pendingSizeChange = 0;
     final edits = <String, _Edit>{};
     // Undo later additions under a shared parent before the edit that
     // created that parent.
@@ -455,9 +475,24 @@ class FormDrafts {
         final suffix = update.substring(target.length);
         final baseline = _patchChild(original.value, suffix, value);
         final live = _patchChild(model.get(key), suffix, value);
-        removed.add(key);
-        if (_same(baseline, live)) continue;
-        rebased[key] = active.capture(key, baseline, true, original.guards);
+        if (_same(baseline, live) &&
+            !active.originals.keys.any(
+              (child) =>
+                  !removed.contains(child) &&
+                  normalized(child).startsWith('$target/'),
+            )) {
+          removed.add(key);
+          continue;
+        }
+        final nextOriginal = active.capture(
+          key,
+          baseline,
+          true,
+          original.guards,
+          pendingSizeChange: pendingSizeChange,
+        );
+        pendingSizeChange += nextOriginal.size - original.size;
+        rebased[key] = nextOriginal;
         if (active.edits[key] case final edit?) {
           final next = _patchEdit(
             edit,
@@ -506,7 +541,10 @@ class FormDrafts {
       data: data,
       commit: () {
         removed.forEach(active.remove);
-        rebased.forEach(active.add);
+        rebased.forEach(active.put);
+        for (final key in rebased.keys) {
+          if (!edits.containsKey(key)) active.edits.remove(key);
+        }
         active.edits.addAll(edits);
         if (active.originals.isEmpty) _active.remove(id);
       },
@@ -693,7 +731,7 @@ class FormDrafts {
                   : surface.dataModel.get('${row.key}/id'),
           },
         );
-        active.add(entry.key, original);
+        active.put(entry.key, original);
       }
       surface.dataModel.set('/', data);
       _active[id] = active..edits.addAll(fields);

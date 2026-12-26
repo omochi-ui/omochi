@@ -715,8 +715,19 @@ void main() {
     });
   }
 
-  for (final change in ['replace ID', 'reconnect', 'confirm']) {
+  for (final change in [
+    'replace ID',
+    'edit child then replace ID',
+    'reconnect',
+    'confirm',
+  ]) {
     testWidgets('partial selection patch before $change', (tester) async {
+      final nested = change == 'edit child then replace ID';
+      final replace = nested || change == 'replace ID';
+      if (nested) {
+        tester.view.physicalSize = const Size(1600, 2400);
+        addTearDown(tester.view.resetPhysicalSize);
+      }
       final client = TestClient();
       final hub = session(client);
       await hub.startNative();
@@ -733,18 +744,25 @@ void main() {
               {
                 'id': 'row',
                 'component': 'Column',
-                'children': ['picker', 'save'],
+                'children': ['picker', if (nested) 'field', 'save'],
               },
               {
                 'id': 'picker',
                 'component': 'ChoicePicker',
                 'variant': 'multipleSelection',
                 'options': [
-                  for (final value in ['a', 'b', 'c', 'd'])
-                    {'label': value, 'value': value},
+                  for (final value in ['a', 'b', 'c', 'd', if (nested) 'e'])
+                    {'label': value.toUpperCase(), 'value': value},
                 ],
                 'value': {'@path': 'choices'},
               },
+              if (nested)
+                {
+                  'id': 'field',
+                  'component': 'TextField',
+                  'label': 'Second choice',
+                  'value': {'@path': 'choices/1'},
+                },
               buttonComponent(
                 'save',
                 'label',
@@ -778,15 +796,20 @@ void main() {
 
       replay(false);
       await _mount(tester, hub);
-      for (final label in ['b', 'c']) {
+      for (final label in ['B', 'C']) {
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
       }
       final model = hub.contextForSurface(counterId).dataModel;
       expect(model.get('/items/0/choices'), ['a', 'c']);
+      if (nested) {
+        await tester.enterText(find.byType(modern.TextField), 'e');
+        await tester.pumpAndSettle();
+        expect(model.get('/items/0/choices'), ['a', 'e']);
+      }
       update('choices/0', 'd');
-      expect(model.get('/items/0/choices'), ['d', 'c']);
-      if (change == 'replace ID') {
+      expect(model.get('/items/0/choices'), ['d', nested ? 'e' : 'c']);
+      if (replace) {
         update('id', 'B');
       } else {
         if (change == 'confirm') update('choices/1', 'c');
@@ -807,8 +830,8 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(client.scope!.actions.single['action']['context']['input'], {
-        'id': change == 'replace ID' ? 'B' : 'A',
-        'choices': ['d', change == 'replace ID' ? 'b' : 'c'],
+        'id': replace ? 'B' : 'A',
+        'choices': ['d', replace ? 'b' : 'c'],
       });
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
@@ -851,7 +874,7 @@ void main() {
     void begin(Object? extra) => model.set('/items', [
       {'id': 'A', 'extra': extra},
     ]);
-    void edit(String key, String value) => drafts.edit(
+    void edit(String key, Object value) => drafts.edit(
       counterId,
       surface,
       surface.componentsModel.get('root')!,
@@ -868,19 +891,49 @@ void main() {
       update.commit();
     }
 
-    for (final sibling in [false, true]) {
-      test('server deletes a local addition (sibling=$sibling)', () {
-        begin([]);
-        edit('extra/0/name', 'for A');
-        if (sibling) update('extra/0/server', 'new');
-        update('extra/0/name', null);
-        final expected = [
-          if (sibling) {'server': 'new'},
-        ];
-        expect(model.get('$base/extra'), expected);
-        update('id', 'B');
-        expect(model.get(base), {'id': 'B', 'extra': expected});
-      });
+    test('a child edit can temporarily cancel its parent selection', () {
+      begin(['a', 'b']);
+      edit('extra', ['a', 'c']);
+      edit('extra/1', 'b');
+      update('extra/0', 'd');
+      update('id', 'B');
+      expect(model.get('$base/extra'), ['d', 'b']);
+    });
+
+    test('replacement charges only the new rollback value', () {
+      final large = 'x' * (2 * 1024 * 1024);
+      begin(['a', 'b']);
+      model.set('$base/note', large);
+      edit('extra', ['a', 'c']);
+      update('extra/0', large);
+      expect(() => edit('note', 'edited'), throwsA(isA<core.A2uiDataError>()));
+      expect(model.get('$base/note'), large);
+      update('extra/0', 'd');
+      edit('note', 'edited');
+      expect(model.get('$base/note'), 'edited');
+      update('id', 'B');
+      expect(model.get('$base/note'), large);
+      expect(model.get('$base/extra'), ['d', 'b']);
+    });
+
+    for (final field in ['name', 'profile/name']) {
+      for (final sibling in [false, true]) {
+        test(
+          'server deletes a local addition at $field (sibling=$sibling)',
+          () {
+            begin([]);
+            edit('extra/0/$field', 'for A');
+            if (sibling) update('extra/0/server', 'new');
+            update('extra/0/${field.split('/').first}', null);
+            final expected = [
+              if (sibling) {'server': 'new'},
+            ];
+            expect(model.get('$base/extra'), expected);
+            update('id', 'B');
+            expect(model.get(base), {'id': 'B', 'extra': expected});
+          },
+        );
+      }
     }
 
     for (final (a, b, original) in [
