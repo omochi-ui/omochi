@@ -449,13 +449,13 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
         elif isinstance(item.get("@path"), str):
             paths[_merge_path(item["@path"])] += 1
         else:
-            if not keys.isdisjoint(item) or (
-                "valid" in item and not _can_be_boolean(item["valid"])
-            ):
-                return True
-            if isinstance(item.get("valid"), dict):
-                valid_path = item["valid"].get("@path")
-            keys.update(item)
+            for wire, value in item.items():
+                key = wire[1:] if wire.startswith("@@") else wire
+                if key in keys or (key == "valid" and not _can_be_boolean(value)):
+                    return True
+                if key == "valid" and isinstance(value, dict):
+                    valid_path = value.get("@path")
+                keys.add(key)
     valid = _merge_path(valid_path) if isinstance(valid_path, str) else None
     if valid == ("/",) or valid in paths:
         return True

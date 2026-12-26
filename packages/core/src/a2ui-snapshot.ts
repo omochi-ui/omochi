@@ -185,7 +185,8 @@ function canMergeValidationResult(args: unknown): boolean {
       const path = mergePath(item['@path']);
       paths.set(path, (paths.get(path) ?? 0) + 1);
     } else {
-      for (const [key, value] of Object.entries(item)) {
+      for (const [wire, value] of Object.entries(item)) {
+        const key = wire.startsWith('@@') ? wire.slice(1) : wire;
         if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
           return false;
         if (
