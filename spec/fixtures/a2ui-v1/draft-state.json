@@ -526,5 +526,23 @@
         }
       }
     ]
+  },
+  {
+    "name": "appending an indistinguishable row",
+    "initial": { "items": [{ "note": "x" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/note", "value": "draft" },
+        "confirmed": { "items": [{ "note": "x" }] },
+        "display": { "items": [{ "note": "draft" }] },
+        "input": { "items": [{ "note": "draft" }] }
+      },
+      {
+        "server": { "path": "/items/1", "value": { "note": "x" } },
+        "confirmed": { "items": [{ "note": "x" }, { "note": "x" }] },
+        "display": { "items": [{ "note": "x" }, { "note": "x" }] },
+        "input": { "items": [{ "note": "x" }, { "note": "x" }] }
+      }
+    ]
   }
 ]
