@@ -134,7 +134,8 @@ export function snapshotRoot(root: NodeIR, owner: object) {
     if (!value || typeof value !== 'object') return value;
     // Encode the merge before copying its fields. encodeInput retains each
     // local reference's owner so the same checks apply inside its operands.
-    if (value instanceof ObjectMerge) return copy(encodeInput(value, ancestors));
+    if (value instanceof ObjectMerge)
+      return copy(encodeInput(value, ancestors));
     const origin = owners.get(value);
     if (origin && origin !== owner)
       throw new DeclarationError('reference belongs to another render');
