@@ -181,10 +181,14 @@ def _array_row(path: str) -> tuple[str, int] | None:
 
 
 def _referenced_gap_rows(
-    old: set[str], data: dict[str, Any], fields: set[str], submitted: set[str]
+    old: set[str],
+    data: dict[str, Any],
+    after: dict[str, Any],
+    fields: set[str],
+    submitted: set[str],
 ) -> dict[str, set[str]]:
-    # Sparse writes mount editable null rows. Only revisit indices that a
-    # live field or action refers to, regardless of the size of the gap.
+    # Sparse writes mount editable null rows. Only revisit rows that a
+    # live field or action can read.
     gaps: dict[str, range] = {}
     for path in old:
         row = _array_row(path)
@@ -199,6 +203,19 @@ def _referenced_gap_rows(
     referenced: dict[str, set[str]] = {}
     if not gaps:
         return referenced
+    # A submission of the entire list has no index. Check newly declared
+    # rows and use the last gap row to represent any still-absent suffix.
+    for collection, gap in gaps.items():
+        if not submitted.intersection(_ancestors(collection) | {"", collection}):
+            continue
+        paths = {f"{collection}/{gap.stop - 1}"}
+        following = _lookup(after, collection)
+        if isinstance(following, (list, tuple)):
+            paths.update(
+                f"{collection}/{i}"
+                for i in range(gap.start, min(len(following), gap.stop))
+            )
+        referenced[collection] = paths
     for field in chain(fields, submitted):
         for path in _ancestors(field) | {field}:
             row = _array_row(path)
@@ -229,7 +246,7 @@ def _draft_parents(
     }
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
-    gaps = _referenced_gap_rows(old, previous.data, fields, submitted)
+    gaps = _referenced_gap_rows(old, previous.data, data, fields, submitted)
     if gaps:
         # Resolve the actual editor paths so submissions of a parent object
         # or a selected child use the same rules as declared rows.
