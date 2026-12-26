@@ -246,8 +246,8 @@ def _referenced_gap_rows(
                 for i in range(gap.start, min(len(following), gap.stop))
             )
         referenced[collection] = paths
-    for field in chain(fields, submitted):
-        for path in _ancestors(field) | {field}:
+    for input_path in chain(fields, submitted):
+        for path in _ancestors(input_path) | {input_path}:
             row = _array_row(path)
             if row is None:
                 continue
