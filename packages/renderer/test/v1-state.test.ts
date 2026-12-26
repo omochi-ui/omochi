@@ -1888,3 +1888,43 @@ test('local replacements and template changes revoke old row closures', async (t
   await second();
   expect(sent).toHaveLength(0);
 });
+
+test('a root map row replacement retires its previous action', async (t) => {
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const initial = structuredClone(ownership.surface);
+  initial.components[0].children = { componentId: 'save', path: '/' };
+  initial.components.find(
+    (c: { id: string }) => c.id === 'save',
+  ).action.event.context = { input: { '@path': 'id' } };
+  renderer.apply([
+    {
+      version,
+      createSurface: { ...main, ...initial, dataModel: { zero: { id: 'A' } } },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const button = () => {
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'save', '/zero'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    return binder.snapshot.action;
+  };
+  const old = button();
+  renderer.apply([
+    {
+      version,
+      updateDataModel: { surfaceId: 'main', path: '/zero', value: { id: 'B' } },
+    },
+  ]);
+  await old();
+  expect(sent).toHaveLength(0);
+  await button()();
+  expect(sent).toHaveLength(1);
+});
