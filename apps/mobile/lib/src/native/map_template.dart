@@ -12,11 +12,7 @@ final _instances = Expando<_Children>();
 
 // Core writes form edits straight to DataModel. Preflight those bindings
 // before a selection or a write to an array index creates any new children.
-typedef FormEdit = void Function(
-  LayoutNode node,
-  String path,
-  void Function() write,
-);
+typedef FormEdit = void Function(LayoutNode node, String path, Object? value);
 
 ComponentProps guardFormBinding(
   LayoutNode node,
@@ -37,7 +33,7 @@ ComponentProps guardFormBinding(
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);
       }
-      onEdit(node, path, () => binding.set(value));
+      onEdit(node, path, value);
     }, binding.path),
   });
 }

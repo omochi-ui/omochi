@@ -23,13 +23,15 @@ bool _covers(String parent, String target) =>
 
 bool sameValue(Object? a, Object? b) {
   if (identical(a, b)) return true;
-  if (a is List && b is List)
+  if (a is List && b is List) {
     return listEquals(a, b) ||
         a.length == b.length &&
             a.indexed.every((item) => sameValue(item.$2, b[item.$1]));
-  if (a is Map && b is Map)
+  }
+  if (a is Map && b is Map) {
     return a.length == b.length &&
         a.keys.every((key) => b.containsKey(key) && sameValue(a[key], b[key]));
+  }
   return a == b;
 }
 
@@ -37,8 +39,16 @@ Object? _id(Object? value) => value is num || value is String ? value : null;
 
 // A changed ID identifies the entire record. If an anonymous row becomes
 // indistinguishable from a sibling, a positional swap cannot be ruled out.
-String _affected(core.DataModel before, core.DataModel after, String path) {
-  if (path.endsWith('/id') && _id(before.get(path)) != _id(after.get(path))) {
+String _affected(
+  core.DataModel before,
+  core.DataModel after,
+  core.DataModel live,
+  String path,
+  Set<String> ambiguous,
+) {
+  if (path.endsWith('/id') &&
+      (_id(before.get(path)) != _id(after.get(path)) ||
+          _id(live.get(path)) != _id(after.get(path)))) {
     return path.substring(0, path.lastIndexOf('/'));
   }
   var prefix = '';
@@ -49,12 +59,15 @@ String _affected(core.DataModel before, core.DataModel after, String path) {
     final row = after.get(prefix);
     if (row is! Map ||
         _id(row['id']) != null ||
-        sameValue(before.get(prefix), row))
+        sameValue(before.get(prefix), row)) {
       continue;
-    if (rows.indexed.any(
-      (entry) => entry.$1.toString() != segment && sameValue(entry.$2, row),
-    ))
-      return prefix;
+    }
+    for (final (index, sibling) in rows.indexed) {
+      if (index.toString() != segment && sameValue(row, sibling)) {
+        ambiguous.add(prefix);
+        ambiguous.add('${prefix.substring(0, prefix.lastIndexOf('/'))}/$index');
+      }
+    }
   }
   return path;
 }
@@ -131,13 +144,21 @@ class DraftState {
     final edits = Map.of(changes);
     var target = path;
     for (final key in changes.keys) {
-      if (_covers(path, key))
+      if (_covers(path, key)) {
         edits.remove(key);
-      else if (_covers(key, path))
+      } else if (_covers(key, path)) {
         target = key;
+      }
     }
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[target];
+    // Two different row owners cannot share a single list override.
+    if (target != path && prior!.source.base != source.base) {
+      throw core.A2uiDataError(
+        'Conflicting row for a nested input',
+        path: pointer,
+      );
+    }
     final next = target == path
         ? value
         : patchedModel(
@@ -169,14 +190,16 @@ class DraftState {
     final data = patchedModel(live.get('/'), body);
     final path = _path(body['path'] as String? ?? '/');
     final server = core.DataModel(patchedModel(confirmed.get('/'), body));
-    final affected = _affected(confirmed, server, path);
+    final ambiguous = <String>{};
+    final affected = _affected(confirmed, server, live, path, ambiguous);
     final edits = Map.of(changes);
     var rebuild = false;
     for (final entry in changes.entries) {
       final key = entry.key;
       final change = entry.value;
       final base = _path(change.source.base);
-      if (_covers(affected, key) ||
+      if (ambiguous.any((row) => _covers(row, key) || _covers(row, base)) ||
+          _covers(affected, key) ||
           base.isNotEmpty && _covers(affected, base)) {
         edits.remove(key);
         rebuild = true;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../action_input.dart';
 import '../context_codec.dart';
+import '../draft_state.dart';
 import '../messages.dart';
 
 ComponentWidgetBuilder nativeButton(
@@ -23,6 +24,7 @@ ComponentWidgetBuilder nativeButton(
       return;
     }
     try {
+      final version = draftVersion(owner.surface.dataModel);
       final resolver = ActionInputFunction(
         owner.dataContext.withUserActivation(),
         catalog.invoke,
@@ -31,7 +33,13 @@ ComponentWidgetBuilder nativeButton(
       final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
       final input = await resolver.resolveFields(fields);
       final summary = await resolver.resolve(event['userMessage']);
-      if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
+      if (node.disposed ||
+          owner.surface.isDisposed ||
+          !context.mounted ||
+          draftVersion(owner.surface.dataModel) != version ||
+          !identical(action, owner.componentModel.properties['action'])) {
+        return;
+      }
       await owner.surface.dispatchAction({
         'event': {
           ...event,
