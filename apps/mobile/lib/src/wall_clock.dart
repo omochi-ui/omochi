@@ -77,11 +77,6 @@ class WallClock {
     }
     _lower = _bound(min);
     _upper = _bound(max);
-    final first = firstDay;
-    if (first != null && lastDay != null) {
-      final start = _Time(first, _lower!.seconds ?? '');
-      if (start.compareTo(_upper!.at(start)) > 0) _lower = _upper = null;
-    }
   }
 
   final String raw;
@@ -93,6 +88,15 @@ class WallClock {
 
   DateTime? get firstDay => _lower?.daily == true ? null : _lower?.stamp;
   DateTime? get lastDay => _upper?.daily == true ? null : _upper?.stamp;
+
+  // Only daily bounds can wrap at midnight. A crossed pair of dated
+  // limits has no valid instant, even within a single calendar day.
+  bool get hasEmptyRange {
+    final first = firstDay;
+    if (first == null || lastDay == null) return false;
+    final start = _Time(first, _lower!.seconds ?? '');
+    return start.compareTo(_upper!.at(start)) > 0;
+  }
 
   _Limit? _bound(String? value) {
     if (value == null) return null;
@@ -119,6 +123,7 @@ class WallClock {
   // Both editing and draft restoration compare against the same limits,
   // including the seconds hidden by the picker.
   _Time? _clamp(DateTime picked) {
+    if (hasEmptyRange) return null;
     var value = _Time(picked, _seconds);
     // A date-only limit covers its entire day. Compare dates first, so
     // that a separate time limit can still clamp within the boundary day.

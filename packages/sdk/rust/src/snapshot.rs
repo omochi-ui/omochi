@@ -271,7 +271,11 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
     match name {
         "required" => only(&["value"]) && args.get("value").is_some(),
         "regex" => {
-            only(&["value", "pattern"]) && string_value(value) && args["pattern"].is_string()
+            only(&["value", "pattern"])
+                && string_value(value)
+                && args["pattern"]
+                    .as_str()
+                    .is_some_and(crate::validation_pattern::valid_pattern)
         }
         "length" => {
             only(&["value", "min", "max"])
@@ -631,6 +635,7 @@ pub(crate) fn non_condition_call(name: &Value) -> bool {
                 | "pluralize"
                 | "@index"
                 | "openUrl"
+                | "omochiNull"
         )
     )
 }

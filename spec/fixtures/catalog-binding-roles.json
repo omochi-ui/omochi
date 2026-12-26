@@ -156,6 +156,40 @@
               "type": "boolean"
             }
           ]
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "@path": {
+                  "enum": [
+                    "/name"
+                  ]
+                }
+              },
+              "required": [
+                "@path"
+              ]
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+          "type": "object",
+          "properties": {
+            "@call": {
+              "enum": [
+                "getName"
+              ]
+            }
+          },
+          "required": [
+            "@call"
+          ]
         }
       },
       "required": [

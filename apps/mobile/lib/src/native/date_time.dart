@@ -91,6 +91,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
     }
 
     final clock = _clock(widget.props);
+    if (clock.hasEmptyRange) return;
     final current = clock.initial ?? DateTime.now();
     var day = current;
     if (clock.date) {
@@ -140,7 +141,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
     final clock = _clock(props);
     final moment = clock.initial;
     final labels = MaterialLocalizations.of(context);
-    final enabled = props.writable('value') != null;
+    final enabled = props.writable('value') != null && !clock.hasEmptyRange;
     final text = moment == null
         ? props.string('value') ?? ''
         : [

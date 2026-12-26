@@ -6,7 +6,7 @@ from graphlib import TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
-from .v1 import BASIC_V1, NON_CONDITION_CALLS, valid_metadata
+from .v1 import BASIC_V1, NON_CONDITION_CALLS, _valid_pattern, valid_metadata
 
 
 def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
@@ -62,7 +62,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
             return (
                 keys == {"value", "pattern"}
                 and _string(value)
-                and isinstance(args["pattern"], str)
+                and _valid_pattern(args["pattern"])
             )
         case "length":
             return (
