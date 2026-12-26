@@ -775,7 +775,7 @@ fn data_diff(
             let row_path = format!("{path}/{index}");
             changes.extend(data_diff(Some(a), b, &row_path, protected)?);
         }
-        return row_order::order_rows(left, path, protected, changes);
+        return row_order::order_rows(left, right, path, protected, changes);
     }
     let empty = JsonObject::new();
     let creating = before.is_none_or(Value::is_null) && protected.contains(path);

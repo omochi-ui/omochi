@@ -448,7 +448,7 @@ def _data_diff(
                 continue
             row_path = f"{path}/{index}"
             patches.extend(_data_diff(left, right, protected, row_path))
-        return order_rows(before, path, protected, patches)
+        return order_rows(before, after, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
         before = {}

@@ -492,6 +492,7 @@ function dataDiff(
   )
     return orderRows(
       before,
+      after,
       path,
       protectedParents,
       before.flatMap((item, index) => {
