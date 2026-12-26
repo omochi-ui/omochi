@@ -2652,6 +2652,46 @@ void _ownershipTests() {
       .controller!
       .text;
 
+  final delivery = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/draft-delivery.json').readAsStringSync(),
+  ) as Json;
+  for (final (index, example)
+      in (delivery['rows'] as List).cast<Json>().take(3).indexed) {
+    testWidgets('save the edited row after each SDK score update $index', (
+      tester,
+    ) async {
+      data = {'rows': example['before']};
+      component('root')['component'] = 'Column';
+      component('root')['children'] = ['inner', 'save'];
+      component('inner')['children'] = {
+        'componentId': 'field',
+        'path': '/rows',
+      };
+      component('field')['value'] = {'@path': 'name'};
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '/rows'},
+      };
+      await mount(tester);
+      await edit(tester, value: 'Tea');
+      final expected = jsonDecode(jsonEncode(example['before'])) as List;
+      expected[0]['name'] = 'Tea';
+      for (final (step, patch)
+          in (example['patches'] as List).cast<List>().indexed) {
+        final path = patch[0] as String;
+        update(path, patch[1]);
+        expected[int.parse(path.split('/')[2])]['score'] = patch[1];
+        await tester.pumpAndSettle();
+        expect(displayed(tester), 'Tea');
+        await save(tester);
+        expect(client.scope!.actions, hasLength(step + 1));
+        expect(
+          client.scope!.actions.last['action']['context']['input'],
+          expected,
+        );
+      }
+    });
+  }
+
   for (final example in (fixture['cases'] as List).cast<Json>()) {
     testWidgets('nested ${example['name']}', (tester) async {
       final input = fixture['edit'] as Json;

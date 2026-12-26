@@ -92,7 +92,7 @@ try {
     );
   }
   await waitFor(
-    `document.querySelector('h2[aria-live="polite"]')?.textContent==='Temperature' && document.body.innerText.includes('Legacy surface') && !!document.querySelector('input[type=range]')`,
+    `document.querySelector('h2[aria-live="polite"]')?.textContent==='Temperature' && document.body.innerText.includes('Legacy surface') && !!document.querySelector('button') && !!document.querySelector('input[type=range]')`,
   );
   await tab.evaluate(`(()=>{
     const slider=document.querySelector('input[type=range]');
@@ -305,7 +305,9 @@ try {
         { id: 'label', component: 'Text', text: 'Save all' },
       ],
     });
-    await waitFor("document.querySelector('button')?.innerText === 'Save all'");
+    await waitFor(
+      `document.querySelector('button')?.innerText === 'Save all' && document.querySelectorAll('input').length === ${c.before.length}`,
+    );
     await enter(0, 'Tea');
     const expected = structuredClone(c.before);
     expected[0].name = 'Tea';

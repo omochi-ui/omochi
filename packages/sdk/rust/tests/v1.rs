@@ -704,7 +704,8 @@ fn draft_delivery() {
     };
     for c in cases["transitions"].as_array().unwrap() {
         let mut r = Reconciler::with_version([], WireVersion::V1);
-        let view = source(c["source"].as_str().unwrap());
+        let name = c["source"].as_str().unwrap();
+        let view = cases["views"].get(name).unwrap_or_else(|| source(name));
         let mut previous: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         previous.root = serde_json::from_value(view["root"].clone()).unwrap();
@@ -720,8 +721,13 @@ fn draft_delivery() {
             }
             r.render(previous.clone()).unwrap();
         }
+        if let Some(data) = c["sync"].as_object() {
+            r.sync_data("main", data.clone());
+            previous.data = data.clone();
+        }
         let mut confirm = previous.clone();
-        confirm.root = serde_json::from_value(view["afterRoot"].clone()).unwrap();
+        let root = view.get("afterRoot").unwrap_or(&view["root"]);
+        confirm.root = serde_json::from_value(root.clone()).unwrap();
         if let Some(bad) = c["unsafe"].as_object() {
             confirm.data = bad.clone();
             assert!(r.render(confirm.clone()).is_err(), "{c}");

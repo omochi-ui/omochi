@@ -7,7 +7,37 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 struct Operation {
     index: usize,
     keys: Vec<String>,
-    dependency: Option<usize>,
+    nested: Vec<NestedArray>,
+}
+
+struct NestedArray {
+    relative: String,
+    path: String,
+    index: usize,
+}
+
+impl NestedArray {
+    // Reordering an outer row must preserve the edits in each child array.
+    fn collision(&self, before: &Value, after: &Value, protected: &BTreeSet<String>) -> bool {
+        let Some(rows) = after.pointer(&self.relative).and_then(Value::as_array) else {
+            return false;
+        };
+        let row = &rows[self.index];
+        if !anonymous(row)
+            || before
+                .pointer(&self.relative)
+                .and_then(|a| a.get(self.index))
+                == Some(row)
+        {
+            return false;
+        }
+        let kept = protected.contains(&format!("{}/{}", self.path, self.index));
+        rows.iter().enumerate().any(|(i, other)| {
+            i != self.index
+                && row == other
+                && (kept || protected.contains(&format!("{}/{i}", self.path)))
+        })
+    }
 }
 
 // Match the SDK's JSON equality for integer and floating representations.
@@ -62,6 +92,8 @@ fn apply(row: &Value, op: &Operation, change: &Change) -> Option<Value> {
 struct Plan<'a> {
     rows: Vec<Value>,
     protected: Vec<bool>,
+    paths: &'a BTreeSet<String>,
+    active: Vec<usize>,
     occupied: HashMap<Value, (usize, usize)>,
     changes: &'a [Change],
     ops: Vec<Operation>,
@@ -93,11 +125,15 @@ impl Plan<'_> {
     }
     fn advance(&mut self, i: usize) -> Option<Value> {
         let op = &self.ops[i];
-        if op.dependency.is_some_and(|previous| !self.done[previous]) {
-            return None;
-        }
         let index = op.index;
         let value = apply(&self.rows[index], op, &self.changes[i])?;
+        if op
+            .nested
+            .iter()
+            .any(|array| array.collision(&self.rows[index], &value, self.paths))
+        {
+            return None;
+        }
         if value != self.rows[index]
             && self
                 .occupied
@@ -112,18 +148,19 @@ impl Plan<'_> {
     }
     // Disjoint leaves make the model depend only on the completed subset.
     fn search(&mut self, mask: u16, failed: &mut HashSet<u16>) -> bool {
-        if self.order.len() == self.changes.len() {
+        if self.order.len() == self.active.len() {
             return true;
         }
         if failed.contains(&mask) {
             return false;
         }
-        for i in 0..self.changes.len() {
+        for bit in 0..self.active.len() {
+            let i = self.active[bit];
             if self.done[i] {
                 continue;
             }
             if let Some(old) = self.advance(i) {
-                if self.search(mask | (1 << i), failed) {
+                if self.search(mask | (1 << bit), failed) {
                     return true;
                 }
                 self.done[i] = false;
@@ -147,35 +184,53 @@ pub(super) fn order_rows(
     }
     let mut rows = before.to_vec();
     rows.iter_mut().for_each(normalize);
-    let mut last_nested = HashMap::new();
+    // Stable identified rows cannot collide here. Keep their validated
+    // inner order without counting them towards the search budget.
+    let mut fixed: Vec<_> = rows.iter().map(|row| row_id(row).is_some()).collect();
     let mut ops = Vec::new();
-    for (i, change) in changes.iter().enumerate() {
+    for change in &changes {
         let mut parts = change.path[path.len() + 1..].split('/');
         let index = parts.next().unwrap().parse::<usize>().unwrap();
-        let keys: Vec<String> = parts
-            .map(|part| part.replace("~1", "/").replace("~0", "~"))
-            .collect();
-        let mut dependency = None;
-        let mut row = &rows[index];
-        // Preserve the order already validated for a nested array.
-        for (at, key) in keys.iter().enumerate() {
-            if row.is_array() {
-                dependency = last_nested.insert((index, keys[..at].to_vec()), i);
-                break;
-            }
-            let Some(next) = row.get(key) else {
-                break;
+        let mut keys = Vec::new();
+        let mut nested = Vec::new();
+        let base = path.len() + 1 + index.to_string().len();
+        let mut end = base;
+        let mut current = Some(&rows[index]);
+        for part in parts {
+            let key = part.replace("~1", "/").replace("~0", "~");
+            current = match current {
+                Some(Value::Array(children)) => {
+                    let child = key.parse::<usize>().unwrap();
+                    nested.push(NestedArray {
+                        relative: change.path[base..end].to_owned(),
+                        path: change.path[..end].to_owned(),
+                        index: child,
+                    });
+                    children.get(child)
+                }
+                child => child.and_then(|v| v.get(&key)),
             };
-            row = next;
+            keys.push(key);
+            end += 1 + part.len();
+        }
+        if keys.is_empty() || keys == ["id"] {
+            fixed[index] = false;
         }
         ops.push(Operation {
             index,
             keys,
-            dependency,
+            nested,
         });
+    }
+    let (independent, active): (Vec<_>, Vec<_>) =
+        (0..ops.len()).partition(|&i| fixed[ops[i].index]);
+    if active.is_empty() {
+        return Ok(changes);
     }
     let mut plan = Plan {
         rows,
+        paths: protected,
+        active,
         protected: (0..before.len())
             .map(|i| protected.contains(&format!("{path}/{i}")))
             .collect(),
@@ -188,11 +243,11 @@ pub(super) fn order_rows(
     for i in 0..before.len() {
         plan.register(i);
     }
-    if changes.len() <= 10 {
+    if plan.active.len() <= 10 {
         plan.search(0, &mut HashSet::new());
     } else {
         // Bound retries on long lists. A reverse sweep handles a shift.
-        let mut pending: Vec<_> = (0..changes.len()).collect();
+        let mut pending = plan.active.clone();
         for _ in 0..32 {
             let len = pending.len();
             pending.retain(|&i| plan.advance(i).is_none());
@@ -202,12 +257,20 @@ pub(super) fn order_rows(
             pending.reverse();
         }
     }
-    if plan.order.len() != changes.len() {
+    if plan.order.len() != plan.active.len() {
         return Err(Error::Declaration(
             "ambiguous intermediate array rows".into(),
         ));
     }
-    let order = plan.order;
+    let mut order = Vec::with_capacity(changes.len());
+    let mut fixed = independent.into_iter().peekable();
+    for i in plan.order {
+        while fixed.peek().is_some_and(|&k| k < i) {
+            order.push(fixed.next().unwrap());
+        }
+        order.push(i);
+    }
+    order.extend(fixed);
     let mut changes: Vec<_> = changes.into_iter().map(Some).collect();
     Ok(order
         .into_iter()

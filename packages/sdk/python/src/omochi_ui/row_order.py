@@ -32,25 +32,43 @@ def _identity(row: Any) -> Any:
     return _key(row) if isinstance(row, dict) and row_id(row) is ... else None
 
 
-def _apply(row: Any, keys: list[str], at: int, change: _Change) -> Any:
+def _apply(
+    row: Any, keys: list[str], at: int, change: _Change, path: str, protected: set[str]
+) -> Any:
     """Copy the changed branch only. A numeric key must wait for its parent."""
     if at == len(keys):
         return change[2]
     key = keys[at]
     if row is None and _is_array_index(key):
         return ...
+    child = path + "/" + key.replace("~", "~0").replace("/", "~1")
     if isinstance(row, (list, tuple)):
         updated = list(row)
-        value = _apply(row[int(key)], keys, at + 1, change)
+        index = int(key)
+        value = _apply(row[index], keys, at + 1, change, child, protected)
         if value is ...:
             return ...
-        updated[int(key)] = value
+        # An outer conflict can require a different order inside the row.
+        # Recheck the changed child against its siblings at each array level.
+        identity = _identity(value)
+        if (
+            identity is not None
+            and identity != _identity(row[index])
+            and any(
+                i != index
+                and (child in protected or f"{path}/{i}" in protected)
+                and identity == _identity(sibling)
+                for i, sibling in enumerate(row)
+            )
+        ):
+            return ...
+        updated[index] = value
         return updated
     fields = dict(row or {})
     if at + 1 == len(keys) and not change[1]:
         fields.pop(key, None)
     else:
-        next_value = _apply(fields.get(key), keys, at + 1, change)
+        next_value = _apply(fields.get(key), keys, at + 1, change, child, protected)
         if next_value is ...:
             return ...
         fields[key] = next_value
@@ -84,34 +102,26 @@ def order_rows(
 
     for index, row in enumerate(rows):
         put(index, row)
-    last_nested: dict[tuple[str, ...], int] = {}
-    ops: list[tuple[int, list[str], int | None]] = []
-    for i, (pointer, _, _) in enumerate(changes):
+    # A stable identified row cannot collide at this level. Preserve its
+    # already-validated inner order without charging it to the search budget.
+    fixed = {i for i, row in enumerate(rows) if row_id(row) is not ...}
+    ops: list[tuple[int, list[str]]] = []
+    for pointer, _, _ in changes:
         parts = pointer[len(path) + 1 :].split("/")
         index = int(parts[0])
         keys = [key.replace("~1", "/").replace("~0", "~") for key in parts[1:]]
-        # Keep the order already checked for each nested array.
-        value = rows[index]
-        dependency = None
-        for at, key in enumerate(keys):
-            if isinstance(value, (list, tuple)):
-                prefix = tuple(parts[: at + 1])
-                dependency = last_nested.get(prefix)
-                last_nested[prefix] = i
-                break
-            if not isinstance(value, dict):
-                break
-            value = value.get(key)
-        ops.append((index, keys, dependency))
-
+        if not keys or keys == ["id"]:
+            fixed.discard(index)
+        ops.append((index, keys))
+    active = [i for i, (index, _) in enumerate(ops) if index not in fixed]
+    if not active:
+        return changes
     done: set[int] = set()
-    order: list[_Change] = []
+    order: list[int] = []
 
     def advance(i: int) -> bool:
-        index, keys, dependency = ops[i]
-        if dependency is not None and dependency not in done:
-            return False
-        updated = _apply(rows[index], keys, 0, changes[i])
+        index, keys = ops[i]
+        updated = _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protected)
         if updated is ...:
             return False
         group = occupied.get(_identity(updated))
@@ -124,22 +134,23 @@ def order_rows(
         remove(index)
         put(index, updated)
         done.add(i)
-        order.append(changes[i])
+        order.append(i)
         return True
 
     # Disjoint leaves make the state depend only on the completed subset.
     failed: set[int] = set()
 
     def search(mask: int) -> bool:
-        if len(order) == len(changes):
+        if len(order) == len(active):
             return True
         if mask in failed:
             return False
-        for i, (index, _, _) in enumerate(ops):
+        for bit, i in enumerate(active):
+            index = ops[i][0]
             old = rows[index]
             if i in done or not advance(i):
                 continue
-            if search(mask | (1 << i)):
+            if search(mask | (1 << bit)):
                 return True
             order.pop()
             done.remove(i)
@@ -148,16 +159,26 @@ def order_rows(
         failed.add(mask)
         return False
 
-    if len(changes) <= 10:
+    if len(active) <= 10:
         search(0)
     else:
         # Bound retry work on long lists. One reverse pass handles a shift.
-        pending = list(range(len(changes)))
+        pending = active
         for _ in range(32):
             blocked = [i for i in pending if not advance(i)]
             if not blocked or len(blocked) == len(pending):
                 break
             pending = blocked[::-1]
-    if len(order) != len(changes):
+    if len(order) != len(active):
         raise DeclarationError("ambiguous intermediate array rows")
-    return order
+    # Merge independent writes in their usual order.
+    independent = [i for i, (index, _) in enumerate(ops) if index in fixed]
+    result = []
+    cursor = 0
+    for i in order:
+        while cursor < len(independent) and independent[cursor] < i:
+            result.append(changes[independent[cursor]])
+            cursor += 1
+        result.append(changes[i])
+    result.extend(changes[i] for i in independent[cursor:])
+    return result

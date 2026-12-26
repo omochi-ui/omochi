@@ -27,6 +27,8 @@ class _InputHistory:
     paths: set[str] = field(default_factory=set)
     rows: set[str] = field(default_factory=set)
     ranges: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Absolute bindings can outlive the template rows that supplied them.
+    owners: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -97,23 +99,23 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
-    ranges: dict[str, dict[str, int]] | None = None,
+    history: _InputHistory | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
     # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
     created: set[str] = set()
-    templates: dict[str, list[str]] = {}
+    templates: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     new_rows: dict[str, set[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
-    pending = [("root", "")]
-    visited: set[tuple[str, str]] = set()
+    pending: list[tuple[str, str, tuple[str, ...]]] = [("root", "", ())]
+    visited: set[tuple[str, str, tuple[str, ...]]] = set()
 
-    def visit_row(target: str, row: str) -> None:
+    def visit_row(target: str, row: str, owners: tuple[str, ...]) -> None:
         paths.add(row)
         created.add(row)
-        pending.append((target, row))
+        pending.append((target, row, owners + (row,)))
 
     def mark_row(collection: str, row: str) -> None:
         created.add(row)
@@ -121,28 +123,38 @@ def _bindings(
         if row in extra:
             return
         extra.add(row)
-        for target in templates.get(collection, []):
-            visit_row(target, row)
+        for target, owners in templates.get(collection, []):
+            visit_row(target, row, owners)
 
     # A confirmation list may outlive the editor that introduced the row.
     for row in inherited:
         if _lookup(data, row) is ...:
             new_rows.setdefault(row.rpartition("/")[0], set()).add(row)
 
+    occurrences = 0
     while pending:
-        key, base = pending.pop()
-        if (key, base) in visited or key not in components:
+        key, base, owners = pending.pop()
+        if (key, base, owners) in visited or key not in components:
             continue
-        visited.add((key, base))
+        visited.add((key, base, owners))
         component = components[key]
         if key not in scopes:
             continue
         scope = scopes[key]
+        # Nested absolute collections can otherwise expand into a Cartesian product.
+        if scope.binding is not None or scope.templates:
+            occurrences += 1
+            if occurrences > 100000:
+                raise DeclarationError("draft history limit exceeded")
         if scope.binding is not None:
             binding = _resolve(base, scope.binding)
             paths.add(binding)
+            if history is not None:
+                for owner in owners:
+                    if not binding.startswith(owner + "/"):
+                        history.owners.setdefault(binding, set()).add(owner)
             if (
-                ranges is not None
+                history is not None
                 and not scope.binding.startswith("/")
                 and (position := _array_row(base))
             ):
@@ -157,7 +169,7 @@ def _bindings(
                 )
                 if index > start:
                     suffix = binding[len(base) :]
-                    fields = ranges.setdefault(collection, {})
+                    fields = history.ranges.setdefault(collection, {})
                     fields[suffix] = max(fields.get(suffix, 0), index)
             if component["component"] == "ChoicePicker":
                 # A picker can populate an empty collection. Visit one representative.
@@ -177,26 +189,29 @@ def _bindings(
                     if _lookup(data, row) is ...:
                         mark_row(parent, row)
         submitted.update(_resolve(base, field) for field in scope.submitted)
-        pending.extend((child, base) for child in scope.children)
+        pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
-                pending.append((target, "/$local"))
+                pending.append((target, "/$local", owners))
                 continue
-            templates.setdefault(prefix, []).append(target)
+            templates.setdefault(prefix, []).append((target, owners))
             for row in new_rows.get(prefix, set()):
-                visit_row(target, row)
+                visit_row(target, row, owners)
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
-                pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
+                for i in range(len(rows)):
+                    row = f"{prefix}/{i}"
+                    pending.append((target, row, owners + (row,)))
             elif isinstance(rows, dict):
                 for name in rows:
                     if not name:
                         continue
                     segment = name.replace("~", "~0").replace("/", "~1")
-                    pending.append((target, f"{prefix}/{segment}"))
+                    row = f"{prefix}/{segment}"
+                    pending.append((target, row, owners + (row,)))
     return paths, submitted, created
 
 
@@ -226,14 +241,15 @@ def _protect_inputs(
     data: dict[str, Any],
 ) -> _InputProtection:
     inputs = _InputHistory(
-        ranges={key: fields.copy() for key, fields in previous.inputs.ranges.items()}
+        ranges={key: fields.copy() for key, fields in previous.inputs.ranges.items()},
+        owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
     )
     paths, _, rows = _bindings(
         previous.components,
         previous.scopes,
         previous.data,
         previous.inputs.rows,
-        inputs.ranges,
+        inputs,
     )
     inputs.paths = previous.inputs.paths | paths
     inputs.rows = previous.inputs.rows | rows
@@ -287,6 +303,10 @@ def _protect_inputs(
     for path in protected:
         if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
             continue
+        parents.add("")
+        for owner in inputs.owners.get(path, set()):
+            parents.add(owner)
+            parents.update(_ancestors(owner))
         for parent in _ancestors(path):
             if (
                 _indexed_below(path, parent)
@@ -298,9 +318,20 @@ def _protect_inputs(
     return _InputProtection(parents, inputs)
 
 
-def _finish_inputs(inputs: _InputHistory, changes: list[tuple[str, bool, Any]]) -> None:
+def _finish_inputs(
+    inputs: _InputHistory, changes: list[tuple[str, bool, Any]], before: dict[str, Any]
+) -> None:
     # Prune actual overwrites, not temporarily hidden fields.
     writes = {path for path, _, _ in changes}
+    # A changed record ID retires hidden inputs on the whole record.
+    for path, _, value in changes:
+        if path.endswith("/id"):
+            parent = path[:-3]
+            if (
+                row_id(_lookup(before, parent)) is not ...
+                or row_id({"id": value}) is not ...
+            ):
+                writes.add(parent)
     count = size = 0
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
         for path in list(paths):
@@ -312,6 +343,13 @@ def _finish_inputs(inputs: _InputHistory, changes: list[tuple[str, bool, Any]]) 
             else:
                 count += 1
                 size += len(path.encode())
+    for path, owners in list(inputs.owners.items()):
+        owners.difference_update({row for row in owners if _submits_path(writes, row)})
+        if path not in inputs.paths or not owners:
+            del inputs.owners[path]
+        else:
+            count += len(owners)
+            size += sum(len(row.encode()) for row in owners)
     for fields in inputs.ranges.values():
         count += len(fields)
         size += sum(len(suffix.encode()) for suffix in fields)
@@ -324,6 +362,9 @@ def _data_diff(
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
+    # A record ID change invalidates all its drafts, including map rows.
+    if path in protected and not _json_equal(row_id(before), row_id(after)):
+        raise DeclarationError("edited row identity changed")
     # Keep array positions stable when patching siblings of a live input.
     if (
         path in protected
@@ -338,9 +379,6 @@ def _data_diff(
                     raise DeclarationError("array index limit exceeded")
                 continue
             row_path = f"{path}/{index}"
-            # Patching just the ID would attach an unsent edit to another row.
-            if row_path in protected and not _json_equal(row_id(left), row_id(right)):
-                raise DeclarationError("edited row identity changed")
             patches.extend(_data_diff(left, right, protected, modern, row_path))
         return order_rows(before, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
@@ -453,7 +491,7 @@ class Reconciler:
                 previous.data, declaration.data, protected, self._version == "1.0"
             )
             if self._version == "1.0":
-                _finish_inputs(protection.inputs, changes)
+                _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
                     raise DeclarationError("replacement would reset an input")
@@ -494,5 +532,39 @@ class Reconciler:
         surface = self._surfaces.get(surface_id)
         if surface is not None:
             if not _json_equal(surface.data, data):
-                surface.inputs = _InputHistory()
+                # A sync confirms only changed values. Other hidden inputs
+                # may still be needed by a later confirmation screen.
+                history = surface.inputs
+
+                def same_record(path: str) -> bool:
+                    return all(
+                        _json_equal(
+                            row_id(_lookup(surface.data, key)),
+                            row_id(_lookup(data, key)),
+                        )
+                        for key in _ancestors(path) | {"", path}
+                    )
+
+                for paths in (history.paths, history.rows, history.ranges):
+                    for path in list(paths):
+                        old, new = _lookup(surface.data, path), _lookup(data, path)
+                        gaps = (
+                            paths is history.ranges
+                            and isinstance(old, (list, tuple))
+                            and isinstance(new, (list, tuple))
+                            and len(old) == len(new)
+                        )
+                        if not same_record(path) or (
+                            not gaps and not _json_equal(old, new)
+                        ):
+                            if isinstance(paths, dict):
+                                del paths[path]
+                            else:
+                                paths.remove(path)
+                for path, owners in list(history.owners.items()):
+                    owners.difference_update(
+                        {row for row in owners if not same_record(row)}
+                    )
+                    if not owners or path not in history.paths:
+                        del history.owners[path]
             surface.data = deepcopy(data)
