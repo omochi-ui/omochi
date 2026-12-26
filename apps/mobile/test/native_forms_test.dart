@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
@@ -40,6 +43,7 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
 }
 
 void main() {
+  group('draft ownership', _ownershipTests);
   for (final (nested, change) in [
     (true, 'none'),
     (false, 'none'),
@@ -2586,4 +2590,346 @@ void main() {
       TargetPlatform.windows,
     }),
   );
+}
+
+void _ownershipTests() {
+  final fixture = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/draft-ownership.json').readAsStringSync(),
+  ) as Json;
+  late TestClient client;
+  late HubSession hub;
+  late List<Json> components;
+  late Json data;
+  setUp(() async {
+    client = TestClient();
+    hub = session(client);
+    await hub.startNative();
+    client.scope = TestScope('first');
+    final surface = jsonDecode(jsonEncode(fixture['surface'])) as Json;
+    components = (surface['components'] as List).cast<Json>();
+    data = surface['dataModel'] as Json;
+  });
+  tearDown(() async {
+    await hub.stopNative();
+    hub.dispose();
+  });
+
+  Json component(String id) =>
+      components.firstWhere((item) => item['id'] == id);
+  Future<void> mount(WidgetTester tester) async {
+    client.onMessage(_create(components, data: data));
+    await _mount(tester, hub);
+  }
+
+  Future<void> edit(
+    WidgetTester tester, {
+    int index = 0,
+    String value = 'for A',
+  }) async {
+    await tester.enterText(find.byType(modern.TextField).at(index), value);
+    await tester.pumpAndSettle();
+  }
+
+  void update(String path, Object? value) => client.onMessage({
+    'version': '1.0',
+    'updateDataModel': {'surfaceId': counterId, 'path': path, 'value': value},
+  });
+  void replace(Json node) => client.onMessage({
+    'version': '1.0',
+    'updateComponents': {
+      'surfaceId': counterId,
+      'components': [node],
+    },
+  });
+  Future<void> save(WidgetTester tester, {int index = 0}) async {
+    await tester.tap(find.text('Save').at(index));
+    await tester.pumpAndSettle();
+  }
+
+  Json saved() => client.scope!.actions.single['action']['context'] as Json;
+  String displayed(WidgetTester tester) => tester
+      .widget<modern.TextField>(find.byType(modern.TextField).first)
+      .controller!
+      .text;
+
+  for (final example in (fixture['cases'] as List).cast<Json>()) {
+    testWidgets('nested ${example['name']}', (tester) async {
+      final input = fixture['edit'] as Json;
+      final click = fixture['click'] as Json;
+      expect(component(input['id'])['component'], 'TextField');
+      expect(component(click['id'])['component'], 'Button');
+      await mount(tester);
+      await edit(tester, index: input['index'], value: input['value']);
+      expect(displayed(tester), input['value']);
+      update(example['server']['path'], example['server']['value']);
+      await tester.pumpAndSettle();
+      expect(displayed(tester), example['display']);
+      await save(tester, index: click['index']);
+      expect(saved(), example['context']);
+    });
+  }
+
+  for (final change in [
+    'same',
+    'different',
+    'duplicate',
+    'missing',
+    'null',
+    'confirmed',
+  ]) {
+    testWidgets('reconnect outer row with $change', (tester) async {
+      final array = ['different', 'duplicate', 'confirmed'].contains(change);
+      void rows(bool fresh) {
+        data['orders'] = array
+            ? [
+                for (final name
+                    in fresh && change != 'confirmed' ? ['B', 'A'] : ['A', 'B'])
+                  {
+                    'id': change == 'different' && name == 'B' ? 8 : 7,
+                    'name': fresh && change == 'confirmed' && name == 'A'
+                        ? 'new'
+                        : name,
+                  },
+              ]
+            : {
+                if (!fresh || change != 'missing')
+                  'a': change == 'null' ? null : {'name': 'A'},
+                if (fresh && change == 'missing') 'b': {'name': 'A'},
+              };
+      }
+
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '/selection'},
+      };
+      rows(false);
+      await mount(tester);
+      await edit(tester);
+      if (change == 'confirmed') update('/orders/0/name', 'new');
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      client.scope = TestScope('second');
+      rows(true);
+      final create = _create(components);
+      create['createSurface'].remove('dataModel');
+      client.onMessage(create);
+      expect(hub.awaitingDraftData(counterId), isTrue);
+      update('/', data);
+      final restore = ['same', 'null', 'confirmed'].contains(change);
+      expect(hub.canRestore(counterId), restore);
+      expect(hub.skippedDrafts(counterId), restore ? isEmpty : ['/selection']);
+      hub.reviewInput(counterId, restore: restore);
+      await _mount(tester, hub);
+      await save(tester);
+      expect(saved()['input'], restore ? 'for A' : 'original');
+      if (restore) {
+        if (array) {
+          update('/orders/0/id', 8);
+        } else {
+          update('/orders/a', {'name': 'replacement'});
+        }
+        await tester.pumpAndSettle();
+        expect(displayed(tester), 'original');
+      }
+    });
+  }
+
+  for (final change in ['hide', 'replace', 'rebind', 'reedit']) {
+    testWidgets('outer template while hidden: $change', (tester) async {
+      data['other'] = [
+        {'id': 'C'},
+      ];
+      await mount(tester);
+      await edit(tester);
+      replace({
+        'id': 'root',
+        'component': 'Column',
+        'children': ['field', 'save'],
+      });
+      await tester.pumpAndSettle();
+      expect(displayed(tester), 'for A');
+      if (change == 'reedit') await edit(tester, value: 'standalone');
+      if (change == 'replace' || change == 'reedit') {
+        update('/orders/0/id', 'B');
+      }
+      if (change == 'rebind') component('root')['children']['path'] = '/other';
+      replace(component('root'));
+      await tester.pumpAndSettle();
+      final expected = switch (change) {
+        'hide' => 'for A',
+        'reedit' => 'standalone',
+        _ => 'original',
+      };
+      expect(displayed(tester), expected);
+      await save(tester);
+      expect(saved()['input'], expected);
+    });
+  }
+
+  for (final input in [
+    {'@path': '/selection'},
+    {
+      '@call': 'formatString',
+      'args': {'value': r'${/selection}'},
+    },
+  ]) {
+    testWidgets('another outer row cannot submit $input', (tester) async {
+      data['orders'].add({'id': 'B'});
+      component('save')['action']['event']['context'] = {'input': input};
+      await mount(tester);
+      await edit(tester);
+      await save(tester, index: 1);
+      expect(client.scope!.actions, isEmpty);
+      await edit(tester, index: 1, value: 'for B');
+      await save(tester);
+      expect(client.scope!.actions, isEmpty);
+      await save(tester, index: 1);
+      expect(saved()['input'], 'for B');
+    });
+  }
+
+  for (final scenario in ['hidden', 'restore', 'changed options']) {
+    testWidgets('local picker replaces an outer row ($scenario)', (
+      tester,
+    ) async {
+      final hidden = scenario == 'hidden';
+      data['orders'] = ['A'];
+      component('root')['id'] = 'orders';
+      final root = {
+        'id': 'root',
+        'component': 'Column',
+        'children': ['picker', 'orders'],
+      };
+      components.addAll([
+        root,
+        {
+          'id': 'picker',
+          'component': 'ChoicePicker',
+          'variant': 'multipleSelection',
+          'value': {'@path': '/orders'},
+          'options': [
+            for (final name in ['A', 'B']) {'label': name, 'value': name},
+          ],
+        },
+      ]);
+      component('save')['action']['event']['context']['order'] = {
+        '@path': '/orders/0',
+      };
+      await mount(tester);
+      await edit(tester);
+      if (hidden) {
+        replace({
+          ...root,
+          'children': ['picker'],
+        });
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('B'));
+      await tester.pumpAndSettle();
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/orders'), ['A', 'B']);
+      expect(model.get('/selection'), 'for A');
+      await tester.tap(find.text('A'));
+      await tester.pumpAndSettle();
+      if (hidden) {
+        replace(root);
+        await tester.pumpAndSettle();
+      }
+      expect(displayed(tester), 'original');
+      await save(tester);
+      expect(saved(), {'order': 'B', 'option': 'Red', 'input': 'original'});
+      if (hidden) return;
+      await edit(tester, value: 'for B');
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      client.scope = TestScope('second');
+      final restore = scenario == 'restore';
+      if (!restore) component('picker')['options'][1]['label'] = 'Changed';
+      client.onMessage(_create(components, data: data));
+      expect(hub.canRestore(counterId), restore);
+      expect(
+        hub.skippedDrafts(counterId),
+        restore ? isEmpty : ['/orders', '/selection'],
+      );
+      hub.reviewInput(counterId, restore: restore);
+      await _mount(tester, hub);
+      await save(tester);
+      expect(saved()['order'], restore ? 'B' : 'A');
+      expect(saved()['input'], restore ? 'for B' : 'original');
+    });
+  }
+
+  testWidgets('a picker open in a nested row cannot edit a replacement order', (
+    tester,
+  ) async {
+    data['selection'] = '11:00:45Z';
+    component('field').addAll({
+      'component': 'DateTimeInput',
+      'enableDate': false,
+      'enableTime': true,
+    });
+    await mount(tester);
+    await tester.tap(find.byIcon(modern.Icons.access_time));
+    await tester.pumpAndSettle();
+    final picker = find.byType(modern.TimePickerDialog);
+    expect(picker, findsOneWidget);
+    update('/orders/0/id', 'B');
+    await tester.pumpAndSettle();
+    if (picker.evaluate().isNotEmpty) {
+      Navigator.of(tester.element(picker))
+          .pop(const modern.TimeOfDay(hour: 12, minute: 5));
+      await tester.pumpAndSettle();
+    }
+    await save(tester);
+    expect(saved()['input'], '11:00:45Z');
+  });
+
+  for (final map in [true, false]) {
+    testWidgets('save a collection of row-specific drafts (map=$map)', (
+      tester,
+    ) async {
+      final rows = [
+        for (final id in ['A', 'B']) {'id': id, 'note': 'before'},
+      ];
+      data['orders'] = map ? {'a': rows[0], 'b': rows[1]} : rows;
+      component('root')['children']['componentId'] = 'row';
+      component('field')['value'] = {'@path': 'note'};
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '/orders'},
+      };
+      await mount(tester);
+      await edit(tester);
+      await edit(tester, index: 1, value: 'for B');
+      await save(tester);
+      final expected = [
+        for (final id in ['A', 'B']) {'id': id, 'note': 'for $id'},
+      ];
+      expect(
+        saved()['input'],
+        map ? {'a': expected[0], 'b': expected[1]} : expected,
+      );
+    });
+  }
+
+  for (final base in [r'/$local', r'/$local/order', '']) {
+    testWidgets('record ID at $base', (tester) async {
+      final record = {'id': 'A', 'note': 'before'};
+      data = switch (base) {
+        '' => record,
+        r'/$local' => {r'$local': record},
+        _ => {
+          r'$local': {'order': record},
+        },
+      };
+      final path = {'@path': '$base/note'};
+      component('root')['children'] = ['field', 'save'];
+      component('field')['value'] = path;
+      component('save')['action']['event']['context'] = {'input': path};
+      await mount(tester);
+      await edit(tester);
+      update('$base/id', 'B');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], base == r'/$local' ? 'for A' : 'before');
+    });
+  }
 }
