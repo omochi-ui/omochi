@@ -2787,7 +2787,12 @@ void _ownershipTests() {
     });
   }
 
-  for (final scenario in ['hidden', 'restore', 'changed options']) {
+  for (final scenario in [
+    'hidden',
+    'restore',
+    'picker last',
+    'changed options',
+  ]) {
     testWidgets('local picker replaces an outer row ($scenario)', (
       tester,
     ) async {
@@ -2807,7 +2812,7 @@ void _ownershipTests() {
           'variant': 'multipleSelection',
           'value': {'@path': '/orders'},
           'options': [
-            for (final name in ['A', 'B']) {'label': name, 'value': name},
+            for (final name in ['A', 'B', 'C']) {'label': name, 'value': name},
           ],
         },
       ]);
@@ -2839,10 +2844,16 @@ void _ownershipTests() {
       expect(saved(), {'order': 'B', 'option': 'Red', 'input': 'original'});
       if (hidden) return;
       await edit(tester, value: 'for B');
+      if (scenario == 'picker last') {
+        await tester.tap(find.text('C'));
+        await tester.pumpAndSettle();
+        expect(model.get('/orders'), ['B', 'C']);
+        expect(model.get('/selection'), 'for B');
+      }
       await tester.pumpWidget(const SizedBox());
       client.onRetract(channelOf(counterId));
       client.scope = TestScope('second');
-      final restore = scenario == 'restore';
+      final restore = scenario != 'changed options';
       if (!restore) component('picker')['options'][1]['label'] = 'Changed';
       client.onMessage(_create(components, data: data));
       expect(hub.canRestore(counterId), restore);
@@ -2855,33 +2866,64 @@ void _ownershipTests() {
       await save(tester);
       expect(saved()['order'], restore ? 'B' : 'A');
       expect(saved()['input'], restore ? 'for B' : 'original');
+      if (scenario == 'picker last') {
+        await tester.tap(find.text('B'));
+        await tester.pumpAndSettle();
+        expect(displayed(tester), 'original');
+        client.scope!.actions.clear();
+        await save(tester);
+        expect(saved()['order'], 'C');
+        expect(saved()['input'], 'original');
+      }
     });
   }
 
-  testWidgets('a picker open in a nested row cannot edit a replacement order', (
-    tester,
-  ) async {
-    data['selection'] = '11:00:45Z';
-    component('field').addAll({
-      'component': 'DateTimeInput',
-      'enableDate': false,
-      'enableTime': true,
-    });
-    await mount(tester);
-    await tester.tap(find.byIcon(modern.Icons.access_time));
-    await tester.pumpAndSettle();
-    final picker = find.byType(modern.TimePickerDialog);
-    expect(picker, findsOneWidget);
-    update('/orders/0/id', 'B');
-    await tester.pumpAndSettle();
-    if (picker.evaluate().isNotEmpty) {
-      Navigator.of(tester.element(picker))
-          .pop(const modern.TimeOfDay(hour: 12, minute: 5));
+  for (final change in ['new ID', 'same ID', 'round trip', 'other row']) {
+    testWidgets('a picker open in a nested row checks its owner ($change)', (
+      tester,
+    ) async {
+      data['selection'] = '11:00:45Z';
+      data['orders'] = [
+        {'id': 7, 'name': 'A'},
+        {'id': 7, 'name': 'B'},
+      ];
+      component('field').addAll({
+        'component': 'DateTimeInput',
+        'enableDate': false,
+        'enableTime': true,
+      });
+      await mount(tester);
+      await tester.tap(find.byIcon(modern.Icons.access_time).first);
       await tester.pumpAndSettle();
-    }
-    await save(tester);
-    expect(saved()['input'], '11:00:45Z');
-  });
+      final picker = find.byType(modern.TimePickerDialog);
+      expect(picker, findsOneWidget);
+      switch (change) {
+        case 'new ID':
+          update('/orders/0/id', 8);
+        case 'same ID':
+          update('/orders', [
+            {'id': 7, 'name': 'B'},
+            {'id': 7, 'name': 'A'},
+          ]);
+        case 'round trip':
+          update('/orders/0/id', 8);
+          update('/orders/0/id', 7);
+        case 'other row':
+          update('/orders/1/id', 8);
+      }
+      await tester.pumpAndSettle();
+      if (picker.evaluate().isNotEmpty) {
+        Navigator.of(tester.element(picker))
+            .pop(const modern.TimeOfDay(hour: 12, minute: 5));
+        await tester.pumpAndSettle();
+      }
+      await save(tester);
+      expect(
+        saved()['input'],
+        change == 'other row' ? '12:05:45Z' : '11:00:45Z',
+      );
+    });
+  }
 
   for (final map in [true, false]) {
     testWidgets('save a collection of row-specific drafts (map=$map)', (
