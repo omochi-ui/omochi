@@ -124,12 +124,13 @@ impl Reconciler {
                     &before,
                     &previous.selections,
                 );
-                old.paths.extend(previous.submitted_drafts);
                 // A confirmation action can retain a selection without its picker or list.
                 old.selections.extend(previous.selections);
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
                 let mut current = input_paths(&components, &scopes, &after, &old.selections);
+                retain_gap_inputs(&mut old.paths, &before, &current);
+                old.paths.extend(previous.submitted_drafts);
                 // A row created by a closed editor may still be mounted in the list.
                 old.paths
                     .extend(old.selections.intersection(&current.paths).cloned());
@@ -432,6 +433,45 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
+// Sparse writes mount editable null rows. Project the template's bindings
+// only onto referenced gaps, even when the server confirms the final row.
+fn retain_gap_inputs(old: &mut BTreeSet<String>, data: &Value, current: &Bindings) {
+    let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
+    for path in old.iter() {
+        let Some((collection, index)) = array_row(path) else {
+            continue;
+        };
+        if let Some(rows) = data.pointer(collection).and_then(Value::as_array)
+            && index > rows.len()
+        {
+            gaps.entry(collection.to_owned())
+                .and_modify(|gap| gap.end = gap.end.max(index))
+                .or_insert(rows.len()..index);
+        }
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    for field in current.paths.iter().chain(&current.submitted) {
+        let ends = field
+            .match_indices('/')
+            .skip(1)
+            .map(|(i, _)| i)
+            .chain([field.len()]);
+        for end in ends {
+            let Some((collection, index)) = array_row(&field[..end]) else {
+                continue;
+            };
+            if let Some(gap) = gaps.get(collection)
+                && gap.contains(&index)
+                && old.contains(&format!("{collection}/{}{}", gap.end, &field[end..]))
+            {
+                old.insert(field.clone());
+            }
+        }
+    }
+}
+
 fn draft_parents(
     old: &BTreeSet<String>,
     current: Bindings,
@@ -448,7 +488,7 @@ fn draft_parents(
         }
     }
     // Reading one selected item still depends on the entire edited selection.
-    let mut submitted_parents: BTreeSet<_> = current
+    let submitted_parents: BTreeSet<_> = current
         .submitted
         .iter()
         .flat_map(|field| {
@@ -458,39 +498,6 @@ fn draft_parents(
                 .map(move |(i, _)| &field[..i])
         })
         .collect();
-    // A sparse write also mounts editable null rows in the gap. Keep its
-    // creator when an action reads a gap, without enumerating every index.
-    let mut first_gap: BTreeMap<&str, usize> = BTreeMap::new();
-    for path in current
-        .submitted
-        .iter()
-        .map(String::as_str)
-        .chain(submitted_parents.iter().copied())
-    {
-        let Some((collection, index)) = array_row(path) else {
-            continue;
-        };
-        if before
-            .pointer(collection)
-            .and_then(Value::as_array)
-            .is_some_and(|rows| index >= rows.len())
-        {
-            first_gap
-                .entry(collection)
-                .and_modify(|first| *first = (*first).min(index))
-                .or_insert(index);
-        }
-    }
-    for path in old {
-        if let Some((collection, index)) = array_row(path) {
-            if first_gap
-                .get(collection)
-                .is_some_and(|first| index > *first)
-            {
-                submitted_parents.insert(path.as_str());
-            }
-        }
-    }
     let mut parents = BTreeSet::new();
     for path in candidates {
         // Missing in both declarations still permits a local edit.

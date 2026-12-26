@@ -134,15 +134,25 @@ class _LiveForm {
     }
   }
 
+  Iterable<String> _laterPaths(String path) =>
+      originals.keys.skipWhile((key) => key != path).skip(1);
+
+  // A later parent captured this path's edited value. Even when the
+  // user resets the child, undoing that parent will bring the edit back.
+  bool neededByParent(String path) {
+    final target = _normalized(path);
+    return _laterPaths(path).any((key) => _covers(_normalized(key), target));
+  }
+
   void reset(String path) {
-    // The parent's original already includes edits made before its first
-    // write. Resetting it overwrites only the later edits below that path.
+    // Preserve earlier edits included in the restored value. Any newer
+    // descendants were overwritten by this reset.
     final parent = _normalized(path);
-    final overwritten = originals.keys
-        .skipWhile((key) => key != path)
+    final overwritten = _laterPaths(path)
         .where((key) => _covers(parent, _normalized(key)))
         .toList();
     overwritten.forEach(remove);
+    if (!neededByParent(path)) remove(path);
   }
 
   void remove(String path) {
@@ -486,6 +496,7 @@ class FormDrafts {
         final baseline = _patchChild(original.value, suffix, value);
         final live = _patchChild(model.get(key), suffix, value);
         if (_same(baseline, live) &&
+            !active.neededByParent(key) &&
             !active.originals.keys.any(
               (child) =>
                   !removed.contains(child) &&
@@ -572,6 +583,12 @@ class FormDrafts {
     checkForm(id, surface);
     final draft = _active.remove(id);
     if (draft == null || draft.originals.isEmpty || pending(id)) return;
+    // An older child can still be needed for live rollback after a parent
+    // overwrites it. Never offer a value no longer visible at disconnect.
+    draft.edits.removeWhere(
+      (path, edit) =>
+          edit.value != null && !_same(surface.dataModel.get(path), edit.value),
+    );
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
     _pending[id] = (
       form: draft.form,

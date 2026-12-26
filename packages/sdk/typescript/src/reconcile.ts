@@ -221,6 +221,38 @@ function arrayRow(path: string) {
   return { collection: path.slice(0, last), index: Number(key) };
 }
 
+// Sparse writes mount editable null rows. Project the template's bindings
+// only onto referenced gaps, even when the server confirms the final row.
+function retainGapInputs(
+  old: Set<string>,
+  data: JsonObject,
+  current: ReturnType<typeof inputPaths>,
+) {
+  const gaps = new Map<string, { start: number; end: number }>();
+  for (const path of old) {
+    const row = arrayRow(path);
+    if (!row) continue;
+    const rows = lookup(data, row.collection);
+    if (Array.isArray(rows) && row.index > rows.length)
+      gaps.set(row.collection, {
+        start: rows.length,
+        end: Math.max(row.index, gaps.get(row.collection)?.end ?? 0),
+      });
+  }
+  if (!gaps.size) return;
+  for (const field of [...current.paths, ...current.submitted]) {
+    for (const path of [...ancestorsOf(field), field]) {
+      const row = arrayRow(path);
+      if (!row) continue;
+      const gap = gaps.get(row.collection);
+      if (!gap || row.index < gap.start || row.index >= gap.end) continue;
+      const template =
+        row.collection + '/' + gap.end + field.slice(path.length);
+      if (old.has(template)) old.add(field);
+    }
+  }
+}
+
 function draftParents(
   previous: SurfaceSnapshot,
   components: Map<string, JsonObject>,
@@ -242,6 +274,7 @@ function draftParents(
       prior.delete(path);
   const current = inputPaths(components, scopes, data, prior);
   for (const path of current.selections) selections.add(path);
+  retainGapInputs(old, previous.data, current);
   for (const path of previous.submittedDrafts) old.add(path);
   const candidates = new Set(old);
   // A row created by a closed editor may still be mounted in the list.
@@ -257,24 +290,6 @@ function draftParents(
   const submittedParents = new Set<string>();
   for (const field of current.submitted)
     for (const parent of ancestorsOf(field)) submittedParents.add(parent);
-  // A sparse write also mounts editable null rows in the gap. Keep its
-  // creator when an action reads a gap, without enumerating every index.
-  const firstGap = new Map<string, number>();
-  for (const path of [...current.submitted, ...submittedParents]) {
-    const row = arrayRow(path);
-    if (!row) continue;
-    const rows = lookup(previous.data, row.collection);
-    if (Array.isArray(rows) && row.index >= rows.length)
-      firstGap.set(
-        row.collection,
-        Math.min(row.index, firstGap.get(row.collection) ?? Infinity),
-      );
-  }
-  for (const path of old) {
-    const row = arrayRow(path);
-    if (row && row.index > (firstGap.get(row.collection) ?? Infinity))
-      submittedParents.add(path);
-  }
   const parents = new Set<string>();
   for (const path of candidates) {
     // Missing in both declarations still permits a local edit.
