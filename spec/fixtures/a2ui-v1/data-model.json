@@ -4953,7 +4953,7 @@
     }
   },
   {
-    "name": "submit the list containing an edited gap while confirming both adjacent rows",
+    "name": "submit a list with multiple gaps and confirm all rows except the first gap",
     "root": {
       "key": "root",
       "component": "Column",
@@ -4969,7 +4969,7 @@
               "props": {
                 "label": "SKU",
                 "value": {
-                  "path": "/profile/rows/2/sku"
+                  "path": "/profile/rows/3/sku"
                 }
               }
             },
@@ -5017,7 +5017,7 @@
         "version": "1.0",
         "updateDataModel": {
           "surfaceId": "main",
-          "path": "/profile/rows/2/sku",
+          "path": "/profile/rows/3/sku",
           "value": "Tea"
         }
       },
@@ -5041,6 +5041,11 @@
             }
           },
           null,
+          {
+            "detail": {
+              "name": "Confirmed"
+            }
+          },
           {
             "sku": "Tea",
             "detail": {
@@ -5120,6 +5125,7 @@
             "name": "Edited"
           }
         },
+        null,
         {
           "sku": "Tea"
         }
