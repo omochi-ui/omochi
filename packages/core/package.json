@@ -36,7 +36,7 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.15.0"
+    "@a2ui/web_core": "0.18.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

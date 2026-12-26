@@ -12,23 +12,20 @@ import {
   jsonStringBytes,
   materializeJson,
   measureJson,
+  type JsonKeyPolicy,
   type JsonMeasure,
 } from './json-size.js';
 
-export interface DataPatchPlan extends JsonMeasure {
+interface Patch extends JsonMeasure {
   /** Invoke only after reserving byteSize; the result shares no mutable input. */
   materialize(): unknown;
 }
-interface VirtualNode extends DataPatchPlan {
-  missing: boolean;
+export interface DataPatchPlan extends Patch {
+  /** A 1.0 write inserts at least one null before a newly created array item. */
+  readonly createsGaps: boolean;
 }
-
-function original(value: unknown): VirtualNode {
-  return {
-    ...measureJson(value),
-    missing: value === undefined,
-    materialize: () => materializeJson(value),
-  };
+interface VirtualNode extends Patch {
+  missing: boolean;
 }
 
 /** Plan one pointer edit without cloning a model or expanding sparse arrays. */
@@ -38,7 +35,16 @@ export function planDataPatch(
   present: boolean,
   value?: unknown,
   modern = false,
+  keys: JsonKeyPolicy = 'restricted',
 ): DataPatchPlan {
+  function original(value: unknown): VirtualNode {
+    return {
+      ...measureJson(value, keys),
+      missing: value === undefined,
+      materialize: () => materializeJson(value, keys),
+    };
+  }
+
   const parts = dataPath(path, modern);
   if (modern) {
     if (
@@ -49,7 +55,7 @@ export function planDataPatch(
     root ??= {};
   }
   // Validate even overwritten input before traversing/retaining it. No getter runs.
-  measureJson(root);
+  measureJson(root, keys);
   const replacement = original(present ? value : undefined);
   const missing = original(undefined);
 
@@ -72,7 +78,7 @@ export function planDataPatch(
       if (index > 10000 || remainingGaps < 0)
         throw new SessionFault('ProtocolError');
     }
-    const entries = jsonEntries(container);
+    const entries = jsonEntries(container, keys);
     const oldChild = entries.find(([entry]) => entry === key)?.[1];
     if (
       modern &&
@@ -118,7 +124,7 @@ export function planDataPatch(
         found = true;
         if (!remove) include(entry, child, false);
       } else {
-        include(entry, measureJson(current), current === undefined);
+        include(entry, measureJson(current, keys), current === undefined);
       }
     }
     if (!found && !remove) include(key, child, false);
@@ -156,7 +162,7 @@ export function planDataPatch(
           if (entry === key) {
             if (!remove) put(entry, child.materialize());
           } else if (current !== undefined)
-            put(entry, materializeJson(current));
+            put(entry, materializeJson(current, keys));
         }
         if (!found && !remove) put(key, child.materialize());
         return result;
@@ -167,6 +173,7 @@ export function planDataPatch(
   if (modern && plan.maxDepth + REPLAY_BODY_DEPTH > MAX_REPLAY_DEPTH)
     throw new SessionFault('ProtocolError');
   return {
+    createsGaps: present && remainingGaps < MAX_PATH_INDICES,
     byteSize: plan.byteSize,
     maxDepth: plan.maxDepth,
     materialize: () => plan.materialize(),

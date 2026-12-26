@@ -121,3 +121,64 @@ syntax, current surface ownership or state-dependent path validity.
 The SDKs and renderers must also consume the cases under
 [fixtures/a2ui-v1](fixtures/a2ui-v1). Apply invalid state cases independently
 after the snapshot sequence. Each must leave the snapshot unchanged.
+
+## Renderer drafts
+
+Each live Surface owns its last accepted server model and a bounded set of
+local edits. A new instance starts empty, even under a reused ID. Edits
+never enter server replay. Render, validate and resolve an Action from the
+same projection. Suppress sends while applying changes, for incomplete
+input and for stale asynchronous results. A transport acknowledgement does
+not confirm values. Never replay Actions on reconnect.
+
+Use decoded pointer segments. A server write wins at and below its actual
+path even for an equal value. Merge a descendant write into both the
+confirmed and edited parent, retaining list length edits. Drop differences
+that disappear. Deletion removes local-only containers but preserves
+server siblings and explicit nulls. Replacing a root clears all drafts.
+Changing a record's confirmed string or numeric id invalidates edits for
+that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
+position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
+makes two anonymous records identical, invalidate edits on both. Always
+use the full confirmed row to check a reconnect. A map key identifies its
+row. Keep edits across component-only transitions and reset only explicitly
+updated local keys. A delayed write to the same path is authoritative
+because the protocol has no per-edit acknowledgement.
+
+In fixtures/a2ui-v1/draft-state.json, initial and confirmed are server-only
+models, edit is local, server is an update body without surfaceId, display
+is the visible model and input is the expected Save payload for @path "/"
+unless inputPath chooses a narrower reference. A blocked step gives the
+reason that no Action may be emitted. Local edit null deletes a property.
+
+### Ownership across templates
+
+Record all enclosing template occurrences at edit time. Each occurrence
+identifies a template, its resolved collection and a position or map key.
+An absolute binding or inner collection does not cancel an outer owner.
+Invalidate the edit if any owning row is replaced, removed or made
+ambiguous, even while its editor is hidden. Apply the same checks to
+ancestors of the write target. Reassigning the template to another
+collection invalidates ownership. Hiding the form alone does not.
+A standalone editor may explicitly replace a draft at the same path
+for the same confirmed record. Never merge conflicting parent and child
+edits across rows, or implicitly transfer an edit to a different row.
+A different row cannot submit a shared draft as its own. A form may still
+submit a collection containing each row's own fields. On reconnect require
+the same key or position and the entire confirmed row, even with an ID.
+
+Only string and number IDs identify records. The direct /$local/id key
+is independent of its siblings, unlike /id and /$local/order/id.
+Compare array holes as null. Remove unused local trailing slots on
+rollback, preserving server nulls and the indices of remaining edits.
+
+SDKs must protect possible input paths across data-preserving screen
+changes, including intermediate screens with no form. Consider rows that
+local writes can create. Check each intermediate model in delivery order.
+Prefer the usual order, defer independent changes that would temporarily
+collapse distinct anonymous rows, and reject unsafe transitions before
+committing any declaration or history.
+
+In fixtures/a2ui-v1/draft-ownership.json start a fresh surface per case.
+Edit and click use zero-based occurrences of component IDs. Apply server
+between edit and click, assert the displayed field and the Action context.

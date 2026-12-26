@@ -150,3 +150,29 @@ test('materialization detaches input and normalizes undefined without losing dra
   assert.equal(output.rows[0], null);
   assert.equal(plan.byteSize, jsonBytes(plan.materialize()));
 });
+
+test('standalone literal keys do not bypass direct patch checks on cached models', () => {
+  const vehicle = Object.freeze({ constructor: 'Acme' });
+  const root = Object.freeze({ vehicle });
+  const plan = planDataPatch(root, '/item', true, vehicle, true, 'literal');
+  assert.deepEqual(plan.materialize(), { vehicle, item: vehicle });
+  assert.throws(() => planDataPatch(root, '/count', true, 1, true), {
+    code: 'ProtocolError',
+  });
+  assert.throws(() => planDataPatch({}, '/', true, root, true), {
+    code: 'ProtocolError',
+  });
+});
+
+test('distinguish newly created gaps from existing rows and map keys', () => {
+  const model = { rows: [{}], map: {} };
+  for (const path of ['/rows/0/note', '/rows/1/note', '/map/4']) {
+    assert.equal(
+      planDataPatch(model, path, true, 'x', true).createsGaps,
+      false,
+    );
+  }
+  for (const path of ['/rows/2/note', '/rows/0/cells/1']) {
+    assert.equal(planDataPatch(model, path, true, 'x', true).createsGaps, true);
+  }
+});

@@ -15,6 +15,7 @@ import { isA2uiMessage, messageSurfaceId } from '@omochi-ui/renderer';
 import { NativeImages } from './native-images.js';
 
 interface LocalLease {
+  version: string;
   lease: SurfaceLease;
   controller: AbortController;
   service: string;
@@ -222,16 +223,38 @@ class LocalHubSession implements LiveSession {
                 throw new SessionFault('ProtocolError');
               this.update(envelope.message, envelope.handle as string | null);
             }
-          } finally {
-            // ACK application of each incremental frame, never wait for global snapshotEnd.
+          } catch (error) {
+            // A rejection disarms only this generation. The Hub can advance
+            // its cursor without accepting actions from an unapplied view.
             socket.send(
               JSON.stringify({
                 omochi: 'images/1',
-                kind: 'ack',
+                kind: 'reject',
                 sequence: this.sequence,
               }),
             );
+            // Use the trusted envelope handle even when the service payload
+            // failed parsing. Drop only the matching lease and displayed view.
+            if (typeof envelope.handle === 'string') {
+              for (const local of this.leases.values()) {
+                if (local.handle !== envelope.handle) continue;
+                const remove = {
+                  version: local.version,
+                  deleteSurface: { surfaceId: local.lease.surfaceId },
+                };
+                if (isA2uiMessage(remove)) this.update(remove, null);
+                break;
+              }
+            }
+            throw error;
           }
+          socket.send(
+            JSON.stringify({
+              omochi: 'images/1',
+              kind: 'ack',
+              sequence: this.sequence,
+            }),
+          );
           return;
         }
         if (
@@ -255,7 +278,7 @@ class LocalHubSession implements LiveSession {
         if (!isA2uiMessage(message)) {
           this.setStatus(this.status.state, {
             code: 'ProtocolError',
-            message: 'expected one A2UI v0.9 server message',
+            message: 'expected one A2UI surface message',
           });
           return;
         }
@@ -300,32 +323,46 @@ class LocalHubSession implements LiveSession {
   ): void {
     // Service-owned fields cannot become transport envelope metadata. The latest
     // processor also rejects these extra fields instead of stripping them.
-    if ('createSurface' in message)
-      message = {
-        version: message.version,
-        createSurface: message.createSurface,
-      };
-    else if ('updateComponents' in message)
-      message = {
-        version: message.version,
-        updateComponents: message.updateComponents,
-      };
-    else if ('updateDataModel' in message)
-      message = {
-        version: message.version,
-        updateDataModel: message.updateDataModel,
-      };
-    else
-      message = {
-        version: message.version,
-        deleteSurface: message.deleteSurface,
-      };
+    if (message.version !== '1.0') {
+      if ('createSurface' in message)
+        message = {
+          version: message.version,
+          createSurface: message.createSurface,
+        };
+      else if ('updateComponents' in message)
+        message = {
+          version: message.version,
+          updateComponents: message.updateComponents,
+        };
+      else if ('updateDataModel' in message)
+        message = {
+          version: message.version,
+          updateDataModel: message.updateDataModel,
+        };
+      else
+        message = {
+          version: message.version,
+          deleteSurface: message.deleteSurface,
+        };
+    }
     const surfaceId = messageSurfaceId(message);
     if (typeof surfaceId !== 'string') throw new SessionFault('ProtocolError');
     const service = splitSurfaceId(surfaceId)?.channelId ?? '__standalone__';
     this.services.add(service);
     let id = this.surfaceLeases.get(surfaceId);
     let captured = id ? this.leases.get(id) : undefined;
+    if (captured && 'createSurface' in message)
+      throw new SessionFault('ProtocolError');
+    if (captured && captured.version !== message.version)
+      throw new SessionFault('ProtocolError');
+    if (
+      message.version === '1.0' &&
+      !captured &&
+      !('createSurface' in message)
+    ) {
+      if ('deleteSurface' in message) return;
+      throw new SessionFault('ProtocolError');
+    }
     if (
       'deleteSurface' in message ||
       'createSurface' in message ||
@@ -346,7 +383,13 @@ class LocalHubSession implements LiveSession {
         surfaceId,
         signal: controller.signal,
       });
-      captured = { lease, controller, service, handle };
+      captured = {
+        lease,
+        controller,
+        service,
+        handle,
+        version: message.version,
+      };
       this.leases.set(lease.id, captured);
       this.surfaceLeases.set(surfaceId, lease.id);
     }
@@ -358,6 +401,14 @@ class LocalHubSession implements LiveSession {
       ...(captured ? { lease: captured.lease } : {}),
     });
     if (!result.ok) {
+      if (result.code === 'ProtocolError') {
+        if ('createSurface' in message && captured) {
+          captured.controller.abort();
+          this.leases.delete(captured.lease.id);
+          this.surfaceLeases.delete(surfaceId);
+        }
+        throw new SessionFault(result.code);
+      }
       this.removeService(service);
       throw new SessionFault('RenderError');
     }

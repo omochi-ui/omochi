@@ -1,14 +1,28 @@
+import { Fragment, type ReactNode } from 'react';
+import { z } from 'zod';
+import type { ImagePolicy } from '@omochi-ui/core/browser';
+import { sanitizeMediaUrl } from '@a2ui/web_core';
+import * as v1 from '@a2ui/web_core/catalogs/basic/v1';
+import { useSignalValue } from '@a2ui/react';
 import {
+  assertResolvedInput,
+  objectFromEntriesFunction,
+  legacyBooleans,
+  modernBooleans,
   mergeObjectsFunction,
   nullInputFunction,
-  objectFromEntriesFunction,
 } from './expressions.js';
 import {
   createContext,
   createElement,
   useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
   type CSSProperties,
 } from 'react';
+import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
+import { draftsFor, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -28,14 +42,76 @@ import {
   type ReactCatalogComponent,
 } from '@a2ui/react/v0_9';
 
+function restoreClock(
+  element: HTMLElement,
+  clock: ReturnType<typeof parseClock>,
+) {
+  for (const input of element.querySelectorAll('input')) {
+    if (input.type === 'date') input.value = clock?.date ?? '';
+    if (input.type === 'time') input.value = clock?.time ?? '';
+  }
+}
+
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
   implementation,
   context,
+  captureChange,
+  captureBlur,
+  clockValue,
+  clockMin,
+  clockMax,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
+  captureChange?: (event: Event) => void;
+  captureBlur?: (event: Event) => void;
+  clockValue?: string;
+  clockMin?: unknown;
+  clockMax?: unknown;
 }) {
+  const host = useRef<
+    (HTMLElement & { updateComplete?: Promise<unknown> }) | null
+  >(null);
+  // Lit compares HH:mm and the date separately. A server reset that only
+  // changes the hidden seconds must also replace incomplete local edits.
+  const resetClock = useRef(false);
+  useLayoutEffect(() => {
+    resetClock.current = true;
+  }, [context.dataContext.dataModel, clockValue]);
+  // Updating only a constraint must not reset an unfinished local edit.
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!element || clockValue === undefined) return;
+    const clock = parseClock(clockValue);
+    if (clockValue !== '' && !clock) return;
+    let active = true;
+    void element.updateComplete?.then(() => {
+      if (!active) return;
+      const date = element.querySelector<HTMLInputElement>('input[type=date]');
+      const time = element.querySelector<HTMLInputElement>('input[type=time]');
+      const day = resetClock.current ? clock?.date : date?.value;
+      if (clock) {
+        for (const side of ['min', 'max'] as const) {
+          const raw = side === 'min' ? clockMin : clockMax;
+          const bound = clockLimit(raw, clock);
+          if (date) date[side] = bound?.date ?? calendarDate(raw) ?? '';
+          if (time)
+            time[side] =
+              bound && (!date || !bound.date || bound.date === day)
+                ? bound.time
+                : '';
+        }
+      }
+      if (resetClock.current) {
+        restoreClock(element, clock);
+        resetClock.current = false;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [context, clockValue, clockMin, clockMax]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -44,7 +120,18 @@ function BasicView({
   }
   return createElement(implementation.tagName, {
     ref: (element: (HTMLElement & { context: ComponentContext }) | null) => {
-      if (element) element.context = context;
+      if (!element) return;
+      host.current = element;
+      element.context = context;
+      if (captureChange) {
+        element.addEventListener('change', captureChange, true);
+        if (captureBlur) element.addEventListener('blur', captureBlur, true);
+        return () => {
+          element.removeEventListener('change', captureChange, true);
+          if (captureBlur)
+            element.removeEventListener('blur', captureBlur, true);
+        };
+      }
     },
   });
 }
@@ -54,9 +141,14 @@ export const ResourceContext = createContext({
   scopedImages: false,
   imageScope: undefined as BrowserImageScope | undefined,
 });
-function useResource(value: string) {
-  const context = useContext(ResourceContext);
-  return context.resolve(value);
+// Host-specific URIs may need translation before Web Core can check the URL.
+function resolveMedia(resolve: (uri: string) => string, value: unknown) {
+  return typeof value === 'string' && value
+    ? sanitizeMediaUrl(resolve(value))
+    : undefined;
+}
+function useResource(value: unknown) {
+  return resolveMedia(useContext(ResourceContext).resolve, value) ?? '';
 }
 const Text = createComponentImplementation(TextApi, ({ props, context }) => {
   const { scopedImages, imageScope } = useContext(ResourceContext);
@@ -294,7 +386,11 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
       ([name, component]) => selected.get(name) ?? component,
     ),
     [
-      ...basicCatalog.functions.values(),
+      ...[...basicCatalog.functions.values()].filter(
+        (fn) =>
+          !legacyBooleans.some((replacement) => replacement.name === fn.name),
+      ),
+      ...legacyBooleans,
       mergeObjectsFunction,
       nullInputFunction,
       objectFromEntriesFunction,
@@ -303,3 +399,468 @@ export function createResourceCatalog(policy: 'url' | 'scoped' = 'url') {
   );
 }
 export const resourceCatalog = createResourceCatalog('url');
+
+// Web Core's length validator implements array semantics but its argument
+// schema only permits DynamicString, including after a binding resolves.
+const lengthArguments = z.union([
+  v1.LengthApi.schema,
+  z
+    .object({
+      value: z.array(z.unknown()),
+      min: z.number().int().nonnegative().optional(),
+      max: z.number().int().nonnegative().optional(),
+    })
+    .strict()
+    .refine(({ min, max }) => min !== undefined || max !== undefined),
+]);
+
+function NativeResource({
+  uri,
+  children,
+}: {
+  uri: string;
+  children: (src: string) => ReactNode;
+}) {
+  const src = useResource(uri);
+  return children(src);
+}
+
+function displayText(value: unknown): string {
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+    ? String(value)
+    : '';
+}
+
+function weightStyle(weight?: number): CSSProperties {
+  return {
+    minWidth: 0,
+    flexGrow: weight,
+    flexBasis: weight !== undefined ? 0 : undefined,
+  };
+}
+
+const DraftRows = createContext<readonly DraftOwner[]>([]);
+
+function TemplateRow({
+  template,
+  binding,
+  row,
+  children,
+}: DraftOwner & { children: ReactNode }) {
+  const ancestors = useContext(DraftRows);
+  const owners = useMemo(
+    () => [...ancestors, { template, binding, row }],
+    [ancestors, template, binding, row],
+  );
+  return <DraftRows.Provider value={owners}>{children}</DraftRows.Provider>;
+}
+
+function useDraftEditor(context: ComponentContext) {
+  const owners = useContext(DraftRows);
+  const data = context.dataContext;
+  useLayoutEffect(
+    () => draftsFor(data.dataModel).bindEditor(data, owners),
+    [data, owners],
+  );
+  return owners;
+}
+
+export function createV1Catalog(policy: ImagePolicy) {
+  const catalog = v1.basicCatalog;
+  const views = new Map<string, ReactCatalogComponent>();
+  views.set(
+    'Text',
+    createComponentImplementation(v1.A2uiText, ({ props, context }) => {
+      const extensions = useSignalValue(
+        context.componentModel.metadataSignal,
+      )?.extensions;
+      const images = useContext(ResourceContext);
+      const text = displayText(props.text);
+      const heading = extensions?.omochiHeading;
+      const tag =
+        typeof heading === 'string' && /^h[1-5]$/.test(heading)
+          ? heading
+          : 'span';
+      return createElement(
+        tag,
+        {
+          style: {
+            ...weightStyle(props.weight),
+            whiteSpace: 'pre-wrap',
+          },
+          className: props.variant ?? 'body',
+          ...accessible(props.accessibility),
+        },
+        extensions?.omochiMarkdown === true ||
+          (extensions?.omochiMarkdown !== false &&
+            /!\[[^\]]*\]\([^)]+\)/.test(text)) ? (
+          <ScopedMarkdown
+            imageScope={images.imageScope}
+            text={text}
+            resolveImage={
+              policy === 'native' && !images.scopedImages && !images.imageScope
+                ? (uri) => resolveMedia(images.resolve, uri) ?? ''
+                : undefined
+            }
+          />
+        ) : (
+          text
+        ),
+      );
+    }),
+  );
+  views.set(
+    'Image',
+    createComponentImplementation(v1.A2uiImage, ({ props, context }) => {
+      const images = useContext(ResourceContext);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native' || images.scopedImages || images.imageScope)
+        return (
+          <ScopedImage
+            scope={images.imageScope}
+            aria={accessible(props.accessibility)}
+            uri={props.url}
+            description={
+              displayText(props.accessibility?.label) ||
+              displayText(props.description)
+            }
+            style={imageStyle(props)}
+          />
+        );
+      return (
+        <NativeResource uri={props.url}>
+          {(src) =>
+            src !== props.url ||
+            props.url.startsWith('omochi:') ||
+            props.accessibility ? (
+              <img
+                {...accessible(props.accessibility)}
+                alt={
+                  displayText(props.accessibility?.label) ||
+                  displayText(props.description)
+                }
+                src={src || undefined}
+                style={imageStyle(props)}
+              />
+            ) : (
+              <BasicView implementation={v1.A2uiImage} context={context} />
+            )
+          }
+        </NativeResource>
+      );
+    }),
+  );
+  for (const api of [
+    v1.A2uiTextField,
+    v1.A2uiChoicePicker,
+    v1.A2uiCheckBox,
+    v1.A2uiSlider,
+  ] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(api, ({ context }) => {
+        useDraftEditor(context);
+        return <BasicView implementation={api} context={context} />;
+      }),
+    );
+  }
+  views.set(
+    'DateTimeInput',
+    createComponentImplementation(
+      v1.A2uiDateTimeInput,
+      ({ props, context }) => {
+        const owners = useDraftEditor(context);
+        const clock = parseClock(props.value);
+        const cleared = useRef<string | undefined>(undefined);
+        // updateComponents may replace the binding object just to change a
+        // limit. Keep the mounted fields and hidden suffix on the same path.
+        const path = context.componentModel.properties.value?.['@path'];
+        const model = context.dataContext.dataModel;
+        const target =
+          typeof path === 'string'
+            ? context.dataContext.resolvePath(path)
+            : '/';
+        const fieldState = useMemo(
+          () => draftsFor(model).field(target, owners),
+          [
+            owners,
+            model,
+            target,
+            context.dataContext.path,
+            props.enableDate,
+            props.enableTime,
+          ],
+        );
+        useLayoutEffect(fieldState.mount, [fieldState]);
+        const revision = useSignalValue(fieldState.revision);
+        const binding = JSON.stringify([
+          revision,
+          context.dataContext.path,
+          typeof path === 'string' ? target : null,
+          props.enableDate,
+          props.enableTime,
+        ]);
+        useLayoutEffect(() => {
+          cleared.current = undefined;
+        }, [context.dataContext.dataModel, binding]);
+        useLayoutEffect(() => {
+          fieldState.incomplete(false);
+          if (props.value !== '') cleared.current = undefined;
+        }, [props.value, fieldState]);
+
+        function editClock(event: Event) {
+          const field = event.target;
+          if (
+            !(field instanceof HTMLInputElement) ||
+            (field.type !== 'time' && field.type !== 'date')
+          )
+            return;
+          fieldState.incomplete(false);
+          if (!props.enableTime) {
+            // Browsers permit typing past the picker bounds. Let the Basic
+            // handler commit valid dates (including a clear) only.
+            const day = field.value;
+            const min = calendarDate(field.min);
+            const max = calendarDate(field.max);
+            if (
+              day &&
+              (!calendarDate(day) || (min && day < min) || (max && day > max))
+            ) {
+              if (event.type === 'change') event.stopPropagation();
+              const typing =
+                event.type !== 'blur' && document.activeElement === field;
+              fieldState.incomplete(typing);
+              // Chromium fires change for each digit. Replacing a focused
+              // field after the first digit would discard its input buffer.
+              if (!typing)
+                field.value = clock?.date ?? calendarDate(props.value) ?? '';
+            }
+            return;
+          }
+          event.stopPropagation();
+          const host = event.currentTarget as HTMLElement;
+          const date =
+            host.querySelector<HTMLInputElement>('input[type=date]')?.value;
+          const time =
+            host.querySelector<HTMLInputElement>('input[type=time]')?.value;
+          if (!date && !time) {
+            // A clear is a real edit. Only this mounted time field may reuse
+            // its hidden suffix if the user starts typing a new time.
+            if (!props.enableDate && clock) cleared.current = clock.suffix;
+            props.setValue?.('');
+            return;
+          }
+          if (!time || (props.enableDate && !date)) {
+            fieldState.incomplete(true);
+            return;
+          }
+          const day = date ? date + (clock?.separator ?? 'T') : '';
+          const suffix =
+            clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
+          const next = limitClock(
+            day + time.slice(0, 5) + suffix,
+            props.min,
+            props.max,
+          );
+          if (next === undefined || next === props.value) {
+            // The model stays unchanged, so no render will reset these fields.
+            restoreClock(host, clock);
+            return;
+          }
+          props.setValue?.(next);
+        }
+        return (
+          <BasicView
+            key={binding}
+            implementation={v1.A2uiDateTimeInput}
+            context={context}
+            captureChange={editClock}
+            captureBlur={props.enableTime ? undefined : editClock}
+            clockMin={props.min}
+            clockMax={props.max}
+            clockValue={
+              props.enableTime && typeof props.value === 'string'
+                ? props.value
+                : undefined
+            }
+          />
+        );
+      },
+    ),
+  );
+  for (const api of [v1.A2uiRow, v1.A2uiColumn, v1.A2uiList] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(
+        api,
+        ({ props, context, buildChild, accessibilityRef }) => {
+          const extensions = useSignalValue(
+            context.componentModel.metadataSignal,
+          )?.extensions;
+          const isList = api.name === 'List';
+          const list = isList ? extensions?.omochiListStyle : undefined;
+          const tag =
+            list === 'ordered' ? 'ol' : list === 'unordered' ? 'ul' : 'div';
+          const direction =
+            api.name === 'Row' ||
+            ('direction' in props && props.direction === 'horizontal')
+              ? 'row'
+              : 'column';
+          const occurrences = new Map<string, number>();
+          return createElement(
+            tag,
+            {
+              ref: accessibilityRef,
+              role:
+                tag !== 'div'
+                  ? undefined
+                  : isList
+                    ? 'list'
+                    : props.accessibility?.label
+                      ? 'group'
+                      : undefined,
+              ...accessible(props.accessibility),
+              style: layoutStyle(props, direction),
+            },
+            Array.isArray(props.children) &&
+              props.children.map((child) => {
+                const content =
+                  typeof child === 'string' ? (
+                    buildChild(child)
+                  ) : (
+                    <TemplateRow
+                      template={context.componentModel.id}
+                      binding={context.componentModel.properties.children.path}
+                      row={child.basePath}
+                    >
+                      {buildChild(child.id, child.basePath)}
+                    </TemplateRow>
+                  );
+                const identity =
+                  typeof child === 'string'
+                    ? child
+                    : JSON.stringify([child.id, child.basePath]);
+                const occurrence = occurrences.get(identity) ?? 0;
+                occurrences.set(identity, occurrence + 1);
+                const key = JSON.stringify([identity, occurrence]);
+                if (!isList) return <Fragment key={key}>{content}</Fragment>;
+                return tag === 'div' ? (
+                  <div role="listitem" key={key}>
+                    {content}
+                  </div>
+                ) : (
+                  <li key={key}>{content}</li>
+                );
+              }),
+          );
+        },
+      ),
+    );
+  }
+  views.set(
+    'Video',
+    createComponentImplementation(v1.A2uiVideo, ({ props }) => {
+      const images = useContext(ResourceContext);
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return (
+          <span role="status" style={weightStyle(props.weight)}>
+            Video unavailable
+          </span>
+        );
+      // A native poster attribute cannot enforce image scoping.
+      const poster =
+        !images.scopedImages && !images.imageScope
+          ? resolveMedia(images.resolve, props.posterUrl)
+          : undefined;
+      return (
+        <video
+          {...accessible(props.accessibility)}
+          style={{ maxWidth: '100%', ...weightStyle(props.weight) }}
+          controls
+          src={resolveMedia(images.resolve, props.url)}
+          poster={poster}
+        />
+      );
+    }),
+  );
+  views.set(
+    'AudioPlayer',
+    createComponentImplementation(v1.A2uiAudioPlayer, ({ props }) => {
+      if (typeof props.url !== 'string' || !props.url) return null;
+      if (policy !== 'native')
+        return (
+          <span role="status" style={weightStyle(props.weight)}>
+            Audio unavailable
+          </span>
+        );
+      const description = displayText(props.description);
+      return (
+        <NativeResource uri={props.url}>
+          {(src) => (
+            <div style={weightStyle(props.weight)}>
+              <audio
+                style={{ maxWidth: '100%' }}
+                controls
+                {...accessible(props.accessibility)}
+                aria-label={
+                  displayText(props.accessibility?.label) ||
+                  description ||
+                  undefined
+                }
+                src={src || undefined}
+              />
+              {description && <p>{description}</p>}
+            </div>
+          )}
+        </NativeResource>
+      );
+    }),
+  );
+  const result = new Catalog<ReactCatalogComponent>(
+    catalog.id,
+    catalog.protocolVersion,
+    [...catalog.components].map(
+      ([name, component]) => views.get(name) ?? component,
+    ),
+    [
+      ...[...catalog.functions.values()]
+        .filter((fn) => !modernBooleans.some((b) => b.name === fn.name))
+        .map((fn) =>
+          fn.name === 'length' ? { ...fn, schema: lengthArguments } : fn,
+        ),
+      ...modernBooleans,
+      mergeObjectsFunction,
+      nullInputFunction,
+    ],
+    catalog.themeSchema,
+  );
+  // Web Core has resolved arguments against the clicked template row here.
+  // Check before the catalog coerces missing values (e.g. formatNumber → '').
+  const invoke = result.invoker;
+  const invoker: typeof invoke = (name, args, context, signal) => {
+    // mergeObjects already validates every operand before merging, including
+    // missing references, and reports which inputs must be JSON objects.
+    if (context.isActionExecution && name !== mergeObjectsFunction.name)
+      assertResolvedInput(args, name);
+    return invoke(name, args, context, signal);
+  };
+  return Object.assign(result, { invoker });
+}
+
+function accessible(value?: {
+  label?: string;
+  description?: string;
+  live?: 'assertive' | 'off' | 'polite';
+  hidden?: boolean;
+}) {
+  return {
+    'aria-label': displayText(value?.label) || undefined,
+    'aria-description': displayText(value?.description) || undefined,
+    'aria-live': value?.live,
+    'aria-hidden':
+      typeof value?.hidden === 'boolean' ? value.hidden : undefined,
+  };
+}

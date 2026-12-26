@@ -6,11 +6,21 @@ import {
 import type { Processor } from './a2ui.js';
 import { mergeObjectsFunction, nullInputFunction } from './expressions.js';
 
-export function isA2uiMessage(value: unknown): value is A2uiMessage {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+import { parseSurfaceMessage, type V1Message } from '@omochi-ui/core/browser';
+export type ServerMessage = A2uiMessage | V1Message;
+export function isA2uiMessage(value: unknown): value is ServerMessage {
+  if (!value || typeof value !== 'object') return false;
   const object = value as Record<string, unknown>;
-  if (object.version !== 'v0.9') return false;
+  if (object.version === '1.0') {
+    try {
+      parseSurfaceMessage(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   return (
+    object.version === 'v0.9' &&
     [
       'createSurface',
       'updateComponents',
@@ -19,7 +29,7 @@ export function isA2uiMessage(value: unknown): value is A2uiMessage {
     ].filter((key) => key in object).length === 1
   );
 }
-export function messageSurfaceId(message: A2uiMessage): string {
+export function messageSurfaceId(message: ServerMessage): string {
   if ('createSurface' in message) return message.createSurface.surfaceId;
   if ('updateComponents' in message) return message.updateComponents.surfaceId;
   if ('updateDataModel' in message) return message.updateDataModel.surfaceId;
@@ -141,4 +151,29 @@ export function prepareSurfaceMessage(
       }),
     },
   };
+}
+
+// Web Core 0.18 applies inline data one property at a time, dropping nulls.
+// Install the entire object before constructing any bound component.
+export function rendererBatch(message: ServerMessage): ServerMessage[] {
+  if (
+    message.version !== '1.0' ||
+    !('createSurface' in message) ||
+    !message.createSurface.dataModel
+  )
+    return [
+      message.version === '1.0' ? message : prepareRendererMessage(message),
+    ];
+  const { components, dataModel, ...createSurface } = message.createSurface;
+  const { surfaceId } = createSurface;
+  const batch: V1Message[] = [
+    { version: '1.0', createSurface },
+    {
+      version: '1.0',
+      updateDataModel: { surfaceId, path: '/', value: dataModel },
+    },
+  ];
+  if (components)
+    batch.push({ version: '1.0', updateComponents: { surfaceId, components } });
+  return batch;
 }

@@ -1,0 +1,619 @@
+import { expect } from 'bun:test';
+import { test } from '@omochi-ui/core/testing';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { createA2uiRenderer, SurfaceView } from '../src/a2ui.js';
+import { createV1Catalog } from '../src/resources.js';
+
+function render(
+  components: { id: string; component: string; [key: string]: unknown }[],
+  dataModel: Record<string, unknown> = {},
+) {
+  const catalog = createV1Catalog('native');
+  const sent: unknown[] = [];
+  const renderer = createA2uiRenderer({
+    catalogs: [catalog],
+    onMessage: (message) => sent.push(message),
+  });
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  renderer.apply([
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'main',
+        catalogId: catalog.id,
+        components,
+        dataModel,
+      },
+    },
+  ]);
+  flushSync(() =>
+    root.render(
+      <SurfaceView processor={renderer.processor} surfaceId="main" />,
+    ),
+  );
+  return {
+    container,
+    sent,
+    replace(next: typeof components) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateComponents: { surfaceId: 'main', components: next },
+          },
+        ]),
+      );
+    },
+    update(path: string, value: unknown) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateDataModel: { surfaceId: 'main', path, value },
+          },
+        ]),
+      );
+    },
+    model: renderer.processor.model.getSurface('main')!.dataModel,
+    dispose() {
+      flushSync(() => root.unmount());
+      renderer.close();
+      container.remove();
+    },
+  };
+}
+
+test('a markerless template List labels one list with a listitem for every row', (t) => {
+  const view = render(
+    [
+      {
+        id: 'root',
+        component: 'List',
+        children: { path: '/rows', componentId: 'item' },
+        '@accessibility': { label: 'Groceries' },
+      },
+      { id: 'item', component: 'Text', text: { '@path': 'name' } },
+    ],
+    { rows: [{ name: 'Tea' }, { name: 'Coffee' }] },
+  );
+  t.after(view.dispose);
+  const lists = view.container.querySelectorAll('[role=list]');
+  expect(lists).toHaveLength(1);
+  expect(lists[0]!.getAttribute('aria-label')).toBe('Groceries');
+  expect(
+    view.container.querySelectorAll('[aria-label="Groceries"]'),
+  ).toHaveLength(1);
+  expect(
+    [...lists[0]!.querySelectorAll('[role=listitem]')].map(
+      (item) => item.textContent,
+    ),
+  ).toEqual(['Tea', 'Coffee']);
+});
+
+test('a labelled Row or Column renders a single accessible group', (t) => {
+  for (const component of ['Row', 'Column']) {
+    const view = render([
+      {
+        id: 'root',
+        component,
+        children: ['item'],
+        '@accessibility': { label: 'Groceries' },
+      },
+      { id: 'item', component: 'Text', text: 'Tea' },
+    ]);
+    t.after(view.dispose);
+    const groups = view.container.querySelectorAll('[aria-label="Groceries"]');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.getAttribute('role')).toBe('group');
+    expect(groups[0]!.textContent).toBe('Tea');
+  }
+});
+
+test('native media elements participate in weighted rows and columns', (t) => {
+  for (const component of ['Row', 'Column']) {
+    const view = render([
+      { id: 'root', component, children: ['video1', 'video2', 'sound'] },
+      {
+        id: 'video1',
+        component: 'Video',
+        url: 'https://media.example/a.mp4',
+        weight: 1,
+      },
+      {
+        id: 'video2',
+        component: 'Video',
+        url: 'https://media.example/b.mp4',
+        weight: 2,
+      },
+      {
+        id: 'sound',
+        component: 'AudioPlayer',
+        url: 'https://media.example/song.mp3',
+        weight: 3,
+      },
+    ]);
+    t.after(view.dispose);
+    const elements = [
+      ...view.container.querySelectorAll('video'),
+      view.container.querySelector('audio')!.parentElement!,
+    ];
+    expect(elements.map((el) => el.style.flexGrow)).toEqual(['1', '2', '3']);
+    for (const element of elements) {
+      expect(parseFloat(element.style.flexBasis)).toBe(0);
+      expect(parseFloat(element.style.minWidth)).toBe(0);
+    }
+  }
+});
+
+function clockView(
+  value: string,
+  options: Record<string, unknown> = {},
+  data: Record<string, unknown> = {},
+) {
+  const path = '/$local/book';
+  const view = render(
+    [
+      { id: 'root', component: 'Column', children: ['when', 'save'] },
+      {
+        id: 'when',
+        component: 'DateTimeInput',
+        enableDate: true,
+        enableTime: true,
+        value: { '@path': path },
+        ...options,
+      },
+      {
+        id: 'save',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: { name: 'save', context: { input: { '@path': path } } },
+        },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+    ],
+    { $local: { book: value }, ...data },
+  );
+  const field = (type: 'date' | 'time') =>
+    view.container.querySelector<HTMLInputElement>(`input[type=${type}]`)!;
+  const settle = () =>
+    Promise.all(
+      [
+        ...view.container.querySelectorAll<
+          HTMLElement & { updateComplete?: Promise<unknown> }
+        >('*'),
+      ].map((node) => node.updateComplete),
+    );
+  return {
+    ...view,
+    field,
+    settle,
+    async reset(next: string) {
+      view.update(path, next);
+      await settle();
+    },
+    async change(type: 'date' | 'time', next: string) {
+      flushSync(() => {
+        const input = field(type);
+        const { min, max } = input;
+        // Happy DOM discards every assignment in an overnight range,
+        // including a correction written by the synchronous change handler.
+        const overnight = type === 'time' && max && min > max;
+        if (overnight) input.min = input.max = '';
+        input.value = next;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        if (overnight) {
+          input.min = min;
+          input.max = max;
+        }
+      });
+      await settle();
+    },
+    async submit(expected: string, blocked = false) {
+      expect(view.model.get(path)).toBe(expected);
+      const count = view.sent.length;
+      view.container.querySelector('button')!.click();
+      await Promise.resolve();
+      if (blocked) {
+        expect(view.sent).toHaveLength(count);
+        return;
+      }
+      expect(view.sent).toHaveLength(count + 1);
+      expect(view.sent.at(-1)).toMatchObject({
+        action: { context: { input: expected } },
+      });
+    },
+  };
+}
+
+test('date-only edits reject out-of-range days before replacing the last valid value', async (t) => {
+  const min = '2026-12-18';
+  const max = '2026-12-24';
+  const view = clockView('2026-12-21', {
+    enableTime: false,
+    min,
+    max,
+  });
+  t.after(view.dispose);
+  await view.settle();
+  for (const [day, expected] of [
+    ['2026-12-15', '2026-12-21'],
+    [min, min],
+    ['2026-12-25', min],
+    [max, max],
+    ['', ''],
+    ['2026-12-25', ''],
+  ] as const) {
+    await view.change('date', day);
+    expect(view.field('date').value).toBe(expected);
+    await view.submit(expected);
+  }
+});
+
+test('date-only bounds allow typing a second digit before restoring on blur', async (t) => {
+  const view = clockView('2026-12-21', {
+    enableTime: false,
+    min: '2026-12-18',
+  });
+  t.after(view.dispose);
+  await view.settle();
+  const date = view.field('date');
+  date.focus();
+  await view.change('date', '2026-12-02');
+  expect(date.value).toBe('2026-12-02');
+  expect(view.model.get('/$local/book')).toBe('2026-12-21');
+  await view.change('date', '2026-12-23');
+  date.blur();
+  await view.submit('2026-12-23');
+  date.focus();
+  await view.change('date', '2026-12-15');
+  date.blur();
+  expect(date.value).toBe('2026-12-23');
+  await view.submit('2026-12-23');
+});
+
+test('a root replacement discards both incomplete fields even if the timestamp stays the same', async (t) => {
+  const book = '2026-12-21T14:20:35Z';
+  const view = clockView(book, {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  view.update('/', { id: 'B', $local: { book } });
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('14:20');
+  await view.change('time', '12:30');
+  await view.submit('2026-12-21T12:30:35Z');
+});
+
+test('a root replacement discards the hidden suffix of a cleared time field', async (t) => {
+  const view = clockView('14:20:35Z', { enableDate: false }, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.submit('');
+  view.update('///', { id: 'B', $local: { book: '' } });
+  await view.settle();
+  await view.change('time', '12:30');
+  await view.submit('12:30');
+});
+
+test('a time-only field can clear and recover hidden seconds and zone on re-entry', async (t) => {
+  for (const suffix of [':35.987+09:00', ':00Z']) {
+    const view = clockView('17:20' + suffix, { enableDate: false });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '');
+    await view.submit('');
+    await view.change('time', '17:50');
+    await view.submit('17:50' + suffix);
+    await view.reset('18:20:13-03:00');
+    await view.change('time', '18:21');
+    await view.submit('18:21:13-03:00');
+  }
+});
+
+test('a server reset replaces both incomplete controls even when one displayed part is unchanged', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z');
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('date', '');
+  await view.change('time', '15:45');
+  await view.reset('2026-12-22T14:20:59Z');
+  expect(view.field('date').value).toBe('2026-12-22');
+  expect(view.field('time').value).toBe('14:20');
+  await view.change('date', '2026-12-23');
+  await view.submit('2026-12-23T14:20:59Z');
+  await view.change('time', '');
+  await view.change('date', '2026-12-25');
+  await view.reset('2026-12-23T14:20:00Z');
+  expect(view.field('date').value).toBe('2026-12-23');
+  expect(view.field('time').value).toBe('14:20');
+});
+
+test('changing the binding resets both fields even when the new value is identical', async (t) => {
+  const initial = '2026-12-20T23:30:00Z';
+  const view = clockView(initial, {}, { other: initial });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2026-12-21');
+  view.replace([
+    {
+      id: 'when',
+      component: 'DateTimeInput',
+      enableDate: true,
+      enableTime: true,
+      value: { '@path': '/other' },
+    },
+  ]);
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-20');
+  expect(view.field('time').value).toBe('23:30');
+  await view.change('time', '16:40');
+  expect(view.model.get('/other')).toBe('2026-12-20T16:40:00Z');
+  await view.submit(initial);
+});
+
+test('clearing both date and time commits the empty value in either order', async (t) => {
+  const value = '2026-12-21T14:20:35Z';
+  for (const first of ['date', 'time'] as const) {
+    const view = clockView(value);
+    t.after(view.dispose);
+    await view.settle();
+    await view.change(first, '');
+    await view.submit(value, true);
+    await view.change(first === 'date' ? 'time' : 'date', '');
+    await view.submit('');
+  }
+});
+
+test('the final clock value respects exact boundaries in the original zone', async (t) => {
+  for (const [value, min, max, upper, lower] of [
+    [
+      '2026-12-21T14:20:35Z',
+      '2026-12-21T13:00:50Z',
+      '2026-12-21T15:30:00Z',
+      '2026-12-21T15:30:00Z',
+      '2026-12-21T13:00:50Z',
+    ],
+    [
+      '2026-12-21T14:20:35.999+09:00',
+      '2026-12-21T04:00:51.25Z',
+      '2026-12-21T06:30:35.998Z',
+      '2026-12-21T15:30:35.998+09:00',
+      '2026-12-21T13:00:51.25+09:00',
+    ],
+    [
+      '14:20:35+09:00',
+      '13:00:50',
+      '15:30:00',
+      '15:30:00+09:00',
+      '13:00:50+09:00',
+    ],
+  ] as const) {
+    const view = clockView(value, {
+      min,
+      max,
+      enableDate: value.includes('T'),
+    });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '15:30');
+    await view.submit(upper);
+    await view.change('time', '13:00');
+    await view.submit(lower);
+  }
+});
+
+test('time-only bounds keep the selected date when clamping hidden seconds', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z', { max: '15:30:00Z' });
+  t.after(view.dispose);
+  await view.settle();
+  expect(view.field('time').max).toBe('15:30');
+  await view.change('time', '15:30');
+  await view.submit('2026-12-21T15:30:00Z');
+  await view.change('date', '2026-12-23');
+  await view.submit('2026-12-23T15:30:00Z');
+});
+
+test('a changed calendar limit clamps the day but preserves the edited clock', async (t) => {
+  for (const [side, initialBound, nextBound] of [
+    ['max', '2026-12-24', '2026-12-22'],
+    ['min', '2026-12-22', '2026-12-24'],
+  ] as const) {
+    const view = clockView(
+      '2026-12-23T14:00:35Z',
+      { [side]: { '@path': '/cutoff' } },
+      { cutoff: initialBound },
+    );
+    t.after(view.dispose);
+    await view.settle();
+    view.update('/cutoff', nextBound);
+    await view.settle();
+    expect(view.field('date')[side]).toBe(nextBound);
+    await view.change('time', '14:45');
+    await view.submit(nextBound + 'T14:45:35Z');
+    expect(view.field('date').value).toBe(nextBound);
+    await view.change('time', '16:40');
+    await view.submit(nextBound + 'T16:40:35Z');
+  }
+});
+
+test('a correction to the current value also resets the displayed time', async (t) => {
+  const view = clockView('23:00:00Z', {
+    enableDate: false,
+    min: '23:00:00Z',
+    max: '05:00:00Z',
+  });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '21:00');
+  expect(view.field('time').value).toBe('23:00');
+  await view.submit('23:00:00Z');
+});
+
+for (const source of ['data', 'component']) {
+  test(`changing a ${source} bound keeps an incomplete clock edit`, async (t) => {
+    const initial = '2026-12-19T10:00:00Z';
+    const view = clockView(
+      '2026-12-20T23:30:00Z',
+      { min: source === 'data' ? { '@path': '/start' } : initial },
+      { start: initial },
+    );
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '');
+    await view.change('date', '2026-12-21');
+    const min = '2026-12-21T11:00:00Z';
+    if (source === 'data') view.update('/start', min);
+    else
+      view.replace([
+        {
+          id: 'when',
+          component: 'DateTimeInput',
+          enableDate: true,
+          enableTime: true,
+          value: { '@path': '/$local/book' },
+          min,
+        },
+      ]);
+    await view.settle();
+    expect(view.field('date').value).toBe('2026-12-21');
+    expect(view.field('time').value).toBe('');
+    expect(view.field('time').min).toBe('11:00');
+    await view.change('time', '16:40');
+    await view.submit('2026-12-21T16:40:00Z');
+  });
+}
+
+test('a cleared time keeps its suffix only on the same binding', async (t) => {
+  const view = clockView(
+    '17:20:35+09:00',
+    { enableDate: false },
+    { other: '' },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  for (const path of ['/$local/book', '/other']) {
+    await view.change('time', '');
+    view.replace([
+      {
+        id: 'when',
+        component: 'DateTimeInput',
+        enableDate: false,
+        enableTime: true,
+        value: { '@path': path },
+        min: '10:00:00',
+      },
+    ]);
+    await view.settle();
+    await view.change('time', '17:50');
+    expect(view.model.get(path)).toBe(
+      path === '/other' ? '17:50' : '17:50:35+09:00',
+    );
+  }
+});
+
+test('a date with no time inside mixed limits restores both fields', async (t) => {
+  const initial = '2026-12-21T13:20:35Z';
+  for (const [min, max, invalid] of [
+    ['2026-12-20T16:00:00Z', '15:30:00Z', '2026-12-20'],
+    ['12:00:00Z', '2026-12-22T11:30:00Z', '2026-12-22'],
+  ] as const) {
+    const view = clockView(initial, { min, max });
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('date', invalid);
+    expect(view.field('date').value).toBe('2026-12-21');
+    expect(view.field('time').value).toBe('13:20');
+    await view.submit(initial);
+  }
+});
+
+test('time-only bounds can cross midnight in the displayed offset', async (t) => {
+  for (const day of ['', '2026-12-21T']) {
+    const view = clockView(day + '23:50:35+09:00', {
+      enableDate: !!day,
+      min: '14:30:50.123456Z',
+      max: '15:30:00Z',
+    });
+    t.after(view.dispose);
+    await view.settle();
+    expect(view.field('time').min).toBe('23:30');
+    expect(view.field('time').max).toBe('00:30');
+    await view.change('time', '00:15');
+    await view.submit(day + '00:15:35+09:00');
+    await view.change('time', '00:30');
+    await view.submit(day + '00:30:00+09:00');
+    await view.change('time', '23:30');
+    await view.submit(day + '23:30:50.123456+09:00');
+    await view.change('time', '23:45');
+    await view.submit(day + '23:45:50.123456+09:00');
+  }
+});
+
+test('editing the clock preserves seconds and the offset through submission', async (t) => {
+  for (const [date, suffix] of [
+    ['2026-12-20T', ':35.9+09:00'],
+    ['2026-12-20T', ':00-03:30'],
+    ['2026-12-20T', ':00Z'],
+    ['2026-12-20T', ':00z'],
+    ['2026-12-20T', ':00'],
+    ['2026-12-20t', ':45+09:00'],
+    ['2026-12-20 ', ':45.9+09'],
+    ['2026-12-20T', ':45+09'],
+    ['', ':45+09'],
+    ['', ':00+09:00'],
+    ['', ':45.987Z'],
+    ['', ''],
+  ] as const) {
+    const original = date + '17:20' + suffix;
+    const view = clockView(original, { enableDate: !!date });
+    t.after(view.dispose);
+    await view.settle();
+    expect(view.field('time').value).toBe('17:20');
+    if (date) {
+      expect(view.field('date').value).toBe('2026-12-20');
+      await view.change('time', '');
+      expect(view.field('time').value).toBe('');
+      await view.submit(original, true);
+    }
+    await view.change('time', '17:42');
+    expect(view.field('time').value).toBe('17:42');
+    const edited = date + '17:42' + suffix;
+    await view.submit(edited);
+    if (!date) continue;
+    await view.change('date', '');
+    expect(view.field('date').value).toBe('');
+    await view.change('time', '17:43');
+    await view.submit(edited, true);
+    await view.change('date', '2026-12-21');
+    await view.submit('2026-12-21' + date.at(-1) + '17:43' + suffix);
+    await view.reset(original);
+    expect(view.field('date').value).toBe('2026-12-20');
+    expect(view.field('time').value).toBe('17:20');
+    for (const day of ['2027-01-10', '2027-01-11']) {
+      await view.change('date', day);
+      expect(view.field('time').value).toBe('17:20');
+      await view.submit(day + date.at(-1) + '17:20' + suffix);
+    }
+  }
+});
+
+test('a partial clock blocks Save until completed or invalidated by its owner', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z', {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  await view.submit('2026-12-21T14:20:35Z', true);
+  view.update('/id', 'B');
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('14:20');
+  await view.submit('2026-12-21T14:20:35Z');
+});

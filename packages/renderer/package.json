@@ -30,9 +30,9 @@
     "lint": "oxlint"
   },
   "dependencies": {
-    "@a2ui/markdown-it": "0.2.2",
-    "@a2ui/react": "0.15.0",
-    "@a2ui/web_core": "0.15.0",
+    "@a2ui/markdown-it": "0.2.6",
+    "@a2ui/react": "0.17.1",
+    "@a2ui/web_core": "0.18.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "zod": "^3.25.76",
