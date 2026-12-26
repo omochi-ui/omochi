@@ -306,3 +306,12 @@ Include create-only/missing root followed by first /0, /a/b or deletion, both in
 initial replay and ready-state delete/recreate. Check missing versus explicit {},
 null and array roots; count synthetic initialization bytes at exact/+1 delivery
 limits, and verify no Surface becomes actionable between create and initialization.
+
+### A2UI 1.0 form updates
+
+Use the [renderer draft rules](a2ui-v1.md#renderer-drafts) before publishing
+a normalized root. Validate the real path against the live model and the
+confirmed model. Remove stale row edits and local-only containers when
+recomposing. Reserve scratch space before materializing, release it on all
+exits and keep retained draft data separate from the delivery budget.
+A normalized partial write is not an authoritative root replacement.

@@ -1,3 +1,4 @@
+import { draftsFor } from './drafts.js';
 import {
   jsonBytes,
   parseSurfaceMessage,
@@ -19,7 +20,7 @@ import {
   prepareSurfaceMessage,
 } from './messages.js';
 import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
-import { assertResolvedInput } from './expressions.js';
+import { assertResolvedInput, currentAction } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
 import type { BrowserImageScope } from './images.js';
@@ -128,6 +129,12 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     (action) => {
       if (closed || applying) return;
       const surface = processor.model.getSurface(action.surfaceId);
+      if (
+        !surface ||
+        !draftsFor(surface.dataModel).ready ||
+        !currentAction(action.context)
+      )
+        return;
       try {
         assertResolvedInput(action.context);
       } catch (failure) {
@@ -192,6 +199,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
     },
     apply(messages: readonly ServerMessage[], budget?: RenderBudget) {
       if (closed) throw new Error('Renderer is closed');
+      if (applying) throw new Error('Reentrant renderer update');
       let changed = false;
       applying = true;
       try {
@@ -238,6 +246,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               processor.processMessages([
                 { ...message, updateComponents: { ...update, components } },
               ]);
+              draftsFor(surface.dataModel).changed();
             } else processor.processMessages([message]);
           } else if (
             'updateDataModel' in message &&

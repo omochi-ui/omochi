@@ -1,3 +1,4 @@
+import { draftsFor } from './drafts.js';
 import {
   DataContext,
   DataModel,
@@ -204,12 +205,21 @@ export function guardTemplateData<T extends ComponentApi>(
   guarded.add(model);
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
-    validateExpansion(surface, [], () => {
-      const candidate = new DataModel(
-        path === '/' || path === '' ? {} : model.get('/'),
-      );
-      return candidate.set(path, value, preserveNull);
-    });
-    return set(path, value, preserveNull);
+    const apply = (replacement?: unknown) => {
+      if (replacement !== undefined) {
+        path = '/';
+        value = replacement;
+      }
+      validateExpansion(surface, [], () => {
+        const candidate = new DataModel(
+          path === '/' || path === '' ? {} : model.get('/'),
+        );
+        return candidate.set(path, value, preserveNull);
+      });
+      return set(path, value, preserveNull);
+    };
+    return surface.protocolVersion === '1.0'
+      ? draftsFor(model).write(path, value, preserveNull, apply)
+      : apply();
   };
 }
