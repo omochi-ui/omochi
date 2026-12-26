@@ -87,6 +87,43 @@ void main() {
     expect(last.state.changes, isEmpty);
   });
 
+  test(
+    'rolling back a long chain preserves sparse rows up to the last write',
+    () {
+      final state = DraftState({'orders': [], 'selection': 'original'});
+      DraftChange edit(String? row) => (
+        value: 'edited',
+        source: source,
+        owners: [
+          if (row != null)
+            (
+              template: 'rows',
+              collection: row.substring(0, row.lastIndexOf('/')),
+              row: row,
+            ),
+        ],
+        requires: <String>{},
+        size: 1,
+      );
+      final plan = state.restore({
+        for (var i = 1; i <= 512; i++) '/n$i/0/name': edit('/n${i - 1}/0'),
+        '/orders/3/name': edit('/n512/0'),
+        '/orders/2/name': edit(null),
+        '/selection': edit('/orders/1'),
+        '/gone': edit('/orders/3'),
+      });
+      expect(
+        plan.state.changes.keys,
+        unorderedEquals(['/orders/2/name', '/selection']),
+      );
+      expect(plan.data['orders'], [
+        null,
+        null,
+        {'name': 'edited'},
+      ]);
+    },
+  );
+
   test('equivalent row pointers retain restore eligibility', () {
     final model = core.DataModel();
     var state = DraftState(model.get('/'));
