@@ -15,13 +15,27 @@ import type {
   JsonValue,
 } from './types.js';
 
+// Only declarations are known here. Retain possible writes across a
+// transition to a confirmation screen, never the client's edited values.
+interface InputHistory {
+  submittedDrafts: Set<string>;
+  gapSamples: Map<string, Set<string>>;
+  selections: Set<string>;
+}
+
+function emptyInputs(): InputHistory {
+  return {
+    submittedDrafts: new Set(),
+    gapSamples: new Map(),
+    selections: new Set(),
+  };
+}
+
 interface SurfaceSnapshot {
   catalogId: string;
   components: Map<string, JsonObject>;
   scopes: Map<string, IndexScope>;
-  submittedDrafts: Set<string>;
-  gapSamples: Map<string, Set<string>>;
-  selections: Set<string>;
+  inputs: InputHistory;
   data: JsonObject;
   locals: Declaration['locals'];
 }
@@ -245,11 +259,13 @@ function referencedGapRows(
   samples: Map<string, Set<string>>,
 ) {
   const gaps = new Map<string, { start: number; end: number }>();
-  for (const path of [...old, ...previous.gapSamples.keys()]) {
+  for (const path of [...old, ...previous.inputs.gapSamples.keys()]) {
     const row = arrayRow(path);
     if (!row) continue;
     // The creating write lies just outside the gap. A saved sample lies inside.
-    const end = previous.gapSamples.has(path) ? row.index + 1 : row.index;
+    const end = previous.inputs.gapSamples.has(path)
+      ? row.index + 1
+      : row.index;
     const rows = lookup(previous.data, row.collection);
     if (Array.isArray(rows) && end > rows.length)
       gaps.set(row.collection, {
@@ -268,7 +284,7 @@ function referencedGapRows(
     const next = lookup(after, collection);
     if (Array.isArray(next)) {
       if (next.length < end)
-        samples.set(sample, new Set(previous.gapSamples.get(sample)));
+        samples.set(sample, new Set(previous.inputs.gapSamples.get(sample)));
       for (let i = start; i < Math.min(next.length, end); i++)
         rows.add(collection + '/' + i);
     }
@@ -287,7 +303,7 @@ function referencedGapRows(
   }
   // Only relative template bindings repeat. An absolute editor may
   // target the sample itself without applying to any other row.
-  for (const [sample, suffixes] of previous.gapSamples) {
+  for (const [sample, suffixes] of previous.inputs.gapSamples) {
     const { collection, index } = arrayRow(sample)!;
     for (const row of referenced.get(collection) ?? [])
       if (arrayRow(row)!.index <= index)
@@ -296,23 +312,22 @@ function referencedGapRows(
   return referenced;
 }
 
-function draftParents(
+function protectInputs(
   previous: SurfaceSnapshot,
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
-  submittedDrafts: Set<string>,
-  selections: Set<string>,
-  gapSamples: Map<string, Set<string>>,
 ) {
+  const inputs = emptyInputs();
+  const { submittedDrafts, selections, gapSamples } = inputs;
   const { paths: old, selections: prior } = inputPaths(
     previous.components,
     previous.scopes,
     previous.data,
-    previous.selections,
+    previous.inputs.selections,
   );
   // A confirmation action can retain a selection without mounting its picker or list.
-  for (const path of previous.selections) prior.add(path);
+  for (const path of previous.inputs.selections) prior.add(path);
   for (const path of prior)
     if (!equal(lookup(previous.data, path), lookup(data, path)))
       prior.delete(path);
@@ -326,13 +341,13 @@ function draftParents(
       previous.components,
       previous.scopes,
       previous.data,
-      previous.selections,
+      previous.inputs.selections,
       gaps,
       gapSamples,
     );
     for (const path of expanded.paths) old.add(path);
   }
-  for (const path of previous.submittedDrafts) old.add(path);
+  for (const path of previous.inputs.submittedDrafts) old.add(path);
   const candidates = new Set(old);
   // A row created by a closed editor may still be mounted in the list.
   for (const path of prior) if (current.paths.has(path)) candidates.add(path);
@@ -375,7 +390,7 @@ function draftParents(
       }
     }
   }
-  return parents;
+  return { parents, inputs };
 }
 
 function rowId(value: JsonValue): JsonValue | undefined {
@@ -494,9 +509,7 @@ export class Reconciler {
     );
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
-    const submittedDrafts = new Set<string>();
-    const gapSamples = new Map<string, Set<string>>();
-    const selections = new Set<string>();
+    let inputs = emptyInputs();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
       previous = undefined;
@@ -518,18 +531,12 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      const protectedParents =
+      const protection =
         this.version === '1.0'
-          ? draftParents(
-              previous,
-              components,
-              scopes,
-              declaration.data,
-              submittedDrafts,
-              selections,
-              gapSamples,
-            )
-          : new Set<string>();
+          ? protectInputs(previous, components, scopes, declaration.data)
+          : { parents: new Set<string>(), inputs };
+      inputs = protection.inputs;
+      const protectedParents = protection.parents;
       for (const change of dataDiff(
         previous.data,
         declaration.data,
@@ -564,9 +571,7 @@ export class Reconciler {
       catalogId: declaration.catalogId,
       components,
       scopes,
-      submittedDrafts,
-      gapSamples,
-      selections,
+      inputs,
       data: clone(declaration.data),
       locals: clone(declaration.locals),
     });

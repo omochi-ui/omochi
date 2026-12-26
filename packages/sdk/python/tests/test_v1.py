@@ -791,6 +791,9 @@ class WireTests(unittest.TestCase):
                 if "afterRoot" in case:
                     with self.assertRaises(DeclarationError):
                         reconciler.render(rejected)
+                    self.assertEqual(reconciler.render(declaration), [])
+                    with self.assertRaises(DeclarationError):
+                        reconciler.render(rejected)
                 for message in changes:
                     client.apply(message)
                 model = client.messages()[2]["updateDataModel"]["value"]

@@ -537,8 +537,12 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
     const changes = r.render({ ...declaration, data: after });
     assert.deepEqual(changes, messages);
     if (edit) {
-      if (afterRoot)
-        assert.throws(() => r.render({ ...declaration, data: rejected }));
+      if (afterRoot) {
+        const unsafe = { ...declaration, data: rejected };
+        assert.throws(() => r.render(unsafe));
+        assert.deepEqual(r.render({ ...declaration, data: after }), []);
+        assert.throws(() => r.render(unsafe));
+      }
       for (const message of changes) client.apply(message);
       const update = client.messages()[2]!.updateDataModel as {
         value: Record<string, JsonValue>;

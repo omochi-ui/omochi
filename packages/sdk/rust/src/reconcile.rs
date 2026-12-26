@@ -6,15 +6,27 @@ use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
+// The SDK knows which declarations may still read a draft, not its value.
+#[derive(Clone, Default)]
+struct InputHistory {
+    submitted_drafts: BTreeSet<String>,
+    gap_samples: BTreeMap<String, BTreeSet<String>>,
+    selections: BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct InputProtection {
+    parents: BTreeSet<String>,
+    inputs: InputHistory,
+}
+
 #[derive(Clone)]
 struct Snapshot {
     catalog_id: String,
     components: BTreeMap<String, JsonObject>,
     scopes: BTreeMap<String, crate::v1::IndexScope>,
-    submitted_drafts: BTreeSet<String>,
-    gap_samples: BTreeMap<String, BTreeSet<String>>,
-    selections: BTreeSet<String>,
-    data: JsonObject,
+    inputs: InputHistory,
+    data: Value,
     locals: BTreeMap<String, LocalDeclaration>,
 }
 
@@ -94,11 +106,9 @@ impl Reconciler {
             }
         }
         let after = Value::Object(declaration.data.clone());
-        let mut previous = self.surfaces.get(&surface_id).cloned();
+        let mut previous = self.surfaces.get(&surface_id);
         let mut messages = vec![];
-        let mut submitted_drafts = BTreeSet::new();
-        let mut gap_samples = BTreeMap::new();
-        let mut selections = BTreeSet::new();
+        let mut protection = InputProtection::default();
         if previous
             .as_ref()
             .is_some_and(|value| value.catalog_id != declaration.catalog_id)
@@ -120,67 +130,16 @@ impl Reconciler {
             if !changed.is_empty() {
                 messages.push(wire.components(changed));
             }
-            let before = Value::Object(previous.data);
-            let protected = if self.version == WireVersion::V1 {
-                let mut old = input_paths(
-                    &previous.components,
-                    &previous.scopes,
-                    &before,
-                    &previous.selections,
-                    &BTreeMap::new(),
-                    &mut BTreeMap::new(),
-                );
-                // A confirmation action can retain a selection without its picker or list.
-                old.selections.extend(previous.selections.iter().cloned());
-                old.selections
-                    .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
-                let mut current = input_paths(
-                    &components,
-                    &scopes,
-                    &after,
-                    &old.selections,
-                    &BTreeMap::new(),
-                    &mut BTreeMap::new(),
-                );
-                let gaps = referenced_gap_rows(
-                    &old.paths,
-                    &before,
-                    &after,
-                    &current,
-                    &previous.gap_samples,
-                    &mut gap_samples,
-                );
-                restore_gap_inputs(&mut old.paths, &previous.gap_samples, &gaps);
-                if !gaps.is_empty() {
-                    // Resolve the actual editor paths so submissions of a parent object
-                    // or a selected child use the same rules as declared rows.
-                    let expanded = input_paths(
-                        &previous.components,
-                        &previous.scopes,
-                        &before,
-                        &previous.selections,
-                        &gaps,
-                        &mut gap_samples,
-                    );
-                    old.paths.extend(expanded.paths);
-                }
-                old.paths.extend(previous.submitted_drafts);
-                // A row created by a closed editor may still be mounted in the list.
-                old.paths
-                    .extend(old.selections.intersection(&current.paths).cloned());
-                selections = std::mem::take(&mut current.selections);
-                let parents =
-                    draft_parents(&old.paths, current, &before, &after, &mut submitted_drafts)?;
-                selections.extend(submitted_drafts.intersection(&old.selections).cloned());
-                parents
-            } else {
-                BTreeSet::new()
-            };
+            let before = &previous.data;
+            if self.version == WireVersion::V1 {
+                protection = protect_inputs(previous, &components, &scopes, &after)?;
+            }
+            let protected = &protection.parents;
             for change in data_diff(
-                Some(&before),
+                Some(before),
                 &after,
                 "",
-                &protected,
+                protected,
                 self.version == WireVersion::V1,
             )? {
                 if protected.contains(&change.path) {
@@ -236,10 +195,8 @@ impl Reconciler {
                 catalog_id: declaration.catalog_id,
                 components,
                 scopes,
-                submitted_drafts,
-                gap_samples,
-                selections,
-                data: declaration.data,
+                inputs: protection.inputs,
+                data: after,
                 locals: declaration.locals,
             },
         );
@@ -261,7 +218,7 @@ impl Reconciler {
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
-            surface.data = data;
+            surface.data = Value::Object(data);
         }
     }
 }
@@ -348,6 +305,76 @@ fn visit_row<'a>(
     bindings.selections.insert(row.to_owned());
     let base = if row == collection { "/$local" } else { row };
     pending.push((target, base.to_owned()));
+}
+
+fn protect_inputs(
+    previous: &Snapshot,
+    components: &BTreeMap<String, JsonObject>,
+    scopes: &BTreeMap<String, crate::v1::IndexScope>,
+    after: &Value,
+) -> Result<InputProtection> {
+    let before = &previous.data;
+    let mut submitted_drafts = BTreeSet::new();
+    let mut gap_samples = BTreeMap::new();
+    let mut old = input_paths(
+        &previous.components,
+        &previous.scopes,
+        before,
+        &previous.inputs.selections,
+        &BTreeMap::new(),
+        &mut BTreeMap::new(),
+    );
+    // A confirmation action can retain a selection without its picker or list.
+    old.selections
+        .extend(previous.inputs.selections.iter().cloned());
+    old.selections
+        .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
+    let mut current = input_paths(
+        components,
+        scopes,
+        after,
+        &old.selections,
+        &BTreeMap::new(),
+        &mut BTreeMap::new(),
+    );
+    let gaps = referenced_gap_rows(
+        &old.paths,
+        before,
+        after,
+        &current,
+        &previous.inputs.gap_samples,
+        &mut gap_samples,
+    );
+    restore_gap_inputs(&mut old.paths, &previous.inputs.gap_samples, &gaps);
+    if !gaps.is_empty() {
+        // Resolve the actual editor paths so submissions of a parent object
+        // or a selected child use the same rules as declared rows.
+        let expanded = input_paths(
+            &previous.components,
+            &previous.scopes,
+            before,
+            &previous.inputs.selections,
+            &gaps,
+            &mut gap_samples,
+        );
+        old.paths.extend(expanded.paths);
+    }
+    old.paths
+        .extend(previous.inputs.submitted_drafts.iter().cloned());
+    // A row created by a closed editor may still be mounted in the list.
+    old.paths
+        .extend(old.selections.intersection(&current.paths).cloned());
+    let mut selections = std::mem::take(&mut current.selections);
+    let parents = draft_parents(&old.paths, current, before, after, &mut submitted_drafts)?;
+    selections.extend(submitted_drafts.intersection(&old.selections).cloned());
+    Ok(InputProtection {
+        parents,
+        inputs: InputHistory {
+            submitted_drafts,
+            gap_samples,
+            selections,
+        },
+    })
 }
 
 fn input_paths(

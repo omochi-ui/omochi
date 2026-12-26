@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any
 
@@ -21,13 +21,25 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 
 @dataclass(slots=True)
+class _InputHistory:
+    # Potential writes that a confirmation screen can still submit.
+    submitted_drafts: set[str] = field(default_factory=set)
+    gap_samples: dict[str, set[str]] = field(default_factory=dict)
+    selections: set[str] = field(default_factory=set)
+
+
+@dataclass(slots=True)
+class _InputProtection:
+    parents: set[str] = field(default_factory=set)
+    inputs: _InputHistory = field(default_factory=_InputHistory)
+
+
+@dataclass(slots=True)
 class SurfaceSnapshot:
     catalog_id: str
     components: dict[str, dict[str, Any]]
     scopes: dict[str, IndexScope]
-    submitted_drafts: set[str]
-    gap_samples: dict[str, set[str]]
-    selections: set[str]
+    inputs: _InputHistory
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
 
@@ -203,13 +215,13 @@ def _referenced_gap_rows(
     # Sparse writes mount editable null rows. Only revisit rows that a
     # live field or action can read.
     gaps: dict[str, range] = {}
-    for path in old | previous.gap_samples.keys():
+    for path in old | previous.inputs.gap_samples.keys():
         row = _array_row(path)
         if row is None:
             continue
         collection, index = row
         # The creating write lies just outside the gap. A saved sample lies inside.
-        end = index + 1 if path in previous.gap_samples else index
+        end = index + 1 if path in previous.inputs.gap_samples else index
         rows = _lookup(previous.data, collection)
         if isinstance(rows, (list, tuple)) and end > len(rows):
             gaps[collection] = range(
@@ -228,7 +240,7 @@ def _referenced_gap_rows(
         following = _lookup(after, collection)
         if isinstance(following, (list, tuple)):
             if len(following) < gap.stop:
-                samples[sample] = previous.gap_samples.get(sample, set()).copy()
+                samples[sample] = previous.inputs.gap_samples.get(sample, set()).copy()
             paths.update(
                 f"{collection}/{i}"
                 for i in range(gap.start, min(len(following), gap.stop))
@@ -245,7 +257,7 @@ def _referenced_gap_rows(
                 referenced.setdefault(collection, set()).add(path)
     # Only relative template bindings repeat. An absolute editor may
     # target the sample itself without applying to any other row.
-    for sample, suffixes in previous.gap_samples.items():
+    for sample, suffixes in previous.inputs.gap_samples.items():
         collection, _, key = sample.rpartition("/")
         for path in referenced.get(collection, set()):
             if int(path.rpartition("/")[2]) <= int(key):
@@ -253,20 +265,21 @@ def _referenced_gap_rows(
     return referenced
 
 
-def _draft_parents(
+def _protect_inputs(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
-    submitted_drafts: set[str],
-    selections: set[str],
-    gap_samples: dict[str, set[str]],
-) -> set[str]:
+) -> _InputProtection:
+    inputs = _InputHistory()
+    submitted_drafts = inputs.submitted_drafts
+    selections = inputs.selections
+    gap_samples = inputs.gap_samples
     old, _, prior = _bindings(
-        previous.components, previous.scopes, previous.data, previous.selections
+        previous.components, previous.scopes, previous.data, previous.inputs.selections
     )
     # A confirmation action can retain a selection without its picker or list.
-    prior.update(previous.selections)
+    prior.update(previous.inputs.selections)
     inherited = {
         p for p in prior if _json_equal(_lookup(previous.data, p), _lookup(data, p))
     }
@@ -280,19 +293,19 @@ def _draft_parents(
             previous.components,
             previous.scopes,
             previous.data,
-            previous.selections,
+            previous.inputs.selections,
             gaps,
             gap_samples,
         )
         old.update(expanded)
-    old.update(previous.submitted_drafts)
+    old.update(previous.inputs.submitted_drafts)
     # A row created by a closed editor may still be mounted in the list.
     candidates = old | (inherited & fields)
     # Builder inputs can also be consumed directly by action contexts.
-    inputs = previous.data.get("inputs")
-    if isinstance(inputs, dict):
+    builder_inputs = previous.data.get("inputs")
+    if isinstance(builder_inputs, dict):
         candidates.update(
-            "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in inputs
+            "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
         )
     # Reading one selected item still depends on the entire edited selection.
     submitted_parents = {parent for field in submitted for parent in _ancestors(field)}
@@ -319,7 +332,7 @@ def _draft_parents(
                 ):
                     raise DeclarationError("draft parent may already be an array")
                 parents.add(parent)
-    return parents
+    return _InputProtection(parents, inputs)
 
 
 def _row_id(value: Any) -> Any:
@@ -420,9 +433,7 @@ class Reconciler:
         )
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
-        submitted_drafts: set[str] = set()
-        gap_samples: dict[str, set[str]] = {}
-        selections: set[str] = set()
+        protection = _InputProtection()
 
         if previous is not None and previous.catalog_id != declaration.catalog_id:
             messages.append(wire.delete())
@@ -453,19 +464,11 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            protected = (
-                _draft_parents(
-                    previous,
-                    components,
-                    scopes,
-                    declaration.data,
-                    submitted_drafts,
-                    selections,
-                    gap_samples,
+            if self._version == "1.0":
+                protection = _protect_inputs(
+                    previous, components, scopes, declaration.data
                 )
-                if self._version == "1.0"
-                else set()
-            )
+            protected = protection.parents
             for path, has_value, value in _data_diff(
                 previous.data, declaration.data, protected, self._version == "1.0"
             ):
@@ -489,9 +492,7 @@ class Reconciler:
             catalog_id=declaration.catalog_id,
             components=components,
             scopes=scopes,
-            submitted_drafts=submitted_drafts,
-            gap_samples=gap_samples,
-            selections=selections,
+            inputs=protection.inputs,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),
         )
