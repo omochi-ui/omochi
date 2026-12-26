@@ -28,22 +28,31 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
 // The binder resolves event fields in order and may await a catalog call.
 // Capture a private, non-JSON marker before evaluating those expressions.
 class ActionVersion {
-  constructor(readonly current: () => boolean) {}
+  constructor(
+    readonly current: () => boolean,
+    readonly alias: string,
+  ) {}
 }
 
 export const actionVersion = createFunctionImplementation(
-  { name: 'omochiActionVersion', returnType: 'any', schema: z.object({}) },
-  (_, context) => new ActionVersion(draftsFor(context.dataModel).capture()),
+  {
+    name: 'omochiActionVersion',
+    returnType: 'any',
+    schema: z.object({ alias: z.string() }),
+  },
+  ({ alias }, context) =>
+    new ActionVersion(draftsFor(context.dataModel).capture(), alias),
 );
 
 export function currentAction(context: Record<string, unknown>) {
-  for (const [key, value] of Object.entries(context)) {
-    if (value instanceof ActionVersion) {
-      delete context[key];
-      return value.current();
-    }
+  const stamp = context[0];
+  if (!(stamp instanceof ActionVersion)) return true;
+  delete context[0];
+  if (stamp.alias) {
+    context[0] = context[stamp.alias];
+    delete context[stamp.alias];
   }
-  return true;
+  return stamp.current();
 }
 
 // Web Core can coerce an absent argument to a default before an action is
@@ -159,11 +168,17 @@ export function guardActionInput(
       ? binding(guard(summary))
       : summary;
   if (calls) {
-    let key = '_omochiVersion';
-    while (context && Object.hasOwn(context, key)) key += '_';
+    // Object.entries always visits integer keys before ordinary strings.
+    // Reserve the first slot, moving a literal user key out of its way.
+    let alias = '';
+    if (context && Object.hasOwn(context, '0')) {
+      alias = '_omochiVersion';
+      while (Object.hasOwn(context, alias)) alias += '_';
+      context[alias] = context[0];
+    }
     context = {
-      [key]: { '@call': actionVersion.name, catalogId, args: {} },
       ...context,
+      0: { '@call': actionVersion.name, catalogId, args: { alias } },
     };
     changed = true;
   }

@@ -9,6 +9,7 @@ import {
 import {
   SessionFault,
   dataPath,
+  isArrayIndex,
   jsonStringBytes,
   materializeJson,
   measureJson,
@@ -54,11 +55,7 @@ function overlay(base: DataModel, edits: Map<string, Draft>, restore?: string) {
     if (i === parts.length) return value;
     const key = parts[i]!;
     const parent =
-      node && typeof node === 'object'
-        ? node
-        : /^(0|[1-9]\d*)$/.test(key)
-          ? []
-          : {};
+      node && typeof node === 'object' ? node : isArrayIndex(key) ? [] : {};
     const copy = (
       owned.has(parent)
         ? parent
@@ -117,12 +114,29 @@ function remember(
     edits.delete(path);
     return;
   }
-  const bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
+  const original = base.get<unknown>(path);
+  let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
+  // Keep the list shape, but share unchanged entries with the detached
+  // server baseline and charge only the privately retained payload.
+  if (Array.isArray(value) && Array.isArray(original)) {
+    for (const [i, item] of value.entries()) {
+      if (i < original.length && equal(item, original[i]))
+        bytes -= measureJson(item, 'literal').byteSize;
+    }
+  }
   let total = bytes;
   for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
   if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
     throw new SessionFault('CapacityExceeded');
-  edits.set(path, { value: materializeJson(value, 'literal'), bytes });
+  const stored =
+    Array.isArray(value) && Array.isArray(original)
+      ? value.map((item, i) =>
+          i < original.length && equal(item, original[i])
+            ? original[i]
+            : materializeJson(item, 'literal'),
+        )
+      : materializeJson(value, 'literal');
+  edits.set(path, { value: stored, bytes });
 }
 
 // Disjoint writes: changing a parent supersedes its children. Editing a
