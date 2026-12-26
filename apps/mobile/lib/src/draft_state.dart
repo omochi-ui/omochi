@@ -141,10 +141,11 @@ class DraftState {
   ) {
     final path = draftPath(pointer);
     final edits = Map.of(changes);
+    final base = draftPath(source.base);
     var target = path;
     for (final key in changes.keys) {
       if ((_covers(path, key) || _covers(key, path)) &&
-          changes[key]!.source.base != source.base) {
+          draftPath(changes[key]!.source.base) != base) {
         throw core.A2uiDataError(
           'Conflicting row for a nested input',
           path: pointer,
@@ -192,6 +193,7 @@ class DraftState {
     final ambiguous = <String>{};
     final affected = _affected(confirmed, server, live, path, ambiguous);
     final edits = Map.of(changes);
+    final invalidated = {...ambiguous, affected};
     var rebuild = false;
     for (final entry in changes.entries) {
       final key = entry.key;
@@ -203,10 +205,7 @@ class DraftState {
         edits.remove(key);
         rebuild = true;
       } else {
-        final replacements = {
-          ...ambiguous,
-          affected,
-        }.where((row) => _covers(key, row));
+        final replacements = invalidated.where((row) => _covers(key, row));
         if (replacements.isEmpty) continue;
         final value = core.DataModel({'v': change.value});
         for (final row in replacements) {
