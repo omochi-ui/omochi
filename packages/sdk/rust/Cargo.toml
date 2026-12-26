@@ -14,15 +14,15 @@ documentation = "https://github.com/omochi-ui/omochi/blob/main/docs/sdk.md"
 [features]
 default = ["runtime"]
 # Screen declarations, state and Action dispatch without native IPC or stdio.
-embedded = ["dep:regex", "dep:regex-syntax", "dep:omochi-ui-macros", "dep:serde", "dep:tokio"]
+embedded = ["dep:omochi-ui-macros", "dep:serde", "dep:tokio"]
 runtime = ["embedded", "dep:async-trait", "dep:futures", "dep:libc", "dep:omochi-local", "dep:getrandom", "tokio/io-std", "tokio/io-util", "tokio/net", "tokio/rt-multi-thread"]
 
 [dependencies]
 jiff = {version="1", default-features=false}
 # Keep the wire alphabet fixed across SDKs (tests/xid.rs).
 unicode-ident = "=1.0.27"
-regex-syntax = {version="0.8", default-features=false, features=["std", "unicode-perl"], optional=true}
-regex = {version="1", default-features=false, features=["std", "unicode-perl"], optional=true}
+regex-syntax = {version="0.8", default-features=false, features=["std", "unicode-perl"]}
+regex = {version="1", default-features=false, features=["std", "unicode-perl"]}
 omochi-local = { version = "=0.2.2", path = "local", optional = true }
 libc = { version = "0.2", optional = true }
 omochi-ui-macros = { version = "=0.2.2", path = "macros", optional = true }

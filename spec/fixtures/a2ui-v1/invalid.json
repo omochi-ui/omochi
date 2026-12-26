@@ -1802,6 +1802,36 @@
     {
       "component": "TextField",
       "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "^[\\d-\\s]+$",
+        "label": "Input"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "[\\w-z]",
+        "label": "Input"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "value": {
+          "path": "/input"
+        },
+        "validationRegexp": "[a-\\S]",
+        "label": "Input"
+      }
+    },
+    {
+      "component": "TextField",
+      "props": {
         "value": "",
         "checks": [
           {
@@ -2521,6 +2551,17 @@
           ]
         }
       ]
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "value": { "path": "/name" },
+        "checks": [
+          { "condition": { "call": "omochiNull", "args": {} } }
+        ]
+      },
+      "slots": []
     },
     {
       "component": "TextField",
