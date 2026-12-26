@@ -13,7 +13,8 @@ fn literal_key(key: &str) -> String {
 }
 
 pub(super) fn absolute(scope: &str, path: &str) -> String {
-    if matches!(path.trim_end_matches('/'), "" | ".") && !path.starts_with('/') {
+    // Only a bare dot means the current scope. "./" names its "." child.
+    if matches!(path, "" | ".") {
         return scope.into();
     }
     // Use the same 1.0 pointer as snapshot writes. Split before unescaping

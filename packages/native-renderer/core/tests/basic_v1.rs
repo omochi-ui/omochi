@@ -331,6 +331,7 @@ fn trailing_slashes_and_current_row_are_shared_by_reads_edits_and_actions() {
         ),
         ("//person///name//", json!({"person":{"name":"Initial"}})),
         (".", json!({"items":["Initial"]})),
+        ("./", json!({".":"Initial"})),
     ] {
         let mut panel = Panel::default();
         let input = json!({"@path":path});
