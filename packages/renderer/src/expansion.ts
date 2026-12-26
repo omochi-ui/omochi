@@ -1,4 +1,4 @@
-import { currentAction } from './expressions.js';
+import { currentAction, renewButtons } from './expressions.js';
 import { draftsFor } from './drafts.js';
 import {
   DataContext,
@@ -112,6 +112,7 @@ export function validateExpansion<T extends ComponentApi>(
   updates: readonly Definition[] = [],
   candidate: () => DataModel = () => surface.dataModel,
   finalOrder?: Set<string>,
+  onTemplate?: (binding: string) => void,
 ): number {
   const legacy = surface.protocolVersion === 'v0.9';
   const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
@@ -149,6 +150,7 @@ export function validateExpansion<T extends ComponentApi>(
         }
         model ??= candidate();
         const base = new DataContext(model, path).nested(value.path);
+        onTemplate?.(base.path);
         const rows = model.get<unknown>(base.path);
         if (Array.isArray(rows)) {
           for (let i = 0; i < rows.length; i++)
@@ -212,7 +214,7 @@ export function guardTemplateData<T extends ComponentApi>(
       const context = payload?.event?.context ?? payload?.context;
       const button =
         surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
-          ?.args?.button;
+          ?.args;
       if (
         !draftsFor(model).ready ||
         (context && !currentAction(context, button))
@@ -223,18 +225,35 @@ export function guardTemplateData<T extends ComponentApi>(
   }
   const set = model.set.bind(model);
   model.set = (path, value, preserveNull) => {
-    const apply = (replacement?: unknown) => {
+    const apply = (replacement?: unknown, remount = false) => {
       if (replacement !== undefined) {
         path = '/';
         value = replacement;
       }
-      validateExpansion(surface, [], () => {
-        const candidate = new DataModel(
-          path === '/' || path === '' ? {} : model.get('/'),
-        );
-        return candidate.set(path, value, preserveNull);
-      });
-      return set(path, value, preserveNull);
+      const target = path.startsWith('/') ? path : '/' + path;
+      validateExpansion(
+        surface,
+        [],
+        () => {
+          const candidate = new DataModel(
+            path === '/' || path === '' ? {} : model.get('/'),
+          );
+          return candidate.set(path, value, preserveNull);
+        },
+        undefined,
+        (binding) => {
+          // Map templates also lose their row identity when replaced through
+          // a parent. Editing a field inside a row keeps its button live.
+          remount ||=
+            binding === target ||
+            binding.startsWith(target + '/') ||
+            (target.startsWith(binding + '/') &&
+              !target.slice(binding.length + 1).includes('/'));
+        },
+      );
+      const updated = set(path, value, preserveNull);
+      if (remount) renewButtons(surface.componentsModel.values);
+      return updated;
     };
     return surface.protocolVersion === '1.0'
       ? draftsFor(model).write(path, value, preserveNull, apply)
