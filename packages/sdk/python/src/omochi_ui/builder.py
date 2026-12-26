@@ -194,6 +194,11 @@ class UI:
         self._keys.add(resolved)
         return resolved
 
+    def _check_references(self, refs: Sequence[Expr[Any]]) -> None:
+        for ref in refs:
+            if ref._scope is not None:
+                ref._scope.check(self._render_scope)
+
     def _append(self, component: str, props: dict[str, Any], key: str | None) -> Node:
         node = Node(key=self._key(key), component=component, props=props)
         self._targets[-1].append(node)
@@ -508,9 +513,7 @@ class UI:
             raise DeclarationError("button requires an Action declaration")
         if call._owner is not None and call._owner is not self._render_scope.app:
             raise DeclarationError("Action belongs to a different App")
-        for ref in call._references:
-            if ref._scope is not None:
-                ref._scope.check(self._render_scope)
+        self._check_references(call._references)
         action_name = call.action
         button_key = key if key is not None else f"action:{action_name}"
         node = self._append(
@@ -677,19 +680,17 @@ class UI:
         for name in list(self._data["inputs"]):
             if name not in self._uncontrolled_inputs:
                 del self._data["inputs"][name]
-        # Nested props may change until build. Check their owners before the
-        # reconciler copies ModelBinding instances into plain path dictionaries.
+        # Check the final set of nested props before deepcopy turns bindings
+        # into plain paths. Detach them so later edits cannot bypass the check.
         root = self._root.to_dict()
-        for ref in references(root):
-            if ref._scope is not None:
-                ref._scope.check(self._render_scope)
+        self._check_references(references(root))
         if uses_object_merge(root):
             self._required_capabilities.add(MERGE_OBJECTS_CAPABILITY)
         self._render_scope.active = False
         return Declaration(
             surface_id=self.surface_id,
             catalog_id=self.catalog.id,
-            root=self._root,
+            root=deepcopy(self._root),
             data=self._data,
             locals=self._locals,
             required_capabilities=self._required_capabilities,

@@ -157,7 +157,7 @@ omochi-ui generate catalog --catalog ./catalog.json --name ProductCatalog \
 
 Regenerate bindings after changing a component schema or upgrading to A2UI 1.0. The SDK uses the generated field definitions to encode child references and dynamic values while preserving literal JSON.
 
-Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. See [Catalog generation](../catalog-generation/) for all flags and schema support.
+Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. Nested `$id` values can change the base directory for local schema references. See [Catalog generation](../catalog-generation/) for all flags and schema support.
 
 See [configuration](../configuration/) for storage paths and [troubleshooting](../../understand/troubleshooting/) for common errors.
 
