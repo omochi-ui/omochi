@@ -355,7 +355,12 @@ fn rebind_equal_or_disabled_buttons_without_reactivating_old_callbacks() {
 
 #[test]
 fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
-    for via_confirm in [false, true] {
+    for (via_confirm, late_row, save_only) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
         let list = |path: &str| json!({"id":"root","component":"List","children":{"componentId":"row","path":path}});
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
@@ -385,15 +390,29 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
                 .unwrap();
             assert_eq!(panel.tree("main").unwrap().props["text"], "for A");
         }
-        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[list("/b")]}})).unwrap();
+        if late_row {
+            panel.apply(&patch("/b", json!([]))).unwrap();
+        }
+        let mut next = list("/b");
+        if save_only {
+            next["children"]["componentId"] = json!("save");
+        }
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[next]}})).unwrap();
+        if late_row {
+            panel.apply(&patch("/b/0/id", json!("B"))).unwrap();
+        }
         assert!(panel.activate_instance("main", &old).is_err());
-        assert_eq!(
-            panel.tree("main").unwrap().children[0].children[1].props["value"],
-            "initial"
-        );
+
         assert_eq!(
             panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
             json!({"id":"B","input":"original"})
+        );
+        if save_only {
+            panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[list("/b")]}})).unwrap();
+        }
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].children[1].props["value"],
+            "initial"
         );
         panel.edit("main", "select", json!("for B")).unwrap();
         assert_eq!(
@@ -401,4 +420,34 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
             json!({"id":"B","input":"for B"})
         );
     }
+}
+
+#[test]
+fn redirecting_a_display_list_keeps_the_owner_of_a_shared_editor() {
+    let display = |path: &str| json!({"id":"display","component":"List","children":{"componentId":"text","path":path}});
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"a":[{"name":"A"}],"b":[{"name":"B"}]},
+            "components":[
+                {"id":"root","component":"Column","children":["display","editor","save"]},
+                display("/a"), {"id":"text","component":"Text","text":{"@path":"name"}},
+                {"id":"editor","component":"List","children":{"componentId":"field","path":"/a"}},
+                {"id":"field","component":"TextField","label":"Name","value":{"@path":"name"}},
+                {"component":"Button","id":"save","child":"label","action":{"event":{
+                    "name":"save","context":{"input":{"@path":"/a/0/name"}}}}},
+                {"component":"Text","id":"label","text":"Save"}
+            ]
+        }}))
+        .unwrap();
+    panel.edit("main", "field", json!("edited")).unwrap();
+    panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[display("/b")]}})).unwrap();
+    let tree = panel.tree("main").unwrap();
+    assert_eq!(tree.children[0].children[0].props["text"], "B");
+    assert_eq!(tree.children[1].children[0].props["value"], "edited");
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+        "edited"
+    );
 }

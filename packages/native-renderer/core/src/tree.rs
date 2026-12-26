@@ -183,15 +183,6 @@ impl Surface {
                     .get(key)
                     .map(|target| target.scope.as_str())
         });
-        let replaced: BTreeSet<_> = previous
-            .templates
-            .iter()
-            .filter(|(key, old)| self.templates.get(*key).is_some_and(|new| new != *old))
-            .map(|(_, path)| path.clone())
-            .collect();
-        for path in replaced {
-            self.drafts.discard_scopes(&path);
-        }
         // The editor may have been hidden for one or more confirmation
         // screens before another template binds the same absolute input.
         let mut owners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -202,7 +193,7 @@ impl Surface {
                 owners.entry(path).or_default().insert(&target.scope);
             }
         }
-        self.drafts.discard_rebound_inputs(&owners);
+        self.drafts.discard_rebound_inputs(&owners, &self.templates);
         self.drafts.prune_scopes(confirmed, &mut BTreeSet::new())?;
         Ok(())
     }
@@ -214,6 +205,14 @@ impl Surface {
                     && path
                         .rsplit_once('/')
                         .is_some_and(|(parent, _)| parent == rows))
+        })
+    }
+
+    pub fn input_template(&self, key: &str) -> Option<&str> {
+        key.rmatch_indices('/').find_map(|(end, _)| {
+            self.templates
+                .get_key_value(&key[..end])
+                .map(|(k, _)| k.as_str())
         })
     }
 
