@@ -1826,13 +1826,15 @@ test('local replacements and template changes revoke old row closures', async (t
     onMessage: (m) => sent.push(m),
   });
   t.after(() => renderer.close());
-  renderer.apply([
-    { version, createSurface: { ...main, ...ownership.surface } },
-  ]);
+  const initial = structuredClone(ownership.surface);
+  initial.components.find(
+    (c: { id: string }) => c.id === 'save',
+  ).action.event.context = { input: { '@path': 'id' } };
+  renderer.apply([{ version, createSurface: { ...main, ...initial } }]);
   const surface = renderer.processor.model.getSurface('main')!;
-  const button = () => {
+  const button = (path = '/options/0') => {
     const binder = new GenericBinder<{ action: () => Promise<void> }>(
-      new ComponentContext(surface, 'save', '/options/0'),
+      new ComponentContext(surface, 'save', path),
       ButtonApi.schema,
     );
     t.after(() => binder.dispose());
@@ -1851,6 +1853,21 @@ test('local replacements and template changes revoke old row closures', async (t
     orders: [{ id: 'E' }],
   });
   await beforeRoot();
+  for (const [path, value] of [
+    ['/orders', { zero: { id: 'A' } }],
+    ['/orders', { zero: { id: 'B' } }],
+    ['/orders/zero', { id: 'C' }],
+  ] as const) {
+    const old = button('/orders/zero');
+    renderer.apply([
+      { version, updateDataModel: { surfaceId: 'main', path, value } },
+    ]);
+    await old();
+    expect(sent).toHaveLength(0);
+    await button('/orders/zero')();
+    expect(sent).toHaveLength(1);
+    sent.length = 0;
+  }
   expect(sent).toHaveLength(0);
   const second = button();
   renderer.apply([
