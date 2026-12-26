@@ -150,7 +150,7 @@ export function validateExpansion<T extends ComponentApi>(
         }
         model ??= candidate();
         const base = new DataContext(model, path).nested(value.path);
-        onTemplate?.(base.path);
+        onTemplate?.(base.path === '/' ? '' : base.path);
         const rows = model.get<unknown>(base.path);
         if (Array.isArray(rows)) {
           for (let i = 0; i < rows.length; i++)
