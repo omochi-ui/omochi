@@ -146,4 +146,6 @@ because the protocol has no per-edit acknowledgement.
 
 In fixtures/a2ui-v1/draft-state.json, initial and confirmed are server-only
 models, edit is local, server is an update body without surfaceId, display
-is the visible model and input is the expected Save payload for @path "/".
+is the visible model and input is the expected Save payload for @path "/"
+unless inputPath chooses a narrower reference. A blocked step gives the
+reason that no Action may be emitted. Local edit null deletes a property.

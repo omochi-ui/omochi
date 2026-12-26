@@ -289,5 +289,24 @@
         "input": { "items": [{ "id": "B", "choices": ["a", "b"] }] }
       }
     ]
+  },
+  {
+    "name": "missing required input",
+    "initial": { "note": "a" },
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "b" },
+        "confirmed": { "note": "a" },
+        "display": { "note": "b" },
+        "input": "b"
+      },
+      {
+        "server": { "path": "/note", "value": null },
+        "confirmed": {},
+        "display": {},
+        "blocked": "missing input"
+      }
+    ],
+    "inputPath": "/note"
   }
 ]

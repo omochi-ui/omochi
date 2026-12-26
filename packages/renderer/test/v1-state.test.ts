@@ -6,6 +6,7 @@ import { A2uiSnapshot } from '@omochi-ui/core/browser';
 import {
   Catalog,
   ComponentContext,
+  createFunctionImplementation,
   GenericBinder,
   NodeResolver,
 } from '@a2ui/web_core';
@@ -1245,7 +1246,10 @@ for (const example of cases) {
         component: 'Button',
         child: 'label',
         action: {
-          event: { name: 'save', context: { input: { '@path': '/' } } },
+          event: {
+            name: 'save',
+            context: { input: { '@path': example.inputPath ?? '/' } },
+          },
         },
       },
       text,
@@ -1266,7 +1270,14 @@ for (const example of cases) {
       ButtonApi.schema,
     );
     t.after(() => binder.dispose());
-    for (const { edit, server, confirmed, display, input } of example.steps) {
+    for (const {
+      edit,
+      server,
+      confirmed,
+      display,
+      input,
+      blocked,
+    } of example.steps) {
       if (edit) surface.dataModel.set(edit.path, edit.value);
       else {
         const update = {
@@ -1282,6 +1293,10 @@ for (const example of cases) {
         expect(drafts.size).toBe(0);
       expect(surface.dataModel.get('/')).toEqual(display);
       await binder.snapshot.action();
+      if (blocked) {
+        expect(sent).toHaveLength(0);
+        continue;
+      }
       expect(sent.splice(0)).toEqual([
         expect.objectContaining({
           action: expect.objectContaining({
@@ -1294,3 +1309,104 @@ for (const example of cases) {
     }
   });
 }
+
+test('an asynchronous Action cannot cross an edit or record change', async (t) => {
+  const sent: unknown[] = [];
+  const custom = new Catalog(
+    'urn:wait',
+    '1.0',
+    [catalog.components.get('Button')!, catalog.components.get('Text')!],
+    [
+      createFunctionImplementation(
+        { name: 'wait', schema: z.object({}), returnType: 'any' },
+        () => Promise.resolve('ok'),
+      ),
+    ],
+  );
+  const renderer = createA2uiRenderer({
+    catalogs: [custom],
+    onMessage: (m) => sent.push(m),
+  });
+  t.after(() => renderer.close());
+  const context = {
+    _omochiVersion: 'literal',
+    id: { '@path': '/id' },
+    input: { '@call': 'wait', args: {} },
+  };
+  renderer.apply([
+    {
+      version,
+      createSurface: {
+        surfaceId: 'main',
+        catalogId: custom.id,
+        dataModel: { id: 'A' },
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'save', context } },
+          },
+          text,
+        ],
+      },
+    },
+  ]);
+  const surface = renderer.processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  const pending = binder.snapshot.action();
+  renderer.apply([
+    {
+      version,
+      updateDataModel: { surfaceId: 'main', path: '/id', value: 'B' },
+    },
+  ]);
+  await pending;
+  expect(sent).toHaveLength(0);
+  await binder.snapshot.action();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    action: { context: { _omochiVersion: 'literal', id: 'B', input: 'ok' } },
+  });
+});
+
+test('deleting local ancestors restores null and sizes the recomposed root before publication', (t) => {
+  const renderer = setup();
+  t.after(() => renderer.close());
+  const initial = { items: [null] };
+  renderer.apply([{ version, createSurface: { ...main, dataModel: initial } }]);
+  const model = renderer.processor.model.getSurface('main')!.dataModel;
+  const path = '/items/0/detail/name';
+  model.set(path, 'draft');
+  model.set('/items/0/detail', null);
+  expect(model.get('/')).toEqual(initial);
+  model.set(path, 'draft');
+  const update = {
+    version,
+    updateDataModel: { surfaceId: 'main', path, value: null },
+  } as const;
+  const bytes = JSON.stringify({
+    version,
+    updateDataModel: { surfaceId: 'main', path: '/', value: initial },
+  }).length;
+  expect(() =>
+    renderer.apply([update], {
+      reserve(count) {
+        expect(count).toBe(bytes);
+        throw new Error('full');
+      },
+    }),
+  ).toThrow('full');
+  expect(model.get(path)).toBe('draft');
+  renderer.apply([update], {
+    reserve(count) {
+      expect(count).toBe(bytes);
+      return () => {};
+    },
+  });
+  expect(model.get('/')).toEqual(initial);
+});

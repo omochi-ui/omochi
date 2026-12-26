@@ -556,9 +556,7 @@ export function createV1Catalog(policy: ImagePolicy) {
         const binding = JSON.stringify([
           revision,
           context.dataContext.path,
-          typeof path === 'string'
-            ? context.dataContext.resolvePath(path)
-            : null,
+          typeof path === 'string' ? target : null,
           props.enableDate,
           props.enableTime,
         ]);
@@ -566,8 +564,9 @@ export function createV1Catalog(policy: ImagePolicy) {
           cleared.current = undefined;
         }, [context.dataContext.dataModel, binding]);
         useLayoutEffect(() => {
+          fieldState.incomplete(false);
           if (props.value !== '') cleared.current = undefined;
-        }, [props.value]);
+        }, [props.value, fieldState]);
 
         function editClock(event: Event) {
           const field = event.target;
@@ -588,12 +587,12 @@ export function createV1Catalog(policy: ImagePolicy) {
               (!calendarDate(day) || (min && day < min) || (max && day > max))
             ) {
               if (event.type === 'change') event.stopPropagation();
-              fieldState.incomplete(
-                event.type !== 'blur' && document.activeElement === field,
-              );
+              const typing =
+                event.type !== 'blur' && document.activeElement === field;
+              fieldState.incomplete(typing);
               // Chromium fires change for each digit. Replacing a focused
               // field after the first digit would discard its input buffer.
-              if (event.type === 'blur' || document.activeElement !== field)
+              if (!typing)
                 field.value = clock?.date ?? calendarDate(props.value) ?? '';
             }
             return;

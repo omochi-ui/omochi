@@ -1,3 +1,5 @@
+import { basicCatalog as synchronousBasic } from '@a2ui/web_core/catalogs/basic/v1';
+import { draftsFor } from './drafts.js';
 import {
   createFunctionImplementation,
   isSignal,
@@ -21,6 +23,27 @@ function assertInputExpressionDepth(value: unknown, depth = 0): void {
   if (children && typeof children === 'object')
     for (const item of Object.values(children))
       assertInputExpressionDepth(item, depth + 1);
+}
+
+// The binder resolves event fields in order and may await a catalog call.
+// Capture a private, non-JSON marker before evaluating those expressions.
+class ActionVersion {
+  constructor(readonly current: () => boolean) {}
+}
+
+export const actionVersion = createFunctionImplementation(
+  { name: 'omochiActionVersion', returnType: 'any', schema: z.object({}) },
+  (_, context) => new ActionVersion(draftsFor(context.dataModel).capture()),
+);
+
+export function currentAction(context: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(context)) {
+    if (value instanceof ActionVersion) {
+      delete context[key];
+      return value.current();
+    }
+  }
+  return true;
 }
 
 // Web Core can coerce an absent argument to a default before an action is
@@ -68,6 +91,7 @@ export function guardActionInput(
     functionCall?: object;
   };
   let changed = false;
+  let calls = false;
   function binding(value: unknown, caller?: string) {
     changed = true;
     return {
@@ -81,6 +105,10 @@ export function guardActionInput(
     if (Array.isArray(value)) return value.map((v) => guard(v, caller));
     if ('@path' in value) return caller ? binding(value, caller) : value;
     if ('@call' in value && typeof value['@call'] === 'string') {
+      const implementation = functions.get(value['@call']);
+      calls ||=
+        !implementation ||
+        implementation !== synchronousBasic.functions.get(value['@call']);
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       const name = value['@call'];
@@ -122,7 +150,7 @@ export function guardActionInput(
       event: { ...event, context: { ...event.context, input: depthError } },
     };
   }
-  const context = event.context && fields(event.context);
+  let context = event.context && fields(event.context);
   const summary = event.userMessage;
   const userMessage =
     summary &&
@@ -130,6 +158,15 @@ export function guardActionInput(
     ('@path' in summary || '@call' in summary)
       ? binding(guard(summary))
       : summary;
+  if (calls) {
+    let key = '_omochiVersion';
+    while (context && Object.hasOwn(context, key)) key += '_';
+    context = {
+      [key]: { '@call': actionVersion.name, catalogId, args: {} },
+      ...context,
+    };
+    changed = true;
+  }
   if (!changed) return action;
   return {
     ...action,
