@@ -1,99 +1,90 @@
-import 'dart:convert';
+import 'package:a2ui_core/a2ui_core.dart';
 
-import 'package:a2ui_core/a2ui_core.dart' as core;
-import 'package:genui/genui.dart';
-import 'package:json_schema_builder/json_schema_builder.dart';
-
-/// Evaluates action calls in the clicking component's (possibly nested) context.
-/// The encoded expression keeps GenUI from partially evaluating its arguments.
-class ActionInputFunction implements ClientFunction {
-  const ActionInputFunction();
-
-  static const functionName = 'omochiResolveActionInput';
-
-  static JsonMap encode(Map expression) => {
-    'call': functionName,
-    'args': {'expression': jsonEncode(expression)},
-    if (expression.containsKey('returnType'))
-      'returnType': expression['returnType'],
-  };
-
-  @override
-  String get name => functionName;
-  @override
-  String get description =>
-      'Resolve an encoded Omochi action input expression.';
-  @override
-  ClientFunctionReturnType get returnType => ClientFunctionReturnType.any;
-  @override
-  Schema get argumentSchema => S.object(
-    properties: {'expression': S.string()},
-    required: ['expression'],
-  );
-
-  @override
-  Stream<Object?> execute(JsonMap args, ExecutionContext context) =>
-      Stream.fromFuture(
-        _resolve(jsonDecode(args['expression'] as String), context, 0),
-      );
-
-  Future<Object?> _resolve(
-    Object? value,
-    ExecutionContext context,
-    int depth,
-  ) async {
+/// Evaluate the event in the clicked template instance, exactly once.
+class ActionInputFunction {
+  const ActionInputFunction(
+    this.context,
+    this.invoke, {
+    this.functions,
+    this.checkRead,
+  });
+  final DataContext context;
+  final Set<String>? functions;
+  final void Function(String path)? checkRead;
+  final Object? Function(String, Map<String, dynamic>, DataContext) invoke;
+  Future<Object?> resolve(Object? value, [int depth = 0]) async {
     if (depth > 100) {
       throw StateError('Action input exceeds maximum expression depth');
     }
     if (value is List) {
-      return [
-        for (final child in value) await _resolve(child, context, depth + 1),
-      ];
+      return [for (final child in value) await resolve(child, depth + 1)];
     }
     if (value is! Map) return value;
-    if (value.containsKey('path')) {
-      // Resolved model values are data, even when they contain path/call keys.
-      return _resolveReference(value['path'] as String, context);
+    final v1 = context.atLeastV10;
+    final binding = value[v1 ? '@path' : 'path'];
+    if (binding is String) {
+      final path = context.resolvePath(binding);
+      checkRead?.call(path);
+      if (!context.dataModel.hasPath(path)) {
+        throw StateError('Missing action input reference: $binding');
+      }
+      return context.dataModel.get(path);
     }
-    if (value.containsKey('call')) {
-      final name = value['call'] as String;
-      final function = context.getFunction(name);
-      if (function == null || name == functionName) {
+    final name = value[v1 ? '@call' : 'call'];
+    if (name is String) {
+      final args = value['args'] as Map? ?? const {};
+      if (v1 && name == '@index') {
+        if (context.index == null) {
+          throw StateError('@index requires a template instance');
+        }
+        if (args.isEmpty) return context.index;
+        // Numeric TextFields also write strings. Parse only this argument
+        // with the decimal grammar, leaving other references untouched.
+        final raw = await resolve(args['offset'], depth + 1);
+        final offset = raw is String ? double.tryParse(raw) : raw;
+        if (args.length != 1 || offset is! num || !offset.isFinite) {
+          throw StateError('@index requires a finite offset');
+        }
+        return context.index! + offset;
+      }
+      if (functions != null && !functions!.contains(name)) {
         throw StateError('Unsupported action input function: $name');
       }
-      final arguments = value['args'] as Map? ?? const <String, Object?>{};
-      final resolved = <String, Object?>{
-        for (final entry in arguments.entries)
-          entry.key as String: await _resolve(entry.value, context, depth + 1),
-      };
-      // Invoke directly so resolved arguments and results are not evaluated again.
-      return function.execute(resolved, context).first;
+      final fields = await _fields(args, depth);
+      if (name == 'formatString' &&
+          checkRead != null &&
+          fields['value'] is String) {
+        _checkTemplate(ExpressionParser().parse(fields['value'] as String));
+      }
+      final output = invoke(name, fields, context);
+      final result = output is Future ? await output : output;
+      return result is ReadonlySignal ? result.value : result;
     }
-    return <String, Object?>{
-      for (final entry in value.entries)
-        entry.key as String: await _resolve(entry.value, context, depth + 1),
-    };
+    return _fields(value, depth);
   }
 
-  Object? _resolveReference(String reference, ExecutionContext context) {
-    final path = context.resolvePath(DataPath(reference));
-    // GenUI returns null for both absent paths and existing JSON null. Walk the
-    // root snapshot using the underlying model's JSON Pointer parsing so only
-    // absent references fail, including in template-relative contexts.
-    Object? current = context.getValue<Object?>(DataPath.root);
-    for (final segment in core.DataPath.parse(path.toString()).segments) {
-      if (current is Map && current.containsKey(segment)) {
-        current = current[segment];
-      } else if (current is List) {
-        final index = int.tryParse(segment);
-        if (index == null || index < 0 || index >= current.length) {
-          throw StateError('Missing action input reference: $reference');
-        }
-        current = current[index];
-      } else {
-        throw StateError('Missing action input reference: $reference');
+  // The catalog resolves interpolated paths internally. Check these reads
+  // with its parser as well as the explicit @path expressions above.
+  void _checkTemplate(Object? part) {
+    if (part is List) {
+      part.forEach(_checkTemplate);
+    } else if (part is Map) {
+      if (part['path'] case final String path) {
+        checkRead!(context.resolvePath(path));
+      }
+      if (part['args'] case final Map args) {
+        args.values.forEach(_checkTemplate);
       }
     }
-    return current;
   }
+
+  /// The context is a collection of named expressions, never a binding or call.
+  Future<Map<String, dynamic>> resolveFields(Map values) => _fields(values, 0);
+
+  Future<Map<String, dynamic>> _fields(Map values, int depth) async => {
+    for (final entry in values.entries)
+      _key(entry.key as String): await resolve(entry.value, depth + 1),
+  };
+  String _key(String key) =>
+      context.atLeastV10 && key.startsWith('@@') ? key.substring(1) : key;
 }

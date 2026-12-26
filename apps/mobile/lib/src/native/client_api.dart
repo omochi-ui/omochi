@@ -39,6 +39,11 @@ abstract class GatewaySurface {
   GatewayImageRequest image(String uri);
 }
 
+/// Only surfaces whose authenticated Hub supports media expose this capability.
+abstract interface class GatewayMediaSurface implements GatewaySurface {
+  GatewayImageRequest media(String uri);
+}
+
 class GatewayImageRequest {
   GatewayImageRequest(this.bytes, this.cancel);
   final Future<Uint8List> bytes;

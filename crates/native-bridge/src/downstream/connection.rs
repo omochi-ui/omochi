@@ -133,7 +133,13 @@ impl Active {
         }
         received
     }
-    pub(super) async fn image(&self, request: Rpc) -> Result<Value> {
+    pub(super) async fn resource(&self, request: Rpc) -> Result<Value> {
+        let media = matches!(request, Rpc::Media { .. });
+        let (chunk_kind, end_kind) = if media {
+            ("mediaChunk", "mediaEnd")
+        } else {
+            ("imageChunk", "imageEnd")
+        };
         let value = serde_json::to_value(&request)?;
         tokio::time::timeout(Duration::from_secs(25), async {
                 let (mut tx, mut rx) = self.connection.open_bi().await?;
@@ -143,12 +149,20 @@ impl Active {
                 let mut metadata: Option<(String,u64,u64)> = None;
                 loop {
                     let frame = receive(&self.connection,&mut rx).await?;
-                    if frame["kind"] == "imageEnd" {
+                    if frame["kind"] == end_kind {
                         break;
                     }
-                    anyhow::ensure!(frame["kind"] == "imageChunk", Fault::InvalidImage);
-                    let dimensions = (frame["mime"].as_str().with_context(|| Fault::InvalidImage)?.to_owned(), frame["width"].as_u64().with_context(|| Fault::InvalidImage)?, frame["height"].as_u64().with_context(|| Fault::InvalidImage)?);
-                    anyhow::ensure!(dimensions.1 > 0 && dimensions.2 > 0 && dimensions.1.saturating_mul(dimensions.2) <= 4*1024*1024, Fault::InvalidImage);
+                    anyhow::ensure!(frame["kind"] == chunk_kind, Fault::InvalidImage);
+                    let mime=frame["mime"].as_str().with_context(|| Fault::InvalidImage)?;
+                    anyhow::ensure!(mime.len()<=256,Fault::InvalidImage);
+                    let dimensions = if media {
+                         (mime.to_owned(),0,0)
+                    } else {
+                         let w=frame["width"].as_u64().with_context(|| Fault::InvalidImage)?;
+                         let h=frame["height"].as_u64().with_context(|| Fault::InvalidImage)?;
+                         anyhow::ensure!(w > 0 && h > 0 && w.saturating_mul(h) <= 4*1024*1024, Fault::InvalidImage);
+                         (mime.to_owned(),w,h)
+                    };
                     if let Some(previous) = &metadata {anyhow::ensure!(previous == &dimensions, Fault::InvalidImage);} else { metadata = Some(dimensions); }
                     let chunk = frame["data"].as_str().with_context(|| Fault::InvalidImage)?;
                     anyhow::ensure!(chunk.len() <= 32768, Fault::CapacityExceeded);
@@ -162,6 +176,10 @@ impl Active {
                 anyhow::ensure!(!self.stop.is_cancelled(), Fault::ScopeExpired);
                 self.state.lock().await.authorize(&request)?;
                 let (mime,width,height)=metadata.with_context(|| Fault::InvalidImage)?;
+                if media {
+                    let clip=omochi_hub::images::validate_media(data,&mime).map_err(|_|Fault::InvalidImage)?;
+                    return Ok(json!({"data":STANDARD.encode(clip.bytes),"mime":clip.mime}));
+                }
                 let image=omochi_hub::images::validate_image(data,&mime).map_err(|_| Fault::InvalidImage)?;
                 anyhow::ensure!(u64::from(image.width)==width && u64::from(image.height)==height,Fault::InvalidImage);
                 Ok(json!({"data":STANDARD.encode(image.bytes),"mime":mime,"width":width,"height":height}))

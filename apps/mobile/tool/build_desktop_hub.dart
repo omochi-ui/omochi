@@ -51,46 +51,53 @@ Future<void> main(List<String> arguments) async {
         (userCargo != null && userCargo.existsSync()
             ? userCargo.path
             : 'cargo');
-    final process = await Process.start(
-      cargo,
-      [
-        'rustc',
-        '--lib',
-        '--crate-type',
-        'cdylib',
-        '--locked',
-        '--manifest-path',
-        manifest.path,
-        '-p',
-        'omochi-native-bridge',
-        '--target',
-        target,
-        if (release) '--release',
-      ],
-      environment: {'CARGO_TARGET_DIR': targetDir.path},
-      mode: ProcessStartMode.inheritStdio,
-    );
-    final status = await process.exitCode;
-    if (status != 0) {
-      exitCode = status;
-      return;
+    for (final (package, workspace) in [
+      ('omochi-native-bridge', manifest),
+      (
+        'omochi-renderer-ffi',
+        File.fromUri(root.uri.resolve('packages/native-renderer/Cargo.toml')),
+      ),
+    ]) {
+      final process = await Process.start(
+        cargo,
+        [
+          'rustc',
+          '--lib',
+          '--crate-type',
+          'cdylib',
+          '--locked',
+          '--manifest-path',
+          workspace.path,
+          '-p',
+          package,
+          '--target',
+          target,
+          if (release) '--release',
+        ],
+        environment: {'CARGO_TARGET_DIR': targetDir.path},
+        mode: ProcessStartMode.inheritStdio,
+      );
+      final status = await process.exitCode;
+      if (status != 0) {
+        exitCode = status;
+        return;
+      }
+      final name = package.replaceAll('-', '_');
+      final library = windows ? '$name.dll' : 'lib$name.so';
+      final source = File(
+        '${targetDir.path}/$target/${release ? 'release' : 'debug'}/$library',
+      );
+      output.createSync(recursive: true);
+      final staging = Directory.fromUri(output.uri.resolve('.hub-staging/'));
+      staging.createSync(recursive: true);
+      final staged = await source.copy('${staging.path}/$library');
+      final destination = File('${output.path}/$library');
+      // A mapped Windows DLL cannot be replaced. Fail the build in that case;
+      // never leave a successful bundle with an old Hub. POSIX rename is atomic.
+      if (windows && destination.existsSync()) await destination.delete();
+      await staged.rename(destination.path);
+      await staging.delete();
     }
-    final library = windows
-        ? 'omochi_native_bridge.dll'
-        : 'libomochi_native_bridge.so';
-    final source = File(
-      '${targetDir.path}/$target/${release ? 'release' : 'debug'}/$library',
-    );
-    output.createSync(recursive: true);
-    final staging = Directory.fromUri(output.uri.resolve('.hub-staging/'));
-    staging.createSync(recursive: true);
-    final staged = await source.copy('${staging.path}/$library');
-    final destination = File('${output.path}/$library');
-    // A mapped Windows DLL cannot be replaced. Fail the build in that case;
-    // never leave a successful bundle with an old Hub. POSIX rename is atomic.
-    if (windows && destination.existsSync()) await destination.delete();
-    await staged.rename(destination.path);
-    await staging.delete();
   } catch (error) {
     stderr.writeln('Embedded Hub build failed: $error');
     exitCode = 1;
