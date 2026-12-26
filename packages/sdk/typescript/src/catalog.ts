@@ -3,11 +3,23 @@ import type { JsonObject, JsonValue } from './types.js';
 export interface DataBinding {
   path: string;
 }
+// Read the result type of Expr and ModelBinding covariantly, keeping raw
+// paths untyped and writable ModelBinding inputs invariant.
+interface ReadBinding<T> extends DataBinding {
+  readonly __value?: (value: never) => T;
+}
 export interface FunctionCall {
   call: string;
   args: JsonObject;
   returnType:
-    'string' | 'number' | 'boolean' | 'array' | 'object' | 'any' | 'void';
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'array'
+    | 'object'
+    | 'validationResult'
+    | 'any'
+    | 'void';
 }
 export type DynamicString = string | DataBinding | FunctionCall;
 export type DynamicNumber = number | DataBinding | FunctionCall;
@@ -16,12 +28,14 @@ export type DynamicStringList = string[] | DataBinding | FunctionCall;
 export type DynamicValue =
   string | number | boolean | JsonValue[] | DataBinding | FunctionCall;
 export interface Accessibility {
+  live?: 'polite' | 'assertive' | 'off';
+  hidden?: boolean | ReadBinding<boolean> | FunctionCall;
   label?: DynamicString;
   description?: DynamicString;
 }
 export interface CheckRule {
-  condition: DynamicBoolean;
-  message: string;
+  condition: ReadBinding<boolean | { valid: boolean }> | FunctionCall;
+  message?: string;
 }
 export interface Checkable {
   checks?: CheckRule[];
@@ -164,7 +178,7 @@ export interface ButtonProps extends CommonProps, Checkable {
 }
 export interface TextFieldProps extends CommonProps, Checkable {
   label: DynamicString;
-  value?: DynamicString;
+  value: DynamicString;
   variant?: 'longText' | 'number' | 'shortText' | 'obscured';
   validationRegexp?: string;
 }

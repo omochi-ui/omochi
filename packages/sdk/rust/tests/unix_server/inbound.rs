@@ -196,10 +196,14 @@ async fn runtime_finishes_only_the_running_action_after_overflow() {
             }
         })
         .unwrap();
+        app.surface("main", |_, _| Ok(())).unwrap();
         let mut runtime = app.build();
         let observer = async {
             let mut client = BufReader::new(UnixStream::connect(&socket).await.unwrap());
             assert_eq!(read_message(&mut client).await, hello());
+            for _ in 0..3 {
+                read_message(&mut client).await;
+            }
             send(&mut client, &action(0)).await;
             entered.notified().await;
             for sequence in 1..=MAX_PENDING_MESSAGES {

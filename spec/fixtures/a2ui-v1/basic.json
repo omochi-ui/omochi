@@ -224,7 +224,14 @@
                     "path": "literal"
                   }
                 }
-              }
+              },
+              "@checks": [
+                {
+                  "condition": {
+                    "path": "/allowed"
+                  }
+                }
+              ]
             }
           },
           {
@@ -290,7 +297,14 @@
             "path": "literal"
           }
         }
-      }
+      },
+      "@checks": [
+        {
+          "condition": {
+            "@path": "/allowed"
+          }
+        }
+      ]
     },
     {
       "id": "x64",
@@ -441,5 +455,200 @@
         }
       ]
     }
+  },
+  "customTemplate": {
+    "root": {
+      "key": "root",
+      "component": "Gallery",
+      "props": {},
+      "slots": [
+        {
+          "path": "/children",
+          "kind": "template",
+          "dataPath": "/items",
+          "nodes": [
+            {
+              "key": "a",
+              "component": "Badge",
+              "props": {
+                "checks": [
+                  {
+                    "condition": {
+                      "call": "@index",
+                      "args": {},
+                      "returnType": "number"
+                    }
+                  }
+                ],
+                "@checks": [
+                  {
+                    "condition": {
+                      "call": "validRow",
+                      "args": {
+                        "index": {
+                          "call": "@index",
+                          "args": {},
+                          "returnType": "number"
+                        }
+                      },
+                      "returnType": "boolean"
+                    }
+                  }
+                ],
+                "tap": {
+                  "functionCall": {
+                    "call": "launch",
+                    "args": {},
+                    "returnType": "void"
+                  }
+                },
+                "literal": {
+                  "call": "launch",
+                  "args": {},
+                  "returnType": "void"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "component": "Badge",
+      "id": "x61",
+      "checks": [
+        {
+          "condition": {
+            "@call": "@index",
+            "args": {}
+          }
+        }
+      ],
+      "@checks": [
+        {
+          "condition": {
+            "@call": "validRow",
+            "args": {
+              "index": {
+                "@call": "@index",
+                "args": {}
+              }
+            }
+          }
+        }
+      ],
+      "tap": {
+        "functionCall": {
+          "@call": "launch",
+          "args": {}
+        }
+      },
+      "literal": {
+        "call": "launch",
+        "args": {},
+        "returnType": "void"
+      }
+    },
+    "invalidProps": [
+      {
+        "@checks": [
+          {
+            "condition": {
+              "call": "@index",
+              "args": {},
+              "returnType": "number"
+            }
+          }
+        ]
+      },
+      {
+        "label": {
+          "call": "launch",
+          "args": {},
+          "returnType": "void"
+        }
+      },
+      {
+        "tap": {
+          "event": {
+            "name": "tap",
+            "context": {
+              "input": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            }
+          }
+        }
+      },
+      {
+        "tap": {
+          "functionCall": {
+            "call": "launch",
+            "args": {
+              "nested": {
+                "call": "launch",
+                "args": {},
+                "returnType": "void"
+              }
+            },
+            "returnType": "void"
+          }
+        }
+      }
+    ]
+  },
+  "voidAction": {
+    "root": {
+      "key": "root",
+      "component": "Button",
+      "props": {
+        "action": {
+          "functionCall": {
+            "call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            },
+            "returnType": "void"
+          }
+        }
+      },
+      "slots": [
+        {
+          "path": "/child",
+          "kind": "single",
+          "nodes": [
+            {
+              "key": "ok",
+              "component": "Text",
+              "props": {
+                "text": "Open"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      {
+        "id": "x6f6b",
+        "component": "Text",
+        "text": "Open"
+      },
+      {
+        "id": "root",
+        "component": "Button",
+        "child": "x6f6b",
+        "action": {
+          "functionCall": {
+            "@call": "openUrl",
+            "args": {
+              "url": "https://example.com"
+            }
+          }
+        }
+      }
+    ]
   }
 }

@@ -497,7 +497,9 @@ async fn shared_action_messages_preserve_input_precedence() {
             ctx.update(move |calls| calls.push(value)).await
         })
         .unwrap();
+        app.surface("main", |_, _| Ok(())).unwrap();
         let mut runtime = app.build();
+        runtime.render("main").await.unwrap();
         assert_eq!(
             runtime.handle(case["message"].clone()).await.unwrap(),
             Vec::<serde_json::Value>::new(),

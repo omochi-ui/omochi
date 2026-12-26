@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
 
+from .references import ReadBinding
+
 DataBinding = TypedDict("DataBinding", {"path": str})
 FunctionCall = TypedDict(
     "FunctionCall", {"call": str, "args": dict[str, Any], "returnType": str}
@@ -13,8 +15,37 @@ DynamicBoolean = bool | DataBinding | FunctionCall
 DynamicStringList = list[str] | DataBinding | FunctionCall
 
 
+class Accessibility(TypedDict, total=False):
+    label: DynamicString
+    description: DynamicString
+    hidden: DynamicBoolean | ReadBinding[bool]
+    live: Literal["off", "polite", "assertive"]
+
+
+class _CheckCall(TypedDict):
+    call: str
+    args: dict[str, Any]
+
+
+class _ValidationStatus(TypedDict):
+    valid: bool
+
+
+class ValidationResult(_ValidationStatus, total=False):
+    message: str
+    code: str
+    severity: Literal["error", "warning", "info"]
+
+
+class CheckRule(TypedDict, total=False):
+    condition: Required[
+        DataBinding | ReadBinding[bool | _ValidationStatus] | FunctionCall | _CheckCall
+    ]
+    message: str
+
+
 class CommonProps(TypedDict, total=False):
-    accessibility: dict[str, DynamicString]
+    accessibility: Accessibility
     weight: float
 
 
@@ -36,8 +67,11 @@ class IconProps(CommonProps, total=False):
     name: Required[str | dict[str, str]]
 
 
-class MediaProps(CommonProps, total=False):
-    url: Required[DynamicString]
+class VideoProps(CommonProps):
+    url: DynamicString
+
+
+class MediaProps(VideoProps, total=False):
     description: DynamicString
 
 
@@ -83,17 +117,17 @@ class ButtonProps(CommonProps, total=False):
     child: Required[str]
     variant: Literal["default", "primary", "borderless"]
     action: dict[str, Any]
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
 
 class TextFieldProps(CommonProps, total=False):
     label: Required[DynamicString]
-    value: DynamicString
+    value: Required[DynamicString]
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
@@ -165,7 +199,7 @@ class ListOptions(CommonProps, total=False):
 
 class ButtonOptions(CommonProps, total=False):
     variant: Literal["default", "primary", "borderless"]
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
@@ -173,13 +207,13 @@ class ButtonOptions(CommonProps, total=False):
 class TextFieldOptions(CommonProps, total=False):
     variant: Literal["longText", "number", "shortText", "obscured"]
     validationRegexp: str
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 
 
 class CheckableOptions(CommonProps, total=False):
-    checks: list[dict[str, Any]]
+    checks: list[CheckRule]
     isValid: bool
     validationErrors: list[str]
 

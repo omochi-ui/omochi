@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from typing import TypedDict, assert_type
 
 from omochi_ui import UI, Action, ActionContext, App, Expr, InputSchema, schema
+from omochi_ui.catalog import ValidationResult
 
 
 @dataclass
@@ -16,6 +17,15 @@ class RunInput:
 
 class RunExpr(TypedDict):
     temperature: float | Expr[float]
+
+
+class Status(TypedDict):
+    valid: bool
+    message: str
+
+
+class CodedStatus(Status):
+    code: str
 
 
 inputs = InputSchema(RunInput, RunExpr)
@@ -38,6 +48,33 @@ def view(ui: UI, state: State) -> None:
     form = ui.local("form", RunInput(state.temperature))
     ui.slider("temperature", 0, 100, bind=form.field(temperature).bind())
     ui.button("Run", run.call({"temperature": form.field(temperature).value()}))
+    ok = ui.local("ok", True)
+    ui.text("Hello", accessibility={"hidden": ok.bind()})
+    ui.component("Video", key="video", url="clip.mp4")
+    ui.component("AudioPlayer", key="audio", url="song.mp3", description="Song")
+    initial: Status = {"valid": False, "message": "Invalid"}
+    status = ui.local("status", initial)
+    coded: CodedStatus = {"valid": False, "message": "Invalid", "code": "INVALID"}
+    coded_status = ui.local("coded", coded)
+    result: ValidationResult = {"valid": True}
+    validation = ui.local("validation", result)
+    ui.text_field(
+        "name",
+        label="Name",
+        checks=[
+            {"condition": ok.bind(), "message": "Invalid"},
+            {"condition": status.bind()},
+            {"condition": coded_status.bind()},
+            {"condition": validation.bind()},
+            {
+                "condition": {
+                    "call": "required",
+                    "args": {"value": {"path": "/inputs/name"}},
+                },
+                "message": "Required",
+            },
+        ],
+    )
 
 
 from omochi_ui import merge_objects

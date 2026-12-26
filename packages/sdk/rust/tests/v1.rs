@@ -100,3 +100,91 @@ fn reconcile_v1() {
         vec![json!({"version":"1.0","deleteSurface":{"surfaceId":"main"}})]
     );
 }
+
+#[test]
+fn custom_template_call_positions() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let case = &basic["customTemplate"];
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.catalog_id = "urn:test:catalog".into();
+    declaration.root = serde_json::from_value(case["root"].clone()).unwrap();
+    let mut sites = omochi_ui::CatalogSites::new();
+    sites.insert(
+        "Badge",
+        &[
+            ("checks", "literal"),
+            ("checks.*.condition", "expression"),
+            ("label", "expression"),
+            ("tap.functionCall", "expression"),
+            ("tap.event.context", "fields"),
+        ],
+    );
+    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let messages = reconciler
+        .render_with_sites(declaration.clone(), &sites)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][0],
+        case["expected"]
+    );
+    for props in case["invalidProps"].as_array().unwrap() {
+        let mut bad = declaration.clone();
+        bad.root.slots[0].nodes[0].props = props.as_object().unwrap().clone();
+        assert!(
+            reconciler.render_with_sites(bad, &sites).is_err(),
+            "{props}"
+        );
+        assert!(
+            reconciler
+                .render_with_sites(declaration.clone(), &sites)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn custom_check_calls_use_their_own_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let mut declaration: Declaration =
+        serde_json::from_value(basic["declaration"].clone()).unwrap();
+    declaration.catalog_id = "urn:test:catalog".into();
+    declaration.root = serde_json::from_value(json!({
+        "key":"root","component":"Panel","props":{
+            "@checks":[{"condition":{"call":"formatString","args":{},"returnType":"boolean"}}]
+        }
+    }))
+    .unwrap();
+    let messages = Reconciler::with_version([], WireVersion::V1)
+        .render(declaration)
+        .unwrap();
+    assert_eq!(
+        messages[1]["updateComponents"]["components"][0]["@checks"][0]["condition"],
+        json!({"@call":"formatString","args":{}})
+    );
+}
+
+#[test]
+fn v1_catalog() {
+    let basic: Value =
+        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    for case in cases.iter().chain([&basic["voidAction"]]) {
+        let mut declaration: Declaration =
+            serde_json::from_value(basic["declaration"].clone()).unwrap();
+        declaration.root = serde_json::from_value(case["root"].clone()).unwrap();
+        let messages = Reconciler::with_version([], WireVersion::V1)
+            .render(declaration)
+            .unwrap();
+        assert_eq!(
+            messages[1]["updateComponents"]["components"],
+            case["expected"]
+        );
+    }
+}

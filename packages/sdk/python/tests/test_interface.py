@@ -90,7 +90,14 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         explicit, _ = make(True)
         self.assertEqual(runtime.render(), explicit.render())
         await runtime.handle(
-            {"action": {"name": "run", "context": {"input": {"temperature": 75}}}}
+            {
+                "version": "v0.9",
+                "action": {
+                    "surfaceId": "main",
+                    "name": "run",
+                    "context": {"input": {"temperature": 75}},
+                },
+            }
         )
         self.assertEqual(state["value"], 75.0)
         self.assertEqual(

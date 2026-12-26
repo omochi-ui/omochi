@@ -1,8 +1,10 @@
 import json
 import unittest
+from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
+from omochi_ui import BASIC_CATALOG, UI
 from omochi_ui.errors import DeclarationError
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -65,6 +67,30 @@ class WireTests(unittest.TestCase):
             messages[1]["updateComponents"]["components"][1], custom["expected"]
         )
 
+    def test_custom_template_call_positions(self) -> None:
+        case = fixture("basic")["customTemplate"]
+        declaration = Declaration("main", "urn:test:catalog", node(case["root"]), {})
+        sites = (
+            ("Badge", "checks", "literal"),
+            ("Badge", "checks.*.condition", "expression"),
+            ("Badge", "label", "expression"),
+            ("Badge", "tap.functionCall", "expression"),
+            ("Badge", "tap.event.context", "fields"),
+        )
+        reconciler = Reconciler(version="1.0")
+        messages = reconciler.render(declaration, sites)
+        self.assertEqual(
+            messages[1]["updateComponents"]["components"][0], case["expected"]
+        )
+        item = declaration.root.slots[0].nodes[0]
+        good = item.props
+        for props in case["invalidProps"]:
+            item.props = props
+            with self.assertRaises(DeclarationError):
+                reconciler.render(declaration, sites)
+            item.props = good
+            self.assertEqual(reconciler.render(declaration, sites), [])
+
     def test_reconcile(self) -> None:
         basic = fixture("basic")
         ir = basic["declaration"]
@@ -106,3 +132,94 @@ class WireTests(unittest.TestCase):
             reconciler.close("main"),
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
         )
+
+    def test_read_bindings_belong_to_their_render(self) -> None:
+        for completed in (False, True):
+            source = UI("a", BASIC_CATALOG, lambda *_: "unused")
+            flag = source.local("visible", True).bind()
+            if completed:
+                source.build()
+            for prop in ("checks", "accessibility"):
+                with self.subTest(completed=completed, prop=prop):
+                    target = UI("b", BASIC_CATALOG, lambda *_: "unused")
+                    target.local("visible", False)
+                    with self.assertRaisesRegex(DeclarationError, "render"):
+                        if prop == "checks":
+                            target.text_field(
+                                "name", label="Name", checks=[{"condition": flag}]
+                            )
+                        else:
+                            target.text("Hello", accessibility={"hidden": flag})
+                        target.build()
+
+        ui = UI("b", BASIC_CATALOG, lambda *_: "unused")
+        ui.text("Hello", accessibility={"hidden": {"path": "/visible"}})
+        messages = Reconciler(version="1.0").render(ui.build())
+        text = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(text["@accessibility"]["hidden"], {"@path": "/visible"})
+
+    def test_built_props_are_detached_after_binding_validation(self) -> None:
+        source = UI("a", BASIC_CATALOG, lambda *_: "unused")
+        foreign = source.local("expired", True).bind()
+        source.build()
+        target = UI("b", BASIC_CATALOG, lambda *_: "unused")
+        visible = target.local("visible", False).bind()
+        checks = [{"condition": visible}]
+        access = {"hidden": visible}
+        target.text_field("name", label="Name", checks=checks, accessibility=access)
+        declaration = target.build()
+        checks[0]["condition"] = foreign
+        access["hidden"] = foreign
+        messages = Reconciler(version="1.0").render(declaration)
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(field["@checks"][0]["condition"], {"@path": "/$local/visible"})
+        self.assertEqual(
+            field["@accessibility"]["hidden"], {"@path": "/$local/visible"}
+        )
+
+    def test_structured_validation_binding(self) -> None:
+        class Status(TypedDict):
+            valid: bool
+            message: str
+            code: str
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        initial: Status = {"valid": False, "message": "Invalid", "code": "INVALID"}
+        status = ui.local("status", initial)
+        ui.text_field("name", label="Name", checks=[{"condition": status.bind()}])
+        ok = ui.local("ok", True)
+        ui.text("Hello", accessibility={"hidden": ok.bind()})
+        messages = Reconciler(version="1.0").render(ui.build())
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(field["@checks"], [{"condition": {"@path": "/$local/status"}}])
+        text = messages[1]["updateComponents"]["components"][1]
+        self.assertEqual(text["@accessibility"], {"hidden": {"@path": "/$local/ok"}})
+        self.assertEqual(
+            messages[2]["updateDataModel"]["value"]["$local"]["status"], initial
+        )
+
+    def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:
+        class Level(IntEnum):
+            MID = 2
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        ui.component("Slider", key="level", max=3, value=Level.MID)
+        messages = Reconciler(version="1.0").render(ui.build())
+        value = messages[1]["updateComponents"]["components"][0]["value"]
+        self.assertIs(type(value), int)
+        self.assertEqual(value, 2)
+
+        for invalid in (True, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
+                ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+                ui.component("Slider", key="level", max=3, value=invalid)
+                Reconciler(version="1.0").render(ui.build())
+
+    def test_catalog(self) -> None:
+        for case in [*fixture("catalog"), fixture("basic")["voidAction"]]:
+            ir = fixture("basic")["declaration"]
+            declaration = Declaration("main", ir["catalogId"], node(case["root"]), {})
+            messages = Reconciler(version="1.0").render(declaration)
+            self.assertEqual(
+                messages[1]["updateComponents"]["components"], case["expected"]
+            )

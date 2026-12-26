@@ -132,6 +132,10 @@ def flatten(
                 else deepcopy(node.props)
             ),
         }
+        if modern and catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
+            v1.basic(node.component, value)
+        if modern:
+            v1.validate_checks(value)
         for slot in node.slots:
             ids = [visit(child) for child in slot.nodes]
             if modern and slot.kind != "template":

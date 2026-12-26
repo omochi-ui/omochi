@@ -1,5 +1,5 @@
 import type { WireSites } from './catalog.js';
-import { DeclarationError } from './errors.js';
+import { DeclarationError, ProtocolError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
 export const BASIC_V1 =
@@ -15,13 +15,17 @@ export function componentId(key: string): string {
   return id;
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
-  if (!value || typeof value !== 'object') return value;
-  const keys = Object.keys(value);
-  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
-    return { '@path': value.path };
-  if (
+// Public options may explicitly contain undefined. Omit only object
+// properties just as JSON does, before classifying bindings and checks.
+function definedEntries(value: JsonObject) {
+  return Object.entries(value).filter(([, item]) => item !== undefined);
+}
+
+function isCall(
+  value: JsonObject,
+  keys: string[],
+): value is JsonObject & { call: string; args: JsonObject } {
+  return (
     Object.hasOwn(value, 'call') &&
     typeof value.call === 'string' &&
     Object.hasOwn(value, 'args') &&
@@ -29,14 +33,48 @@ export function expression(value: JsonValue): JsonValue {
     typeof value.args === 'object' &&
     !Array.isArray(value.args) &&
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
+  );
+}
+
+function hasVoidCall(
+  value: JsonValue,
+  catalog: string,
+  action = false,
+): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (
+    !Array.isArray(value) &&
+    isCall(
+      value,
+      definedEntries(value).map(([k]) => k),
+    )
   ) {
+    if (
+      !action &&
+      (value.returnType === 'void' ||
+        (catalog === BASIC_V1 && value.call === 'openUrl'))
+    )
+      return true;
+    value = value.args;
+  }
+  return Object.values(value).some((item) => hasVoidCall(item, catalog));
+}
+
+export function expression(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map(expression);
+  if (!value || typeof value !== 'object') return value;
+  const entries = definedEntries(value);
+  const keys = entries.map(([key]) => key);
+  if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
+    return { '@path': value.path };
+  if (isCall(value, keys)) {
     const result: JsonObject = { '@call': value.call };
     result.args = fields(value.args);
-    if (Object.hasOwn(value, 'catalogId')) result.catalogId = value.catalogId!;
+    if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
+    entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
       expression(item),
     ]),
@@ -45,7 +83,7 @@ export function expression(value: JsonValue): JsonValue {
 
 function fields(values: JsonObject): JsonObject {
   return Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [key, expression(value)]),
+    definedEntries(values).map(([key, value]) => [key, expression(value)]),
   );
 }
 
@@ -142,10 +180,38 @@ function validateCalls(
     value.catalogId !== catalog
   )
     throw new DeclarationError('function catalog mismatch');
+  if (
+    catalog === BASIC_V1 &&
+    !Array.isArray(value) &&
+    value['@call'] === 'regex' &&
+    (!record(value.args) || !validPattern(value.args.pattern))
+  )
+    throw new DeclarationError('invalid regex check');
   if (!Array.isArray(value) && value['@call'] === '@index')
     scope.usesIndex = true;
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
+
+// Basic formatters and @index may supply arguments, but the condition itself
+// must return a boolean or validation result regardless of IR hints.
+const nonConditionCalls = new Set([
+  'formatString',
+  'formatNumber',
+  'formatCurrency',
+  'formatDate',
+  'pluralize',
+]);
+
+function validateCheckCall(value: JsonValue, catalog: string): void {
+  if (
+    record(value) &&
+    typeof value.call === 'string' &&
+    (value.call === '@index' ||
+      (catalog === BASIC_V1 && nonConditionCalls.has(value.call)))
+  )
+    throw new DeclarationError('invalid check condition return type');
+}
+
 export function properties(
   props: JsonObject,
   component: string,
@@ -185,6 +251,8 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
+      if (Object.values(value).some((item) => hasVoidCall(item, catalog)))
+        throw new DeclarationError('void call in action context');
       const result = fields(value);
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
@@ -196,6 +264,21 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
+        validateCheckCall(value, catalog);
+      // Generated Action sites pair functionCall with an event context.
+      const action =
+        catalog === BASIC_V1
+          ? site === 'Button.action.functionCall'
+          : path.endsWith('.functionCall') &&
+            custom.get(
+              path.slice(0, -'.functionCall'.length) + '.event.context',
+            ) === 'fields';
+      if (hasVoidCall(value, catalog, action))
+        throw new DeclarationError('void call outside Action.functionCall');
       const result = expression(value);
       validateCalls(result, catalog, scope);
       return result;
@@ -221,7 +304,7 @@ export function properties(
       return value.map((item) => encode(path + '.*', item));
     if (value && typeof value === 'object')
       return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
+        definedEntries(value).map(([key, item]) => [
           key,
           encode(fieldPath(path, key), item),
         ]),
@@ -229,7 +312,7 @@ export function properties(
     return value;
   }
   return Object.fromEntries(
-    Object.entries(props).map(([name, value]) => {
+    definedEntries(props).map(([name, value]) => {
       if (name === '@catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
       if (
@@ -252,4 +335,394 @@ export function properties(
       ];
     }),
   );
+}
+
+function record(v: JsonValue | undefined): v is JsonObject {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+function validMetadata(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    Object.keys(v).every((k) => k === 'extensions') &&
+    (!('extensions' in v) ||
+      (record(v.extensions) &&
+        Object.keys(v.extensions).every((k) =>
+          /^[\p{XID_Start}_]\p{XID_Continue}*$/u.test(k),
+        )))
+  );
+}
+function dynamicValue(v: JsonValue | undefined) {
+  return (
+    record(v) &&
+    (typeof v['@path'] === 'string' || typeof v['@call'] === 'string')
+  );
+}
+function validPattern(pattern: unknown): boolean {
+  if (typeof pattern !== 'string' || [...pattern].length > 256) return false;
+  try {
+    new RegExp(pattern, 'u');
+  } catch {
+    return false;
+  }
+  // Escapes and character classes are atoms, even when they contain '+'.
+  // Use fixed-width hex escapes across engines. A hyphen may be
+  // escaped only inside a class. Escaped brackets never change scope.
+  let classStart = -1;
+  let inClass = false;
+  const escapes =
+    /\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|(.))|\[\^?|\]|&&|---?/gsu;
+  for (const match of pattern.matchAll(escapes)) {
+    const [token, escape] = match;
+    if (token.startsWith('[')) {
+      if (inClass) return false;
+      inClass = true;
+      classStart = match.index + token.length;
+    } else if (token === ']') {
+      if (!inClass) return false;
+      inClass = false;
+    } else if (
+      inClass &&
+      (token === '&&' ||
+        token === '---' ||
+        (token === '--' && match.index !== classStart))
+    )
+      return false;
+    else if (/^\\u[dD][89a-fA-F]/u.test(token)) return false;
+    else if (
+      escape &&
+      !'bBdDfnrsStvwW^$\\.*+?()[]{}|/'.includes(escape) &&
+      !(escape === '-' && inClass)
+    )
+      return false;
+  }
+  const atoms = /\\.|\[(?:\\.|[^\]\\])*\]/gu;
+  for (const [atom] of pattern.matchAll(atoms))
+    if (atom === '[]' || atom === '[^]') return false;
+  const syntax = pattern.replace(atoms, 'x');
+  // A repeated group may contain unbounded repeats only if its maximum is 0 or 1.
+  const groups = [false];
+  let closed = false;
+  let quantified = false;
+  const tokens = /\(\?[:=!]?|(?:[*+?]|\{([0-9]+)(,[0-9]*)?\})\??|./gsu;
+  for (const [token, min, range] of syntax.matchAll(tokens)) {
+    const repeat = '*+?{'.includes(token[0]);
+    if (token === '(?') return false;
+    if (token.startsWith('(')) groups.push(false);
+    else if (token === ')') {
+      closed = groups.pop()!;
+      groups[groups.length - 1] ||= closed;
+    } else if (repeat) {
+      if (quantified || token === '{') return false;
+      const upper = range === undefined ? min : range.slice(1);
+      const max = token[0] === '?' ? 1 : upper ? Number(upper) : Infinity;
+      if (Number(min) > 65535 || Number(upper) > 65535 || (closed && max > 1))
+        return false;
+      groups[groups.length - 1] ||= max === Infinity;
+    }
+    if (token !== ')') closed = false;
+    quantified = repeat;
+  }
+  return safeRepeats(pattern);
+}
+
+// The input has already passed the bounded syntax check. Test character
+// classes only against single code points at interval boundaries.
+function safeRepeats(pattern: string) {
+  // Include both sides of every non-ASCII \s interval, even when
+  // neither character appears literally in the declaration.
+  const points = new Set([
+    ...Array.from({ length: 129 }, (_, n) => n),
+    0xa0,
+    0xa1,
+    0x1680,
+    0x1681,
+    0x2000,
+    0x200b,
+    0x2028,
+    0x202a,
+    0x202f,
+    0x2030,
+    0x205f,
+    0x2060,
+    0x3000,
+    0x3001,
+    0xfeff,
+    0xff00,
+  ]);
+  for (const ch of pattern.replace(
+    /\\(?:u([\da-f]{4})|x([\da-f]{2}))/gi,
+    (_, u, x) => String.fromCodePoint(parseInt(u ?? x, 16)),
+  )) {
+    const n = ch.codePointAt(0)!;
+    points.add(n);
+    if (n < 0x10ffff) points.add(n + 1);
+  }
+  const tokens =
+    pattern.match(
+      /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)|\[(?:\\.|[^\]\\])*\]|\(\?[:!=]|(?:[+*?]|\{\d+(?:,\d*)?\})\??|./gsu,
+    ) ?? [];
+  const overlap = (a: Set<number>, b: Set<number>) =>
+    [...a].some((n) => b.has(n));
+  let i = 0,
+    safe = true;
+  function group(): {
+    first: Set<number>;
+    chars: Set<number>;
+    empty: boolean;
+    ambiguous: boolean;
+    repeated: boolean;
+  } {
+    const first = new Set<number>(),
+      chars = new Set<number>();
+    let empty = false,
+      ambiguous = false;
+    let terms = 0,
+      repeated = false,
+      nestedAlternatives = false;
+    for (;;) {
+      let nullable = true;
+      const branch = new Set<number>(),
+        previous = new Set<number>();
+      while (i < tokens.length && ![')', '|'].includes(tokens[i]!)) {
+        const token = tokens[i++]!;
+        terms++;
+        let atom;
+        if (token.startsWith('(')) {
+          atom = group();
+          i++;
+          if (token === '(?=' || token === '(?!') continue;
+        } else {
+          if (['^', '$', '\\b', '\\B'].includes(token)) continue;
+          const re = new RegExp(token, 'u');
+          const matches = new Set(
+            [...points].filter((n) => re.test(String.fromCodePoint(n))),
+          );
+          atom = {
+            first: matches,
+            chars: matches,
+            empty: false,
+            ambiguous: false,
+            repeated: false,
+          };
+        }
+        const q = /^[+*?{]/.test(tokens[i] ?? '') ? tokens[i++]! : '';
+        nestedAlternatives = !q && atom.ambiguous;
+        const unbounded = (!q && atom.repeated) || /^[+*]|,\}/.test(q);
+        repeated = unbounded;
+        if (unbounded && (atom.ambiguous || overlap(previous, atom.chars)))
+          safe = false;
+        const bounds = /^\{([0-9]+)(?:,([0-9]*))?\}/.exec(q);
+        const fromZero = bounds !== null && Number(bounds[1]) === 0;
+        const emptyRange =
+          fromZero &&
+          (bounds[2] === undefined ||
+            (bounds[2] !== '' && Number(bounds[2]) === 0));
+        const optional = atom.empty || /^[*?]/.test(q) || fromZero;
+        if (!optional) previous.clear();
+        if (unbounded) for (const n of atom.chars) previous.add(n);
+        if (!emptyRange) {
+          if (nullable) for (const n of atom.first) branch.add(n);
+          for (const n of atom.chars) chars.add(n);
+        }
+        nullable &&= optional;
+      }
+      ambiguous ||= overlap(first, branch);
+      for (const n of branch) first.add(n);
+      empty ||= nullable;
+      if (tokens[i] !== '|') break;
+      terms += 2;
+      i++;
+    }
+    return {
+      first,
+      chars,
+      empty,
+      ambiguous: ambiguous || (terms === 1 && nestedAlternatives),
+      repeated: terms === 1 && repeated,
+    };
+  }
+  group();
+  return safe;
+}
+
+export function validateClient(
+  message: JsonObject,
+  views: ReadonlyMap<string, unknown>,
+  catalog: string,
+): void {
+  const invalid = () => new ProtocolError('invalid A2UI 1.0 client message');
+  const payload = message.action ?? message.error;
+  if (
+    Object.keys(message).length !== 2 ||
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    typeof payload.surfaceId !== 'string'
+  )
+    throw invalid();
+  if (Object.hasOwn(message, 'error')) {
+    if (
+      typeof payload.code !== 'string' ||
+      typeof payload.message !== 'string' ||
+      'functionCallId' in payload
+    )
+      throw invalid();
+    if (
+      ['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD'].includes(
+        payload.code,
+      ) &&
+      (typeof payload.path !== 'string' || Object.keys(payload).length !== 4)
+    )
+      throw invalid();
+    return;
+  }
+  if (
+    !views.has(payload.surfaceId) ||
+    ['name', 'sourceComponentId', 'timestamp'].some(
+      (key) => typeof payload[key] !== 'string',
+    ) ||
+    !payload.context ||
+    typeof payload.context !== 'object' ||
+    Array.isArray(payload.context)
+  )
+    throw invalid();
+  if (
+    Object.keys(payload).some(
+      (key) =>
+        ![
+          'name',
+          'surfaceId',
+          'sourceComponentId',
+          'timestamp',
+          'context',
+          'userMessage',
+          'catalogId',
+          'metadata',
+        ].includes(key),
+    )
+  )
+    throw invalid();
+  if (
+    ('metadata' in payload && !validMetadata(payload.metadata)) ||
+    ('catalogId' in payload && payload.catalogId !== catalog) ||
+    ('userMessage' in payload && typeof payload.userMessage !== 'string')
+  )
+    throw invalid();
+}
+
+export function basic(component: string, props: JsonObject): void {
+  function extension(key: string, value: JsonValue) {
+    if (!Object.hasOwn(props, '@metadata')) props['@metadata'] = {};
+    const metadata = props['@metadata'];
+    if (!record(metadata)) throw new DeclarationError('invalid metadata');
+    if (!Object.hasOwn(metadata, 'extensions')) metadata.extensions = {};
+    const extensions = metadata.extensions;
+    if (!record(extensions))
+      throw new DeclarationError('invalid metadata extensions');
+    if (Object.hasOwn(extensions, key))
+      throw new DeclarationError('duplicate extension ' + key);
+    extensions[key] = value;
+  }
+  if (
+    component === 'Text' &&
+    typeof props.variant === 'string' &&
+    /^h[1-5]$/.test(props.variant)
+  ) {
+    extension('omochiHeading', props.variant);
+    delete props.variant;
+  }
+  if (component === 'List' && props.listStyle !== undefined) {
+    extension('omochiListStyle', props.listStyle);
+    delete props.listStyle;
+  }
+  const { value } = props;
+  if (
+    value !== undefined &&
+    !dynamicValue(value) &&
+    ((['TextField', 'DateTimeInput'].includes(component) &&
+      typeof value !== 'string') ||
+      (component === 'CheckBox' && typeof value !== 'boolean') ||
+      (component === 'Slider' &&
+        (typeof value !== 'number' || !Number.isFinite(value))) ||
+      (component === 'ChoicePicker' &&
+        !(
+          Array.isArray(value) &&
+          value.every((item) => typeof item === 'string')
+        )))
+  )
+    throw new DeclarationError('invalid ' + component + ' value');
+  if (component === 'TextField') {
+    if (props.value == null)
+      throw new DeclarationError('TextField requires value');
+    if (props.validationRegexp !== undefined) {
+      if (props['@checks'] === undefined) props['@checks'] = [];
+      const checks = props['@checks'];
+      if (
+        !record(props.value) ||
+        typeof props.value['@path'] !== 'string' ||
+        !Array.isArray(checks) ||
+        typeof props.validationRegexp !== 'string' ||
+        !validPattern(props.validationRegexp)
+      )
+        throw new DeclarationError('invalid TextField check');
+      checks.push({
+        condition: {
+          '@call': 'regex',
+          args: {
+            value: structuredClone(props.value),
+            pattern: props.validationRegexp,
+          },
+        },
+      });
+      delete props.validationRegexp;
+    }
+  }
+  delete props.isValid;
+  delete props.validationErrors;
+
+  if (
+    '@checks' in props &&
+    ![
+      'Button',
+      'TextField',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ].includes(component)
+  )
+    throw new DeclarationError('component does not support checks');
+  const access = Object.hasOwn(props, '@accessibility')
+    ? props['@accessibility']
+    : {};
+  if (
+    !record(access) ||
+    Object.entries(access).some(
+      ([k, v]) =>
+        !['label', 'description', 'live', 'hidden'].includes(k) ||
+        (k === 'live'
+          ? typeof v !== 'string' || !['off', 'polite', 'assertive'].includes(v)
+          : !dynamicValue(v) &&
+            typeof v !== (k === 'hidden' ? 'boolean' : 'string')),
+    )
+  )
+    throw new DeclarationError('invalid accessibility');
+  for (const key of ['enableDate', 'enableTime', 'filterable'])
+    if (key in props && typeof props[key] !== 'boolean')
+      throw new DeclarationError('invalid boolean');
+}
+export function validateChecks(props: JsonObject): void {
+  const checks = props['@checks'];
+  if (
+    checks !== undefined &&
+    (!Array.isArray(checks) ||
+      checks.some(
+        (c) =>
+          !record(c) ||
+          !dynamicValue(c.condition) ||
+          ('message' in c && typeof c.message !== 'string') ||
+          Object.keys(c).some((k) => k !== 'message' && k !== 'condition'),
+      ))
+  )
+    throw new DeclarationError('invalid check');
 }
