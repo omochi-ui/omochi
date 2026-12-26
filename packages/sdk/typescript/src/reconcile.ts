@@ -18,12 +18,12 @@ import type {
 
 // Keep possible writes, never the user's values. A sparse write to index n
 // mounts rows [length, n) with the same relative template fields.
-type Owner = { template: string; binding: string; row: string };
+type Owner = { template: string; base: string; row: string };
 type Template = {
   target: string;
   owners: Owner[];
   template: string;
-  binding: string;
+  base: string;
 };
 
 interface InputHistory {
@@ -149,8 +149,8 @@ function inputPaths(
   const pending: [string, string, Owner[]][] = [['root', '', []]];
   let occurrences = 0;
 
-  function mount({ target, owners, template, binding }: Template, row: string) {
-    pending.push([target, row, [...owners, { template, binding, row }]]);
+  function mount({ target, owners, template, base }: Template, row: string) {
+    pending.push([target, row, [...owners, { template, base, row }]]);
   }
   function visitRow(edge: Template, row: string) {
     paths.add(row);
@@ -238,7 +238,7 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
-      const edge = { target, owners, template: id, binding: path };
+      const edge = { target, owners, template: id, base };
       // Local rows are client-owned. A single representative preserves
       // absolute bindings without guessing their current count.
       if (prefix === '/$local' || prefix.startsWith('/$local/')) {
@@ -349,15 +349,42 @@ function protectInputs(
         if (index >= start && index < end) include(index);
     }
   }
-  const rebound = ({ template, binding }: Owner) => {
+  const rebound = ({ template, base, row }: Owner) => {
     const edges = scopes.get(template)?.templates;
-    return !!edges?.length && !edges.some(([, path]) => path === binding);
+    const collection = row.slice(0, row.lastIndexOf('/'));
+    return (
+      !!edges?.length &&
+      !edges.some(([, path]) => resolve(base, path) === collection)
+    );
   };
+  function* ownersFor(path: string) {
+    yield* inputs.owners.get(path)?.values() ?? [];
+    if (!inputs.ranges.size) return;
+    // Substitute only the endpoint's row. Retain every enclosing template.
+    for (const row of [...ancestorsOf(path), path]) {
+      const position = arrayRow(row);
+      if (!position) continue;
+      const suffix = path.slice(row.length);
+      const end = inputs.ranges.get(position.collection)?.get(suffix);
+      if (
+        end === undefined ||
+        position.index >= end ||
+        lookup(previous.data, row) !== undefined
+      )
+        continue;
+      const source = position.collection + '/' + end;
+      for (const chain of inputs.owners.get(source + suffix)?.values() ?? []) {
+        const last = chain.at(-1);
+        if (last?.row === source)
+          yield [...chain.slice(0, -1), { ...last, row }];
+      }
+    }
+  }
   const parents = new Set<string>();
   function protect(path: string) {
     if (!equal(lookup(previous.data, path), lookup(data, path))) return;
     parents.add('');
-    for (const chain of inputs.owners.get(path)?.values() ?? []) {
+    for (const chain of ownersFor(path)) {
       if (chain.some(rebound))
         throw new DeclarationError('replacement would rebind an input');
       for (const { row } of chain) {
@@ -432,10 +459,10 @@ function finishInputs(
     for (const path of paths.keys()) charge(path);
   for (const chains of inputs.owners.values())
     for (const chain of chains.values())
-      for (const { row, template, binding } of chain) {
+      for (const { row, template, base } of chain) {
         charge(row);
         charge(template);
-        charge(binding);
+        charge(base);
       }
   for (const fields of inputs.ranges.values())
     for (const suffix of fields.keys()) charge(suffix);

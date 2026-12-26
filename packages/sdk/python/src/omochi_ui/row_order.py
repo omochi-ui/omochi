@@ -75,6 +75,62 @@ def _apply(
     return fields
 
 
+def _collision_groups(
+    rows: list[Any],
+    changes: list[_Change],
+    ops: list[tuple[int, list[str]]],
+    fixed: set[int],
+) -> list[list[int]]:
+    # In each column, connect every old value to its replacement. A row
+    # stays in the same connected component after any subset of writes.
+    # Omit columns whose shape or nested contents can change in stages.
+    columns: dict[str, dict[Any, list[Any]]] = {}
+    ignored: set[str] = set()
+    for (index, keys), (_, present, value) in zip(ops, changes, strict=True):
+        if index in fixed:
+            continue
+        if not keys:
+            return [[i for i, (row, _) in enumerate(ops) if row not in fixed]]
+        key, row = keys[0], rows[index]
+        if len(keys) != 1 or not present or not isinstance(row, dict) or key not in row:
+            ignored.add(key)
+            continue
+        old, new = _key(row[key]), _key(value)
+        links = columns.setdefault(key, {})
+        links.setdefault(old, []).append(new)
+        links.setdefault(new, []).append(old)
+
+    # Use small labels, so a large value never gets copied into every row.
+    classes: dict[tuple[str, Any], int] = {}
+    for key, links in columns.items():
+        for first in links:
+            label = len(classes)
+            pending = [first]
+            while pending:
+                current = pending.pop()
+                if (key, current) not in classes:
+                    classes[key, current] = label
+                    pending.extend(links[current])
+
+    groups: dict[Any, list[int]] = {}
+    previous = -1
+    group: list[int] = []
+    for i, (index, _) in enumerate(ops):
+        if index in fixed:
+            continue
+        if previous != index:
+            row = rows[index]
+            stable = set()
+            if isinstance(row, dict):
+                for key, item in row.items():
+                    if key not in ignored:
+                        stable.add(classes.setdefault((key, _key(item)), len(classes)))
+            group = groups.setdefault(frozenset(stable), [])
+            previous = index
+        group.append(i)
+    return list(groups.values())
+
+
 def order_rows(
     before: list[Any] | tuple[Any, ...],
     path: str,
@@ -113,24 +169,6 @@ def order_rows(
         if not keys or keys == ["id"]:
             fixed.discard(index)
         ops.append((index, keys))
-    # Rows with different untouched fields can never collide.
-    changed = {keys[0] if keys else None for _, keys in ops}
-    groups: dict[Any, list[int]] = {}
-    previous = -1
-    group: list[int] = []
-    for i, (index, _) in enumerate(ops):
-        if index in fixed:
-            continue
-        if previous != index:
-            row = rows[index]
-            stable = (
-                {k: v for k, v in row.items() if k not in changed}
-                if isinstance(row, dict) and None not in changed
-                else {}
-            )
-            group = groups.setdefault(_key(stable), [])
-            previous = index
-        group.append(i)
     active: list[int] = []
     done: set[int] = set()
     order: list[int] = []
@@ -176,7 +214,7 @@ def order_rows(
         return False
 
     result = list(enumerate(changes))
-    for active in groups.values():
+    for active in _collision_groups(rows, changes, ops, fixed):
         order.clear()
         failed.clear()
         if len(active) <= 10:

@@ -730,8 +730,20 @@ fn draft_delivery() {
         let root = view.get("afterRoot").unwrap_or(&view["root"]);
         confirm.root = serde_json::from_value(root.clone()).unwrap();
         if let Some(bad) = c["unsafe"].as_object() {
-            confirm.data = bad.clone();
-            assert!(r.render(confirm.clone()).is_err(), "{c}");
+            let mut rejected = confirm.clone();
+            if let Some(root) = c.get("unsafeRoot") {
+                rejected.root = serde_json::from_value(root.clone()).unwrap();
+            }
+            rejected.data = bad.clone();
+            let error = r.render(rejected).unwrap_err();
+            if c.get("unsafeRoot").is_some() {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("replacement would rebind an input"),
+                    "{c}: {error}"
+                );
+            }
             assert!(r.render(previous).unwrap().is_empty());
         }
         confirm.data = c["retry"].as_object().unwrap().clone();

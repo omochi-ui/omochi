@@ -945,8 +945,13 @@ test('drafts survive loading screens and each intermediate row update', () => {
     }
     if (c.unsafe) {
       assert.throws(
-        () => r.render({ ...previous, root: afterRoot, data: c.unsafe }),
-        /./,
+        () =>
+          r.render({
+            ...previous,
+            root: c.unsafeRoot ?? afterRoot,
+            data: c.unsafe,
+          }),
+        c.unsafeRoot ? /replacement would rebind an input/ : /./,
         c.source,
       );
       assert.deepEqual(r.render(previous), []);

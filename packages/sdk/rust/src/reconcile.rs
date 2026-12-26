@@ -11,7 +11,7 @@ use crate::wire::{SurfaceWire, WireVersion, flatten};
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct Owner {
     template: String,
-    binding: String,
+    base: String,
     row: String,
 }
 
@@ -372,7 +372,7 @@ type Occurrence<'a> = (&'a str, String, Chain);
 
 struct Template<'a> {
     template: &'a str,
-    binding: &'a str,
+    base: String,
     target: &'a str,
     owners: Chain,
 }
@@ -382,7 +382,7 @@ impl<'a> Template<'a> {
         let mut nested = self.owners.clone();
         nested.push(Owner {
             template: self.template.to_owned(),
-            binding: self.binding.to_owned(),
+            base: self.base.clone(),
             row: row.clone(),
         });
         (self.target, row, nested)
@@ -487,10 +487,9 @@ fn protect_inputs(
     let rebound = |owner: &Owner| {
         scopes.get(&owner.template).is_some_and(|scope| {
             !scope.templates.is_empty()
-                && !scope
-                    .templates
-                    .iter()
-                    .any(|(_, binding)| binding == &owner.binding)
+                && !scope.templates.iter().any(|(_, binding)| {
+                    resolve(&owner.base, binding) == owner.row.rsplit_once('/').unwrap().0
+                })
         })
     };
     let mut parents = BTreeSet::new();
@@ -499,20 +498,64 @@ fn protect_inputs(
             continue;
         }
         parents.insert(String::new());
-        for source in inputs.owners.get(&path).into_iter().flatten().flatten() {
-            if rebound(source) {
+        let mut protect = |owner: &Owner, row: &str| -> Result<()> {
+            if rebound(owner) {
                 return Err(Error::Declaration(
                     "replacement would rebind an input".into(),
                 ));
             }
-            let owner = &source.row;
-            parents.insert(owner.clone());
+            parents.insert(row.to_owned());
             parents.extend(
-                owner
-                    .match_indices('/')
+                row.match_indices('/')
                     .skip(1)
-                    .map(|(i, _)| owner[..i].to_owned()),
+                    .map(|(i, _)| row[..i].to_owned()),
             );
+            Ok(())
+        };
+        for owner in inputs.owners.get(&path).into_iter().flatten().flatten() {
+            protect(owner, &owner.row)?;
+        }
+        // The endpoint mounted the same relative editor. Substitute only
+        // the addressed row, retaining the rest of the ownership chain.
+        if !inputs.ranges.is_empty() {
+            for row in path
+                .match_indices('/')
+                .skip(1)
+                .map(|(i, _)| &path[..i])
+                .chain(std::iter::once(path.as_str()))
+            {
+                let Some((collection, index)) = array_row(row) else {
+                    continue;
+                };
+                let suffix = &path[row.len()..];
+                let Some(&end) = inputs
+                    .ranges
+                    .get(collection)
+                    .and_then(|fields| fields.get(suffix))
+                else {
+                    continue;
+                };
+                if index >= end || before.pointer(row).is_some() {
+                    continue;
+                }
+                let source = format!("{collection}/{end}");
+                for chain in inputs
+                    .owners
+                    .get(&format!("{source}{suffix}"))
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some((last, outer)) = chain.split_last() else {
+                        continue;
+                    };
+                    if last.row == source {
+                        for owner in outer {
+                            protect(owner, &owner.row)?;
+                        }
+                        protect(last, row)?;
+                    }
+                }
+            }
         }
         for (i, _) in path.match_indices('/').skip(1) {
             let parent = &path[..i];
@@ -564,7 +607,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
                 .values()
                 .flatten()
                 .flatten()
-                .flat_map(|owner| [&owner.row, &owner.template, &owner.binding]),
+                .flat_map(|owner| [&owner.row, &owner.template, &owner.base]),
         )
         .chain(inputs.ranges.values().flat_map(|fields| fields.keys()))
         .enumerate()
@@ -692,7 +735,7 @@ fn input_paths(
             let prefix = resolve(&base, path);
             let edge = Template {
                 template: id,
-                binding: path,
+                base: base.clone(),
                 target,
                 owners: owners.clone(),
             };

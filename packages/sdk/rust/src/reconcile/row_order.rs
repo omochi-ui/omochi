@@ -173,6 +173,77 @@ impl Plan<'_> {
     }
 }
 
+// In each column, connect old and new values. Each row stays in the
+// same component after any subset of writes. Omit columns whose shape
+// or nested contents can change in stages.
+fn collision_groups(
+    rows: &[Value],
+    changes: &[Change],
+    ops: &[Operation],
+    fixed: &[bool],
+) -> Vec<Vec<usize>> {
+    let mut columns: HashMap<&str, HashMap<Value, Vec<Value>>> = HashMap::new();
+    let mut ignored = HashSet::new();
+    for (op, change) in ops.iter().zip(changes) {
+        if fixed[op.index] {
+            continue;
+        }
+        let Some(key) = op.keys.first() else {
+            return vec![(0..ops.len()).filter(|&i| !fixed[ops[i].index]).collect()];
+        };
+        let old = rows[op.index].get(key);
+        let Some((old, mut new)) = old.zip(change.value.clone()).filter(|_| op.keys.len() == 1)
+        else {
+            ignored.insert(key);
+            continue;
+        };
+        normalize(&mut new);
+        let links = columns.entry(key).or_default();
+        links.entry(old.clone()).or_default().push(new.clone());
+        links.entry(new).or_default().push(old.clone());
+    }
+    // Use small labels, so a large value never gets copied into every row.
+    let mut classes = HashMap::new();
+    for (&key, links) in &columns {
+        for first in links.keys() {
+            let label = classes.len();
+            let mut pending = vec![first];
+            while let Some(current) = pending.pop() {
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    classes.entry((key, current))
+                {
+                    entry.insert(label);
+                    pending.extend(&links[current]);
+                }
+            }
+        }
+    }
+    let mut groups: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    let mut start = 0;
+    while start < ops.len() {
+        let index = ops[start].index;
+        let mut end = start + 1;
+        while end < ops.len() && ops[end].index == index {
+            end += 1;
+        }
+        if !fixed[index] {
+            let mut stable = Vec::new();
+            if let Some(row) = rows[index].as_object() {
+                for (key, value) in row {
+                    if !ignored.contains(key) {
+                        let label = classes.len();
+                        stable.push(*classes.entry((key.as_str(), value)).or_insert(label));
+                    }
+                }
+            }
+            stable.sort_unstable();
+            groups.entry(stable).or_default().extend(start..end);
+        }
+        start = end;
+    }
+    groups.into_values().collect()
+}
+
 pub(super) fn order_rows(
     before: &[Value],
     path: &str,
@@ -222,35 +293,7 @@ pub(super) fn order_rows(
             nested,
         });
     }
-    // Rows with different untouched fields can never collide.
-    let changed: HashSet<_> = ops.iter().filter_map(|op| op.keys.first()).collect();
-    let whole = ops.iter().any(|op| op.keys.is_empty());
-    let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
-    let mut start = 0;
-    while start < ops.len() {
-        let index = ops[start].index;
-        let mut end = start + 1;
-        while end < ops.len() && ops[end].index == index {
-            end += 1;
-        }
-        if !fixed[index] {
-            let mut stable = serde_json::Map::new();
-            if !whole {
-                if let Some(row) = rows[index].as_object() {
-                    stable.extend(
-                        row.iter()
-                            .filter(|(key, _)| !changed.contains(key))
-                            .map(|(k, v)| (k.clone(), v.clone())),
-                    );
-                }
-            }
-            groups
-                .entry(Value::Object(stable))
-                .or_default()
-                .extend(start..end);
-        }
-        start = end;
-    }
+    let groups = collision_groups(&rows, &changes, &ops, &fixed);
     if groups.is_empty() {
         return Ok(changes);
     }
@@ -271,7 +314,7 @@ pub(super) fn order_rows(
         plan.register(i);
     }
     let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
-    for group in groups.into_values() {
+    for group in groups {
         plan.order.clear();
         plan.active = group;
         if plan.active.len() <= 10 {

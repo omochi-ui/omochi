@@ -19,8 +19,12 @@ function identity(row: JsonValue) {
     rowId(row) !== undefined
   )
     return;
-  // JSON object member order is not part of a row's identity.
-  return JSON.stringify(row, (_, v) =>
+  return canonical(row);
+}
+
+// JSON object member order is not part of a row's identity.
+function canonical(value: JsonValue): string {
+  return JSON.stringify(value, (_, v) =>
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
           Object.keys(v)
@@ -80,6 +84,96 @@ function apply(
   return result;
 }
 
+// Connect old and new values per column. A row stays in the same
+// component after any subset of writes, so different signatures cannot
+// collide. Omit columns whose shape or nested contents can change in stages.
+function collisionGroups(
+  rows: JsonValue[],
+  changes: Change[],
+  ops: { index: number; keys: string[] }[],
+  fixed: boolean[],
+) {
+  const ignored = new Set<string>();
+  const columns = new Map<string, Map<string, string[]>>();
+  for (const [i, { index, keys }] of ops.entries()) {
+    if (fixed[index]) continue;
+    const key = keys[0];
+    if (key === undefined)
+      return [ops.flatMap((op, j) => (fixed[op.index] ? [] : [j]))];
+    const row = rows[index];
+    const value = changes[i]!.value;
+    if (
+      keys.length !== 1 ||
+      value === undefined ||
+      !row ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      !Object.hasOwn(row, key)
+    ) {
+      ignored.add(key);
+      continue;
+    }
+    const links = columns.get(key) ?? new Map<string, string[]>();
+    columns.set(key, links);
+    const old = canonical(row[key]!);
+    const next = canonical(value);
+    for (const [a, b] of [
+      [old, next],
+      [next, old],
+    ] as const) {
+      const edges = links.get(a) ?? [];
+      edges.push(b);
+      links.set(a, edges);
+    }
+  }
+  // Use small labels, so a large value never gets copied into every row.
+  const classes = new Map<string, Map<string, number>>();
+  let nextLabel = 0;
+  for (const [key, links] of columns) {
+    const representatives = new Map<string, number>();
+    classes.set(key, representatives);
+    for (const first of links.keys()) {
+      if (representatives.has(first)) continue;
+      const label = nextLabel++;
+      const pending = [first];
+      while (pending.length) {
+        const current = pending.pop()!;
+        if (representatives.has(current)) continue;
+        representatives.set(current, label);
+        for (const next of links.get(current)!) pending.push(next);
+      }
+    }
+  }
+
+  const groups = new Map<string, number[]>();
+  let group: number[] = [];
+  let last = -1;
+  ops.forEach(({ index }, i) => {
+    if (fixed[index]) return;
+    if (last !== index) {
+      const row = rows[index];
+      const stable: number[] = [];
+      if (row && typeof row === 'object' && !Array.isArray(row)) {
+        for (const key of Object.keys(row).sort()) {
+          if (ignored.has(key)) continue;
+          const value = canonical(row[key]!);
+          const labels = classes.get(key) ?? new Map<string, number>();
+          classes.set(key, labels);
+          const label = labels.get(value) ?? nextLabel++;
+          labels.set(value, label);
+          stable.push(label);
+        }
+      }
+      const signature = JSON.stringify(stable);
+      group = groups.get(signature) ?? [];
+      groups.set(signature, group);
+      last = index;
+    }
+    group.push(i);
+  });
+  return groups.values();
+}
+
 // All operations affect disjoint leaves. A subset of completed operations
 // determines the same model regardless of the order that led to it.
 export function orderRows(
@@ -113,35 +207,6 @@ export function orderRows(
     if (!keys.length || (keys.length === 1 && keys[0] === 'id'))
       fixed[index] = false;
     return { index, keys };
-  });
-  // Two rows with different untouched fields can never collide.
-  // Search each group separately, then merge in declaration order.
-  const changed = new Set<string | undefined>(ops.map((op) => op.keys[0]));
-  const groups = new Map<string | undefined, number[]>();
-  let group: number[] = [];
-  let last = -1;
-  ops.forEach(({ index }, i) => {
-    if (fixed[index]) return;
-    if (last !== index) {
-      const row = before[index];
-      const key =
-        !changed.has(undefined) &&
-        row &&
-        typeof row === 'object' &&
-        !Array.isArray(row)
-          ? identity(
-              Object.fromEntries(
-                Object.entries(row).filter(([k]) => !changed.has(k)),
-              ),
-            )
-          : changed.has(undefined)
-            ? undefined
-            : '{}';
-      group = groups.get(key) ?? [];
-      groups.set(key, group);
-      last = index;
-    }
-    group.push(i);
   });
   let active: number[] = [];
   const done = new Set<number>();
@@ -201,7 +266,7 @@ export function orderRows(
     return false;
   }
   const result = changes.map((change, rank) => ({ change, rank }));
-  for (active of groups.values()) {
+  for (active of collisionGroups(rows, changes, ops, fixed)) {
     failed.clear();
     order.length = 0;
     if (active.length <= 10) search(0);

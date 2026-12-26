@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -23,7 +23,7 @@ __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 class _Owner(NamedTuple):
     template: str
-    binding: str
+    base: str
     row: str
 
 
@@ -34,13 +34,13 @@ class _Template(NamedTuple):
     target: str
     owners: _Chain
     template: str
-    binding: str
+    base: str
 
     def occurrence(self, row: str) -> tuple[str, str, _Chain]:
         return (
             self.target,
             row,
-            self.owners + (_Owner(self.template, self.binding, row),),
+            self.owners + (_Owner(self.template, self.base, row),),
         )
 
 
@@ -223,7 +223,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            edge = _Template(target, owners, key, path)
+            edge = _Template(target, owners, key, base)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
@@ -337,15 +337,37 @@ def _protect_inputs(
         return bool(
             scope
             and scope.templates
-            and all(path != owner.binding for _, path in scope.templates)
+            and all(
+                _resolve(owner.base, path) != owner.row.rpartition("/")[0]
+                for _, path in scope.templates
+            )
         )
+
+    def owners_for(path: str) -> Iterator[_Chain]:
+        yield from inputs.owners.get(path, ())
+        if not inputs.ranges:
+            return
+        # The endpoint mounted the same relative editor. Substitute just
+        # its row, keeping outer templates even across a loading screen.
+        for row in _ancestors(path) | {path}:
+            if not (position := _array_row(row)):
+                continue
+            collection, index = position
+            suffix = path[len(row) :]
+            end = inputs.ranges.get(collection, {}).get(suffix, 0)
+            if index >= end or _lookup(previous.data, row) is not ...:
+                continue
+            source = f"{collection}/{end}"
+            for chain in inputs.owners.get(source + suffix, ()):
+                if chain and chain[-1].row == source:
+                    yield chain[:-1] + (chain[-1]._replace(row=row),)
 
     parents: set[str] = set()
     for path in protected:
         if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
             continue
         parents.add("")
-        for chain in inputs.owners.get(path, set()):
+        for chain in owners_for(path):
             if any(map(rebound, chain)):
                 raise DeclarationError("replacement would rebind an input")
             for owner in chain:
