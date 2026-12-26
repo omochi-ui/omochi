@@ -5,7 +5,9 @@
     "caption": { "@path": "/title" },
     "label": { "path": "/literal" },
     "name": "add",
-    "targets": false
+    "targets": false,
+    "source": { "@path": "/name" },
+    "summary": { "@call": "getName", "args": {} }
   },
   {
     "component": "Panel",

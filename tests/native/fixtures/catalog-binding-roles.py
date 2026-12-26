@@ -6,7 +6,16 @@ from omochi_ui.reconcile import Reconciler
 ui = BindingRolesUI("main", BINDINGROLES, lambda *args: "unused")
 label = {"path": "/literal"}
 caption = {"path": "/title"}
-ui.component("Panel", key="a", caption=caption, label=label, name="add", targets=False)
+ui.component(
+    "Panel",
+    key="a",
+    caption=caption,
+    label=label,
+    name="add",
+    targets=False,
+    source={"path": "/name"},
+    summary={"call": "getName", "args": {}, "returnType": "string"},
+)
 ui.component(
     "Panel",
     key="b",
