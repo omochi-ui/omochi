@@ -26,6 +26,7 @@ class SurfaceSnapshot:
     components: dict[str, dict[str, Any]]
     scopes: dict[str, IndexScope]
     submitted_drafts: set[str]
+    gap_samples: set[str]
     selections: set[str]
     data: dict[str, Any]
     locals: dict[str, dict[str, Any]]
@@ -173,6 +174,14 @@ def _ancestors(path: str) -> set[str]:
     return {path[:i] for i, c in enumerate(path) if c == "/" and i}
 
 
+def _submits_path(submitted: set[str], path: str) -> bool:
+    return (
+        "" in submitted
+        or path in submitted
+        or not submitted.isdisjoint(_ancestors(path))
+    )
+
+
 def _array_row(path: str) -> tuple[str, int] | None:
     collection, _, key = path.rpartition("/")
     if len(key) > 5 or not _is_array_index(key) or int(key) > 10000:
@@ -182,23 +191,26 @@ def _array_row(path: str) -> tuple[str, int] | None:
 
 def _referenced_gap_rows(
     old: set[str],
-    data: dict[str, Any],
+    previous: SurfaceSnapshot,
     after: dict[str, Any],
     fields: set[str],
     submitted: set[str],
+    samples: set[str],
 ) -> dict[str, set[str]]:
     # Sparse writes mount editable null rows. Only revisit rows that a
     # live field or action can read.
     gaps: dict[str, range] = {}
-    for path in old:
+    for path in old | previous.gap_samples:
         row = _array_row(path)
         if row is None:
             continue
         collection, index = row
-        rows = _lookup(data, collection)
-        if isinstance(rows, (list, tuple)) and index > len(rows):
+        # The creating write lies just outside the gap. A saved sample lies inside.
+        end = index + 1 if path in previous.gap_samples else index
+        rows = _lookup(previous.data, collection)
+        if isinstance(rows, (list, tuple)) and end > len(rows):
             gaps[collection] = range(
-                len(rows), max(index, gaps.get(collection, range(0)).stop)
+                len(rows), max(end, gaps.get(collection, range(0)).stop)
             )
     referenced: dict[str, set[str]] = {}
     if not gaps:
@@ -206,11 +218,14 @@ def _referenced_gap_rows(
     # A submission of the entire list has no index. Check newly declared
     # rows and use the last gap row to represent any still-absent suffix.
     for collection, gap in gaps.items():
-        if not submitted.intersection(_ancestors(collection) | {"", collection}):
+        if not _submits_path(submitted, collection):
             continue
-        paths = {f"{collection}/{gap.stop - 1}"}
+        sample = f"{collection}/{gap.stop - 1}"
+        paths = {sample}
         following = _lookup(after, collection)
         if isinstance(following, (list, tuple)):
+            if len(following) < gap.stop:
+                samples.add(sample)
             paths.update(
                 f"{collection}/{i}"
                 for i in range(gap.start, min(len(following), gap.stop))
@@ -225,6 +240,17 @@ def _referenced_gap_rows(
             gap = gaps.get(collection)
             if gap and index in gap:
                 referenced.setdefault(collection, set()).add(path)
+    # Once the list closes, only the submitted paths on its sample survive.
+    # Restore those relative bindings as individual gap rows become relevant.
+    if previous.gap_samples:
+        for field in previous.submitted_drafts:
+            for sample in previous.gap_samples.intersection(
+                _ancestors(field) | {field}
+            ):
+                collection, _, key = sample.rpartition("/")
+                for path in referenced.get(collection, set()):
+                    if int(path.rpartition("/")[2]) <= int(key):
+                        old.add(path + field[len(sample) :])
     return referenced
 
 
@@ -235,6 +261,7 @@ def _draft_parents(
     data: dict[str, Any],
     submitted_drafts: set[str],
     selections: set[str],
+    gap_samples: set[str],
 ) -> set[str]:
     old, _, prior = _bindings(
         previous.components, previous.scopes, previous.data, previous.selections
@@ -246,7 +273,7 @@ def _draft_parents(
     }
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
-    gaps = _referenced_gap_rows(old, previous.data, data, fields, submitted)
+    gaps = _referenced_gap_rows(old, previous, data, fields, submitted, gap_samples)
     if gaps:
         # Resolve the actual editor paths so submissions of a parent object
         # or a selected child use the same rules as declared rows.
@@ -278,12 +305,7 @@ def _draft_parents(
             # A confirmation screen may remove an editor but still submit its
             # value or a containing object. Read-only fields never create drafts.
             if path in old and path not in fields:
-                if (
-                    path not in submitted
-                    and path not in submitted_parents
-                    and "" not in submitted
-                    and submitted.isdisjoint(ancestors)
-                ):
+                if path not in submitted_parents and not _submits_path(submitted, path):
                     continue
                 submitted_drafts.add(path)
                 if path in inherited:
@@ -399,6 +421,7 @@ class Reconciler:
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         submitted_drafts: set[str] = set()
+        gap_samples: set[str] = set()
         selections: set[str] = set()
 
         if previous is not None and previous.catalog_id != declaration.catalog_id:
@@ -438,6 +461,7 @@ class Reconciler:
                     declaration.data,
                     submitted_drafts,
                     selections,
+                    gap_samples,
                 )
                 if self._version == "1.0"
                 else set()
@@ -466,6 +490,7 @@ class Reconciler:
             components=components,
             scopes=scopes,
             submitted_drafts=submitted_drafts,
+            gap_samples=gap_samples,
             selections=selections,
             data=deepcopy(declaration.data),
             locals=deepcopy(declaration.locals),

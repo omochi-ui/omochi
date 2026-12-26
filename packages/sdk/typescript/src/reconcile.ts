@@ -20,6 +20,7 @@ interface SurfaceSnapshot {
   components: Map<string, JsonObject>;
   scopes: Map<string, IndexScope>;
   submittedDrafts: Set<string>;
+  gapSamples: Set<string>;
   selections: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
@@ -216,6 +217,14 @@ function ancestorsOf(path: string) {
   return ancestors;
 }
 
+function submitsPath(submitted: Set<string>, path: string) {
+  return (
+    submitted.has('') ||
+    submitted.has(path) ||
+    ancestorsOf(path).some((p) => submitted.has(p))
+  );
+}
+
 function arrayRow(path: string) {
   const last = path.lastIndexOf('/');
   const key = path.slice(last + 1);
@@ -227,19 +236,22 @@ function arrayRow(path: string) {
 // live field or action can read.
 function referencedGapRows(
   old: Set<string>,
-  data: JsonObject,
+  previous: SurfaceSnapshot,
   after: JsonObject,
   current: ReturnType<typeof inputPaths>,
+  samples: Set<string>,
 ) {
   const gaps = new Map<string, { start: number; end: number }>();
-  for (const path of old) {
+  for (const path of [...old, ...previous.gapSamples]) {
     const row = arrayRow(path);
     if (!row) continue;
-    const rows = lookup(data, row.collection);
-    if (Array.isArray(rows) && row.index > rows.length)
+    // The creating write lies just outside the gap. A saved sample lies inside.
+    const end = previous.gapSamples.has(path) ? row.index + 1 : row.index;
+    const rows = lookup(previous.data, row.collection);
+    if (Array.isArray(rows) && end > rows.length)
       gaps.set(row.collection, {
         start: rows.length,
-        end: Math.max(row.index, gaps.get(row.collection)?.end ?? 0),
+        end: Math.max(end, gaps.get(row.collection)?.end ?? 0),
       });
   }
   const referenced = new Map<string, Set<string>>();
@@ -247,17 +259,15 @@ function referencedGapRows(
   // A submission of the entire list has no index. Check newly declared
   // rows and use the last gap row to represent any still-absent suffix.
   for (const [collection, { start, end }] of gaps) {
-    if (
-      !current.submitted.has('') &&
-      !current.submitted.has(collection) &&
-      !ancestorsOf(collection).some((p) => current.submitted.has(p))
-    )
-      continue;
-    const rows = new Set([collection + '/' + (end - 1)]);
+    if (!submitsPath(current.submitted, collection)) continue;
+    const sample = collection + '/' + (end - 1);
+    const rows = new Set([sample]);
     const next = lookup(after, collection);
-    if (Array.isArray(next))
+    if (Array.isArray(next)) {
+      if (next.length < end) samples.add(sample);
       for (let i = start; i < Math.min(next.length, end); i++)
         rows.add(collection + '/' + i);
+    }
     referenced.set(collection, rows);
   }
   for (const field of [...current.paths, ...current.submitted]) {
@@ -271,6 +281,18 @@ function referencedGapRows(
       referenced.set(row.collection, rows);
     }
   }
+  // Once the list closes, only the submitted paths on its sample survive.
+  // Restore those relative bindings as individual gap rows become relevant.
+  if (previous.gapSamples.size)
+    for (const field of previous.submittedDrafts) {
+      for (const sample of [...ancestorsOf(field), field]) {
+        if (!previous.gapSamples.has(sample)) continue;
+        const { collection, index } = arrayRow(sample)!;
+        for (const row of referenced.get(collection) ?? [])
+          if (arrayRow(row)!.index <= index)
+            old.add(row + field.slice(sample.length));
+      }
+    }
   return referenced;
 }
 
@@ -281,6 +303,7 @@ function draftParents(
   data: JsonObject,
   submittedDrafts: Set<string>,
   selections: Set<string>,
+  gapSamples: Set<string>,
 ) {
   const { paths: old, selections: prior } = inputPaths(
     previous.components,
@@ -295,7 +318,7 @@ function draftParents(
       prior.delete(path);
   const current = inputPaths(components, scopes, data, prior);
   for (const path of current.selections) selections.add(path);
-  const gaps = referencedGapRows(old, previous.data, data, current);
+  const gaps = referencedGapRows(old, previous, data, current, gapSamples);
   if (gaps.size) {
     // Resolve the actual editor paths so submissions of a parent object
     // or a selected child use the same rules as declared rows.
@@ -332,10 +355,8 @@ function draftParents(
       // value or a containing object. Read-only fields never create drafts.
       if (old.has(path) && !current.paths.has(path)) {
         if (
-          !current.submitted.has(path) &&
           !submittedParents.has(path) &&
-          !current.submitted.has('') &&
-          !ancestors.some((parent) => current.submitted.has(parent))
+          !submitsPath(current.submitted, path)
         )
           continue;
         submittedDrafts.add(path);
@@ -473,6 +494,7 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     const submittedDrafts = new Set<string>();
+    const gapSamples = new Set<string>();
     const selections = new Set<string>();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
@@ -504,6 +526,7 @@ export class Reconciler {
               declaration.data,
               submittedDrafts,
               selections,
+              gapSamples,
             )
           : new Set<string>();
       for (const change of dataDiff(
@@ -541,6 +564,7 @@ export class Reconciler {
       components,
       scopes,
       submittedDrafts,
+      gapSamples,
       selections,
       data: clone(declaration.data),
       locals: clone(declaration.locals),

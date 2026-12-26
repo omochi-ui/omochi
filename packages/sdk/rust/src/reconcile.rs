@@ -12,6 +12,7 @@ struct Snapshot {
     components: BTreeMap<String, JsonObject>,
     scopes: BTreeMap<String, crate::v1::IndexScope>,
     submitted_drafts: BTreeSet<String>,
+    gap_samples: BTreeSet<String>,
     selections: BTreeSet<String>,
     data: JsonObject,
     locals: BTreeMap<String, LocalDeclaration>,
@@ -96,6 +97,7 @@ impl Reconciler {
         let mut previous = self.surfaces.get(&surface_id).cloned();
         let mut messages = vec![];
         let mut submitted_drafts = BTreeSet::new();
+        let mut gap_samples = BTreeSet::new();
         let mut selections = BTreeSet::new();
         if previous
             .as_ref()
@@ -138,7 +140,20 @@ impl Reconciler {
                     &old.selections,
                     &BTreeMap::new(),
                 );
-                let gaps = referenced_gap_rows(&old.paths, &before, &after, &current);
+                let gaps = referenced_gap_rows(
+                    &old.paths,
+                    &before,
+                    &after,
+                    &current,
+                    &previous.gap_samples,
+                    &mut gap_samples,
+                );
+                restore_gap_inputs(
+                    &mut old.paths,
+                    &previous.submitted_drafts,
+                    &previous.gap_samples,
+                    &gaps,
+                );
                 if !gaps.is_empty() {
                     // Resolve the actual editor paths so submissions of a parent object
                     // or a selected child use the same rules as declared rows.
@@ -224,6 +239,7 @@ impl Reconciler {
                 components,
                 scopes,
                 submitted_drafts,
+                gap_samples,
                 selections,
                 data: declaration.data,
                 locals: declaration.locals,
@@ -457,6 +473,45 @@ fn input_paths(
     bindings
 }
 
+fn submits_path(submitted: &BTreeSet<String>, path: &str) -> bool {
+    submitted.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(i, _)| submitted.contains(&path[..i]))
+}
+
+fn restore_gap_inputs(
+    old: &mut BTreeSet<String>,
+    submitted_drafts: &BTreeSet<String>,
+    samples: &BTreeSet<String>,
+    gaps: &BTreeMap<String, BTreeSet<String>>,
+) {
+    // Once the list closes, only the submitted paths on its sample survive.
+    // Restore those relative bindings as individual gap rows become relevant.
+    if !samples.is_empty() {
+        for field in submitted_drafts {
+            let ends = field
+                .match_indices('/')
+                .map(|(i, _)| i)
+                .chain([field.len()]);
+            for end in ends {
+                let sample = &field[..end];
+                if !samples.contains(sample) {
+                    continue;
+                }
+                let Some((collection, index)) = array_row(sample) else {
+                    continue;
+                };
+                for row in gaps.get(collection).into_iter().flatten() {
+                    if array_row(row).is_some_and(|(_, i)| i <= index) {
+                        old.insert(format!("{row}{}", &field[end..]));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn array_row(path: &str) -> Option<(&str, usize)> {
     let (collection, key) = path.rsplit_once('/')?;
     if !crate::snapshot::is_array_index(key) {
@@ -473,19 +528,23 @@ fn referenced_gap_rows(
     data: &Value,
     after: &Value,
     current: &Bindings,
+    previous_samples: &BTreeSet<String>,
+    samples: &mut BTreeSet<String>,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
-    for path in old.iter() {
+    for path in old.union(previous_samples) {
         let Some((collection, index)) = array_row(path) else {
             continue;
         };
         let Some(rows) = data.pointer(collection).and_then(Value::as_array) else {
             continue;
         };
-        if index > rows.len() {
+        // The creating write lies just outside the gap. A saved sample lies inside.
+        let end = index + usize::from(previous_samples.contains(path));
+        if end > rows.len() {
             gaps.entry(collection.to_owned())
-                .and_modify(|gap| gap.end = gap.end.max(index))
-                .or_insert(rows.len()..index);
+                .and_modify(|gap| gap.end = gap.end.max(end))
+                .or_insert(rows.len()..end);
         }
     }
     let mut referenced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -495,18 +554,18 @@ fn referenced_gap_rows(
     // A submission of the entire list has no index. Check newly declared
     // rows and use the last gap row to represent any still-absent suffix.
     for (collection, gap) in &gaps {
-        if !current.submitted.contains(collection)
-            && !collection
-                .match_indices('/')
-                .any(|(i, _)| current.submitted.contains(&collection[..i]))
-        {
+        if !submits_path(&current.submitted, collection) {
             continue;
         }
         let paths = referenced.entry(collection.clone()).or_default();
-        paths.insert(format!("{collection}/{}", gap.end - 1));
+        let sample = format!("{collection}/{}", gap.end - 1);
         if let Some(rows) = after.pointer(collection).and_then(Value::as_array) {
+            if rows.len() < gap.end {
+                samples.insert(sample.clone());
+            }
             paths.extend((gap.start..gap.end.min(rows.len())).map(|i| format!("{collection}/{i}")));
         }
+        paths.insert(sample);
     }
     for field in current.paths.iter().chain(&current.submitted) {
         let ends = field
@@ -563,12 +622,8 @@ fn draft_parents(
             // A confirmation screen may remove an editor but still submit its
             // value or a containing object. Read-only fields never create drafts.
             if old.contains(&path) && !current.paths.contains(&path) {
-                if !current.submitted.contains(&path)
-                    && !submitted_parents.contains(path.as_str())
-                    && !current.submitted.contains("")
-                    && !ancestors
-                        .clone()
-                        .any(|parent| current.submitted.contains(parent))
+                if !submitted_parents.contains(path.as_str())
+                    && !submits_path(&current.submitted, &path)
                 {
                     continue;
                 }
