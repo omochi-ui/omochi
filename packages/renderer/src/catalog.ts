@@ -8,6 +8,7 @@ import {
   Catalog,
   type ComponentApi,
 } from '@a2ui/web_core';
+import { bindTemplateRows, templateChildren } from './templates.js';
 import { validateCatalog } from '@omochi-ui/core/browser';
 import {
   actionBinding,
@@ -132,7 +133,12 @@ export function validateComponentCatalog<T extends ComponentApi>(
     Object.values(value).forEach(checkExpressions);
   }
   const guarded = visit(node, root) as Record<string, unknown>;
-  return { expressions, hasOpaqueDirectives, guarded, validation };
+  return {
+    expressions,
+    hasOpaqueDirectives,
+    guarded: bindTemplateRows(api, guarded, bindingCatalogId),
+    validation,
+  };
 }
 
 function containsDirective(value: unknown): boolean {
@@ -188,7 +194,7 @@ export function installCatalogValidation<T extends ComponentApi>(
     id,
     '1.0',
     [],
-    [actionBinding, actionVersion],
+    [actionBinding, actionVersion, templateChildren],
   );
   const guardedNodes = new WeakMap<object, Record<string, unknown>>();
   const apply = processor['applyComponentUpdate'].bind(processor);

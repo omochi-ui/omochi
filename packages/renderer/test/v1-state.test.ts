@@ -248,6 +248,13 @@ test('nested templates count relative paths against the candidate model at the s
     surface.dataModel.set('/rows/0/items', Array(9999).fill('x')),
   ).toThrow();
   expect(surface.dataModel.get<unknown[]>('/rows/0/items')).toHaveLength(9998);
+  const entries = Object.fromEntries(
+    Array.from({ length: 9998 }, (_, i) => ['row/' + i, i]),
+  );
+  surface.dataModel.set('/rows/0/items', entries);
+  expect(validateExpansion(surface)).toBe(10000);
+  expect(() => surface.dataModel.set('/rows/0/items/extra', 0)).toThrow();
+  expect(surface.dataModel.get('/rows/0/items/extra')).toBeUndefined();
 });
 
 test('Web Core accepts the shared SDK references and checks', async (t) => {

@@ -98,7 +98,9 @@ function interpolationReads(value: unknown, reads: Set<string | null>) {
   for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
     const end = part.indexOf('}');
     const path = part.slice(0, end).trim();
-    // Embedded calls may read several paths.
+    // The current row index depends only on its scope.
+    if (end >= 0 && /^@index\(\s*\)$/.test(path)) continue;
+    // Other embedded calls may read several paths.
     reads.add(end < 0 || !path || path.includes('(') ? null : path);
   }
 }
