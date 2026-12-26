@@ -122,3 +122,32 @@ syntax, current surface ownership or state-dependent path validity.
 The SDKs and renderers must also consume the cases under
 [fixtures/a2ui-v1](fixtures/a2ui-v1). Apply invalid state cases independently
 after the snapshot sequence. Each must leave the snapshot unchanged.
+
+## Renderer drafts
+
+Each live Surface owns its last accepted server model and a bounded set of
+local edits. A new instance starts empty, even under a reused ID. Edits
+never enter server replay. Render, validate and resolve an Action from the
+same projection. Suppress sends while applying changes, for incomplete
+input and for stale asynchronous results. A transport acknowledgement does
+not confirm values. Never replay Actions on reconnect.
+
+Use decoded pointer segments. A server write wins at and below its actual
+path even for an equal value. Merge a descendant write into both the
+confirmed and edited parent, retaining list length edits. Drop differences
+that disappear. Deletion removes local-only containers but preserves
+server siblings and explicit nulls. Replacing a root clears all drafts.
+Changing a record's confirmed string or numeric id invalidates edits for
+that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
+position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
+makes two anonymous records identical, invalidate edits on both. Always
+use the full confirmed row to check a reconnect. A map key identifies its
+row. Keep edits across component-only transitions and reset only explicitly
+updated local keys. A delayed write to the same path is authoritative
+because the protocol has no per-edit acknowledgement.
+
+In fixtures/a2ui-v1/draft-state.json, initial and confirmed are server-only
+models, edit is local, server is an update body without surfaceId, display
+is the visible model and input is the expected Save payload for @path "/"
+unless inputPath chooses a narrower reference. A blocked step gives the
+reason that no Action may be emitted. Local edit null deletes a property.

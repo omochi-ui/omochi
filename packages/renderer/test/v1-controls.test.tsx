@@ -211,11 +211,15 @@ function clockView(
       });
       await settle();
     },
-    async submit(expected: string) {
+    async submit(expected: string, blocked = false) {
       expect(view.model.get(path)).toBe(expected);
       const count = view.sent.length;
       view.container.querySelector('button')!.click();
       await Promise.resolve();
+      if (blocked) {
+        expect(view.sent).toHaveLength(count);
+        return;
+      }
       expect(view.sent).toHaveLength(count + 1);
       expect(view.sent.at(-1)).toMatchObject({
         action: { context: { input: expected } },
@@ -361,7 +365,7 @@ test('clearing both date and time commits the empty value in either order', asyn
     t.after(view.dispose);
     await view.settle();
     await view.change(first, '');
-    await view.submit(value);
+    await view.submit(value, true);
     await view.change(first === 'date' ? 'time' : 'date', '');
     await view.submit('');
   }
@@ -576,7 +580,7 @@ test('editing the clock preserves seconds and the offset through submission', as
       expect(view.field('date').value).toBe('2026-12-20');
       await view.change('time', '');
       expect(view.field('time').value).toBe('');
-      await view.submit(original);
+      await view.submit(original, true);
     }
     await view.change('time', '17:42');
     expect(view.field('time').value).toBe('17:42');
@@ -586,7 +590,7 @@ test('editing the clock preserves seconds and the offset through submission', as
     await view.change('date', '');
     expect(view.field('date').value).toBe('');
     await view.change('time', '17:43');
-    await view.submit(edited);
+    await view.submit(edited, true);
     await view.change('date', '2026-12-21');
     await view.submit('2026-12-21' + date.at(-1) + '17:43' + suffix);
     await view.reset(original);
@@ -598,4 +602,18 @@ test('editing the clock preserves seconds and the offset through submission', as
       await view.submit(day + date.at(-1) + '17:20' + suffix);
     }
   }
+});
+
+test('a partial clock blocks Save until completed or invalidated by its owner', async (t) => {
+  const view = clockView('2026-12-21T14:20:35Z', {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  await view.submit('2026-12-21T14:20:35Z', true);
+  view.update('/id', 'B');
+  await view.settle();
+  expect(view.field('date').value).toBe('2026-12-21');
+  expect(view.field('time').value).toBe('14:20');
+  await view.submit('2026-12-21T14:20:35Z');
 });

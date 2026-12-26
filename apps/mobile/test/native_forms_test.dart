@@ -159,18 +159,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           hub.contextForSurface(counterId).dataModel.get('/groups/0/note'),
-          change == 'nullable' ? 'before' : 'unsaved',
+          'unsaved',
         );
       }
       client.onRetract(channelOf(counterId));
       await tester.pumpAndSettle();
       replay(true);
       await tester.pumpAndSettle();
-      if (change == 'nullable') {
-        expect(hub.needsReview(counterId), isFalse);
-        await tester.pumpWidget(const SizedBox());
-        return;
-      }
       final base = nested ? '/groups/0/rows/x' : '/groups/0';
       expect(
         hub.skippedDrafts(counterId),
@@ -919,7 +914,7 @@ void main() {
       surface.componentsModel.get('root')!,
       '$base/$key',
       base,
-      () => model.set('$base/$key', value),
+      value,
     );
     void update(String key, Object? value) {
       final update = drafts.planUpdate(counterId, model, {
@@ -929,6 +924,42 @@ void main() {
       model.set('/', update.data);
       update.commit();
     }
+
+    for (final prefix in ['', '/record']) {
+      test('restore checks confirmed owner at $prefix', () {
+        final path = '$prefix/note';
+        final owner = '$prefix/id';
+        final model = core.DataModel()
+          ..set(owner, 'A')
+          ..set(path, 'before');
+        final binding = draftBinding(model, '/', path);
+        model.set(owner, 'B');
+        expect(
+          sameDraftRows(binding.rows, draftBinding(model, '/', path).rows),
+          isFalse,
+        );
+      });
+    }
+
+    test('opposite row owners cannot share a parent and child draft', () {
+      for (final childFirst in [true, false]) {
+        final state = FormDrafts();
+        model.set('/choices', ['a', 'b']);
+        void write(bool child, String base) => state.edit(
+          counterId,
+          surface,
+          surface.componentsModel.get('root')!,
+          child ? '/choices/1' : '/choices',
+          base,
+          child ? 'c' : ['x', 'c'],
+        );
+        write(childFirst, '/items/0');
+        expect(
+          () => write(!childFirst, '/items/1'),
+          throwsA(isA<core.A2uiDataError>()),
+        );
+      }
+    });
 
     test('a child edit can temporarily cancel its parent selection', () {
       begin(['a', 'b']);
@@ -1017,10 +1048,10 @@ void main() {
           begin(original);
           edit('extra/$a', 'for A');
           edit('id', 'B');
-          edit('extra/$b', 'for B');
+          edit('extra/$b', 'still for A');
           update('id', 'B');
           expect(model.get('$base/extra/$a'), isNull);
-          expect(model.get('$base/extra/$b'), 'for B');
+          expect(model.get('$base/extra/$b'), isNull);
           if (sibling) {
             update(original == null ? 'extra/server' : 'extra/3', 'new');
           }
@@ -1092,7 +1123,7 @@ void main() {
           surface.componentsModel.get('root')!,
           '$base/note',
           base,
-          () => model.set('$base/note', 'edited'),
+          'edited',
         );
       }
 

@@ -17,11 +17,12 @@ import {
   createElement,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   type CSSProperties,
 } from 'react';
 import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
-import { rootRevision } from './data-patch.js';
+import { draftsFor } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -535,15 +536,27 @@ export function createV1Catalog(policy: ImagePolicy) {
         // updateComponents may replace the binding object just to change a
         // limit. Keep the mounted fields and hidden suffix on the same path.
         const path = context.componentModel.properties.value?.['@path'];
-        const revision = useSignalValue(
-          rootRevision(context.dataContext.dataModel),
+        const model = context.dataContext.dataModel;
+        const target =
+          typeof path === 'string'
+            ? context.dataContext.resolvePath(path)
+            : '/';
+        const fieldState = useMemo(
+          () => draftsFor(model).field(target),
+          [
+            model,
+            target,
+            context.dataContext.path,
+            props.enableDate,
+            props.enableTime,
+          ],
         );
+        useLayoutEffect(fieldState.mount, [fieldState]);
+        const revision = useSignalValue(fieldState.revision);
         const binding = JSON.stringify([
           revision,
           context.dataContext.path,
-          typeof path === 'string'
-            ? context.dataContext.resolvePath(path)
-            : null,
+          typeof path === 'string' ? target : null,
           props.enableDate,
           props.enableTime,
         ]);
@@ -551,8 +564,9 @@ export function createV1Catalog(policy: ImagePolicy) {
           cleared.current = undefined;
         }, [context.dataContext.dataModel, binding]);
         useLayoutEffect(() => {
+          fieldState.incomplete(false);
           if (props.value !== '') cleared.current = undefined;
-        }, [props.value]);
+        }, [props.value, fieldState]);
 
         function editClock(event: Event) {
           const field = event.target;
@@ -561,6 +575,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             (field.type !== 'time' && field.type !== 'date')
           )
             return;
+          fieldState.incomplete(false);
           if (!props.enableTime) {
             // Browsers permit typing past the picker bounds. Let the Basic
             // handler commit valid dates (including a clear) only.
@@ -572,9 +587,12 @@ export function createV1Catalog(policy: ImagePolicy) {
               (!calendarDate(day) || (min && day < min) || (max && day > max))
             ) {
               if (event.type === 'change') event.stopPropagation();
+              const typing =
+                event.type !== 'blur' && document.activeElement === field;
+              fieldState.incomplete(typing);
               // Chromium fires change for each digit. Replacing a focused
               // field after the first digit would discard its input buffer.
-              if (event.type === 'blur' || document.activeElement !== field)
+              if (!typing)
                 field.value = clock?.date ?? calendarDate(props.value) ?? '';
             }
             return;
@@ -592,7 +610,10 @@ export function createV1Catalog(policy: ImagePolicy) {
             props.setValue?.('');
             return;
           }
-          if (!time || (props.enableDate && !date)) return;
+          if (!time || (props.enableDate && !date)) {
+            fieldState.incomplete(true);
+            return;
+          }
           const day = date ? date + (clock?.separator ?? 'T') : '';
           const suffix =
             clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));

@@ -1,3 +1,5 @@
+import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
+import { ComponentContext, GenericBinder } from '@a2ui/web_core';
 import assert from 'node:assert/strict';
 import {
   MessageProcessor,
@@ -569,4 +571,79 @@ test('an unknown direct catalog component fails the authoritative apply without 
   });
   assert.deepEqual(session.getSnapshot().surfaceIds, ['b/main']);
   await session.close();
+});
+
+test('a leased 1.0 Surface submits only the current record after a partial update', async (t) => {
+  const source = new DirectSource();
+  const session = createA2uiSession(source);
+  t.after(() => session.close());
+  const lease = {
+    id: 'draft',
+    surfaceId,
+    signal: new AbortController().signal,
+  };
+  const charge = accounting();
+  const frame = {
+    kind: 'update',
+    service: 'A',
+    epoch: 1,
+    budget: charge.budget,
+  } as const;
+  const catalogId =
+    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+  const dataModel = { items: [{ id: 'A', choices: ['a', 'b'] }] };
+  const components = [
+    {
+      id: 'root',
+      component: 'Button',
+      child: 'label',
+      action: {
+        event: { name: 'save', context: { input: { '@path': '/items/0' } } },
+      },
+    },
+    { id: 'label', component: 'Text', text: 'Save' },
+  ];
+  assert.deepEqual(
+    source.apply({
+      ...frame,
+      lease,
+      message: {
+        version: '1.0',
+        createSurface: { surfaceId, catalogId, dataModel, components },
+      },
+    }),
+    { ok: true },
+  );
+  const surface = session.getSnapshot().processor!.model.getSurface(surfaceId)!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  surface.dataModel.set('/items/0/choices', ['a', 'c']);
+  for (const [path, value, id, choices] of [
+    ['/items/0/choices/0', 'd', 'A', ['d', 'c']],
+    ['/items/0/id', 'B', 'B', ['d', 'b']],
+  ] as const) {
+    assert.deepEqual(
+      source.apply({
+        ...frame,
+        message: {
+          version: '1.0',
+          updateDataModel: { surfaceId, path, value },
+        },
+      }),
+      { ok: true },
+    );
+    assert.deepEqual(surface.dataModel.get('/items/0'), { id, choices });
+    await binder.snapshot.action();
+    assert.equal(source.actions.length, 1);
+    const sent = source.actions.pop()!;
+    assert('action' in sent);
+    assert.deepEqual(sent.action.context, {
+      input: { id, choices },
+    });
+    assert.equal(charge.used, 0);
+  }
+  assert.deepEqual(dataModel.items[0]!.choices, ['a', 'b']);
 });

@@ -3,35 +3,13 @@ import { rendererBatch } from './messages.js';
 import {
   SessionFault,
   jsonBytes,
-  planDataPatch,
-  MAX_JSON_DEPTH,
   type JsonKeyPolicy,
   type V1Message,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
 import { guardTemplateData, validateExpansion } from './expansion.js';
-import {
-  MessageProcessor,
-  peekValue,
-  setValue,
-  signal,
-  type ComponentApi,
-  type DataModel,
-  type Signal,
-} from '@a2ui/web_core';
-
-// Web Core receives every patch as a root write. Only an authoritative
-// replacement must invalidate unfinished edits even if a value is unchanged.
-const rootRevisions = new WeakMap<DataModel, Signal<number>>();
-
-export function rootRevision(model: DataModel) {
-  let revision = rootRevisions.get(model);
-  if (!revision) {
-    revision = signal(0);
-    rootRevisions.set(model, revision);
-  }
-  return revision;
-}
+import { MessageProcessor, type ComponentApi } from '@a2ui/web_core';
+import { draftsFor } from './drafts.js';
 
 /** Normalize server patches against the live model, preserving unrelated form drafts. */
 export function applyDirectDataPatch<T extends ComponentApi>(
@@ -45,41 +23,26 @@ export function applyDirectDataPatch<T extends ComponentApi>(
   const surface = processor.model.surfacesMap.get(update.surfaceId);
   if (!surface) throw new SessionFault('RenderError');
 
-  const plan = planDataPatch(
-    surface.dataModel.get('/'),
-    update.path ?? '/',
-    update.value !== null,
-    update.value,
-    true,
-    keys,
-  );
-  if (plan.maxDepth + 2 > MAX_JSON_DEPTH)
-    throw new SessionFault('ProtocolError');
   const normalized = {
     version: '1.0' as const,
     updateDataModel: { surfaceId: update.surfaceId, path: '/' },
   };
-  const release = budget?.reserve(
-    jsonBytes(normalized) + (plan.byteSize ? 9 + plan.byteSize : 0),
-  );
-  try {
-    guardTemplateData(surface);
-    processor.processMessages([
-      {
-        ...normalized,
-        updateDataModel: {
-          ...normalized.updateDataModel,
-          value: plan.materialize(),
+  guardTemplateData(surface);
+  draftsFor(surface.dataModel).server(
+    update.path ?? '/',
+    update.value,
+    keys,
+    jsonBytes(normalized) + 9,
+    budget,
+    (value) => {
+      processor.processMessages([
+        {
+          ...normalized,
+          updateDataModel: { ...normalized.updateDataModel, value },
         },
-      },
-    ]);
-    if (/^\/*$/.test(update.path ?? '')) {
-      const revision = rootRevisions.get(surface.dataModel);
-      if (revision) setValue(revision, peekValue(revision) + 1);
-    }
-  } finally {
-    release?.();
-  }
+      ]);
+    },
+  );
 }
 
 export function applyDirectCreate<T extends ComponentApi>(

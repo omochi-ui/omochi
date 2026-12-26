@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../action_input.dart';
 import '../context_codec.dart';
+import '../draft_state.dart';
 import '../messages.dart';
 
 ComponentWidgetBuilder nativeButton(
@@ -16,7 +17,9 @@ ComponentWidgetBuilder nativeButton(
   final event = action?['event'];
   final child = props.child('child');
   final label = child == null ? const SizedBox.shrink() : buildChild(child);
+  final version = draftVersion(owner.surface.dataModel);
   Future<void> submit() async {
+    if (draftVersion(owner.surface.dataModel) != version) return;
     if (node.disposed || owner.surface.isDisposed) return;
     if (event is! Map) {
       props.action('action')?.call();
@@ -31,7 +34,13 @@ ComponentWidgetBuilder nativeButton(
       final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
       final input = await resolver.resolveFields(fields);
       final summary = await resolver.resolve(event['userMessage']);
-      if (node.disposed || owner.surface.isDisposed || !context.mounted) return;
+      if (node.disposed ||
+          owner.surface.isDisposed ||
+          !context.mounted ||
+          draftVersion(owner.surface.dataModel) != version ||
+          !identical(action, owner.componentModel.properties['action'])) {
+        return;
+      }
       await owner.surface.dispatchAction({
         'event': {
           ...event,
