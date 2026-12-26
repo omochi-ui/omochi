@@ -77,14 +77,16 @@ try {
   const tab = await browser.tab();
   await tab.command('Page.navigate', { url: server.url.href });
   async function waitFor(expression, page = tab) {
+    // Page.navigate can resolve while the new document is still parsing its head.
+    const ready = `document.body !== null && (${expression})`;
     for (let i = 0; i < 150; i++) {
-      if (await page.evaluate(expression)) return;
+      if (await page.evaluate(ready)) return;
       await Bun.sleep(50);
     }
     throw Error(
       expression +
         ' ' +
-        (await page.evaluate('document.body.innerHTML')).slice(0, 1800) +
+        (await page.evaluate('document.body?.innerHTML ?? ""')).slice(0, 1800) +
         ' ' +
         JSON.stringify(sent),
     );
