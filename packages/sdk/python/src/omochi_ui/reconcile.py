@@ -177,6 +177,37 @@ def _array_row(path: str) -> tuple[str, int] | None:
     return collection, int(key)
 
 
+def _retain_gap_inputs(
+    old: set[str], data: dict[str, Any], fields: set[str], submitted: set[str]
+) -> None:
+    # Sparse writes mount editable null rows. Project the template's bindings
+    # only onto referenced gaps, even when the server confirms the final row.
+    gaps: dict[str, range] = {}
+    for path in old:
+        row = _array_row(path)
+        if row is None:
+            continue
+        collection, index = row
+        rows = _lookup(data, collection)
+        if isinstance(rows, (list, tuple)) and index > len(rows):
+            gaps[collection] = range(
+                len(rows), max(index, gaps.get(collection, range(0)).stop)
+            )
+    if not gaps:
+        return
+    for field in chain(fields, submitted):
+        for path in _ancestors(field) | {field}:
+            row = _array_row(path)
+            if row is None:
+                continue
+            collection, index = row
+            gap = gaps.get(collection)
+            if gap and index in gap:
+                template = f"{collection}/{gap.stop}{field[len(path) :]}"
+                if template in old:
+                    old.add(field)
+
+
 def _draft_parents(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
@@ -195,6 +226,7 @@ def _draft_parents(
     }
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
+    _retain_gap_inputs(old, previous.data, fields, submitted)
     old.update(previous.submitted_drafts)
     # A row created by a closed editor may still be mounted in the list.
     candidates = old | (inherited & fields)
@@ -206,21 +238,6 @@ def _draft_parents(
         )
     # Reading one selected item still depends on the entire edited selection.
     submitted_parents = {parent for field in submitted for parent in _ancestors(field)}
-    # A sparse write also mounts editable null rows in the gap. Keep its
-    # creator when an action reads a gap, without enumerating every index.
-    first_gap: dict[str, int] = {}
-    for path in chain(submitted, submitted_parents):
-        row = _array_row(path)
-        if row is None:
-            continue
-        collection, index = row
-        rows = _lookup(previous.data, collection)
-        if isinstance(rows, (list, tuple)) and index >= len(rows):
-            first_gap[collection] = min(index, first_gap.get(collection, index))
-    for path in old:
-        row = _array_row(path)
-        if row is not None and row[1] > first_gap.get(row[0], row[1]):
-            submitted_parents.add(path)
     parents: set[str] = set()
     for path in candidates:
         # Absent in both declarations is also unchanged: a client may already
