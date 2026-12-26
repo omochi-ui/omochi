@@ -2,7 +2,7 @@ import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
-import { UI, BASIC_CATALOG } from '../src/index.js';
+import { Action, BASIC_CATALOG, DeclarationError, UI } from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
@@ -187,6 +187,55 @@ test('accessibility hidden accepts booleans, raw paths and boolean bindings', ()
   ui.text('Invalid', { accessibility: { hidden: text.bind() } });
   // @ts-expect-error A string expression cannot control visibility.
   ui.text('Invalid read', { accessibility: { hidden: text.value() } });
+});
+
+test('local reads belong to one render even after encoding an action', () => {
+  for (const complete of [false, true]) {
+    const source = new UI('source', BASIC_CATALOG);
+    const flag = source.local('hidden', true);
+    const binding = flag.bind();
+    const read = flag.value();
+    const call = new Action<{ flag: boolean }>('save').call({ flag: read });
+    if (complete) source.build();
+    for (const ref of [binding, read]) {
+      for (const prop of ['hidden', 'checks']) {
+        const target = new UI('target', BASIC_CATALOG);
+        target.local('hidden', false);
+        if (prop === 'hidden')
+          target.text('Name', { accessibility: { hidden: ref } });
+        else
+          target.textField('name', {
+            label: 'Name',
+            checks: [{ condition: ref }],
+          });
+        assert.throws(() => target.build(), DeclarationError);
+      }
+    }
+    const next = new UI('source', BASIC_CATALOG);
+    next.local('hidden', false);
+    next.button('Save', call);
+    assert.throws(() => next.build(), DeclarationError);
+  }
+});
+
+test('validate the final props and detach them from later writes', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const own = ui.local('hidden', false).bind();
+  const foreign = new UI('other', BASIC_CATALOG).local('hidden', true).bind();
+  const checks = [{ condition: own }];
+  const accessibility = { hidden: own };
+  ui.textField('name', { label: 'Name', checks, accessibility });
+  checks[0]!.condition = foreign;
+  assert.throws(() => ui.build(), DeclarationError);
+  checks[0]!.condition = own;
+  const declaration = ui.build();
+  checks[0]!.condition = foreign;
+  accessibility.hidden = foreign;
+  const props = declaration.root.slots![0]!.nodes[0]!.props;
+  assert.notEqual(props.checks, checks);
+  assert.notEqual(props.accessibility, accessibility);
+  assert.deepEqual(props.checks, [{ condition: { path: '/$local/hidden' } }]);
+  assert.deepEqual(props.accessibility, { hidden: { path: '/$local/hidden' } });
 });
 
 test('check bindings accept raw paths, booleans and structured validation results', () => {

@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import ExitStack
 from enum import IntEnum
 from pathlib import Path
 from typing import Any, TypedDict
@@ -178,6 +179,25 @@ class WireTests(unittest.TestCase):
         self.assertEqual(
             field["@accessibility"]["hidden"], {"@path": "/$local/visible"}
         )
+
+    def test_layout_and_metadata_depth_are_independent(self) -> None:
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        nested: Any = "x"
+        for _ in range(110):
+            nested = {"x": nested}
+        with ExitStack() as stack:
+            for _ in range(47):
+                stack.enter_context(ui.column())
+            ui.text("x", metadata={"extensions": {"details": nested}})
+        declaration = ui.build()
+        nested["x"] = "changed"
+        messages = Reconciler(version="1.0").render(declaration)
+        components = messages[1]["updateComponents"]["components"]
+        self.assertEqual(len(components), 49)
+        details = components[0]["@metadata"]["extensions"]["details"]
+        for _ in range(110):
+            details = details["x"]
+        self.assertEqual(details, "x")
 
     def test_structured_validation_binding(self) -> None:
         class Status(TypedDict):
