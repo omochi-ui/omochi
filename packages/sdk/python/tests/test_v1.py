@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from enum import IntEnum
 from itertools import permutations, product
@@ -181,6 +182,25 @@ class WireTests(unittest.TestCase):
         self.assertEqual(
             field["@accessibility"]["hidden"], {"@path": "/$local/visible"}
         )
+
+    def test_layout_and_metadata_depth_are_independent(self) -> None:
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        nested: Any = "x"
+        for _ in range(110):
+            nested = {"x": nested}
+        with ExitStack() as stack:
+            for _ in range(47):
+                stack.enter_context(ui.column())
+            ui.text("x", metadata={"extensions": {"details": nested}})
+        declaration = ui.build()
+        nested["x"] = "changed"
+        messages = Reconciler(version="1.0").render(declaration)
+        components = messages[1]["updateComponents"]["components"]
+        self.assertEqual(len(components), 49)
+        details = components[0]["@metadata"]["extensions"]["details"]
+        for _ in range(110):
+            details = details["x"]
+        self.assertEqual(details, "x")
 
     def test_structured_validation_binding(self) -> None:
         class Status(TypedDict):
@@ -383,12 +403,13 @@ class WireTests(unittest.TestCase):
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
     def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
-        r = Reconciler(version="1.0")
-        root = Node("root", "Text", {"text": "A"})
+        r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
+        case = fixture("snapshot")
+        root = node(case["mergedRoot"])
         d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
         r.render(d)
         d.data["n"] = 1
-        for invalid in fixture("snapshot")["invalidRoots"]:
+        for invalid in case["invalidRoots"]:
             d.root = node(invalid)
             with self.subTest(invalid=invalid), self.assertRaises(DeclarationError):
                 r.render(d)
@@ -588,6 +609,7 @@ class WireTests(unittest.TestCase):
         for message in case["messages"]:
             snapshot.apply(message)
         snapshot.apply(case["contextMap"])
+        snapshot.apply(case["mergedChecks"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
         with self.assertRaises(ValueError):

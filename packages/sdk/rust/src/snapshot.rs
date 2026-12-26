@@ -648,21 +648,85 @@ fn valid_basic(node: &Value) -> bool {
         && (kind != "Button" || valid_action(&node["action"]))
 }
 
-// Only the outermost call must return a boolean or validation result.
-pub(crate) fn non_condition_call(name: &Value) -> bool {
+fn non_condition_scalar(name: &str) -> bool {
     matches!(
-        name.as_str(),
-        Some(
-            "formatString"
-                | "formatNumber"
-                | "formatCurrency"
-                | "formatDate"
-                | "pluralize"
-                | "@index"
-                | "openUrl"
-                | "omochiNull"
-        )
+        name,
+        "formatString"
+            | "formatNumber"
+            | "formatCurrency"
+            | "formatDate"
+            | "pluralize"
+            | "@index"
+            | "openUrl"
+            | "omochiNull"
     )
+}
+
+fn validation_call(name: &str) -> bool {
+    matches!(name, "required" | "regex" | "length" | "numeric" | "email")
+}
+
+fn can_be_boolean(value: &Value) -> bool {
+    value.is_boolean()
+        || value.get("@path").is_some()
+        || value["@call"].as_str().is_some_and(|name| {
+            !non_condition_scalar(name) && !validation_call(name) && name != "omochiMergeObjects"
+        })
+}
+
+// Flatten shallow merges. Paths and extension calls may supply valid at runtime.
+pub(crate) fn non_condition_call(condition: &Value) -> bool {
+    if condition["@call"] != "omochiMergeObjects" {
+        return condition["@call"]
+            .as_str()
+            .is_some_and(non_condition_scalar);
+    }
+    let mut pending = vec![condition];
+    let mut keys = HashSet::new();
+    // Repeated paths must be empty, and a boolean cannot also be an operand.
+    let mut paths = HashMap::new();
+    let mut valid_path = None;
+    let mut extension = false;
+    while let Some(item) = pending.pop() {
+        let Some(object) = item.as_object() else {
+            return true;
+        };
+        match item["@call"].as_str() {
+            Some("omochiMergeObjects") => {
+                let Some(objects) = item["args"]["objects"].as_array() else {
+                    return true;
+                };
+                pending.extend(objects);
+            }
+            Some(name) if validation_call(name) => {
+                if !keys.insert("valid") {
+                    return true;
+                }
+            }
+            Some(name) if non_condition_scalar(name) || matches!(name, "and" | "or" | "not") => {
+                return true;
+            }
+            Some(_) => extension = true,
+            None => {
+                if let Some(path) = item["@path"].as_str() {
+                    *paths.entry(path).or_insert(0usize) += 1;
+                    continue;
+                }
+                for (key, value) in object {
+                    if key == "valid" {
+                        valid_path = value["@path"].as_str();
+                    }
+                    if !keys.insert(key.as_str()) || (key == "valid" && !can_be_boolean(value)) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    if valid_path.is_some_and(|path| path == "/" || paths.contains_key(path)) {
+        return true;
+    }
+    !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -690,7 +754,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
                 items.iter().all(|c| {
                     expression(&c["condition"])
                         && c["condition"]["@call"] != "@index"
-                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]["@call"]))
+                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]))
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()

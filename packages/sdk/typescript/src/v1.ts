@@ -231,8 +231,8 @@ function validateCalls(
 function validateCheckCall(value: JsonValue, catalog: string): void {
   if (
     record(value) &&
-    (value.call === '@index' ||
-      (catalog === BASIC_V1 && isNonConditionCall(value.call)))
+    (value['@call'] === '@index' ||
+      (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
   )
     throw new DeclarationError('invalid check condition return type');
 }
@@ -290,11 +290,6 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (
-        path === '@checks.*.condition' ||
-        (path === 'checks.*.condition' && !custom.has('checks'))
-      )
-        validateCheckCall(value, catalog);
       // Only generated Action sites pair these names with a context.
       const inAction = (suffix: string) =>
         catalog === BASIC_V1
@@ -321,6 +316,11 @@ export function properties(
         typeof result['@path'] === 'string'
       )
         scope.binding = result['@path'];
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
+        validateCheckCall(result, catalog);
       validateCalls(result, catalog, scope);
       return result;
     }

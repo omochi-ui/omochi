@@ -176,8 +176,8 @@ fn segment(key: &str) -> String {
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
-    if value["call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(&value["call"])
+    if value["@call"] == "@index"
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -256,11 +256,6 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
-        if path == "@checks.*.condition"
-            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
-        {
-            validate_check_call(value, catalog)?;
-        }
         // Only generated Action sites pair these names with a context.
         let in_action = |suffix: &str| {
             path.strip_suffix(suffix).is_some_and(|base| {
@@ -286,6 +281,11 @@ fn encode(
         );
         if path == "value" {
             scope.binding = value["@path"].as_str().map(str::to_owned);
+        }
+        if path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
+        {
+            validate_check_call(value, catalog)?;
         }
         return validate_calls(value, catalog, scope);
     }

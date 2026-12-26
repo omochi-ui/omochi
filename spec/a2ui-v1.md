@@ -141,6 +141,11 @@ If the catalog declares its own `checks` property, it is independent of
 `@checks` and both may appear together. The same rule applies to a
 catalog-defined `accessibility` and the common `@accessibility`.
 
+A Basic check condition must return a boolean or a validation result.
+Reject a top-level omochiMergeObjects when its operands cannot supply a
+single boolean valid property. A binding may supply that property at
+runtime. Empty merges remain valid in action inputs and function arguments.
+
 Web and Flutter display plain Text literally. Set
 `@metadata.extensions.omochiMarkdown` to true to render Markdown.
 Markdown image syntax also enables this mode for existing producers unless the extension is explicitly false, as it is for command output and watch diffs.

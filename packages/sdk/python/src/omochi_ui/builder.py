@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, is_dataclass, replace
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -110,7 +110,6 @@ class UI:
         }
         self._locals: dict[str, dict[str, Any]] = {}
         self._uncontrolled_inputs: set[str] = set()
-        self._required_capabilities: set[str] = set()
         self._render_scope = RenderScope()
         self._scope_path: tuple[str, ...] = ()
         self._scopes: set[tuple[str, ...]] = set()
@@ -680,20 +679,34 @@ class UI:
         for name in list(self._data["inputs"]):
             if name not in self._uncontrolled_inputs:
                 del self._data["inputs"][name]
-        # Check the final set of nested props before deepcopy turns bindings
-        # into plain paths. Detach them so later edits cannot bypass the check.
-        root = self._root.to_dict()
-        self._check_references(references(root))
-        if uses_object_merge(root):
-            self._required_capabilities.add(MERGE_OBJECTS_CAPABILITY)
+        # Walk the layout iteratively. The depth of a property's JSON is
+        # independent of how many slots surround its component.
+        capabilities: set[str] = set()
+
+        def copy_node(node: Node) -> Node:
+            # Validate before deepcopy turns bindings into plain paths.
+            self._check_references(references(node.props))
+            if uses_object_merge(node.props):
+                capabilities.add(MERGE_OBJECTS_CAPABILITY)
+            return replace(node, props=deepcopy(node.props), slots=[])
+
+        root = copy_node(self._root)
+        pending = [(self._root, root)]
+        while pending:
+            source, target = pending.pop()
+            for slot in source.slots:
+                children = [copy_node(child) for child in slot.nodes]
+                target.slots.append(replace(slot, nodes=children))
+                pending.extend(zip(slot.nodes, children, strict=True))
+
         self._render_scope.active = False
         return Declaration(
             surface_id=self.surface_id,
             catalog_id=self.catalog.id,
-            root=deepcopy(self._root),
+            root=root,
             data=self._data,
             locals=self._locals,
-            required_capabilities=self._required_capabilities,
+            required_capabilities=capabilities,
         )
 
 

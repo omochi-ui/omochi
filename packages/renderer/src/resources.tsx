@@ -45,16 +45,14 @@ function restoreClock(
 function BasicView({
   implementation,
   context,
-  captureChange,
-  captureBlur,
+  captureEdit,
   clockValue,
   clockMin,
   clockMax,
 }: {
   implementation: WebComponentImplementation;
   context: ComponentContext;
-  captureChange?: (event: Event) => void;
-  captureBlur?: (event: Event) => void;
+  captureEdit?: (event: Event) => void;
   clockValue?: string;
   clockMin?: unknown;
   clockMax?: unknown;
@@ -112,13 +110,13 @@ function BasicView({
       if (!element) return;
       host.current = element;
       element.context = context;
-      if (captureChange) {
-        element.addEventListener('change', captureChange, true);
-        if (captureBlur) element.addEventListener('blur', captureBlur, true);
+      if (captureEdit) {
+        const events = ['input', 'change', 'blur'];
+        for (const type of events)
+          element.addEventListener(type, captureEdit, true);
         return () => {
-          element.removeEventListener('change', captureChange, true);
-          if (captureBlur)
-            element.removeEventListener('blur', captureBlur, true);
+          for (const type of events)
+            element.removeEventListener(type, captureEdit, true);
         };
       }
     },
@@ -427,8 +425,38 @@ export function createV1Catalog(policy: ImagePolicy) {
             (field.type !== 'time' && field.type !== 'date')
           )
             return;
-          fieldState.incomplete(false);
+          const host = event.currentTarget as HTMLElement;
+          const dateField =
+            host.querySelector<HTMLInputElement>('input[type=date]');
+          const timeField =
+            host.querySelector<HTMLInputElement>('input[type=time]');
+          // An unfinished segment can leave value empty without firing change.
+          // Check both controls on blur as well, before treating it as a clear.
+          if (dateField?.validity.badInput || timeField?.validity.badInput) {
+            if (event.type === 'change') event.stopPropagation();
+            fieldState.incomplete(true);
+            return;
+          }
+          if (event.type === 'input') return;
+          const date = dateField?.value;
+          const time = timeField?.value;
+          // Deleting the last segment may also leave value unchanged. Commit
+          // that clear on blur only if this field had an unfinished edit.
+          const clearedOnBlur =
+            event.type === 'blur' && fieldState.isIncomplete;
+          if (
+            !date &&
+            !time &&
+            (clearedOnBlur || (props.enableTime && event.type === 'change'))
+          ) {
+            if (event.type === 'change') event.stopPropagation();
+            fieldState.incomplete(false);
+            if (!props.enableDate && clock) cleared.current = clock.suffix;
+            if (props.value !== '') props.setValue?.('');
+            return;
+          }
           if (!props.enableTime) {
+            fieldState.incomplete(false);
             // Browsers permit typing past the picker bounds. Let the Basic
             // handler commit valid dates (including a clear) only.
             const day = field.value;
@@ -449,23 +477,12 @@ export function createV1Catalog(policy: ImagePolicy) {
             }
             return;
           }
+          const incomplete =
+            Boolean(props.enableDate) && Boolean(date) !== Boolean(time);
+          fieldState.incomplete(incomplete);
+          if (event.type === 'blur') return;
           event.stopPropagation();
-          const host = event.currentTarget as HTMLElement;
-          const date =
-            host.querySelector<HTMLInputElement>('input[type=date]')?.value;
-          const time =
-            host.querySelector<HTMLInputElement>('input[type=time]')?.value;
-          if (!date && !time) {
-            // A clear is a real edit. Only this mounted time field may reuse
-            // its hidden suffix if the user starts typing a new time.
-            if (!props.enableDate && clock) cleared.current = clock.suffix;
-            props.setValue?.('');
-            return;
-          }
-          if (!time || (props.enableDate && !date)) {
-            fieldState.incomplete(true);
-            return;
-          }
+          if (incomplete || !time) return;
           const day = date ? date + (clock?.separator ?? 'T') : '';
           const suffix =
             clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
@@ -486,8 +503,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             key={binding}
             implementation={v1.A2uiDateTimeInput}
             context={context}
-            captureChange={editClock}
-            captureBlur={props.enableTime ? undefined : editClock}
+            captureEdit={editClock}
             clockMin={props.min}
             clockMax={props.max}
             clockValue={
