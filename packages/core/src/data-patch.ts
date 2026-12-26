@@ -16,11 +16,15 @@ import {
   type JsonMeasure,
 } from './json-size.js';
 
-export interface DataPatchPlan extends JsonMeasure {
+interface Patch extends JsonMeasure {
   /** Invoke only after reserving byteSize; the result shares no mutable input. */
   materialize(): unknown;
 }
-interface VirtualNode extends DataPatchPlan {
+export interface DataPatchPlan extends Patch {
+  /** A 1.0 write inserts at least one null before a newly created array item. */
+  readonly createsGaps: boolean;
+}
+interface VirtualNode extends Patch {
   missing: boolean;
 }
 
@@ -169,6 +173,7 @@ export function planDataPatch(
   if (modern && plan.maxDepth + REPLAY_BODY_DEPTH > MAX_REPLAY_DEPTH)
     throw new SessionFault('ProtocolError');
   return {
+    createsGaps: present && remainingGaps < MAX_PATH_INDICES,
     byteSize: plan.byteSize,
     maxDepth: plan.maxDepth,
     materialize: () => plan.materialize(),
