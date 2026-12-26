@@ -50,24 +50,28 @@ impl Screen {
             })
             .collect();
     }
-    fn click(&mut self, label: &str) {
-        let pos = self
-            .labels
+    fn position(&self, label: &str) -> Pos2 {
+        self.labels
             .iter()
             .find(|(text, _)| text == label)
             .unwrap_or_else(|| panic!("missing {label} in {:?}", self.labels))
-            .1;
-        for pressed in [true, false] {
-            self.frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
+            .1
+    }
+    fn pointer(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    fn click(&mut self, label: &str) {
+        let pos = self.position(label);
+        self.pointer(pos, true);
+        self.pointer(pos, false);
         self.frame(vec![]);
     }
     fn has(&self, label: &str) -> bool {
@@ -185,11 +189,20 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     ]);
     s.frame(vec![]);
     assert!(s.has("Name: Miki"));
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/other/0","value":"first"
+        }}))
+        .unwrap();
+    s.frame(vec![]);
+    s.frame(vec![Event::Text("!".into())]);
+    s.frame(vec![]);
+    assert!(s.has("Name: Miki!"));
     s.click("Subscribe");
     s.click("Email");
     s.click("Save");
     let action = s.actions.pop().unwrap();
-    assert_eq!(action["action"]["context"]["contact"]["name"], "Miki");
+    assert_eq!(action["action"]["context"]["contact"]["name"], "Miki!");
     assert_eq!(
         action["action"]["context"]["contact"]["channels"][0],
         "mail"
@@ -197,7 +210,7 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     assert_eq!(action["action"]["context"]["contact"]["subscribed"], true);
     assert!(action.get("metadata").is_none());
     s.click("Media");
-    assert!(!s.has("Name: Miki"));
+    assert!(!s.has("Name: Miki!"));
     let previous = s.panel.tree("main").unwrap();
     s.panel
         .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
@@ -208,7 +221,7 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     assert_ne!(previous.key, current.key);
     assert_eq!(previous.view_key(), current.view_key());
     s.frame(vec![]);
-    assert!(!s.has("Name: Miki"));
+    assert!(!s.has("Name: Miki!"));
     s.click("Details");
     assert!(s.has("Close"));
     s.click("Close");
@@ -330,10 +343,42 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
 #[test]
 fn set_empty_time_clamps_to_minute_precision_minimum() {
     let mut s = Screen::new();
+    // The data model may supply a local time without a zone or seconds.
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/start","value":"09:30"
+        }}))
+        .unwrap();
     s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-        {"id":"root","component":"DateTimeInput","label":"Time","value":{"@path":"/time"},"enableTime":true,"min":"09:30"}
+        {"id":"root","component":"DateTimeInput","label":"Time","value":{"@path":"/time"},"enableTime":true,"min":{"@path":"/start"}}
     ]}})).unwrap();
     s.frame(vec![]);
     s.click("Set");
     assert_eq!(s.panel.tree("main").unwrap().props["value"], "09:30");
+}
+
+#[test]
+fn a_press_cannot_activate_a_replacement_button() {
+    use serde_json::json;
+    let mut s = Screen::new();
+    let button = |name: &str| {
+        json!({"version":"1.0","updateComponents":{
+            "surfaceId":"main","components":[
+                {"id":"root","component":"Button","child":"caption","action":{"event":{"name":name}}},
+                {"id":"caption","component":"Text","text":name}
+            ]
+        }})
+    };
+    s.panel.apply(&button("Save")).unwrap();
+    s.frame(vec![]);
+    s.frame(vec![]);
+    let pos = s.position("Save");
+    s.pointer(pos, true);
+    s.panel.apply(&button("Archive")).unwrap();
+    s.frame(vec![]);
+    s.pointer(pos, false);
+    assert!(s.actions.is_empty());
+    s.click("Archive");
+    assert_eq!(s.actions.len(), 1);
+    assert_eq!(s.actions[0]["action"]["name"], "Archive");
 }

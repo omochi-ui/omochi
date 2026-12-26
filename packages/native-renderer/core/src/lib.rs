@@ -434,12 +434,18 @@ impl PanelHandle {
             data_path::validate(&message).map_err(|e| e.to_string())?;
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
-            if s.replaces_rows(path, scope) {
+            let revoke = s.revokes_row_callbacks(path, scope);
+            if revoke {
                 generation = state.next_generation;
+            }
+            // Editing the current scalar row keeps its own mounted editor,
+            // but other drafts must not follow the old value to the new row.
+            let replaces_rows = revoke || path == scope;
+            if replaces_rows {
                 reset = drafts.discard_replaced_rows(confirmed, path, &value)?;
             }
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
-            if generation != s.generation {
+            if replaces_rows {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset)?;
                 local.retain(|key, _| {
                     !s.input_affected(key, |base| drafts::invalidated(&reset, base))

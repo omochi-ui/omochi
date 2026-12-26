@@ -7,7 +7,7 @@ use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Validation feedback that does not prevent activation.
@@ -191,29 +191,18 @@ impl Surface {
     pub fn discard_replaced_scopes(&mut self, previous: &Self, id: &str) -> Result<bool, String> {
         let previous_local = self.local.len();
         self.local.retain(|key, _| {
-            previous.input_scope(key)
-                == self
-                    .mounts
-                    .targets
-                    .get(key)
-                    .map(|target| target.scope.as_str())
+            previous.mounts.targets.get(key) == self.mounts.targets.get(key)
+                && enclosing_templates(&previous.templates, key)
+                    .eq(enclosing_templates(&self.templates, key))
         });
-        // The editor may have been hidden for one or more confirmation
-        // screens before another template binds the same absolute input.
-        let mut owners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for target in self.mounts.targets.values() {
-            if let Some(path) = &target.path
-                && !target.scope.is_empty()
-            {
-                owners.entry(path).or_default().insert(&target.scope);
-            }
-        }
+        // Only a redirected template changes ownership. Hiding an editor
+        // while a different list still edits the same path is not a rebind.
         let templates = self
             .templates
             .values()
             .map(|t| ((t.component.as_str(), t.scope.as_str()), t.path.as_str()))
             .collect();
-        let discarded = self.drafts.discard_rebound_inputs(&owners, &templates);
+        let discarded = self.drafts.discard_rebound_inputs(&templates);
         if discarded {
             self.drafts.prune_scopes(
                 self.snapshot.data_model(id).unwrap_or(&json!({})),
@@ -241,7 +230,7 @@ impl Surface {
                 }))
     }
 
-    pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
+    pub fn revokes_row_callbacks(&self, path: &str, scope: &str) -> bool {
         (path != scope && self.drafts.replaces_owner(path))
             || self.templates.values().any(|template| {
                 let rows = &template.path;
@@ -269,21 +258,31 @@ impl Surface {
             node: &mut Node,
             old: &Node,
             templates: &HashMap<String, Template>,
-            prior: &HashMap<String, Template>,
+            mounts: &Mounts,
+            prior: &Surface,
             reset: &BTreeSet<String>,
         ) {
             if node.kind != old.kind || node.id != old.id {
                 return;
             }
-            if node.children.is_empty() {
-                if matches!(node.kind.as_str(), "Tabs" | "Modal") {
-                    node.view_generation = old.view_generation;
-                }
-                return;
-            }
             let key = format!("/{}", node.view_key().1);
             let template = templates.get(&key);
-            if template != prior.get(&key) {
+            if template != prior.templates.get(&key) {
+                return;
+            }
+            // Never transfer a held press to a different action. Input focus
+            // can survive callback revocation if its own binding is unchanged.
+            if let Some(target) = mounts.targets.get(&key) {
+                if Some(target) != prior.mounts.targets.get(&key)
+                    || target
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| crate::drafts::overlaps(reset, path))
+                    || mounts.actions.get(&node.id) != prior.mounts.actions.get(&node.id)
+                {
+                    return;
+                }
+            } else if node.children.is_empty() && !matches!(node.kind.as_str(), "Tabs" | "Modal") {
                 return;
             }
             node.view_generation = old.view_generation;
@@ -299,14 +298,14 @@ impl Surface {
                     continue;
                 }
                 if let Some(before) = siblings.get(child.view_key().1) {
-                    visit(child, before, templates, prior, reset);
+                    visit(child, before, templates, mounts, prior, reset);
                 }
             }
         }
         if !reset.contains("")
             && let (Some(node), Some(old)) = (&mut self.root, &previous.root)
         {
-            visit(node, old, &self.templates, &previous.templates, reset);
+            visit(node, old, &self.templates, &self.mounts, previous, reset);
         }
     }
 

@@ -824,3 +824,85 @@ fn appending_a_local_row_keeps_the_first_rows_view() {
     panel.edit("main", "pick", json!(["B"])).unwrap();
     assert_ne!(generation(&panel), first);
 }
+
+#[test]
+fn only_a_changed_scalar_row_releases_its_other_edits() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"],"selection":"original"},
+        "components":[
+            {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Column","children":["name","field","save"]},
+            {"id":"name","component":"TextField","label":"Name","value":{"@path":"."}},
+            {"id":"field","component":"TextField","label":"Value","value":{"@path":"/selection"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"id":{"@path":"."},"input":{"@path":"/selection"}}}}},
+            {"id":"label","component":"Text","text":"Save"}]
+    }})).unwrap();
+    panel.edit("main", "field", json!("for A")).unwrap();
+    for (name, input) in [("A", "for A"), ("B", "original")] {
+        panel.edit("main", "name", json!(name)).unwrap();
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
+            json!({"id":name,"input":input})
+        );
+    }
+}
+
+#[test]
+fn an_unbound_field_keeps_the_entire_template_chain() {
+    let mut surface = serde_json::from_str::<Value>(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
+    ))
+    .unwrap()["surface"]
+        .clone();
+    surface["catalogId"] = json!(BASIC_CATALOG);
+    surface["surfaceId"] = json!("main");
+    surface["dataModel"]["others"] = json!([{"id":"B"}]);
+    surface["components"][3]["value"] = json!("original");
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":surface}))
+        .unwrap();
+    panel.edit("main", "field", json!("for A")).unwrap();
+    for (path, expected) in [("/orders", "for A"), ("/others", "original")] {
+        panel
+            .apply(
+                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                    {"id":"root","component":"List","children":{"componentId":"inner","path":path}}
+                ]}}),
+            )
+            .unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].children[0].children[0].props["value"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn hiding_one_of_two_editors_preserves_only_the_original_ownership() {
+    let mut panel = Panel::default();
+    let list = |id: &str, path: &str| json!({"id":id,"component":"List","children":{"componentId":"row","path":path}});
+    let root = |children: Value| json!({"id":"root","component":"Column","children":children});
+    let button = |id: &str| json!({"id":id,"component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/selection"}}}}});
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"a":["A"],"b":["B"],"selection":"original"},
+        "components":[root(json!(["a","b","confirm"])),list("a","/a"),list("b","/b"),
+            {"id":"row","component":"Column","children":["field","save"]},
+            {"id":"field","component":"TextField","label":"Value","value":{"@path":"/selection"}},
+            button("save"),button("confirm"),{"id":"label","component":"Text","text":"Save"}]
+    }})).unwrap();
+    panel
+        .edit_instance(
+            "main",
+            &panel.tree("main").unwrap().children[0].children[0].children[0].key,
+            json!("for A"),
+        )
+        .unwrap();
+    panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[root(json!(["b","confirm"]))]}})).unwrap();
+    assert_eq!(
+        panel.activate("main", "confirm").unwrap().unwrap()["action"]["context"]["input"],
+        "for A"
+    );
+    assert!(panel.activate("main", "save").is_err());
+}

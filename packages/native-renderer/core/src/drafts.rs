@@ -313,22 +313,9 @@ impl Drafts {
         self.edits.len() != count
     }
 
-    pub fn discard_rebound_inputs(
-        &mut self,
-        owners: &BTreeMap<&str, BTreeSet<&str>>,
-        templates: &BTreeMap<(&str, &str), &str>,
-    ) -> bool {
+    pub fn discard_rebound_inputs(&mut self, templates: &BTreeMap<(&str, &str), &str>) -> bool {
         let before = self.edits.len();
-        self.edits.retain(|path, edit| {
-            if edit.scope.is_empty() {
-                return true;
-            }
-            if owners
-                .get(path.as_str())
-                .is_some_and(|mounted| !mounted.contains(edit.scope.as_str()))
-            {
-                return false;
-            }
+        self.edits.retain(|_, edit| {
             edit.templates.iter().all(|owner| {
                 templates
                     .get(&(owner.component.as_str(), owner.scope.as_str()))
@@ -384,6 +371,9 @@ impl Drafts {
         replacement: &Value,
     ) -> Result<BTreeSet<String>, String> {
         let live = self.compose(confirmed.clone())?;
+        if optional_equal(live.pointer(parent), Some(replacement)) {
+            return Ok(BTreeSet::new());
+        }
         // Appending a selection does not replace earlier rows. Keep their
         // presentation state even though callbacks get a new generation.
         let reset = match (
