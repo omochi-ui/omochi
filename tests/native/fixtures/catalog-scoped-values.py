@@ -17,7 +17,12 @@ ui.component(
     binding=binding,
     summary=summary,
     maybe=None,
-    options={"pick.*~": [{"path": "/nested"}], "byName": {"chosen": summary}},
+    options={
+        "dictionary": {"chosen": binding},
+        "either": {"path": "/a"},
+        "pick.*~": [{"path": "/nested"}],
+        "byName": {"chosen": summary},
+    },
     checks={"@path": "/ordinary", "path": "/literal"},
 )
 messages = Reconciler(version="1.0").render(ui.build(), SCOPEDVALUES.wire_sites)

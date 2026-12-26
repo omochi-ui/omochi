@@ -245,3 +245,51 @@ fn constraints_follow_a_shared_field_across_alternative_containers() {
         assert_eq!(prop.sites["opts.item"], "expression");
     }
 }
+
+#[test]
+fn adjacent_unions_share_their_common_expression_role() {
+    let binding = common_ref("DataBinding");
+    let roles = json!({"anyOf":[binding,{"allOf":[binding,{"type":"object"}]}]});
+    let limit = |value: &str| json!({"type":"object","required":["@path"],"properties":{"@path":{"enum":[value]}}});
+    let paths = json!({"anyOf":[limit("/a"),limit("/b")]});
+    for all in [json!([roles, paths]), json!([paths, roles])] {
+        let schema = json!({"allOf":all});
+        let prop = Property::analyze("selection".into(), schema, true, false).unwrap();
+        let kind = prop.kind.render(Language::Ts);
+        assert!(
+            kind.contains(r#""path": "/a""#) && kind.contains(r#""path": "/b""#),
+            "{kind}"
+        );
+        assert_eq!(prop.sites["selection"], "expression");
+    }
+}
+
+#[test]
+fn required_dictionary_keys_use_the_entry_schema() {
+    let schema = json!({"type":"object","required":["chosen"],"additionalProperties":common_ref("DataBinding")});
+    let prop = Property::analyze("entry".into(), schema, true, false).unwrap();
+    assert_eq!(
+        prop.kind.render(Language::Ts),
+        r#"{ "chosen": DataBinding; [key: string]: DataBinding }"#
+    );
+    assert_eq!(prop.sites["entry.~3"], "expression");
+}
+
+#[test]
+fn external_alias_can_reference_a_bundled_resource() {
+    let dir = tempfile::tempdir().unwrap();
+    let schemas = dir.path().join("schemas");
+    std::fs::create_dir(&schemas).unwrap();
+    std::fs::write(
+        schemas.join("alias.json"),
+        r##"{"$ref":"card.json#/$defs/target"}"##,
+    )
+    .unwrap();
+    let input = json!({
+        "$id":"https://example.org/catalog.json",
+        "$defs":{"card":{"$id":"schemas/card.json","$defs":{"target":common_ref("Child")}}},
+        "properties":{"alias":{"$ref":"schemas/alias.json"}}
+    });
+    let data = resolve(&input, &dir.path().join("catalog.json")).unwrap();
+    assert_eq!(data["properties"]["alias"], common_ref("Child"));
+}

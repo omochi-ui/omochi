@@ -11,6 +11,8 @@
     "summary": { "@call": "required", "args": { "value": { "@path": "/name" } } },
     "maybe": null,
     "options": {
+      "dictionary": { "chosen": { "@path": "/name" } },
+      "either": { "@path": "/a" },
       "pick.*~": [{ "@path": "/nested" }],
       "byName": { "chosen": { "@call": "required", "args": { "value": { "@path": "/name" } } } }
     },

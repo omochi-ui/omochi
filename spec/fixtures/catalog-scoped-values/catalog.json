@@ -26,7 +26,7 @@
       "required": ["direct", "bundled", "pointer", "plain", "binding", "summary", "maybe", "options", "checks"],
       "properties": {
         "direct": { "$ref": "schemas/target.json" },
-        "bundled": { "$ref": "schemas/card.json#/properties/ref" },
+        "bundled": { "$ref": "schemas/alias.json" },
         "pointer": { "$ref": "#/$defs/card/properties/ref" },
         "plain": { "$ref": "target.json" },
         "binding": {
@@ -52,6 +52,26 @@
             {
               "type": "object",
               "properties": {
+                "dictionary": {
+                  "type": "object",
+                  "required": ["chosen"],
+                  "additionalProperties": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+                },
+                "either": {
+                  "allOf": [
+                    { "anyOf": [
+                      { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                      { "allOf": [
+                        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                        { "type": "object" }
+                      ] }
+                    ] },
+                    { "anyOf": [
+                      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/a"] } } },
+                      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/b"] } } }
+                    ] }
+                  ]
+                },
                 "pick.*~": { "type": "array", "items": { "$ref": "#/$defs/binding" } },
                 "byName": { "type": "object", "additionalProperties": { "$ref": "#/$defs/call" } }
               },
