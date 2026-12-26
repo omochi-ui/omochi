@@ -86,13 +86,23 @@ function apply(
 
 // Connect old and new values per column. A row stays in the same
 // component after any subset of writes, so different signatures cannot
-// collide. Omit columns whose shape or nested contents can change in stages.
+// collide. Omit columns that can appear or disappear.
 function collisionGroups(
   rows: JsonValue[],
   changes: Change[],
   ops: { index: number; keys: string[] }[],
   fixed: boolean[],
 ) {
+  // A nested write may change the contents in stages, or create an object
+  // from null. The container's type still separates it from scalar values.
+  const nested = new Set<string>();
+  for (const { index, keys } of ops)
+    if (!fixed[index] && keys.length > 1) nested.add(keys[0]!);
+  function labelValue(key: string, value: JsonValue) {
+    if (nested.has(key) && typeof value === 'object')
+      return Array.isArray(value) ? '[]' : '{}';
+    return canonical(value);
+  }
   const ignored = new Set<string>();
   const columns = new Map<string, Map<string, string[]>>();
   for (const [i, { index, keys }] of ops.entries()) {
@@ -103,8 +113,7 @@ function collisionGroups(
     const row = rows[index];
     const value = changes[i]!.value;
     if (
-      keys.length !== 1 ||
-      value === undefined ||
+      (keys.length === 1 && value === undefined) ||
       !row ||
       typeof row !== 'object' ||
       Array.isArray(row) ||
@@ -113,10 +122,11 @@ function collisionGroups(
       ignored.add(key);
       continue;
     }
+    if (keys.length > 1) continue;
     const links = columns.get(key) ?? new Map<string, string[]>();
     columns.set(key, links);
-    const old = canonical(row[key]!);
-    const next = canonical(value);
+    const old = labelValue(key, row[key]!);
+    const next = labelValue(key, value!);
     for (const [a, b] of [
       [old, next],
       [next, old],
@@ -156,7 +166,7 @@ function collisionGroups(
       if (row && typeof row === 'object' && !Array.isArray(row)) {
         for (const key of Object.keys(row).sort()) {
           if (ignored.has(key)) continue;
-          const value = canonical(row[key]!);
+          const value = labelValue(key, row[key]!);
           const labels = classes.get(key) ?? new Map<string, number>();
           classes.set(key, labels);
           const label = labels.get(value) ?? nextLabel++;

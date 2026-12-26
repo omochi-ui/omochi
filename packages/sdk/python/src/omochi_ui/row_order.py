@@ -83,7 +83,18 @@ def _collision_groups(
 ) -> list[list[int]]:
     # In each column, connect every old value to its replacement. A row
     # stays in the same connected component after any subset of writes.
-    # Omit columns whose shape or nested contents can change in stages.
+    # Within a nested column, contents can change in stages. Keep its
+    # container type, including a missing object created from null.
+    nested = {keys[0] for i, keys in ops if i not in fixed and len(keys) > 1}
+
+    def label_value(key: str, value: Any) -> Any:
+        if key in nested:
+            if value is None or isinstance(value, dict):
+                return frozenset()
+            if isinstance(value, (list, tuple)):
+                return ()
+        return _key(value)
+
     columns: dict[str, dict[Any, list[Any]]] = {}
     ignored: set[str] = set()
     for (index, keys), (_, present, value) in zip(ops, changes, strict=True):
@@ -92,10 +103,16 @@ def _collision_groups(
         if not keys:
             return [[i for i, (row, _) in enumerate(ops) if row not in fixed]]
         key, row = keys[0], rows[index]
-        if len(keys) != 1 or not present or not isinstance(row, dict) or key not in row:
+        if (
+            not isinstance(row, dict)
+            or key not in row
+            or (len(keys) == 1 and not present)
+        ):
             ignored.add(key)
             continue
-        old, new = _key(row[key]), _key(value)
+        if len(keys) > 1:
+            continue
+        old, new = label_value(key, row[key]), label_value(key, value)
         links = columns.setdefault(key, {})
         links.setdefault(old, []).append(new)
         links.setdefault(new, []).append(old)
@@ -124,7 +141,11 @@ def _collision_groups(
             if isinstance(row, dict):
                 for key, item in row.items():
                     if key not in ignored:
-                        stable.add(classes.setdefault((key, _key(item)), len(classes)))
+                        stable.add(
+                            classes.setdefault(
+                                (key, label_value(key, item)), len(classes)
+                            )
+                        )
             group = groups.setdefault(frozenset(stable), [])
             previous = index
         group.append(i)

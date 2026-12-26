@@ -27,6 +27,44 @@
       "patches": [["/profile/optional", "ready"]]
     },
     {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 1,
+      "before": { "profile": { "rows": [{ "sku": "Coffee" }] } },
+      "viaRoot": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "input", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/3/sku" } } },
+          {
+            "key": "list2", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
+              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
+            ] }]
+          }
+        ] }]
+      },
+      "unsafe": { "profile": { "rows": [{ "sku": "Coffee" }] } },
+      "unsafeRoot": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          {
+            "key": "list", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/other", "nodes": [
+              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
+            ] }]
+          },
+          {
+            "key": "save", "component": "Button",
+            "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/detail" } } } } },
+            "slots": [{ "kind": "single", "path": "/child", "nodes": [
+              { "key": "ok", "component": "Text", "props": { "text": "Save" } }
+            ] }]
+          }
+        ] }]
+      },
+      "retry": { "profile": { "rows": [{ "sku": "Coffee" }], "optional": "ready" } },
+      "patches": [["/profile/optional", "ready"]]
+    },
+    {
       "source": "edit a sibling column",
       "loading": 1,
       "before": { "rows": [{ "name": "Amy" }] },
@@ -1026,6 +1064,23 @@
         ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1],
         ["/rows/2/a", 3], ["/rows/3/a", 5], ["/rows/4/a", 7], ["/rows/5/a", 9],
         ["/rows/6/a", 11], ["/rows/7/a", 13], ["/rows/8/a", 15], ["/rows/9/a", 17]
+      ]
+    },
+    {
+      "before": [
+        { "a": 0, "b": 0 }, { "a": 1, "b": 1 },
+        { "a": { "n": 2 }, "b": 1 }, { "a": { "n": 4 }, "b": 1 }, { "a": { "n": 6 }, "b": 1 }, { "a": { "n": 8 }, "b": 1 },
+        { "a": { "n": 10 }, "b": 1 }, { "a": { "n": 12 }, "b": 1 }, { "a": { "n": 14 }, "b": 1 }, { "a": { "n": 16 }, "b": 1 }
+      ],
+      "after": [
+        { "a": 1, "b": 1 }, { "a": 1, "b": 0 },
+        { "a": { "n": 3 }, "b": 1 }, { "a": { "n": 5 }, "b": 1 }, { "a": { "n": 7 }, "b": 1 }, { "a": { "n": 9 }, "b": 1 },
+        { "a": { "n": 11 }, "b": 1 }, { "a": { "n": 13 }, "b": 1 }, { "a": { "n": 15 }, "b": 1 }, { "a": { "n": 17 }, "b": 1 }
+      ],
+      "patches": [
+        ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1],
+        ["/rows/2/a/n", 3], ["/rows/3/a/n", 5], ["/rows/4/a/n", 7], ["/rows/5/a/n", 9],
+        ["/rows/6/a/n", 11], ["/rows/7/a/n", 13], ["/rows/8/a/n", 15], ["/rows/9/a/n", 17]
       ]
     }
   ],

@@ -174,14 +174,35 @@ impl Plan<'_> {
 }
 
 // In each column, connect old and new values. Each row stays in the
-// same component after any subset of writes. Omit columns whose shape
-// or nested contents can change in stages.
+// same component after any subset of writes. Omit columns that can
+// appear or disappear.
 fn collision_groups(
     rows: &[Value],
     changes: &[Change],
     ops: &[Operation],
     fixed: &[bool],
 ) -> Vec<Vec<usize>> {
+    // Nested writes may change contents in stages or create an object
+    // from null. Still distinguish containers from scalars in that column.
+    let nested: HashSet<_> = ops
+        .iter()
+        .filter(|op| !fixed[op.index] && op.keys.len() > 1)
+        .map(|op| op.keys[0].as_str())
+        .collect();
+    let object = Value::Object(Default::default());
+    let array = Value::Array(Vec::new());
+    fn label_value<'a>(
+        value: &'a Value,
+        nested: bool,
+        object: &'a Value,
+        array: &'a Value,
+    ) -> &'a Value {
+        match value {
+            Value::Null | Value::Object(_) if nested => object,
+            Value::Array(_) if nested => array,
+            _ => value,
+        }
+    }
     let mut columns: HashMap<&str, HashMap<Value, Vec<Value>>> = HashMap::new();
     let mut ignored = HashSet::new();
     for (op, change) in ops.iter().zip(changes) {
@@ -191,12 +212,20 @@ fn collision_groups(
         let Some(key) = op.keys.first() else {
             return vec![(0..ops.len()).filter(|&i| !fixed[ops[i].index]).collect()];
         };
-        let old = rows[op.index].get(key);
-        let Some((old, mut new)) = old.zip(change.value.clone()).filter(|_| op.keys.len() == 1)
-        else {
+        let Some(old) = rows[op.index].get(key) else {
             ignored.insert(key);
             continue;
         };
+        if op.keys.len() > 1 {
+            continue;
+        }
+        let Some(new) = &change.value else {
+            ignored.insert(key);
+            continue;
+        };
+        let container = nested.contains(key.as_str());
+        let old = label_value(old, container, &object, &array);
+        let mut new = label_value(new, container, &object, &array).clone();
         normalize(&mut new);
         let links = columns.entry(key).or_default();
         links.entry(old.clone()).or_default().push(new.clone());
@@ -231,6 +260,8 @@ fn collision_groups(
             if let Some(row) = rows[index].as_object() {
                 for (key, value) in row {
                     if !ignored.contains(key) {
+                        let value =
+                            label_value(value, nested.contains(key.as_str()), &object, &array);
                         let label = classes.len();
                         stable.push(*classes.entry((key.as_str(), value)).or_insert(label));
                     }

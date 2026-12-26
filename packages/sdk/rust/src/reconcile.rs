@@ -16,6 +16,8 @@ struct Owner {
 }
 
 type Chain = Vec<Owner>;
+// Distinct screens can mount different owners at different endpoints.
+type SparseRanges = BTreeMap<String, BTreeMap<String, BTreeSet<usize>>>;
 
 // The SDK knows which declarations may still read a draft, not its value.
 #[derive(Clone, Default)]
@@ -23,7 +25,7 @@ struct InputHistory {
     paths: BTreeSet<String>,
     rows: BTreeSet<String>,
     // A sparse write to n mounts [length, n) with the same relative fields.
-    ranges: BTreeMap<String, BTreeMap<String, usize>>,
+    ranges: SparseRanges,
     // Absolute bindings can outlive the template rows that supplied them.
     owners: BTreeMap<String, BTreeSet<Chain>>,
 }
@@ -446,6 +448,8 @@ fn protect_inputs(
     }
     // Visit only addressed gaps and newly declared rows. One missing row
     // represents the remainder of a submitted sparse range.
+    let mut parents = BTreeSet::new();
+    let mut gap_sources = Vec::new();
     let mut candidates = inputs.paths.clone();
     for (collection, fields) in &inputs.ranges {
         let start = before
@@ -457,21 +461,36 @@ fn protect_inputs(
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         let whole = submits_path(&reads, collection);
-        for (suffix, &end) in fields {
+        for (suffix, ends) in fields {
+            let end = *ends.last().unwrap();
+            let mut first = end;
+            let mut include = |i| {
+                let row = format!("{collection}/{i}");
+                let field = format!("{row}{suffix}");
+                if (whole || read_parents.contains(field.as_str()) || submits_path(&reads, &field))
+                    && after.pointer(&field).is_none()
+                {
+                    candidates.insert(field);
+                    parents.insert(row);
+                    first = first.min(i);
+                }
+            };
             if whole {
-                candidates
-                    .extend((start..stop.min(end)).map(|i| format!("{collection}/{i}{suffix}")));
-                if stop < end {
-                    candidates.insert(format!("{collection}/{}{suffix}", end - 1));
+                (start..stop.min(end)).for_each(&mut include);
+                if start.max(stop) < end {
+                    include(start.max(stop));
                 }
             }
             if let Some(requested) = indices.get(collection.as_str()) {
-                candidates.extend(
-                    requested
-                        .iter()
-                        .filter(|&&i| i >= start && i < end)
-                        .map(|i| format!("{collection}/{i}{suffix}")),
-                );
+                for &i in requested.range(start..).take_while(|&&i| i < end) {
+                    include(i);
+                }
+            }
+            // The first protected gap intersects every relevant range.
+            // Check each endpoint's owners once, not once per gap.
+            for endpoint in ends.range(first + 1..) {
+                let source = format!("{collection}/{endpoint}");
+                gap_sources.push((format!("{source}{suffix}"), source));
             }
         }
     }
@@ -492,71 +511,47 @@ fn protect_inputs(
                 })
         })
     };
-    let mut parents = BTreeSet::new();
+    let protect_owners =
+        |parents: &mut BTreeSet<String>, path: &str, source: Option<&str>| -> Result<()> {
+            for chain in inputs.owners.get(path).into_iter().flatten() {
+                // The addressed gap replaces the endpoint row. Keep outer owners.
+                let owners = if let Some(row) = source {
+                    let Some((last, outer)) = chain.split_last() else {
+                        continue;
+                    };
+                    if last.row != row {
+                        continue;
+                    }
+                    outer
+                } else {
+                    chain.as_slice()
+                };
+                if chain.iter().any(rebound) {
+                    return Err(Error::Declaration(
+                        "replacement would rebind an input".into(),
+                    ));
+                }
+                for owner in owners {
+                    let row = &owner.row;
+                    parents.insert(row.clone());
+                    parents.extend(
+                        row.match_indices('/')
+                            .skip(1)
+                            .map(|(i, _)| row[..i].to_owned()),
+                    );
+                }
+            }
+            Ok(())
+        };
+    for (path, source) in gap_sources {
+        protect_owners(&mut parents, &path, Some(&source))?;
+    }
     for path in candidates {
         if !optional_equal(before.pointer(&path), after.pointer(&path)) {
             continue;
         }
         parents.insert(String::new());
-        let mut protect = |owner: &Owner, row: &str| -> Result<()> {
-            if rebound(owner) {
-                return Err(Error::Declaration(
-                    "replacement would rebind an input".into(),
-                ));
-            }
-            parents.insert(row.to_owned());
-            parents.extend(
-                row.match_indices('/')
-                    .skip(1)
-                    .map(|(i, _)| row[..i].to_owned()),
-            );
-            Ok(())
-        };
-        for owner in inputs.owners.get(&path).into_iter().flatten().flatten() {
-            protect(owner, &owner.row)?;
-        }
-        // The endpoint mounted the same relative editor. Substitute only
-        // the addressed row, retaining the rest of the ownership chain.
-        if !inputs.ranges.is_empty() {
-            for row in path
-                .match_indices('/')
-                .skip(1)
-                .map(|(i, _)| &path[..i])
-                .chain(std::iter::once(path.as_str()))
-            {
-                let Some((collection, index)) = array_row(row) else {
-                    continue;
-                };
-                let suffix = &path[row.len()..];
-                let Some(&end) = inputs
-                    .ranges
-                    .get(collection)
-                    .and_then(|fields| fields.get(suffix))
-                else {
-                    continue;
-                };
-                if index >= end || before.pointer(row).is_some() {
-                    continue;
-                }
-                let source = format!("{collection}/{end}");
-                for chain in inputs
-                    .owners
-                    .get(&format!("{source}{suffix}"))
-                    .into_iter()
-                    .flatten()
-                {
-                    let Some((last, outer)) = chain.split_last() else {
-                        continue;
-                    };
-                    if last.row == source {
-                        for owner in outer {
-                            protect(owner, &owner.row)?;
-                        }
-                        protect(last, row)?;
-                    }
-                }
-            }
-        }
+        protect_owners(&mut parents, &path, None)?;
         for (i, _) in path.match_indices('/').skip(1) {
             let parent = &path[..i];
             if indexed_below(&path, parent)
@@ -609,7 +604,13 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
                 .flatten()
                 .flat_map(|owner| [&owner.row, &owner.template, &owner.base]),
         )
-        .chain(inputs.ranges.values().flat_map(|fields| fields.keys()))
+        .chain(
+            inputs
+                .ranges
+                .values()
+                .flatten()
+                .flat_map(|(suffix, ends)| std::iter::repeat_n(suffix, ends.len())),
+        )
         .enumerate()
     {
         size += key.len();
@@ -625,7 +626,7 @@ fn input_paths(
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     data: &Value,
     inherited: &BTreeSet<String>,
-    ranges: &mut BTreeMap<String, BTreeMap<String, usize>>,
+    ranges: &mut SparseRanges,
 ) -> Result<Bindings> {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -683,8 +684,8 @@ fn input_paths(
                             .entry(collection.to_owned())
                             .or_default()
                             .entry(binding[base.len()..].to_owned())
-                            .and_modify(|end| *end = (*end).max(index))
-                            .or_insert(index);
+                            .or_default()
+                            .insert(index);
                     }
                 }
             }

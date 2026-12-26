@@ -29,7 +29,8 @@ type Template = {
 interface InputHistory {
   paths: Set<string>;
   rows: Set<string>;
-  ranges: Map<string, Map<string, number>>;
+  // Distinct screens can mount different owners at different endpoints.
+  ranges: Map<string, Map<string, Set<number>>>;
   // Absolute bindings can outlive the template rows that supplied them.
   owners: Map<string, Map<string, Owner[]>>;
 }
@@ -213,8 +214,10 @@ function inputPaths(
           if (row.index > start) {
             const suffix = bound.slice(base.length);
             const fields =
-              history.ranges.get(row.collection) ?? new Map<string, number>();
-            fields.set(suffix, Math.max(row.index, fields.get(suffix) ?? 0));
+              history.ranges.get(row.collection) ??
+              new Map<string, Set<number>>();
+            const ends = fields.get(suffix) ?? new Set<number>();
+            fields.set(suffix, ends.add(row.index));
             history.ranges.set(row.collection, fields);
           }
         }
@@ -299,8 +302,7 @@ function protectInputs(
   data: JsonObject,
 ) {
   const inputs = emptyInputs();
-  for (const [path, fields] of previous.inputs.ranges)
-    inputs.ranges.set(path, new Map(fields));
+  inputs.ranges = structuredClone(previous.inputs.ranges);
   for (const [path, rows] of previous.inputs.owners)
     inputs.owners.set(path, new Map(rows));
   const old = inputPaths(
@@ -331,24 +333,6 @@ function protectInputs(
       }
     }
   }
-  const candidates = new Set(inputs.paths);
-  for (const [collection, fields] of inputs.ranges) {
-    const rows = lookup(previous.data, collection);
-    const start = Array.isArray(rows) ? rows.length : 0;
-    const next = lookup(data, collection);
-    const whole = submitsPath(reads, collection);
-    for (const [suffix, end] of fields) {
-      const include = (index: number) =>
-        candidates.add(collection + '/' + index + suffix);
-      if (whole) {
-        if (Array.isArray(next))
-          for (let i = start; i < Math.min(next.length, end); i++) include(i);
-        if (!Array.isArray(next) || next.length < end) include(end - 1);
-      }
-      for (const index of indices.get(collection) ?? [])
-        if (index >= start && index < end) include(index);
-    }
-  }
   const rebound = ({ template, base, row }: Owner) => {
     const edges = scopes.get(template)?.templates;
     const collection = row.slice(0, row.lastIndexOf('/'));
@@ -357,41 +341,61 @@ function protectInputs(
       !edges.some(([, path]) => resolve(base, path) === collection)
     );
   };
-  function* ownersFor(path: string) {
-    yield* inputs.owners.get(path)?.values() ?? [];
-    if (!inputs.ranges.size) return;
-    // Substitute only the endpoint's row. Retain every enclosing template.
-    for (const row of [...ancestorsOf(path), path]) {
-      const position = arrayRow(row);
-      if (!position) continue;
-      const suffix = path.slice(row.length);
-      const end = inputs.ranges.get(position.collection)?.get(suffix);
-      if (
-        end === undefined ||
-        position.index >= end ||
-        lookup(previous.data, row) !== undefined
-      )
-        continue;
-      const source = position.collection + '/' + end;
-      for (const chain of inputs.owners.get(source + suffix)?.values() ?? []) {
-        const last = chain.at(-1);
-        if (last?.row === source)
-          yield [...chain.slice(0, -1), { ...last, row }];
-      }
-    }
-  }
   const parents = new Set<string>();
-  function protect(path: string) {
-    if (!equal(lookup(previous.data, path), lookup(data, path))) return;
-    parents.add('');
-    for (const chain of ownersFor(path)) {
+  function protectOwners(path: string, source?: string) {
+    for (const chain of inputs.owners.get(path)?.values() ?? []) {
+      if (source !== undefined && chain.at(-1)?.row !== source) continue;
       if (chain.some(rebound))
         throw new DeclarationError('replacement would rebind an input');
-      for (const { row } of chain) {
+      // The addressed gap replaces the endpoint row. Keep outer owners.
+      for (const { row } of source === undefined ? chain : chain.slice(0, -1)) {
         parents.add(row);
         for (const parent of ancestorsOf(row)) parents.add(parent);
       }
     }
+  }
+  const candidates = new Set(inputs.paths);
+  for (const [collection, fields] of inputs.ranges) {
+    const rows = lookup(previous.data, collection);
+    const start = Array.isArray(rows) ? rows.length : 0;
+    const next = lookup(data, collection);
+    const whole = submitsPath(reads, collection);
+    for (const [suffix, ends] of fields) {
+      const end = Math.max(...ends);
+      let first = end;
+      const include = (index: number) => {
+        const row = collection + '/' + index;
+        const field = row + suffix;
+        if (
+          (whole || readParents.has(field) || submitsPath(reads, field)) &&
+          lookup(data, field) === undefined
+        ) {
+          candidates.add(field);
+          parents.add(row);
+          first = Math.min(first, index);
+        }
+      };
+      if (whole) {
+        const stop = Array.isArray(next) ? next.length : 0;
+        for (let i = start; i < Math.min(stop, end); i++) include(i);
+        // The first missing row intersects every remaining range.
+        if (Math.max(start, stop) < end) include(Math.max(start, stop));
+      }
+      for (const index of indices.get(collection) ?? [])
+        if (index >= start && index < end) include(index);
+      // The first protected gap intersects every relevant range.
+      // Check each endpoint's owners once, not once per gap.
+      for (const endpoint of ends) {
+        if (first >= endpoint) continue;
+        const source = collection + '/' + endpoint;
+        protectOwners(source + suffix, source);
+      }
+    }
+  }
+  function protect(path: string) {
+    if (!equal(lookup(previous.data, path), lookup(data, path))) return;
+    parents.add('');
+    protectOwners(path);
     for (const parent of ancestorsOf(path)) {
       if (
         indexedBelow(path, parent) &&
@@ -465,7 +469,8 @@ function finishInputs(
         charge(base);
       }
   for (const fields of inputs.ranges.values())
-    for (const suffix of fields.keys()) charge(suffix);
+    for (const [suffix, ends] of fields)
+      for (let i = 0; i < ends.size; i++) charge(suffix);
 }
 
 function dataDiff(
