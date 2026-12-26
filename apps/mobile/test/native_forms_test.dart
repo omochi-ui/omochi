@@ -1107,6 +1107,190 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final (key, change) in [
+    ('a', 'same'),
+    ('a/~', 'same'),
+    ('1', 'lower max'),
+    ('0', 'insert before'),
+  ]) {
+    testWidgets('restore time by displayed map index for $key ($change)', (
+      tester,
+    ) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      final segment = key.replaceAll('~', '~0').replaceAll('/', '~1');
+      final path = '/items/$segment/time';
+      const initial = '09:00:00Z';
+      const edited = '17:00:00Z';
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'Column',
+                'children': ['rows', 'save'],
+              },
+              {
+                'id': 'rows',
+                'component': 'List',
+                'children': {'componentId': 'time', 'path': '/items'},
+              },
+              {
+                'id': 'time',
+                'component': 'DateTimeInput',
+                'value': {'@path': 'time'},
+                'enableDate': false,
+                'enableTime': true,
+                'max': {
+                  '@call': 'pluralize',
+                  'args': {
+                    'value': {'@call': '@index', 'args': <String, dynamic>{}},
+                    'zero': {'@path': '/limit'},
+                    'other': change == 'lower max' ? '18:00:00Z' : '12:00:00Z',
+                  },
+                },
+              },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': path},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'items': {
+                if (fresh && change == 'insert before')
+                  'new': {'time': initial},
+                key: {'time': initial},
+              },
+              'limit': fresh && change == 'lower max'
+                  ? '12:00:00Z'
+                  : '18:00:00Z',
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      await pickTime(tester, hour: 17, minute: 0);
+      expect(hub.contextForSurface(counterId).dataModel.get(path), edited);
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      final restore = change == 'same';
+      expect(hub.canRestore(counterId), restore);
+      expect(hub.skippedDrafts(counterId), restore ? isEmpty : [path]);
+      hub.reviewInput(counterId, restore: restore);
+      await _mount(tester, hub);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        client.scope!.actions.single['action']['context']['input'],
+        restore ? edited : initial,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
+  test('crossed date limits leave no valid selection', () {
+    final date = WallClock(
+      '2026-12-22',
+      enableDate: true,
+      time: false,
+      min: '2026-12-24',
+      max: '2026-12-23',
+    );
+    expect(date.inRange, isFalse);
+    expect(date.combine(DateTime.utc(2026, 12, 28), 0, 0), isNull);
+    for (final (min, max) in [
+      ('2026-12-24', '2026-12-23'),
+      ('2026-12-24T00:00:00Z', '2026-12-23'),
+      ('2026-12-24', '2026-12-23T23:59:59Z'),
+      ('2026-12-22T10:00:00.0000002Z', '2026-12-22T10:00:00.0000001Z'),
+    ]) {
+      final clock = WallClock(
+        '2026-12-22T09:00:00Z',
+        enableDate: true,
+        time: true,
+        min: min,
+        max: max,
+      );
+      expect(clock.inRange, isFalse);
+      expect(clock.combine(DateTime.utc(2026, 12, 28), 17, 0), isNull);
+    }
+  });
+
+  testWidgets(
+    'crossed date limits block restoration and disable the picker until corrected',
+    (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      const original = '2026-12-22T09:00:00Z';
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'DateTimeInput',
+                'value': {'@path': '/time'},
+                'enableDate': true,
+                'enableTime': true,
+                'min': {'@path': '/lower'},
+                'max': '2026-12-23',
+              },
+            ],
+            data: {
+              'time': original,
+              'lower': fresh ? '2026-12-24' : '2026-12-21',
+            },
+          ),
+        );
+      }
+
+      replay(false);
+      await _mount(tester, hub);
+      await pickTime(tester, hour: 17, minute: 0, date: true);
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      replay(true);
+      expect(hub.canRestore(counterId), isFalse);
+      expect(hub.skippedDrafts(counterId), ['/time']);
+      hub.reviewInput(counterId, restore: false);
+      await _mount(tester, hub);
+      await tester.tap(find.byIcon(modern.Icons.calendar_today));
+      await tester.pumpAndSettle();
+      expect(find.byType(modern.DatePickerDialog), findsNothing);
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/time'), original);
+      client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/lower',
+          'value': '2026-12-21',
+        },
+      });
+      await tester.pumpAndSettle();
+      await pickTime(tester, hour: 12, minute: 0, date: true);
+      expect(model.get('/time'), '2026-12-22T12:00:00Z');
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    },
+  );
+
   test('sub-microsecond limits apply even when the displayed minute stays unchanged', () {
     final day = DateTime.utc(2026, 12, 21);
     for (final lower in [true, false]) {

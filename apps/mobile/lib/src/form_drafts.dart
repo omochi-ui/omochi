@@ -620,10 +620,26 @@ class FormDrafts {
 
   bool _validTime(core.SurfaceModel surface, core.DataModel model, _Edit edit) {
     final props = surface.componentsModel.get(edit.component)!.properties;
+    final base = edit.binding.base;
+    int? index;
+    if (base != '/') {
+      final split = base.lastIndexOf('/');
+      final rows = model.get(base.substring(0, split));
+      if (rows is Map) {
+        // DataContext otherwise treats a numeric map key as an array index.
+        final key = base.substring(split + 1);
+        index = mapTemplateSegments(rows).indexed
+            .where((entry) => entry.$2 == key)
+            .firstOrNull
+            ?.$1;
+        if (index == null) return false;
+      }
+    }
     final context = core.DataContext(
       model,
       surface.resolveCatalog(null).invoke,
-      edit.binding.base,
+      base,
+      index: index,
       protocolVersion: core.A2uiProtocolVersion.v1_0,
       invokerForCatalog: (id) => surface.resolveCatalog(id).invoke,
     );
