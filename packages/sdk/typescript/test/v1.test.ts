@@ -3,7 +3,15 @@ import { A2uiSnapshot } from '../src/node/snapshot.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from '@omochi-ui/core/testing';
-import { Action, BASIC_CATALOG, DeclarationError, UI } from '../src/index.js';
+import {
+  Action,
+  BASIC_CATALOG,
+  CapabilityError,
+  DeclarationError,
+  UI,
+  mergeObjects,
+  MERGE_OBJECTS_CAPABILITY,
+} from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
@@ -239,6 +247,46 @@ test('validate the final props and detach them from later writes', () => {
   assert.deepEqual(props.accessibility, { hidden: { path: '/$local/hidden' } });
 });
 
+test('merged check conditions preserve reference owners and require the merge capability', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const status = ui.local('status', { valid: true });
+  const condition = mergeObjects(status.value(), { message: 'x' });
+  ui.textField('name', { label: 'Name', checks: [{ condition }] });
+  const declaration = ui.build();
+  assert.deepEqual(declaration.requiredCapabilities, [
+    MERGE_OBJECTS_CAPABILITY,
+  ]);
+  assert.throws(
+    () => new Reconciler([], '1.0').render(declaration),
+    CapabilityError,
+  );
+  const messages = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0').render(
+    declaration,
+  );
+  const update = messages[1]!.updateComponents as { components: JsonValue[] };
+  assert.deepEqual(
+    (update.components[0] as Record<string, JsonValue>)['@checks'],
+    [
+      {
+        condition: {
+          '@call': 'omochiMergeObjects',
+          args: {
+            objects: [{ '@path': '/$local/status' }, { message: 'x' }],
+          },
+        },
+      },
+    ],
+  );
+
+  const other = new UI('other', BASIC_CATALOG);
+  other.local('status', { valid: false });
+  other.textField('name', {
+    label: 'Name',
+    checks: [{ condition: mergeObjects(condition, { code: 'INVALID' }) }],
+  });
+  assert.throws(() => other.build(), /another render/);
+});
+
 test('check bindings accept raw paths, booleans and structured validation results', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const ok = ui.local('ok', true);
@@ -312,6 +360,46 @@ test('direct TextField declarations require a value', () => {
   // @ts-expect-error Direct declarations must provide the binding or initial value.
   const missing: import('../src/catalog.js').TextFieldProps = { label: 'A' };
   assert.equal(missing.value, undefined);
+});
+
+test('a missing slot index is rejected before a JSON round trip or diff commit', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const render = (index: number) =>
+    r.render({
+      ...declaration,
+      root: {
+        key: 'root',
+        component: 'Column',
+        props: {},
+        slots: [
+          {
+            kind: 'single',
+            path: '/children/' + index,
+            nodes: [{ key: 'a', component: 'Text', props: { text: 'A' } }],
+          },
+        ],
+      },
+    });
+  assert.throws(() => render(1), DeclarationError);
+  const messages = render(0);
+  const snapshot = new A2uiSnapshot();
+  for (const message of JSON.parse(JSON.stringify(messages)))
+    snapshot.apply(message);
+  assert.deepEqual(render(0), []);
+  const replay = snapshot.messages();
+  const children = new Array(2);
+  children[1] = 'x61';
+  assert.throws(() =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [{ id: 'root', component: 'Column', children }],
+      },
+    }),
+  );
+  assert.deepEqual(snapshot.messages(), replay);
 });
 
 test('a rejected Basic declaration leaves the pending data change for retry', () => {

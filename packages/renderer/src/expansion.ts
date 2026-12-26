@@ -1,5 +1,6 @@
 import { currentAction, renewButtons } from './expressions.js';
-import { draftsFor } from './drafts.js';
+import { templateRows } from './templates.js';
+import { draftsFor, pointer } from './drafts.js';
 import {
   DataContext,
   DataModel,
@@ -149,13 +150,13 @@ export function validateExpansion<T extends ComponentApi>(
           return;
         }
         model ??= candidate();
-        const base = new DataContext(model, path).nested(value.path);
-        onTemplate?.(base.path === '/' ? '' : base.path);
-        const rows = model.get<unknown>(base.path);
-        if (Array.isArray(rows)) {
-          for (let i = 0; i < rows.length; i++)
-            visit(value.componentId, base.resolvePath(String(i)));
-        }
+        const modern = surface.protocolVersion === '1.0';
+        const resolved = new DataContext(model, path).resolvePath(value.path);
+        const base = modern ? pointer(resolved) : resolved;
+        onTemplate?.(base === '/' ? '' : base);
+        const rows = model.get<unknown>(base || '/');
+        for (const row of templateRows(base, rows, modern))
+          visit(value.componentId, row);
       }
     }
     forEachChild(props, extractRefFields(api.schema, options), child);

@@ -5,6 +5,35 @@ import {
   type ScopedValuesComponentMap,
 } from './catalog.js';
 
+type Options = PanelProps['options'];
+const validCall: Options['expression'] = {
+  call: 'getName',
+  args: {},
+  returnType: 'string',
+};
+const forbiddenCall: Options['expression'] = {
+  // @ts-expect-error Both branches must enforce their own SDK key constraint.
+  call: 'invalid',
+  args: {},
+  returnType: 'string',
+};
+// @ts-expect-error A binding shares the union with calls but excludes other paths.
+const forbiddenPath: Options['expression'] = { path: '/bad' };
+// @ts-expect-error Narrowing to objects still restricts the selected binding.
+const forbiddenNarrowed: Options['narrowed'] = { path: '/bad' };
+const forbiddenItem: Options['choice'] = {
+  mode: 'b',
+  // @ts-expect-error Project the item constraint through either object branch.
+  items: [{ path: '/bad' }],
+};
+void [
+  validCall,
+  forbiddenCall,
+  forbiddenPath,
+  forbiddenNarrowed,
+  forbiddenItem,
+];
+
 const ui = new UI<ScopedValuesComponentMap>('main', SCOPEDVALUES);
 const binding = { path: '/name' } satisfies PanelProps['binding'];
 const summary: PanelProps['summary'] = {
@@ -51,6 +80,9 @@ ui.component('Panel', {
   summary,
   maybe: null,
   options: {
+    choice: { mode: 'a', items: [binding] },
+    narrowed: binding,
+    expression: validCall,
     dictionary: { chosen: binding },
     either: { path: '/a' },
     'pick.*~': [{ path: '/nested' }],

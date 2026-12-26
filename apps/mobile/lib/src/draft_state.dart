@@ -20,7 +20,12 @@ typedef DraftChange = ({
   Set<String> requires,
   int size,
 });
-typedef DraftPlan = ({Json data, DraftState state, bool rebuild});
+typedef DraftPlan = ({
+  Json data,
+  DraftState state,
+  bool rebuild,
+  Set<String> ambiguous,
+});
 
 String draftPath(String path) =>
     path.split('/').where((s) => s.isNotEmpty).map((s) => '/$s').join();
@@ -175,27 +180,42 @@ class DraftState {
   DraftPlan _plan(
     core.DataModel server,
     Map<String, DraftChange> edits,
-    Json? data,
-  ) {
-    if (data == null) _dropDependents(edits);
+    Json? data, {
+    Set<String> ambiguous = const {},
+  }) {
+    final rebuild = data == null;
+    if (rebuild) _dropDependents(edits);
     if (edits.values.fold(0, (sum, edit) => sum + edit.size) > maxSize) {
       throw core.A2uiDataError('Form edit limit exceeded');
     }
-    final rebuild = data == null;
-    if (data == null) {
-      // Recompose only when a write invalidated other paths. One pass over
-      // disjoint active fields, regardless of the number of past edits.
+    while (data == null) {
       final projection = core.DataModel(server.get('/'));
       try {
         for (final entry in edits.entries) {
           projection.set(entry.key, entry.value.value);
         }
-        data = Map<String, dynamic>.from(projection.get('/') as Map);
+        // A child edit can create its owning row. Recheck the projected
+        // rows after any rollback, including rows created by removed edits.
+        final count = edits.length;
+        edits.removeWhere(
+          (_, change) =>
+              change.owners.any((owner) => !projection.hasPath(owner.row)),
+        );
+        if (edits.length == count) {
+          data = Map<String, dynamic>.from(projection.get('/') as Map);
+        } else {
+          _dropDependents(edits);
+        }
       } finally {
         projection.dispose();
       }
     }
-    return (data: data, state: DraftState._(server, edits), rebuild: rebuild);
+    return (
+      data: data,
+      state: DraftState._(server, edits),
+      rebuild: rebuild,
+      ambiguous: ambiguous,
+    );
   }
 
   // Approved edits already contain their final owners and dependencies.
@@ -380,23 +400,38 @@ class DraftState {
         rebuild = true;
       }
     }
-    return _plan(server, edits, rebuild ? null : data);
+    return _plan(server, edits, rebuild ? null : data, ambiguous: ambiguous);
   }
 }
 
-final _versions = Expando<core.Signal<int>>();
-core.Signal<int> _version(core.DataModel model) =>
-    _versions[model] ??= core.signal(0);
-int draftVersion(core.DataModel model) => _version(model).value;
-void Function() watchDraftVersion(core.DataModel model, void Function() check) {
-  final version = _version(model);
-  final initial = version.peek();
-  return version.subscribe((next) {
-    if (next != initial) check();
-  });
+class _DraftVersion {
+  final number = core.signal(0);
+  final watchers = <void Function(Set<String>)>{};
 }
 
-void advanceDraftVersion(core.DataModel model) {
+final _versions = Expando<_DraftVersion>();
+_DraftVersion _version(core.DataModel model) =>
+    _versions[model] ??= _DraftVersion();
+int draftVersion(core.DataModel model) => _version(model).number.value;
+bool hasDraftWatchers(core.DataModel model) =>
+    _versions[model]?.watchers.isNotEmpty ?? false;
+
+void Function() watchDraftVersion(
+  core.DataModel model,
+  void Function(Set<String> ambiguous) check,
+) {
+  final watchers = _version(model).watchers..add(check);
+  return () => watchers.remove(check);
+}
+
+void advanceDraftVersion(
+  core.DataModel model, {
+  Set<String> ambiguous = const {},
+}) {
   final version = _version(model);
-  version.value = version.peek() + 1;
+  version.number.value = version.number.peek() + 1;
+  // Check each accepted change, even when two patches land before a frame.
+  for (final check in version.watchers) {
+    check(ambiguous);
+  }
 }

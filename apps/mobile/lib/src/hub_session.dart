@@ -310,7 +310,7 @@ class HubSession extends ChangeNotifier {
         throw FormatException(messages.errorInvalidServerMessage);
       }
       var renderMessage = j;
-      ({Json data, void Function() commit})? update;
+      FormUpdate? update;
       GatewaySurface? scope;
       if (_native?.usesScopedSurfaces == true) {
         scope = _native!.surfaceFor(id);
@@ -353,7 +353,11 @@ class HubSession extends ChangeNotifier {
                 : existing!.defaultCatalog!.id,
           );
           if (key == 'updateComponents') {
-            update = _drafts.planComponents(id, existing!.dataModel, validated);
+            update = _drafts.planComponents(
+              id,
+              () => renderer.model.getSurface(renderId)!.dataModel,
+              validated,
+            );
           }
           renderMessage = {
             ...renderMessage,
@@ -423,7 +427,10 @@ class HubSession extends ChangeNotifier {
       renderer.processMessages(prepareMessage(renderMessage));
       update?.commit();
       if (key == 'updateDataModel' || key == 'updateComponents') {
-        advanceDraftVersion(renderer.model.getSurface(renderId)!.dataModel);
+        advanceDraftVersion(
+          renderer.model.getSurface(renderId)!.dataModel,
+          ambiguous: update?.ambiguous ?? const {},
+        );
       }
       // Snapshot replay sends create, definitions, and the root model as
       // separate frames. An empty initial model still counts as received.

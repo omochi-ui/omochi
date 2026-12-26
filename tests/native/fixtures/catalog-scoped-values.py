@@ -18,6 +18,9 @@ ui.component(
     summary=summary,
     maybe=None,
     options={
+        "choice": {"mode": "a", "items": [binding]},
+        "narrowed": binding,
+        "expression": {"call": "getName", "args": {}, "returnType": "string"},
         "dictionary": {"chosen": binding},
         "either": {"path": "/a"},
         "pick.*~": [{"path": "/nested"}],
