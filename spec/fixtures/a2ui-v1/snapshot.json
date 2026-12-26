@@ -100,6 +100,10 @@
     ]
   } },
   "invalidRoots": [
+    { "key": "root", "component": "DateTimeInput", "props": { "value": "", "min": "yesterday" } },
+    { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "path": "/result/valid" } }, { "path": "/result" }] }, "returnType": "validationResult" } }
+    ] } },
     { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
       { "condition": { "call": "omochiMergeObjects", "args": { "objects": [] }, "returnType": "validationResult" } }
     ] } },
@@ -170,7 +174,11 @@
           "child": "item",
           "@checks": [
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/valid" } }, { "@path": "/result/info" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result~1valid" } }, { "@path": "/result" }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": true }, { "@path": "/result" }, { "@path": "/result/same/left" }, { "@path": "/result/same/right" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "." }, { "@path": "./" }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/extra" }, { "@path": "/extra" }, { "valid": true }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/ok" } }] } }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "required", "args": { "value": "a" } }] } } },
@@ -184,6 +192,21 @@
     }
   },
   "invalidComponents": [
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "yesterday" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "2026-02-29" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "2026-04-31T12:00:00Z" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "24:20:00Z" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "12:00:00+09:60" },
+    { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "12:00" },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/valid" } }, { "@path": "/result" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/other" }, { "@path": "/result/info" }, { "@path": "/other/info" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "valid": true }, { "@path": "/result/valid" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/" }, { "@path": "/result/child" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@path": "/result/valid" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "nested//valid" } }, { "@path": "nested/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/a~1b" }, "a/b": false }, { "@path": "/result/" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result" } }, { "@path": "/result/child" }] } } }] },
     { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result" } }, { "@path": "/result" }] } } }] },
     { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/" } }] } } }] },
     { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }, { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }] } }] } } }] },
@@ -407,6 +430,8 @@
     "updateComponents": {
       "surfaceId": "main",
       "components": [
+        { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "2026-01-01T12:00:00Z", "max": "2028-02-29" },
+        { "id": "time", "component": "DateTimeInput", "value": "", "min": "11:22:33.123456+09:00", "max": { "@path": "/latest" } },
         { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
         {
           "id": "save",
