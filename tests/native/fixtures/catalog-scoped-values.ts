@@ -27,6 +27,17 @@ const badEntry: PanelProps['options']['byName'] = {
 };
 // @ts-expect-error Ordinary data must keep the declared wire-looking key.
 const badData: PanelProps['checks'] = { path: '/literal' };
+type Dictionary = PanelProps['options']['dictionary'];
+// @ts-expect-error Required-only keys still use the dictionary value type.
+const badChosen: Dictionary = { chosen: 1 };
+// @ts-expect-error An undeclared key also requires a binding.
+const badExtra: Dictionary = { chosen: binding, extra: 2 };
+// @ts-expect-error A required dictionary key cannot be omitted.
+const badMissing: Dictionary = { extra: binding };
+const alternative: PanelProps['options']['either'] = { path: '/b' };
+// @ts-expect-error Both applicable alternatives restrict the SDK path.
+const badAlternative: PanelProps['options']['either'] = { path: '/c' };
+void [badChosen, badExtra, badMissing, alternative, badAlternative];
 void [maybe, badNull, badPath, badName, badNested, badEntry, badData];
 
 ui.component('Leaf', { key: 'a', text: 'A' });
@@ -39,7 +50,12 @@ ui.component('Panel', {
   binding,
   summary,
   maybe: null,
-  options: { 'pick.*~': [{ path: '/nested' }], byName: { chosen: summary } },
+  options: {
+    dictionary: { chosen: binding },
+    either: { path: '/a' },
+    'pick.*~': [{ path: '/nested' }],
+    byName: { chosen: summary },
+  },
   checks: { '@path': '/ordinary', path: '/literal' },
 });
 const messages = new Reconciler([], '1.0').render(

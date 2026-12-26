@@ -1,5 +1,6 @@
 //! Resolve the constraints on one SDK value before choosing an output language.
 use super::*;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Expression {
@@ -48,7 +49,7 @@ pub(super) enum Position<'a> {
 
 pub(super) struct Constraints<'a> {
     layers: Vec<&'a Value>,
-    alternatives: Vec<(&'static str, Vec<Branch<'a>>)>,
+    alternatives: Vec<(&'static str, Rc<[Branch<'a>]>)>,
     nullable: bool,
 }
 
@@ -111,7 +112,7 @@ impl<'a> Constraints<'a> {
         // objects defining it. Only a role common to every applicable branch
         // can determine the spelling of that outer constraint.
         for (keyword, choices) in &self.alternatives {
-            let projected: Vec<_> = choices
+            let projected: Rc<[_]> = choices
                 .iter()
                 .filter(|(schema, _)| match (position, known_type(schema)) {
                     (_, None) => true,
@@ -181,7 +182,8 @@ pub(super) fn child_constraints<'a>(
 pub(super) struct Field {
     pub(super) name: String,
     pub(super) required: bool,
-    pub(super) kind: Type,
+    // A required key with no named schema uses the dictionary default.
+    pub(super) kind: Option<Type>,
 }
 
 pub(super) enum Type {
@@ -238,6 +240,11 @@ impl Type {
                         }
                         let mut branch = Constraints::new(&[s]);
                         branch.layers.extend_from_slice(&scope.layers);
+                        // Preserve constraints shared by the other union groups
+                        // without materializing combinations of alternatives.
+                        branch
+                            .alternatives
+                            .extend(scope.alternatives.iter().cloned());
                         branch.nullable &= scope.nullable;
                         Self::parse(s, &branch)
                     })
@@ -290,14 +297,14 @@ impl Type {
                     fields.push(Field {
                         required: required.remove(&name),
                         name,
-                        kind,
+                        kind: Some(kind),
                     });
                 }
                 for name in required {
                     fields.push(Field {
                         name,
                         required: true,
-                        kind: Self::UNKNOWN,
+                        kind: None,
                     });
                 }
                 let extra = schema

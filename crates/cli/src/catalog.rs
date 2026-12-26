@@ -263,6 +263,7 @@ struct Resource<'a> {
 }
 
 struct Document<'a> {
+    parent: Option<&'a Document<'a>>,
     path: &'a Path,
     root_id: String,
     resources: BTreeMap<String, Resource<'a>>,
@@ -270,16 +271,26 @@ struct Document<'a> {
 
 impl<'a> Document<'a> {
     fn new(path: &'a Path, root: &'a Value) -> Result<Self> {
+        Self::index(path, root, None, None)
+    }
+
+    fn index(
+        path: &'a Path,
+        root: &'a Value,
+        parent: Option<&'a Self>,
+        retrieval_id: Option<String>,
+    ) -> Result<Self> {
         // Without an absolute $id, relative resource names start at the
         // retrieval URI. Nested names can then retain their parent directory.
         let file = url::Url::from_file_path(std::path::absolute(path)?)
             .map_err(|_| anyhow::anyhow!("invalid catalog path: {}", path.display()))?;
         let base = ResourceBase {
-            id: file.to_string(),
+            id: retrieval_id.unwrap_or_else(|| file.to_string()),
             local: file,
         }
         .nested(root["$id"].as_str().unwrap_or(""))?;
         let mut doc = Self {
+            parent,
             path,
             root_id: base.id.clone(),
             resources: BTreeMap::from([(
@@ -318,6 +329,15 @@ impl<'a> Document<'a> {
             }
         }
         Ok(doc)
+    }
+
+    // Vendored files can refer back to a resource bundled by a caller.
+    fn owner(&self, id: &str) -> Option<&Self> {
+        if self.resources.contains_key(id) {
+            Some(self)
+        } else {
+            self.parent?.owner(id)
+        }
     }
 
     // A pointer may enter a bundled resource and continue into one of its
@@ -387,8 +407,8 @@ impl<'a> Document<'a> {
             } else {
                 base.nested(file)?.id
             };
-            let (doc, id) = if self.resources.contains_key(&id) {
-                (self, id)
+            let (doc, id) = if let Some(owner) = self.owner(&id) {
+                (owner, id)
             } else if common_name(reference).is_some() {
                 return Ok(compose_reference(json!({"$ref": reference}), siblings));
             } else {
@@ -406,7 +426,7 @@ impl<'a> Document<'a> {
                     .canonicalize()
                     .with_context(|| format!("unresolved schema reference {reference}"))?;
                 external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
-                source = Document::new(&path, &external)?;
+                source = Document::index(&path, &external, Some(self), Some(id))?;
                 (&source, source.root_id.to_owned())
             };
             let (resolved, id, identity) = doc.target(id, fragment)?;
@@ -725,26 +745,27 @@ impl Type {
                         .map_or_else(|| "unknown".to_owned(), |kind| kind.render(lang))
                 ),
                 Ts => {
-                    let mut members = fields
-                        .iter()
-                        .map(|field| {
-                            format!(
-                                "{}{}: {}",
-                                quote(&field.name),
-                                if field.required { "" } else { "?" },
-                                field.kind.render(lang)
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    if let Some(extra) = extra {
-                        // An index signature includes the named keys too.
-                        let mut types = vec![extra.render(lang)];
-                        for field in fields {
-                            let value = field.kind.render(lang);
-                            if !types.contains(&value) {
-                                types.push(value);
-                            }
+                    let fallback = extra.as_ref().map(|kind| kind.render(lang));
+                    let mut types: Vec<_> = fallback.iter().cloned().collect();
+                    let mut members = Vec::new();
+                    for field in fields {
+                        let value = field
+                            .kind
+                            .as_ref()
+                            .map(|kind| kind.render(lang))
+                            .or_else(|| fallback.clone())
+                            .unwrap_or_else(|| "unknown".into());
+                        members.push(format!(
+                            "{}{}: {value}",
+                            quote(&field.name),
+                            if field.required { "" } else { "?" }
+                        ));
+                        // A TypeScript index signature includes the named keys too.
+                        if fallback.is_some() && !types.contains(&value) {
+                            types.push(value);
                         }
+                    }
+                    if fallback.is_some() {
                         if fields.iter().any(|f| !f.required) {
                             types.push("undefined".into());
                         }
