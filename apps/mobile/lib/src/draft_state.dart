@@ -141,11 +141,18 @@ class DraftState {
   ) {
     final path = draftPath(pointer);
     final edits = Map.of(changes);
-    final base = draftPath(source.base);
+    final canonical = draftPath(source.base);
+    final base = canonical.isEmpty ? '/' : canonical;
+    source = (
+      base: base,
+      component: source.component,
+      options: source.options,
+      eligible: source.eligible,
+    );
     var target = path;
     for (final key in changes.keys) {
       if ((_covers(path, key) || _covers(key, path)) &&
-          draftPath(changes[key]!.source.base) != base) {
+          changes[key]!.source.base != base) {
         throw core.A2uiDataError(
           'Conflicting row for a nested input',
           path: pointer,
