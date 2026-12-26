@@ -243,19 +243,22 @@ impl Panel {
             local,
             &state.settings,
         )?;
-        if kind == "updateComponents"
-            && let Some(old) = existing
-            && !surface.preserves_mounts(old)
-        {
-            surface
-                .discard_replaced_scopes(old, old.snapshot.data_model(id).unwrap_or(&json!({})))?;
-            surface = Surface::compile(
-                surface.snapshot,
-                surface.drafts,
-                state.next_generation,
-                surface.local,
-                &state.settings,
-            )?;
+        if let Some(old) = existing {
+            let remount = kind == "updateComponents" && !surface.preserves_mounts(old);
+            // A late data update may mount the first editor in a replacement
+            // list. Reconcile it before publishing its tree and callbacks.
+            let changed = (remount
+                || (!surface.drafts.is_empty() && !old.preserves_mounts(&surface)))
+                && surface.discard_replaced_scopes(old, id)?;
+            if remount || changed {
+                surface = Surface::compile(
+                    surface.snapshot,
+                    surface.drafts,
+                    state.next_generation,
+                    surface.local,
+                    &state.settings,
+                )?;
+            }
         }
         if surface.generation == state.next_generation {
             state.next_generation += 1;
@@ -430,7 +433,7 @@ impl PanelHandle {
             }
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
-            drafts = drafts.edit(confirmed, path, scope, s.input_template(key), &value)?;
+            drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if generation != s.generation {
                 drafts.prune_scopes(confirmed, &mut Default::default())?;
             }

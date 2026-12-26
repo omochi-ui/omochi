@@ -20,12 +20,21 @@ pub(super) struct Binding {
     pub scope: String,
 }
 
+// A layout wrapper can change between editing and confirmation. Identify
+// each enclosing template by its producer ID and containing row instead.
+#[derive(Clone, PartialEq, serde::Serialize)]
+pub(super) struct Template {
+    pub component: String,
+    pub scope: String,
+    pub path: String,
+}
+
 #[derive(Clone, serde::Serialize)]
 struct Edit {
     scope: String,
     // The editing list can disappear during confirmation and come back
     // bound to a different collection before it has any rows or inputs.
-    template: Option<String>,
+    templates: Vec<Template>,
     value: Value,
 }
 
@@ -265,20 +274,43 @@ impl Drafts {
     pub fn discard_rebound_inputs(
         &mut self,
         owners: &BTreeMap<&str, BTreeSet<&str>>,
-        templates: &std::collections::HashMap<String, String>,
-    ) {
+        templates: &BTreeMap<(&str, &str), &str>,
+    ) -> bool {
+        let before = self.edits.len();
         self.edits.retain(|path, edit| {
-            let Some((collection, _)) = edit.scope.rsplit_once('/') else {
+            if edit.scope.is_empty() {
                 return true;
-            };
+            }
             if let Some(mounted) = owners.get(path.as_str()) {
                 return mounted.contains(edit.scope.as_str());
             }
-            edit.template
-                .as_ref()
-                .and_then(|key| templates.get(key))
-                .is_none_or(|current| current == collection)
+            edit.templates.iter().all(|owner| {
+                templates
+                    .get(&(owner.component.as_str(), owner.scope.as_str()))
+                    .is_none_or(|current| *current == owner.path)
+            })
         });
+        self.edits.len() != before
+    }
+
+    // A row button can read a shared absolute field even when there is no
+    // editor in the row. A surface-level confirmation can still read it.
+    pub fn foreign_input(&self, path: &str, scope: &str) -> bool {
+        if scope.is_empty() || self.edits.is_empty() {
+            return false;
+        }
+        let foreign = |key: &str, edit: &Edit| {
+            !covers(&edit.scope, key) && !covers(&edit.scope, scope) && !covers(scope, &edit.scope)
+        };
+        // A context may read a field, a member of it, or the whole form.
+        std::iter::once(path)
+            .chain(path.match_indices('/').map(|(end, _)| &path[..end]))
+            .any(|key| self.edits.get(key).is_some_and(|edit| foreign(key, edit)))
+            || self
+                .edits
+                .range(format!("{path}/")..)
+                .take_while(|(key, _)| covers(path, key))
+                .any(|(key, edit)| foreign(key, edit))
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
@@ -291,7 +323,7 @@ impl Drafts {
         confirmed: &Value,
         path: &str,
         scope: &str,
-        template: Option<&str>,
+        templates: Vec<Template>,
         value: &Value,
     ) -> Result<Self, String> {
         let path = absolute("", path);
@@ -320,7 +352,7 @@ impl Drafts {
             Edit {
                 value,
                 scope: scope.to_owned(),
-                template: template.map(str::to_owned),
+                templates,
             },
         );
         self.check_size()?;
@@ -397,7 +429,7 @@ impl Drafts {
                 Edit {
                     value,
                     scope: edit.scope.clone(),
-                    template: edit.template.clone(),
+                    templates: edit.templates.clone(),
                 },
             );
         }
@@ -461,7 +493,7 @@ mod tests {
     fn integer_and_float_identity_and_ambiguous_siblings_match_other_clients() {
         let before = json!({"id":1,"note":"initial"});
         let drafts = Drafts::default()
-            .edit(&before, "/note", "", None, &json!("draft"))
+            .edit(&before, "/note", "", vec![], &json!("draft"))
             .unwrap();
         let after = json!({"id":1.0,"note":"initial"});
         let (next, reset) = drafts
@@ -482,7 +514,7 @@ mod tests {
         let before = json!({"items":[{"id":"A"}]});
         let edited = json!([{"id":"A","note":"edited"},{"id":"B"}]);
         let drafts = Drafts::default()
-            .edit(&before, "/items", "", None, &edited)
+            .edit(&before, "/items", "", vec![], &edited)
             .unwrap();
         let (drafts, _) = drafts
             .server(
@@ -501,11 +533,11 @@ mod tests {
     fn deleting_a_source_row_also_discards_transitive_absolute_writes() {
         let before = json!({"selection":"original"});
         let drafts = Drafts::default()
-            .edit(&before, "/a/0/name", "", None, &json!("A"))
+            .edit(&before, "/a/0/name", "", vec![], &json!("A"))
             .unwrap()
-            .edit(&before, "/b/0/name", "/a/0", None, &json!("B"))
+            .edit(&before, "/b/0/name", "/a/0", vec![], &json!("B"))
             .unwrap()
-            .edit(&before, "/selection", "/b/0", None, &json!("edited"))
+            .edit(&before, "/selection", "/b/0", vec![], &json!("edited"))
             .unwrap();
         let (next, _) = drafts
             .server(&before, &before, &json!({"path":"/a/0/name","value":null}))
@@ -546,7 +578,7 @@ mod tests {
                             surface.snapshot.data_model("main").unwrap(),
                             edit["path"].as_str().unwrap(),
                             "",
-                            None,
+                            vec![],
                             &edit["value"],
                         )
                         .unwrap();

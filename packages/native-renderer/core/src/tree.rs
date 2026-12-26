@@ -1,4 +1,7 @@
-use super::{Item, Settings, drafts::Drafts};
+use super::{
+    Item, Settings,
+    drafts::{Drafts, Template},
+};
 use crate::expressions::{Context, absolute, boolean, resolve_url};
 use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
@@ -147,7 +150,7 @@ pub(super) struct Surface {
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
-    templates: HashMap<String, String>,
+    templates: HashMap<String, Template>,
     mounts: Mounts,
 }
 
@@ -170,11 +173,8 @@ impl Surface {
 
     // Hiding a form for confirmation keeps its edits. Redirecting a
     // mounted template to another collection replaces its row owners.
-    pub fn discard_replaced_scopes(
-        &mut self,
-        previous: &Self,
-        confirmed: &Value,
-    ) -> Result<(), String> {
+    pub fn discard_replaced_scopes(&mut self, previous: &Self, id: &str) -> Result<bool, String> {
+        let previous_local = self.local.len();
         self.local.retain(|key, _| {
             previous.input_scope(key)
                 == self
@@ -193,13 +193,24 @@ impl Surface {
                 owners.entry(path).or_default().insert(&target.scope);
             }
         }
-        self.drafts.discard_rebound_inputs(&owners, &self.templates);
-        self.drafts.prune_scopes(confirmed, &mut BTreeSet::new())?;
-        Ok(())
+        let templates = self
+            .templates
+            .values()
+            .map(|t| ((t.component.as_str(), t.scope.as_str()), t.path.as_str()))
+            .collect();
+        let discarded = self.drafts.discard_rebound_inputs(&owners, &templates);
+        if discarded {
+            self.drafts.prune_scopes(
+                self.snapshot.data_model(id).unwrap_or(&json!({})),
+                &mut BTreeSet::new(),
+            )?;
+        }
+        Ok(discarded || previous_local != self.local.len())
     }
 
     pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
-        self.templates.values().any(|rows| {
+        self.templates.values().any(|template| {
+            let rows = &template.path;
             crate::drafts::covers(path, rows)
                 || (path != scope
                     && path
@@ -208,12 +219,10 @@ impl Surface {
         })
     }
 
-    pub fn input_template(&self, key: &str) -> Option<&str> {
-        key.rmatch_indices('/').find_map(|(end, _)| {
-            self.templates
-                .get_key_value(&key[..end])
-                .map(|(k, _)| k.as_str())
-        })
+    pub fn input_templates(&self, key: &str) -> Vec<Template> {
+        key.rmatch_indices('/')
+            .filter_map(|(end, _)| self.templates.get(&key[..end]).cloned())
+            .collect()
     }
 
     pub fn input_scope(&self, key: &str) -> Option<&str> {
@@ -350,7 +359,7 @@ struct Builder<'a> {
     local: &'a HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
-    templates: HashMap<String, String>,
+    templates: HashMap<String, Template>,
     mounts: Mounts,
     ancestors: HashSet<String>,
     remaining: usize,
@@ -506,7 +515,14 @@ impl Builder<'_> {
                     }
                 } else {
                     let path = absolute(scope, children["path"].as_str().unwrap());
-                    self.templates.insert(key.clone(), path.clone());
+                    self.templates.insert(
+                        key.clone(),
+                        Template {
+                            component: id.into(),
+                            scope: scope.to_owned(),
+                            path: path.clone(),
+                        },
+                    );
                     let len = ctx
                         .lookup(&path)
                         .and_then(Value::as_array)
@@ -591,6 +607,12 @@ impl Builder<'_> {
                         ctx.eval(f).map(|_| Interaction::Local { url: None })
                     }
                 };
+                let interaction = interaction.filter(|_| {
+                    !reads
+                        .borrow()
+                        .iter()
+                        .any(|path| self.drafts.foreign_input(path, scope))
+                });
                 if !reads.borrow().is_empty() {
                     self.reads.insert(key.clone(), reads.into_inner());
                 }
