@@ -99,6 +99,7 @@ impl Node {
     }
 }
 
+#[derive(PartialEq)]
 pub(super) enum Interaction {
     Event {
         id: String,
@@ -137,6 +138,31 @@ pub(super) struct Surface {
 }
 
 impl Surface {
+    // Adding a sibling or changing a slider grid keeps keyboard focus. If an
+    // occurrence disappears, changing generation prevents later key reuse.
+    pub fn preserves_mounts(&self, previous: &Self) -> bool {
+        self.templates == previous.templates
+            && previous.interactions.iter().all(|(key, old)| {
+                let Some(new) = self.interactions.get(key) else {
+                    return false;
+                };
+                match (old, new) {
+                    (
+                        Interaction::Input {
+                            kind, path, scope, ..
+                        },
+                        Interaction::Input {
+                            kind: next_kind,
+                            path: next_path,
+                            scope: next_scope,
+                            ..
+                        },
+                    ) => (kind, path, scope) == (next_kind, next_path, next_scope),
+                    _ => old == new,
+                }
+            })
+    }
+
     pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
         self.templates
             .iter()

@@ -230,20 +230,30 @@ impl Panel {
                 });
                 (candidate, !reset.is_empty())
             }
-            Some(s) => (s.drafts.clone(), true),
+            Some(s) => (s.drafts.clone(), false),
             None => (drafts::Drafts::default(), true),
         };
         let generation = existing
             .filter(|_| !remount)
             .map_or(state.next_generation, |s| s.generation);
-        let surface = Surface::compile(
+        let mut surface = Surface::compile(
             Arc::new(snapshot),
             drafts,
             generation,
             local,
             &state.settings,
         )?;
-        if remount {
+        if kind == "updateComponents" && existing.is_some_and(|old| !surface.preserves_mounts(old))
+        {
+            surface = Surface::compile(
+                surface.snapshot,
+                surface.drafts,
+                state.next_generation,
+                surface.local,
+                &state.settings,
+            )?;
+        }
+        if surface.generation == state.next_generation {
             state.next_generation += 1;
         }
         let mut items = Vec::new();
