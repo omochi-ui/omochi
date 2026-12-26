@@ -10,6 +10,7 @@ export * from './prefix.js';
 export * from './data-path.js';
 export * from './json-size.js';
 export * from './data-patch.js';
+export { validCheckPattern } from './validation-pattern.js';
 export * from './gateway-v4.js';
 
 export * from './resource-protocol.js';

@@ -123,10 +123,15 @@
     ],
     "corrected": [
       { "id": "list", "component": "List", "children": ["save"] },
-      { "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
+      { "id": "save", "component": "Button", "child": "label", "@checks": [{ "condition": { "@call": "required", "args": { "value": { "@call": "omochiNull", "args": {} } } } }], "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
     ]
   },
   "invalidComponents": [
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(?<=x)y" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(" } } }] },
+    { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "^[\\d-\\s]+$" } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiNull", "args": {} } }] },
     { "id": "root", "component": "Text", "text": { "@call": "omochiNull", "args": { "bad-name": 1 } } },
     { "id": "root", "component": "Text", "text": { "@call": "formatString", "args": { "value": { "@call": "omochiNull", "args": { "1name": 1 } } } } },
     { "id": "root", "component": "ChoicePicker", "value": [], "options": [{ "label": "foo", "value": "x", "disabled": true }] },
@@ -335,6 +340,7 @@
     "updateComponents": {
       "surfaceId": "main",
       "components": [
+        { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
         {
           "id": "save",
           "component": "Button",

@@ -387,6 +387,7 @@ NON_CONDITION_CALLS = (
     "pluralize",
     "@index",
     "openUrl",
+    "omochiNull",
 )
 
 

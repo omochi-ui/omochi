@@ -2556,6 +2556,17 @@
       "component": "TextField",
       "props": {
         "label": "Name",
+        "value": { "path": "/name" },
+        "checks": [
+          { "condition": { "call": "omochiNull", "args": {} } }
+        ]
+      },
+      "slots": []
+    },
+    {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
         "value": {
           "path": "/name"
         },
