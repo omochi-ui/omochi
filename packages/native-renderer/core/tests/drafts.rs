@@ -1,0 +1,90 @@
+use omochi_renderer_core::{BASIC_CATALOG, Panel};
+use serde_json::{Value, json};
+
+fn patch(path: &str, value: Value) -> Value {
+    json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":value}})
+}
+
+fn panel() -> Panel {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"items":[{"id":"A","choices":["a","b"]}]},
+        "components":[
+            {"component":"Column","id":"root","children":["picker","save"]},
+            {"component":"ChoicePicker","id":"picker","label":"Items","variant":"multipleSelection",
+             "options":[{"label":"A","value":"a"},{"label":"B","value":"b"},
+                        {"label":"C","value":"c"},{"label":"D","value":"d"}],
+             "value":{"@path":"/items/0/choices"}},
+            {"component":"Button","id":"save","child":"label","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/items/0"}}}}},
+            {"component":"Text","id":"label","text":"Save"}
+        ]
+    }})).unwrap();
+    panel
+}
+
+fn check(panel: &Panel, id: &str, selection: Value) {
+    let tree = panel.tree("main").unwrap();
+    assert_eq!(tree.children[0].props["value"], selection);
+    let action = panel
+        .activate_instance("main", &tree.children[1].key)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        action["action"]["context"]["input"],
+        json!({"id":id,"choices":selection})
+    );
+}
+
+#[test]
+fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
+    let mut panel = panel();
+    let tree = panel.tree("main").unwrap();
+    let handle = panel.handle();
+    let field = &tree.children[0].key;
+    let button = &tree.children[1].key;
+    handle
+        .edit_instance("main", field, json!(["a", "c"]))
+        .unwrap();
+    panel
+        .apply(&patch("/items/0/choices/0", json!("d")))
+        .unwrap();
+    panel.set_locale("ja-JP").unwrap();
+    panel.set_network_media(false).unwrap();
+    check(&panel, "A", json!(["d", "c"]));
+    assert!(
+        panel
+            .apply(&patch("/items/0/choices/0", Value::Null))
+            .is_err()
+    );
+    assert!(
+        handle
+            .edit_instance("main", field, json!(["invalid"]))
+            .is_err()
+    );
+    check(&panel, "A", json!(["d", "c"]));
+    panel.apply(&patch("/items/0/id", json!("B"))).unwrap();
+    check(&panel, "B", json!(["d", "b"]));
+    assert!(handle.activate_instance("main", button).is_err());
+    assert!(handle.edit_instance("main", field, json!(["a"])).is_err());
+}
+
+#[test]
+fn identical_server_root_revokes_mounted_instances_and_discards_drafts() {
+    let mut panel = panel();
+    let tree = panel.tree("main").unwrap();
+    panel.edit("main", "picker", json!(["c"])).unwrap();
+    panel
+        .apply(&patch(
+            "/",
+            json!({"items":[{"id":"A","choices":["a","b"]}]}),
+        ))
+        .unwrap();
+    check(&panel, "A", json!(["a", "b"]));
+    assert!(
+        panel
+            .activate_instance("main", &tree.children[1].key)
+            .is_err()
+    );
+}
