@@ -307,6 +307,20 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
         panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
         json!({"date":"2026-12-15","pick":["b"]})
     );
+    let mut replacement = picker("c");
+    replacement["id"] = json!("replacement");
+    panel
+        .apply(&update(json!([
+            root(json!(["save", "replacement"])),
+            replacement
+        ])))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "replacement", json!(["c"])).unwrap();
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"]["pick"],
+        json!(["c"])
+    );
 }
 
 #[test]
@@ -335,6 +349,56 @@ fn rebind_equal_or_disabled_buttons_without_reactivating_old_callbacks() {
         assert_eq!(
             panel.activate("main", "root").unwrap().unwrap()["action"]["context"]["input"],
             "new"
+        );
+    }
+}
+
+#[test]
+fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
+    for via_confirm in [false, true] {
+        let list = |path: &str| json!({"id":"root","component":"List","children":{"componentId":"row","path":path}});
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"a":[{"id":"A"}],"b":[{"id":"B"}],"selection":"original"},
+        "components":[list("/a"),
+            {"id":"row","component":"Column","children":["select","local","save"]},
+            {"id":"select","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+            {"id":"local","component":"TextField","label":"Local","value":"initial"},
+            {"component":"Button","id":"save","child":"label","action":{"event":{
+                "name":"save","context":{"id":{"@path":"id"},"input":{"@path":"/selection"}}}}},
+            {"component":"Text","id":"label","text":"Save"}
+        ]
+    }})).unwrap();
+        panel.edit("main", "select", json!("for A")).unwrap();
+        panel.edit("main", "local", json!("local A")).unwrap();
+        let old = panel.tree("main").unwrap().children[0].children[2]
+            .key
+            .clone();
+        if via_confirm {
+            panel
+                .apply(
+                    &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                      {"id":"root","component":"Text","text":{"@path":"/selection"}}
+                    ]}}),
+                )
+                .unwrap();
+            assert_eq!(panel.tree("main").unwrap().props["text"], "for A");
+        }
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[list("/b")]}})).unwrap();
+        assert!(panel.activate_instance("main", &old).is_err());
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].children[1].props["value"],
+            "initial"
+        );
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
+            json!({"id":"B","input":"original"})
+        );
+        panel.edit("main", "select", json!("for B")).unwrap();
+        assert_eq!(
+            panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
+            json!({"id":"B","input":"for B"})
         );
     }
 }

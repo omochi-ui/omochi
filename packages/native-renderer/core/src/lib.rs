@@ -243,8 +243,12 @@ impl Panel {
             local,
             &state.settings,
         )?;
-        if kind == "updateComponents" && existing.is_some_and(|old| !surface.preserves_mounts(old))
+        if kind == "updateComponents"
+            && let Some(old) = existing
+            && !surface.preserves_mounts(old)
         {
+            surface
+                .discard_replaced_scopes(old, old.snapshot.data_model(id).unwrap_or(&json!({})))?;
             surface = Surface::compile(
                 surface.snapshot,
                 surface.drafts,

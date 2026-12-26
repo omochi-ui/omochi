@@ -4,7 +4,7 @@ use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Validation feedback that does not prevent activation.
@@ -147,7 +147,7 @@ pub(super) struct Surface {
     pub local: HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
-    templates: HashSet<String>,
+    templates: HashMap<String, String>,
     mounts: Mounts,
 }
 
@@ -168,14 +168,53 @@ impl Surface {
                 .all(|(id, action)| self.mounts.actions.get(id) == Some(action))
     }
 
-    pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
-        self.templates
+    // Hiding a form for confirmation keeps its edits. Redirecting a
+    // mounted template to another collection replaces its row owners.
+    pub fn discard_replaced_scopes(
+        &mut self,
+        previous: &Self,
+        confirmed: &Value,
+    ) -> Result<(), String> {
+        self.local.retain(|key, _| {
+            previous.input_scope(key)
+                == self
+                    .mounts
+                    .targets
+                    .get(key)
+                    .map(|target| target.scope.as_str())
+        });
+        let replaced: BTreeSet<_> = previous
+            .templates
             .iter()
-            .any(|rows| crate::drafts::covers(path, rows))
-            || (path != scope
-                && path
-                    .rsplit_once('/')
-                    .is_some_and(|(parent, _)| self.templates.contains(parent)))
+            .filter(|(key, old)| self.templates.get(*key).is_some_and(|new| new != *old))
+            .map(|(_, path)| path.clone())
+            .collect();
+        for path in replaced {
+            self.drafts.discard_scopes(&path);
+        }
+        // The editor may have been hidden for one or more confirmation
+        // screens before another template binds the same absolute input.
+        let mut owners: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for target in self.mounts.targets.values() {
+            if let Some(path) = &target.path
+                && !target.scope.is_empty()
+            {
+                owners.entry(path).or_default().insert(&target.scope);
+            }
+        }
+        self.drafts.discard_rebound_inputs(&owners);
+        self.drafts.prune_scopes(confirmed, &mut BTreeSet::new())?;
+        Ok(())
+    }
+
+    pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
+        self.templates.values().any(|rows| {
+            crate::drafts::covers(path, rows)
+                || (path != scope
+                    && path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == rows))
+        })
     }
 
     pub fn input_scope(&self, key: &str) -> Option<&str> {
@@ -234,7 +273,7 @@ impl Surface {
             local: &local,
             interactions: HashMap::new(),
             aliases: HashMap::new(),
-            templates: HashSet::new(),
+            templates: HashMap::new(),
             mounts: Mounts::default(),
             ancestors: HashSet::new(),
             remaining: 100_000,
@@ -312,7 +351,7 @@ struct Builder<'a> {
     local: &'a HashMap<String, (String, Value)>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
-    templates: HashSet<String>,
+    templates: HashMap<String, String>,
     mounts: Mounts,
     ancestors: HashSet<String>,
     remaining: usize,
@@ -468,7 +507,7 @@ impl Builder<'_> {
                     }
                 } else {
                     let path = absolute(scope, children["path"].as_str().unwrap());
-                    self.templates.insert(path.clone());
+                    self.templates.insert(key.clone(), path.clone());
                     let len = ctx
                         .lookup(&path)
                         .and_then(Value::as_array)

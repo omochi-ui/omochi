@@ -259,6 +259,15 @@ impl Drafts {
         Ok(())
     }
 
+    pub fn discard_rebound_inputs(&mut self, owners: &BTreeMap<&str, BTreeSet<&str>>) {
+        self.edits.retain(|path, edit| {
+            edit.scope.is_empty()
+                || owners
+                    .get(path.as_str())
+                    .is_none_or(|mounted| mounted.contains(edit.scope.as_str()))
+        });
+    }
+
     pub fn discard_scopes(&mut self, parent: &str) {
         self.edits.retain(|_, edit| !covers(parent, &edit.scope));
         self.rules.retain(|key, _| !covers(parent, &key.scope));
@@ -287,6 +296,10 @@ impl Drafts {
             .map_err(|e| e.to_string())?;
         let value = visible.pointer(&target).cloned().unwrap_or_default();
         self.edits.retain(|key, _| !covers(&path, key));
+        // A fresh edit uses the constraints of the currently mounted fields.
+        // A hidden editor only constrains drafts that predate the transition.
+        self.rules
+            .retain(|binding, _| !covers(&path, &binding.path) && !covers(&binding.path, &path));
         self.remember(
             confirmed,
             target,
