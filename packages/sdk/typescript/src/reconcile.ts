@@ -108,6 +108,7 @@ function inputPaths(
   scopes: Map<string, IndexScope>,
   data: JsonObject,
   inherited: Set<string>,
+  gapRows?: Map<string, Set<string>>,
 ) {
   const paths = new Set<string>();
   const submitted = new Set<string>();
@@ -191,6 +192,7 @@ function inputPaths(
       templates.set(prefix, targets);
       for (const row of newRows.get(prefix) ?? [])
         visitRow(target, prefix, row);
+      for (const row of gapRows?.get(prefix) ?? []) pending.push([target, row]);
       const rows = lookup(data, prefix);
       if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++)
@@ -221,9 +223,9 @@ function arrayRow(path: string) {
   return { collection: path.slice(0, last), index: Number(key) };
 }
 
-// Sparse writes mount editable null rows. Project the template's bindings
-// only onto referenced gaps, even when the server confirms the final row.
-function retainGapInputs(
+// Sparse writes mount editable null rows. Only revisit indices that a
+// live field or action refers to, regardless of the size of the gap.
+function referencedGapRows(
   old: Set<string>,
   data: JsonObject,
   current: ReturnType<typeof inputPaths>,
@@ -239,18 +241,20 @@ function retainGapInputs(
         end: Math.max(row.index, gaps.get(row.collection)?.end ?? 0),
       });
   }
-  if (!gaps.size) return;
+  const referenced = new Map<string, Set<string>>();
+  if (!gaps.size) return referenced;
   for (const field of [...current.paths, ...current.submitted]) {
     for (const path of [...ancestorsOf(field), field]) {
       const row = arrayRow(path);
       if (!row) continue;
       const gap = gaps.get(row.collection);
       if (!gap || row.index < gap.start || row.index >= gap.end) continue;
-      const template =
-        row.collection + '/' + gap.end + field.slice(path.length);
-      if (old.has(template)) old.add(field);
+      const rows = referenced.get(row.collection) ?? new Set<string>();
+      rows.add(path);
+      referenced.set(row.collection, rows);
     }
   }
+  return referenced;
 }
 
 function draftParents(
@@ -274,7 +278,19 @@ function draftParents(
       prior.delete(path);
   const current = inputPaths(components, scopes, data, prior);
   for (const path of current.selections) selections.add(path);
-  retainGapInputs(old, previous.data, current);
+  const gaps = referencedGapRows(old, previous.data, current);
+  if (gaps.size) {
+    // Resolve the actual editor paths so submissions of a parent object
+    // or a selected child use the same rules as declared rows.
+    const expanded = inputPaths(
+      previous.components,
+      previous.scopes,
+      previous.data,
+      previous.selections,
+      gaps,
+    );
+    for (const path of expanded.paths) old.add(path);
+  }
   for (const path of previous.submittedDrafts) old.add(path);
   const candidates = new Set(old);
   // A row created by a closed editor may still be mounted in the list.

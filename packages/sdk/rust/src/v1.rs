@@ -81,8 +81,9 @@ fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
         }
         Value::Object(obj) if is_call(obj) => {
             let mut result = json!({"@call":value["call"]});
-            if value["call"] == "formatString"
-                && let Some(paths) = submitted.as_deref_mut()
+            if let Some(paths) = submitted
+                .as_deref_mut()
+                .filter(|_| value["call"] == "formatString")
             {
                 paths.extend(format_paths(&value["args"]["value"]));
             }

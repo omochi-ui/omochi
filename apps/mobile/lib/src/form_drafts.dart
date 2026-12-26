@@ -144,7 +144,7 @@ class _LiveForm {
     return _laterPaths(path).any((key) => _covers(_normalized(key), target));
   }
 
-  void reset(String path) {
+  void reset(String path, core.DataModel model) {
     // Preserve earlier edits included in the restored value. Any newer
     // descendants were overwritten by this reset.
     final parent = _normalized(path);
@@ -153,6 +153,30 @@ class _LiveForm {
         .toList();
     overwritten.forEach(remove);
     if (!neededByParent(path)) remove(path);
+
+    // A picker reset reinstates the selection it captured, including any
+    // older text edits. Keep their original bindings and rollback values
+    // and update only the value offered on reconnect.
+    if (model.get(path) is! List) return;
+    edits.updateAll((key, edit) {
+      if (edit.value is! String || !_normalized(key).startsWith('$parent/')) {
+        return edit;
+      }
+      final restored = model.get(key);
+      if (restored is! String ||
+          restored == edit.value ||
+          restored == edit.original ||
+          jsonEncode([edit.original, restored]).length > 32768) {
+        return edit;
+      }
+      return (
+        original: edit.original,
+        value: restored,
+        component: edit.component,
+        options: edit.options,
+        binding: edit.binding,
+      );
+    });
   }
 
   void remove(String path) {
@@ -312,7 +336,7 @@ class FormDrafts {
     final value = model.get(path);
     final original = saved.value;
     if (_same(value, original) && model.hasPath(path) == saved.present) {
-      if (first != null) active.reset(path);
+      if (first != null) active.reset(path, model);
       if (active.originals.isEmpty) _active.remove(id);
       return;
     }

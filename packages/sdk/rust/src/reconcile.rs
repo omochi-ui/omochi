@@ -123,13 +123,32 @@ impl Reconciler {
                     &previous.scopes,
                     &before,
                     &previous.selections,
+                    &BTreeMap::new(),
                 );
                 // A confirmation action can retain a selection without its picker or list.
-                old.selections.extend(previous.selections);
+                old.selections.extend(previous.selections.iter().cloned());
                 old.selections
                     .retain(|p| optional_equal(before.pointer(p), after.pointer(p)));
-                let mut current = input_paths(&components, &scopes, &after, &old.selections);
-                retain_gap_inputs(&mut old.paths, &before, &current);
+                let mut current = input_paths(
+                    &components,
+                    &scopes,
+                    &after,
+                    &old.selections,
+                    &BTreeMap::new(),
+                );
+                let gaps = referenced_gap_rows(&old.paths, &before, &current);
+                if !gaps.is_empty() {
+                    // Resolve the actual editor paths so submissions of a parent object
+                    // or a selected child use the same rules as declared rows.
+                    let expanded = input_paths(
+                        &previous.components,
+                        &previous.scopes,
+                        &before,
+                        &previous.selections,
+                        &gaps,
+                    );
+                    old.paths.extend(expanded.paths);
+                }
                 old.paths.extend(previous.submitted_drafts);
                 // A row created by a closed editor may still be mounted in the list.
                 old.paths
@@ -312,6 +331,7 @@ fn input_paths(
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     data: &Value,
     inherited: &BTreeSet<String>,
+    gap_rows: &BTreeMap<String, BTreeSet<String>>,
 ) -> Bindings {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -405,6 +425,9 @@ fn input_paths(
             for row in new_rows.get(&prefix).into_iter().flatten() {
                 visit_row(&mut bindings, &mut pending, target, &prefix, row);
             }
+            if let Some(rows) = gap_rows.get(&prefix) {
+                pending.extend(rows.iter().map(|row| (target.as_str(), row.clone())));
+            }
             match data.pointer(&prefix) {
                 Some(Value::Array(rows)) => {
                     pending.extend(
@@ -433,24 +456,30 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
-// Sparse writes mount editable null rows. Project the template's bindings
-// only onto referenced gaps, even when the server confirms the final row.
-fn retain_gap_inputs(old: &mut BTreeSet<String>, data: &Value, current: &Bindings) {
+// Sparse writes mount editable null rows. Only revisit indices that a
+// live field or action refers to, regardless of the size of the gap.
+fn referenced_gap_rows(
+    old: &BTreeSet<String>,
+    data: &Value,
+    current: &Bindings,
+) -> BTreeMap<String, BTreeSet<String>> {
     let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
     for path in old.iter() {
         let Some((collection, index)) = array_row(path) else {
             continue;
         };
-        if let Some(rows) = data.pointer(collection).and_then(Value::as_array)
-            && index > rows.len()
-        {
+        let Some(rows) = data.pointer(collection).and_then(Value::as_array) else {
+            continue;
+        };
+        if index > rows.len() {
             gaps.entry(collection.to_owned())
                 .and_modify(|gap| gap.end = gap.end.max(index))
                 .or_insert(rows.len()..index);
         }
     }
+    let mut referenced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if gaps.is_empty() {
-        return;
+        return referenced;
     }
     for field in current.paths.iter().chain(&current.submitted) {
         let ends = field
@@ -462,14 +491,15 @@ fn retain_gap_inputs(old: &mut BTreeSet<String>, data: &Value, current: &Binding
             let Some((collection, index)) = array_row(&field[..end]) else {
                 continue;
             };
-            if let Some(gap) = gaps.get(collection)
-                && gap.contains(&index)
-                && old.contains(&format!("{collection}/{}{}", gap.end, &field[end..]))
-            {
-                old.insert(field.clone());
+            if gaps.get(collection).is_some_and(|gap| gap.contains(&index)) {
+                referenced
+                    .entry(collection.to_owned())
+                    .or_default()
+                    .insert(field[..end].to_owned());
             }
         }
     }
+    referenced
 }
 
 fn draft_parents(
@@ -544,9 +574,10 @@ fn data_diff(
         return Ok(vec![]);
     }
     // Keep array positions stable when patching siblings of a live input.
-    if protected.contains(path)
-        && let (Some(left), Some(right)) = (before.and_then(Value::as_array), after.as_array())
-        && left.len() == right.len()
+    if let Some((left, right)) = before
+        .and_then(Value::as_array)
+        .zip(after.as_array())
+        .filter(|(left, right)| protected.contains(path) && left.len() == right.len())
     {
         let mut changes = Vec::new();
         for (index, (a, b)) in left.iter().zip(right).enumerate() {

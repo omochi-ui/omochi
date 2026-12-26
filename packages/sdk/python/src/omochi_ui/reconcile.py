@@ -83,6 +83,7 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
+    gap_rows: dict[str, set[str]] | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
     submitted: set[str] = set()
@@ -154,6 +155,8 @@ def _bindings(
             templates.setdefault(prefix, []).append(target)
             for row in new_rows.get(prefix, set()):
                 visit_row(target, prefix, row)
+            if gap_rows:
+                pending.extend((target, row) for row in gap_rows.get(prefix, set()))
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 pending.extend((target, f"{prefix}/{i}") for i in range(len(rows)))
@@ -177,11 +180,11 @@ def _array_row(path: str) -> tuple[str, int] | None:
     return collection, int(key)
 
 
-def _retain_gap_inputs(
+def _referenced_gap_rows(
     old: set[str], data: dict[str, Any], fields: set[str], submitted: set[str]
-) -> None:
-    # Sparse writes mount editable null rows. Project the template's bindings
-    # only onto referenced gaps, even when the server confirms the final row.
+) -> dict[str, set[str]]:
+    # Sparse writes mount editable null rows. Only revisit indices that a
+    # live field or action refers to, regardless of the size of the gap.
     gaps: dict[str, range] = {}
     for path in old:
         row = _array_row(path)
@@ -193,8 +196,9 @@ def _retain_gap_inputs(
             gaps[collection] = range(
                 len(rows), max(index, gaps.get(collection, range(0)).stop)
             )
+    referenced: dict[str, set[str]] = {}
     if not gaps:
-        return
+        return referenced
     for field in chain(fields, submitted):
         for path in _ancestors(field) | {field}:
             row = _array_row(path)
@@ -203,9 +207,8 @@ def _retain_gap_inputs(
             collection, index = row
             gap = gaps.get(collection)
             if gap and index in gap:
-                template = f"{collection}/{gap.stop}{field[len(path) :]}"
-                if template in old:
-                    old.add(field)
+                referenced.setdefault(collection, set()).add(path)
+    return referenced
 
 
 def _draft_parents(
@@ -226,7 +229,18 @@ def _draft_parents(
     }
     fields, submitted, current = _bindings(components, scopes, data, inherited)
     selections.update(current)
-    _retain_gap_inputs(old, previous.data, fields, submitted)
+    gaps = _referenced_gap_rows(old, previous.data, fields, submitted)
+    if gaps:
+        # Resolve the actual editor paths so submissions of a parent object
+        # or a selected child use the same rules as declared rows.
+        expanded, _, _ = _bindings(
+            previous.components,
+            previous.scopes,
+            previous.data,
+            previous.selections,
+            gaps,
+        )
+        old.update(expanded)
     old.update(previous.submitted_drafts)
     # A row created by a closed editor may still be mounted in the list.
     candidates = old | (inherited & fields)
