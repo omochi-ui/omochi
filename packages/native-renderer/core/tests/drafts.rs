@@ -249,11 +249,14 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
     };
     let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
-    let fields = root(json!(["save", "summary", "cancel", "date", "pick"]));
+    let fields = root(json!([
+        "save", "summary", "cancel", "date", "pick", "alias"
+    ]));
     panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"form":{"date":"2026-12-10","pick":["a"]},"min":"2026-12-01"},
         "components":[fields,picker("b"),
+            {"id":"alias","component":"TextField","label":"Raw","value":{"@path":"/form/date"}},
             {"id":"date","component":"DateTimeInput","label":"Date","enableDate":true,
                 "value":{"@path":"/form/date"},"min":{"@path":"/min"}},
             {"component":"Button","id":"save","child":"label","action":{"event":{
@@ -264,6 +267,13 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
             {"component":"Text","id":"label","text":"OK"}
         ]
     }})).unwrap();
+    panel.edit("main", "alias", json!("2026-11-15")).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel
+        .apply(&update(json!([root(json!(["save"]))])))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.apply(&update(json!([fields]))).unwrap();
     panel.edit("main", "date", json!("2026-12-15")).unwrap();
     panel.edit("main", "pick", json!(["b"])).unwrap();
     assert!(panel.can_activate("main", "save"));
@@ -297,4 +307,34 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
         panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
         json!({"date":"2026-12-15","pick":["b"]})
     );
+}
+
+#[test]
+fn rebind_equal_or_disabled_buttons_without_reactivating_old_callbacks() {
+    for disabled in [false, true] {
+        let button = |path: &str| {
+            json!({"id":"root","component":"Button","child":"label",
+            "action":{"event":{"name":"save","context":{"input":{"@path":path}}}}})
+        };
+        let mut panel = Panel::default();
+        panel
+            .apply(&json!({"version":"1.0","createSurface":{
+                "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"a":"same","b":"same"},
+                "components":[button("/a"),{"id":"label","component":"Text","text":"OK"}]
+            }}))
+            .unwrap();
+        let key = panel.tree("main").unwrap().key;
+        assert!(panel.can_activate("main", &key));
+        if disabled {
+            panel.apply(&patch("/a", Value::Null)).unwrap();
+            assert!(!panel.can_activate("main", &key));
+        }
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[button("/b")]}})).unwrap();
+        panel.apply(&patch("/b", json!("new"))).unwrap();
+        assert!(panel.activate_instance("main", &key).is_err());
+        assert_eq!(
+            panel.activate("main", "root").unwrap().unwrap()["action"]["context"]["input"],
+            "new"
+        );
+    }
 }

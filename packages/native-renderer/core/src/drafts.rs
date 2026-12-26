@@ -6,14 +6,22 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
-pub(super) struct Drafts(BTreeMap<String, Edit>);
+pub(super) struct Drafts {
+    edits: BTreeMap<String, Edit>,
+    // Different editors can constrain the same input, including when the
+    // user last typed into an unconstrained alias of a date or selection.
+    rules: BTreeMap<Binding, Value>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub(super) struct Binding {
+    pub path: String,
+    pub component: String,
+    pub scope: String,
+}
 
 #[derive(Clone, serde::Serialize)]
 struct Edit {
-    // A confirmation page can replace the original input. Retain just its
-    // validation expressions, evaluated against each new projection.
-    component: String,
-    constraints: Value,
     scope: String,
     value: Value,
 }
@@ -115,16 +123,16 @@ const MAX_DRAFT_BYTES: usize = 4 * 1024 * 1024;
 
 impl Drafts {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.edits.is_empty()
     }
 
     pub fn touches(&self, path: &str) -> bool {
-        self.0.contains_key(path)
+        self.edits.contains_key(path)
             || path
                 .match_indices('/')
-                .any(|(end, _)| self.0.contains_key(&path[..end]))
+                .any(|(end, _)| self.edits.contains_key(&path[..end]))
             || self
-                .0
+                .edits
                 .range(format!("{path}/")..)
                 .next()
                 .is_some_and(|(k, _)| covers(path, k))
@@ -132,21 +140,37 @@ impl Drafts {
 
     pub fn revalidate(
         &mut self,
+        mounted: BTreeSet<Binding>,
         defs: &std::collections::HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
         settings: &crate::Settings,
     ) -> Result<BTreeSet<String>, String> {
         let mut invalid = BTreeSet::new();
         let mut budget = Budget(MAX_DRAFT_BYTES);
-        for (path, edit) in &mut self.0 {
-            if let Some(def) = defs.get(&edit.component) {
+        let mut rules = std::mem::take(&mut self.rules);
+        rules.retain(|binding, _| {
+            self.touches(&binding.path)
+                && model
+                    .and_then(|root| root.pointer(&binding.scope))
+                    .is_some()
+        });
+        for binding in mounted {
+            rules.entry(binding).or_default();
+        }
+        for (binding, constraints) in &mut rules {
+            let Binding {
+                path,
+                scope,
+                component,
+            } = binding;
+            if let Some(def) = defs.get(component) {
                 let wire = &def.fields;
-                if matches!(
-                    wire["component"].as_str(),
-                    Some("ChoicePicker" | "DateTimeInput" | "Slider")
-                ) && wire["value"]["path"]
+                if wire["component"]
                     .as_str()
-                    .is_some_and(|p| absolute(&edit.scope, p) == *path)
+                    .is_some_and(crate::inputs::constrained)
+                    && wire["value"]["path"]
+                        .as_str()
+                        .is_some_and(|p| absolute(scope, p) == *path)
                 {
                     // Many rows may reference the same definition. Charge its
                     // retained fields before cloning them for this row.
@@ -164,7 +188,7 @@ impl Drafts {
                     .filter_map(|key| wire.get(key).map(|v| (key, v)))
                     .collect();
                     serde_json::to_writer(&mut budget, &fields).map_err(|e| e.to_string())?;
-                    edit.constraints = Value::Object(
+                    *constraints = Value::Object(
                         fields
                             .into_iter()
                             .map(|(k, v)| (k.to_owned(), v.clone()))
@@ -172,17 +196,14 @@ impl Drafts {
                     );
                 }
             }
-            let Some(fields) = edit.constraints.as_object() else {
+            let Some(fields) = constraints.as_object() else {
                 continue;
             };
             let ctx = crate::expressions::Context {
-                index: edit
-                    .scope
-                    .rsplit_once('/')
-                    .and_then(|(_, i)| i.parse().ok()),
+                index: scope.rsplit_once('/').and_then(|(_, i)| i.parse().ok()),
                 reads: None,
                 model,
-                scope: &edit.scope,
+                scope,
                 settings,
             };
             let props = Value::Object(
@@ -192,21 +213,25 @@ impl Drafts {
                     .collect(),
             );
             let kind = props["component"].as_str().unwrap();
-            if !crate::inputs::accepts(kind, &props, &edit.value) {
+            if !ctx
+                .lookup(path)
+                .is_some_and(|value| crate::inputs::accepts(kind, &props, value))
+            {
                 invalid.insert(path.clone());
             }
         }
+        self.rules = rules;
         self.check_size()?;
         Ok(invalid)
     }
 
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
-        if self.0.is_empty() {
+        if self.edits.is_empty() {
             return Ok(confirmed);
         }
         overlay_model(
             confirmed,
-            self.0.iter().map(|(p, e)| (p.as_str(), &e.value)),
+            self.edits.iter().map(|(p, e)| (p.as_str(), &e.value)),
         )
         .map_err(|e| e.to_string())
     }
@@ -216,22 +241,27 @@ impl Drafts {
             confirmed.pointer(&path),
             (!edit.value.is_null()).then_some(&edit.value),
         ) {
-            self.0.remove(&path);
+            self.edits.remove(&path);
         } else {
-            self.0.insert(path, edit);
+            self.edits.insert(path, edit);
         }
     }
 
     fn check_size(&self) -> Result<(), String> {
-        if self.0.len() > 10_000 {
+        if self.edits.len() > 10_000 {
             return Err("too many active inputs".into());
         }
-        serde_json::to_writer(Budget(MAX_DRAFT_BYTES), &self.0).map_err(|e| e.to_string())?;
+        let mut budget = Budget(MAX_DRAFT_BYTES);
+        serde_json::to_writer(&mut budget, &self.edits).map_err(|e| e.to_string())?;
+        for rule in &self.rules {
+            serde_json::to_writer(&mut budget, &rule).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
-        self.0.retain(|_, edit| !covers(parent, &edit.scope));
+        self.edits.retain(|_, edit| !covers(parent, &edit.scope));
+        self.rules.retain(|key, _| !covers(parent, &key.scope));
     }
 
     pub fn edit(
@@ -239,12 +269,11 @@ impl Drafts {
         confirmed: &Value,
         path: &str,
         scope: &str,
-        component: &str,
         value: &Value,
     ) -> Result<Self, String> {
         let path = absolute("", path);
         let mut target = path.clone();
-        for (key, entry) in &self.0 {
+        for (key, entry) in &self.edits {
             if covers(&path, key) || covers(key, &path) {
                 if entry.scope != scope {
                     return Err("conflicting row for nested input".into());
@@ -256,19 +285,16 @@ impl Drafts {
         }
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
-        let mut edit = if target == path {
+        let value = visible.pointer(&target).cloned().unwrap_or_default();
+        self.edits.retain(|key, _| !covers(&path, key));
+        self.remember(
+            confirmed,
+            target,
             Edit {
-                value: Value::Null,
+                value,
                 scope: scope.to_owned(),
-                component: component.to_owned(),
-                constraints: Value::Null,
-            }
-        } else {
-            self.0.remove(&target).unwrap()
-        };
-        edit.value = visible.pointer(&target).cloned().unwrap_or_default();
-        self.0.retain(|key, _| !covers(&path, key));
-        self.remember(confirmed, target, edit);
+            },
+        );
         self.check_size()?;
         Ok(self)
     }
@@ -284,7 +310,7 @@ impl Drafts {
         if path.is_empty() {
             return Ok((Self::default(), BTreeSet::from([path])));
         }
-        let live = if self.0.is_empty() {
+        let live = if self.edits.is_empty() {
             None
         } else {
             Some(self.compose(before.clone())?)
@@ -332,7 +358,7 @@ impl Drafts {
             }
         }
         let mut next = Self::default();
-        for (key, edit) in &self.0 {
+        for (key, edit) in &self.edits {
             if covers(&path, key) || invalidated(&reset, key) || invalidated(&reset, &edit.scope) {
                 continue;
             }
@@ -343,8 +369,6 @@ impl Drafts {
                 Edit {
                     value,
                     scope: edit.scope.clone(),
-                    component: edit.component.clone(),
-                    constraints: edit.constraints.clone(),
                 },
             );
         }
@@ -361,8 +385,13 @@ impl Drafts {
                 }
             }
         }
-        if next.0.len() < self.0.len() {
+        if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, &mut reset)?;
+        }
+        for (binding, rule) in &self.rules {
+            if next.touches(&binding.path) && !invalidated(&reset, &binding.scope) {
+                next.rules.insert(binding.clone(), rule.clone());
+            }
         }
         next.check_size()?;
         Ok((next, reset))
@@ -375,17 +404,17 @@ impl Drafts {
         confirmed: &Value,
         reset: &mut BTreeSet<String>,
     ) -> Result<(), String> {
-        while self.0.values().any(|e| !e.scope.is_empty()) {
+        while self.edits.values().any(|e| !e.scope.is_empty()) {
             let projected = self.compose(confirmed.clone())?;
-            let previous = self.0.len();
-            self.0.retain(|_, edit| {
+            let previous = self.edits.len();
+            self.edits.retain(|_, edit| {
                 if projected.pointer(&edit.scope).is_none() {
                     reset.insert(edit.scope.clone());
                     return false;
                 }
                 true
             });
-            if self.0.len() == previous {
+            if self.edits.len() == previous {
                 break;
             }
         }
@@ -403,7 +432,7 @@ mod tests {
     fn integer_and_float_identity_and_ambiguous_siblings_match_other_clients() {
         let before = json!({"id":1,"note":"initial"});
         let drafts = Drafts::default()
-            .edit(&before, "/note", "", "", &json!("draft"))
+            .edit(&before, "/note", "", &json!("draft"))
             .unwrap();
         let after = json!({"id":1.0,"note":"initial"});
         let (next, reset) = drafts
@@ -424,7 +453,7 @@ mod tests {
         let before = json!({"items":[{"id":"A"}]});
         let edited = json!([{"id":"A","note":"edited"},{"id":"B"}]);
         let drafts = Drafts::default()
-            .edit(&before, "/items", "", "", &edited)
+            .edit(&before, "/items", "", &edited)
             .unwrap();
         let (drafts, _) = drafts
             .server(
@@ -443,11 +472,11 @@ mod tests {
     fn deleting_a_source_row_also_discards_transitive_absolute_writes() {
         let before = json!({"selection":"original"});
         let drafts = Drafts::default()
-            .edit(&before, "/a/0/name", "", "a", &json!("A"))
+            .edit(&before, "/a/0/name", "", &json!("A"))
             .unwrap()
-            .edit(&before, "/b/0/name", "/a/0", "b", &json!("B"))
+            .edit(&before, "/b/0/name", "/a/0", &json!("B"))
             .unwrap()
-            .edit(&before, "/selection", "/b/0", "c", &json!("edited"))
+            .edit(&before, "/selection", "/b/0", &json!("edited"))
             .unwrap();
         let (next, _) = drafts
             .server(&before, &before, &json!({"path":"/a/0/name","value":null}))
@@ -488,7 +517,6 @@ mod tests {
                             surface.snapshot.data_model("main").unwrap(),
                             edit["path"].as_str().unwrap(),
                             "",
-                            "",
                             &edit["value"],
                         )
                         .unwrap();
@@ -517,7 +545,7 @@ mod tests {
                     let model = surface.drafts.compose(replay.clone()).unwrap();
                     assert_eq!(model, step["display"], "{name}");
                     if &model == replay {
-                        assert!(surface.drafts.0.is_empty(), "{name}");
+                        assert!(surface.drafts.is_empty(), "{name}");
                     }
                 }
                 let action = panel.activate("main", "root");

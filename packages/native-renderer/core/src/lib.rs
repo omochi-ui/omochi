@@ -426,7 +426,7 @@ impl PanelHandle {
             }
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
-            drafts = drafts.edit(confirmed, path, scope, id, &value)?;
+            drafts = drafts.edit(confirmed, path, scope, &value)?;
             if generation != s.generation {
                 drafts.prune_scopes(confirmed, &mut Default::default())?;
             }

@@ -99,7 +99,6 @@ impl Node {
     }
 }
 
-#[derive(PartialEq)]
 pub(super) enum Interaction {
     Event {
         id: String,
@@ -124,6 +123,20 @@ enum Alias {
     Ambiguous,
 }
 
+// Keep one declaration per producer ID, even when it has many mounted
+// occurrences. Disabled buttons also need identities to prevent key reuse.
+#[derive(Default)]
+struct Mounts {
+    actions: HashMap<String, Value>,
+    targets: HashMap<String, Target>,
+}
+#[derive(PartialEq)]
+struct Target {
+    kind: String,
+    scope: String,
+    path: Option<String>,
+}
+
 pub(super) struct Surface {
     pub snapshot: Arc<A2uiSnapshot>,
     pub drafts: Drafts,
@@ -135,6 +148,7 @@ pub(super) struct Surface {
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
     templates: HashSet<String>,
+    mounts: Mounts,
 }
 
 impl Surface {
@@ -142,25 +156,16 @@ impl Surface {
     // occurrence disappears, changing generation prevents later key reuse.
     pub fn preserves_mounts(&self, previous: &Self) -> bool {
         self.templates == previous.templates
-            && previous.interactions.iter().all(|(key, old)| {
-                let Some(new) = self.interactions.get(key) else {
-                    return false;
-                };
-                match (old, new) {
-                    (
-                        Interaction::Input {
-                            kind, path, scope, ..
-                        },
-                        Interaction::Input {
-                            kind: next_kind,
-                            path: next_path,
-                            scope: next_scope,
-                            ..
-                        },
-                    ) => (kind, path, scope) == (next_kind, next_path, next_scope),
-                    _ => old == new,
-                }
-            })
+            && previous
+                .mounts
+                .targets
+                .iter()
+                .all(|(key, target)| self.mounts.targets.get(key) == Some(target))
+            && previous
+                .mounts
+                .actions
+                .iter()
+                .all(|(id, action)| self.mounts.actions.get(id) == Some(action))
     }
 
     pub fn replaces_rows(&self, path: &str, scope: &str) -> bool {
@@ -218,11 +223,10 @@ impl Surface {
             }
         }
         let model = model.map(|root| drafts.compose(root)).transpose()?;
-        let invalid = drafts.revalidate(&defs, model.as_ref(), settings)?;
         let mut builder = Builder {
             generation,
             drafts: &drafts,
-            invalid,
+            bindings: BTreeSet::new(),
             reads: HashMap::new(),
             defs: &defs,
             model: model.as_ref(),
@@ -231,6 +235,7 @@ impl Surface {
             interactions: HashMap::new(),
             aliases: HashMap::new(),
             templates: HashSet::new(),
+            mounts: Mounts::default(),
             ancestors: HashSet::new(),
             remaining: 100_000,
         };
@@ -243,10 +248,12 @@ impl Surface {
             mut interactions,
             aliases,
             templates,
-            invalid: blocked,
+            mounts,
+            bindings,
             reads,
             ..
         } = builder;
+        let blocked = drafts.revalidate(bindings, &defs, model.as_ref(), settings)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.
         if !blocked.is_empty()
@@ -289,13 +296,14 @@ impl Surface {
             interactions,
             aliases,
             templates,
+            mounts,
         })
     }
 }
 
 struct Builder<'a> {
     drafts: &'a Drafts,
-    invalid: BTreeSet<String>,
+    bindings: BTreeSet<crate::drafts::Binding>,
     reads: HashMap<String, HashSet<String>>,
     generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
@@ -305,6 +313,7 @@ struct Builder<'a> {
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
     templates: HashSet<String>,
+    mounts: Mounts,
     ancestors: HashSet<String>,
     remaining: usize,
 }
@@ -496,6 +505,18 @@ impl Builder<'_> {
                     ..ctx
                 };
                 let action = &wire["action"];
+                self.mounts
+                    .actions
+                    .entry(id.to_owned())
+                    .or_insert_with(|| action.clone());
+                self.mounts.targets.insert(
+                    key.clone(),
+                    Target {
+                        kind: node.kind.clone(),
+                        scope: scope.to_owned(),
+                        path: None,
+                    },
+                );
                 let interaction = if !node.errors.is_empty() || node.children[0].kind == "Missing" {
                     None
                 } else if let Some(event) = action.get("event") {
@@ -541,17 +562,27 @@ impl Builder<'_> {
             "CheckBox" | "Slider" | "TextField" | "ChoicePicker" | "DateTimeInput" => {
                 let value = &wire["value"];
                 let path = value["path"].as_str().map(|p| absolute(scope, p));
+                self.mounts.targets.insert(
+                    key.clone(),
+                    Target {
+                        kind: node.kind.clone(),
+                        scope: scope.to_owned(),
+                        path: path.clone(),
+                    },
+                );
                 if let Some(path) = &path
-                    && matches!(
-                        node.kind.as_str(),
-                        "ChoicePicker" | "DateTimeInput" | "Slider"
-                    )
+                    && crate::inputs::constrained(&node.kind)
                     && self.drafts.touches(path)
-                    && !crate::inputs::accepts(&node.kind, &node.props, &node.props["value"])
                 {
-                    self.invalid.insert(path.clone());
-                    node.errors
-                        .push("Value no longer satisfies the input constraints".into());
+                    self.bindings.insert(crate::drafts::Binding {
+                        path: path.clone(),
+                        component: id.to_owned(),
+                        scope: scope.to_owned(),
+                    });
+                    if !crate::inputs::accepts(&node.kind, &node.props, &node.props["value"]) {
+                        node.errors
+                            .push("Value no longer satisfies the input constraints".into());
+                    }
                 }
                 node.enabled = value.get("call").is_none();
                 node.enabled.then(|| Interaction::Input {
