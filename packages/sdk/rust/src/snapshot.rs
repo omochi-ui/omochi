@@ -679,7 +679,7 @@ fn can_be_boolean(value: &Value) -> bool {
 // Keep scope separate and split before decoding so escaped slashes stay in keys.
 fn merge_path(path: &str) -> Vec<&str> {
     let mut parts = vec![if path.starts_with('/') { "/" } else { "." }];
-    if path.trim_end_matches('/') != "." {
+    if path != "." {
         parts.extend(path.split('/').filter(|part| !part.is_empty()));
     }
     parts
@@ -734,18 +734,38 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             }
         }
     }
-    if let Some(source) = valid_path.map(merge_path) {
-        if source == ["/"] {
+    let valid = valid_path.map(merge_path);
+    if valid
+        .as_ref()
+        .is_some_and(|p| p == &["/"] || paths.contains_key(p))
+    {
+        return true;
+    }
+    // Each ancestor operand must provide the next key of every descendant
+    // read. Repeated reads through one operand still supply that key once.
+    let mut forced = HashMap::new();
+    let lengths: HashSet<_> = paths.keys().map(Vec::len).collect();
+    for source in paths.keys().chain(&valid) {
+        if valid
+            .as_ref()
+            .is_some_and(|p| source.len() > p.len() && source.starts_with(p))
+        {
             return true;
         }
-        for (path, count) in &paths {
-            if path.starts_with(&source) {
-                return true;
+        for i in 1..source.len() {
+            if !lengths.contains(&i) {
+                continue;
             }
-            // Reading a descendant forces the operand to provide its next key.
-            if source.starts_with(path) {
-                let key = source[path.len()].replace("~1", "/").replace("~0", "~");
-                if *count > 1 || keys.contains(key.as_str()) {
+            let parent = &source[..i];
+            if let Some(count) = paths.get(parent) {
+                let key = source[i].replace("~1", "/").replace("~0", "~");
+                if *count > 1
+                    || key == "valid"
+                    || keys.contains(key.as_str())
+                    || forced
+                        .insert(key, parent)
+                        .is_some_and(|seen| seen != parent)
+                {
                     return true;
                 }
             }

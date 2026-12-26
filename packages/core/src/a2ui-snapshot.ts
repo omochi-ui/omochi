@@ -151,9 +151,7 @@ function canBeBoolean(value: unknown): boolean {
 function mergePath(path: string): string {
   const parts = path.split('/').filter(Boolean);
   if (path.startsWith('/')) return parts.length ? '/' + parts.join('/') : '';
-  return parts.length && !(parts.length === 1 && parts[0] === '.')
-    ? './' + parts.join('/')
-    : '.';
+  return parts.length && path !== '.' ? './' + parts.join('/') : '.';
 }
 
 // A shallow merge must be able to supply one boolean valid property.
@@ -197,19 +195,39 @@ function canMergeValidationResult(args: unknown): boolean {
       }
     }
   }
-  if (validPath !== undefined) {
-    if (!validPath) return false;
-    for (const [path, count] of paths) {
-      if (path === validPath || path.startsWith(validPath + '/')) return false;
-      // Reading /result/valid forces /result to contribute the same key.
-      if (validPath.startsWith(path + '/')) {
-        const key = validPath.slice(path.length + 1).split('/', 1)[0]!;
-        if (
-          count > 1 ||
-          keys.has(key.replaceAll('~1', '/').replaceAll('~0', '~'))
-        )
-          return false;
-      }
+  if (validPath === '' || (validPath !== undefined && paths.has(validPath)))
+    return false;
+  // Every descendant read forces an ancestor operand to contribute its
+  // next key. Reusing the same ancestor in several reads contributes it once.
+  const forced = new Map<string, string>();
+  const lengths = new Set(Array.from(paths.keys(), (path) => path.length));
+  const sources = [...paths.keys()];
+  if (validPath !== undefined) sources.push(validPath);
+  for (const source of sources) {
+    if (validPath !== undefined && source.startsWith(validPath + '/'))
+      return false;
+    for (
+      let i = source.indexOf('/');
+      i !== -1;
+      i = source.indexOf('/', i + 1)
+    ) {
+      if (!lengths.has(i)) continue;
+      const parent = source.slice(0, i);
+      const count = paths.get(parent);
+      if (!count) continue;
+      const end = source.indexOf('/', i + 1);
+      const key = source
+        .slice(i + 1, end < 0 ? undefined : end)
+        .replaceAll('~1', '/')
+        .replaceAll('~0', '~');
+      if (
+        count > 1 ||
+        key === 'valid' ||
+        keys.has(key) ||
+        (forced.has(key) && forced.get(key) !== parent)
+      )
+        return false;
+      forced.set(key, parent);
     }
   }
   return extension || keys.has('valid') || [...paths.values()].includes(1);
