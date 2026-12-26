@@ -133,6 +133,31 @@ class WireTests(unittest.TestCase):
             [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
         )
 
+    def test_read_bindings_belong_to_their_render(self) -> None:
+        for completed in (False, True):
+            source = UI("a", BASIC_CATALOG, lambda *_: "unused")
+            flag = source.local("visible", True).bind()
+            if completed:
+                source.build()
+            for prop in ("checks", "accessibility"):
+                with self.subTest(completed=completed, prop=prop):
+                    target = UI("b", BASIC_CATALOG, lambda *_: "unused")
+                    target.local("visible", False)
+                    with self.assertRaisesRegex(DeclarationError, "render"):
+                        if prop == "checks":
+                            target.text_field(
+                                "name", label="Name", checks=[{"condition": flag}]
+                            )
+                        else:
+                            target.text("Hello", accessibility={"hidden": flag})
+                        target.build()
+
+        ui = UI("b", BASIC_CATALOG, lambda *_: "unused")
+        ui.text("Hello", accessibility={"hidden": {"path": "/visible"}})
+        messages = Reconciler(version="1.0").render(ui.build())
+        text = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(text["@accessibility"]["hidden"], {"@path": "/visible"})
+
     def test_structured_validation_binding(self) -> None:
         class Status(TypedDict):
             valid: bool
