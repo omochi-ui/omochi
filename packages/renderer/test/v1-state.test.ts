@@ -1330,8 +1330,9 @@ test('an asynchronous Action cannot cross an edit or record change', async (t) =
   t.after(() => renderer.close());
   const context = {
     _omochiVersion: 'literal',
-    id: { '@path': '/id' },
-    input: { '@call': 'wait', args: {} },
+    0: { '@path': '/id' },
+    1: { '@call': 'wait', args: {} },
+    input: { '@path': '/id' },
   };
   renderer.apply([
     {
@@ -1370,8 +1371,29 @@ test('an asynchronous Action cannot cross an edit or record change', async (t) =
   await binder.snapshot.action();
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({
-    action: { context: { _omochiVersion: 'literal', id: 'B', input: 'ok' } },
+    action: {
+      context: { _omochiVersion: 'literal', 0: 'B', 1: 'ok', input: 'B' },
+    },
   });
+  const stale = binder.snapshot.action;
+  renderer.apply([
+    {
+      version,
+      updateComponents: {
+        surfaceId: 'main',
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { event: { name: 'review', context } },
+          },
+        ],
+      },
+    },
+  ]);
+  await stale();
+  expect(sent).toHaveLength(1);
 });
 
 test('deleting local ancestors restores null and sizes the recomposed root before publication', (t) => {

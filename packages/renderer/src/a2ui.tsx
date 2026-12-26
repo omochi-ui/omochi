@@ -135,6 +135,13 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
         !currentAction(action.context)
       )
         return;
+      const component = surface.componentsModel.get(action.sourceComponentId);
+      if (
+        surface.protocolVersion === '1.0' &&
+        component?.type === 'Button' &&
+        component.properties.action?.event?.name !== action.name
+      )
+        return;
       try {
         assertResolvedInput(action.context);
       } catch (failure) {
