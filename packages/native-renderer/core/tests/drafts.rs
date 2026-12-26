@@ -59,6 +59,8 @@ fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
             .apply(&patch("/items/0/choices/0", Value::Null))
             .is_err()
     );
+    let mounted = panel.tree("main").unwrap();
+    let field = &mounted.children[0].key;
     assert!(
         handle
             .edit_instance("main", field, json!(["invalid"]))

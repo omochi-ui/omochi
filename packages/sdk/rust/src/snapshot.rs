@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
+const MAX_GAPS: usize = 100_000;
+
 pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
 /// Materializes one shared A2UI stream so a renderer can join without replaying history.
@@ -241,7 +243,7 @@ pub fn overlay_model<'a>(
     mut root: Value,
     edits: impl IntoIterator<Item = (&'a str, &'a Value)>,
 ) -> Result<Value> {
-    let mut remaining = 100_000;
+    let mut remaining = MAX_GAPS;
     for (path, value) in edits {
         root = update_at_pointer(
             Some(Cow::Owned(root)),
@@ -1212,12 +1214,13 @@ impl A2uiSnapshot {
                     value = value.filter(|v| !v.is_null());
                 }
                 let surface = self.surface_mut(id)?;
+                let mut remaining = MAX_GAPS;
                 let candidate = update_at_pointer(
                     surface.data.as_ref().map(Cow::Borrowed),
                     path,
                     value,
                     modern,
-                    &mut 100_000,
+                    &mut remaining,
                 )?;
                 if modern {
                     if let Some(v) = &candidate {
