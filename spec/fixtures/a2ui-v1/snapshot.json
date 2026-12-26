@@ -70,6 +70,9 @@
     }
   ],
   "invalidRoots": [
+    { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
+      { "condition": { "call": "omochiMergeObjects", "args": { "objects": [] }, "returnType": "validationResult" } }
+    ] } },
     { "key": "root", "component": "Card", "props": { "child": 23 } },
     { "key": "root", "component": "Text", "props": { "text": "A", "fontSize": 12 } },
     { "key": "root", "component": "Card", "props": { "child": "root" } },
@@ -126,7 +129,37 @@
       { "id": "save", "component": "Button", "child": "label", "@checks": [{ "condition": { "@call": "required", "args": { "value": { "@call": "omochiNull", "args": {} } } } }], "action": { "event": { "name": "save", "context": { "@call": "@index", "input": { "@call": "omochiNull", "args": { "名前": 1 } } } } } }
     ]
   },
+  "mergedChecks": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "main",
+      "components": [
+        {
+          "id": "save",
+          "component": "Button",
+          "child": "item",
+          "@checks": [
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/result" }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/ok" } }] } }] } } },
+            { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "required", "args": { "value": "a" } }] } } },
+            { "condition": { "@call": "required", "args": { "value": { "@call": "omochiMergeObjects", "args": { "objects": [] } } } } }
+          ],
+          "action": { "event": { "name": "save", "context": {
+            "input": { "@call": "omochiMergeObjects", "args": { "objects": [] } }
+          } } }
+        }
+      ]
+    }
+  },
   "invalidComponents": [
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "message": "no result" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": "false" }, { "@path": "/other" }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "omochiMergeObjects", "args": { "objects": [{}] } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": true }, { "valid": false }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@call": "required", "args": { "value": "a" } } }] } } }] },
+    { "id": "save", "component": "Button", "child": "item", "action": { "event": { "name": "save" } }, "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "not", "args": { "value": false } }] } } }] },
     { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } }] },
     { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(?<=x)y" } } }] },
     { "id": "name", "component": "TextField", "label": "Name", "value": "a", "@checks": [{ "condition": { "@call": "regex", "args": { "value": "a", "pattern": "(" } } }] },

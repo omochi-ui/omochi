@@ -6,7 +6,7 @@ from graphlib import TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
-from .v1 import BASIC_V1, NON_CONDITION_CALLS, _valid_pattern, valid_metadata
+from .v1 import BASIC_V1, _non_condition_call, _valid_pattern, valid_metadata
 
 
 def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
@@ -638,10 +638,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             not isinstance(c, dict)
             or not _expression(c.get("condition"))
             or c["condition"].get("@call") == "@index"
-            or (
-                catalog == BASIC_V1
-                and c["condition"].get("@call") in NON_CONDITION_CALLS
-            )
+            or (catalog == BASIC_V1 and _non_condition_call(c["condition"]))
             or not isinstance(c.get("message", ""), str)
             or not c.keys() <= {"condition", "message"}
             for c in checks

@@ -390,7 +390,7 @@ class WireTests(unittest.TestCase):
         self.assertEqual(snapshot.messages()[-1]["updateDataModel"]["value"]["z"], 1)
 
     def test_rejected_basic_declaration_preserves_unsent_data(self) -> None:
-        r = Reconciler(version="1.0")
+        r = Reconciler({"omochi.mergeObjects/1"}, version="1.0")
         root = Node("root", "Text", {"text": "A"})
         d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
         r.render(d)
@@ -570,6 +570,7 @@ class WireTests(unittest.TestCase):
         for message in case["messages"]:
             snapshot.apply(message)
         snapshot.apply(case["contextMap"])
+        snapshot.apply(case["mergedChecks"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
         with self.assertRaises(ValueError):

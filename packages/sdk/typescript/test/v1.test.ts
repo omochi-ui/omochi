@@ -315,7 +315,7 @@ test('direct TextField declarations require a value', () => {
 
 test('a rejected Basic declaration leaves the pending data change for retry', () => {
   const { declaration } = fixture('basic');
-  const r = new Reconciler([], '1.0');
+  const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
   declaration.root = { key: 'root', component: 'Text', props: { text: 'A' } };
   declaration.data = { n: 0 };
   r.render(declaration);
@@ -449,10 +449,11 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
 });
 
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
-  const { messages, expectedData, contextMap } = fixture('snapshot');
+  const { messages, expectedData, contextMap, mergedChecks } = fixture('snapshot');
   const snapshot = new A2uiSnapshot();
   for (const message of messages) snapshot.apply(message);
   snapshot.apply(contextMap);
+  snapshot.apply(mergedChecks);
   const replay = snapshot.messages();
   assert.deepEqual(replay[2]!.updateDataModel, {
     surfaceId: 'main',

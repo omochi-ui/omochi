@@ -192,7 +192,7 @@ fn v1_catalog() {
 
 #[test]
 fn rejected_basic_declaration_preserves_unsent_data() {
-    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut r = Reconciler::with_version(["omochi.mergeObjects/1".into()], WireVersion::V1);
     let mut d: Declaration = serde_json::from_value(json!({
         "irVersion": "2", "surfaceId": "main", "catalogId": omochi_ui::STANDARD_CATALOG,
         "locals": {}, "requiredCapabilities": [],
@@ -338,6 +338,7 @@ fn v1_replay() {
         snapshot.apply(message).unwrap();
     }
     snapshot.apply(&case["contextMap"]).unwrap();
+    snapshot.apply(&case["mergedChecks"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
     assert!(snapshot.apply(&case["invalidCustomCheck"]).is_err());

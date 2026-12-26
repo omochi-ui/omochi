@@ -200,8 +200,8 @@ function validateCalls(
 function validateCheckCall(value: JsonValue, catalog: string): void {
   if (
     record(value) &&
-    (value.call === '@index' ||
-      (catalog === BASIC_V1 && isNonConditionCall(value.call)))
+    (value['@call'] === '@index' ||
+      (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
   )
     throw new DeclarationError('invalid check condition return type');
 }
@@ -258,11 +258,6 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
-      if (
-        path === '@checks.*.condition' ||
-        (path === 'checks.*.condition' && !custom.has('checks'))
-      )
-        validateCheckCall(value, catalog);
       // Generated Action sites pair functionCall with an event context.
       const action =
         catalog === BASIC_V1
@@ -274,6 +269,11 @@ export function properties(
       if (hasVoidCall(value, catalog, action))
         throw new DeclarationError('void call outside Action.functionCall');
       const result = expression(value);
+      if (
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'))
+      )
+        validateCheckCall(result, catalog);
       validateCalls(result, catalog, scope);
       return result;
     }

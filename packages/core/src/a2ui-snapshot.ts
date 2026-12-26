@@ -124,8 +124,69 @@ const nonConditionCalls = new Set([
   'omochiNull',
 ]);
 
-export function isNonConditionCall(name: unknown): boolean {
-  return typeof name === 'string' && nonConditionCalls.has(name);
+const validationCalls = new Set([
+  'required',
+  'regex',
+  'length',
+  'numeric',
+  'email',
+]);
+const booleanCalls = new Set(['and', 'or', 'not']);
+
+function canBeBoolean(value: unknown): boolean {
+  if (typeof value === 'boolean') return true;
+  if (!record(value)) return false;
+  const call = value['@call'];
+  return (
+    '@path' in value ||
+    (typeof call === 'string' &&
+      !nonConditionCalls.has(call) &&
+      !validationCalls.has(call) &&
+      call !== 'omochiMergeObjects')
+  );
+}
+
+// A shallow merge must be able to supply one boolean valid property.
+// Paths and extension functions have unknown keys until evaluation.
+function canMergeValidationResult(args: unknown): boolean {
+  if (!record(args) || !Array.isArray(args.objects)) return false;
+  const pending: unknown[] = [...args.objects];
+  const keys = new Set<string>();
+  let dynamic = false;
+  while (pending.length) {
+    const item = pending.pop();
+    if (!record(item)) return false;
+    const call = item['@call'];
+    if (call === 'omochiMergeObjects') {
+      if (!record(item.args) || !Array.isArray(item.args.objects)) return false;
+      for (const child of item.args.objects) pending.push(child);
+    } else if (typeof call === 'string' && validationCalls.has(call)) {
+      if (keys.has('valid')) return false;
+      keys.add('valid');
+    } else if (typeof call === 'string' || '@path' in item) {
+      if (
+        typeof call === 'string' &&
+        (nonConditionCalls.has(call) || booleanCalls.has(call))
+      )
+        return false;
+      dynamic = true;
+    } else {
+      for (const [key, value] of Object.entries(item)) {
+        if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
+          return false;
+        keys.add(key);
+      }
+    }
+  }
+  return dynamic || keys.has('valid');
+}
+
+export function isNonConditionCall(name: unknown, args?: unknown): boolean {
+  return (
+    typeof name === 'string' &&
+    (nonConditionCalls.has(name) ||
+      (name === 'omochiMergeObjects' && !canMergeValidationResult(args)))
+  );
 }
 
 function validCommon(node: Record<string, unknown>, catalog?: string) {
@@ -162,7 +223,10 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
             record(check.condition) &&
             check.condition['@call'] !== '@index' &&
             (catalog !== basicCatalog ||
-              !isNonConditionCall(check.condition['@call'])) &&
+              !isNonConditionCall(
+                check.condition['@call'],
+                check.condition.args,
+              )) &&
             (!('message' in check) || typeof check.message === 'string') &&
             Object.keys(check).every(
               (k) => k === 'condition' || k === 'message',

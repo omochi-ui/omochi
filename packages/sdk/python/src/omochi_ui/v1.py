@@ -373,8 +373,9 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
-    call = value.get("call")
-    if call == "@index" or (catalog == BASIC_V1 and call in NON_CONDITION_CALLS):
+    if value.get("@call") == "@index" or (
+        catalog == BASIC_V1 and _non_condition_call(value)
+    ):
         raise DeclarationError("invalid check condition return type")
 
 
@@ -389,6 +390,56 @@ NON_CONDITION_CALLS = (
     "openUrl",
     "omochiNull",
 )
+_VALIDATION_CALLS = ("required", "regex", "length", "numeric", "email")
+
+
+def _can_be_boolean(value: Any) -> bool:
+    if isinstance(value, bool):
+        return True
+    if not isinstance(value, dict):
+        return False
+    call = value.get("@call")
+    return "@path" in value or (
+        isinstance(call, str)
+        and call not in NON_CONDITION_CALLS
+        and call not in _VALIDATION_CALLS
+        and call != "omochiMergeObjects"
+    )
+
+
+def _non_condition_call(condition: dict[str, Any]) -> bool:
+    if condition.get("@call") != "omochiMergeObjects":
+        return condition.get("@call") in NON_CONDITION_CALLS
+
+    # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
+    pending = [condition]
+    keys: set[str] = set()
+    dynamic = False
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, dict):
+            return True
+        call = item.get("@call")
+        if call == "omochiMergeObjects":
+            args = item.get("args")
+            if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
+                return True
+            pending.extend(args["objects"])
+        elif call in _VALIDATION_CALLS:
+            if "valid" in keys:
+                return True
+            keys.add("valid")
+        elif isinstance(call, str) or "@path" in item:
+            if call in NON_CONDITION_CALLS or call in ("and", "or", "not"):
+                return True
+            dynamic = True
+        else:
+            if not keys.isdisjoint(item) or (
+                "valid" in item and not _can_be_boolean(item["valid"])
+            ):
+                return True
+            keys.update(item)
+    return not dynamic and "valid" not in keys
 
 
 def properties(
@@ -436,10 +487,6 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
-            if path == "@checks.*.condition" or (
-                path == "checks.*.condition" and "checks" not in custom
-            ):
-                _validate_check_call(value, catalog)
             # Generated Action sites pair functionCall with an event context.
             action = (
                 site == "Button.action.functionCall"
@@ -451,6 +498,10 @@ def properties(
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
             encoded = expression(value)
+            if path == "@checks.*.condition" or (
+                path == "checks.*.condition" and "checks" not in custom
+            ):
+                _validate_check_call(encoded, catalog)
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children":
