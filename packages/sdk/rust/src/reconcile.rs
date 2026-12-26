@@ -423,6 +423,15 @@ fn input_paths(
     bindings
 }
 
+fn array_row(path: &str) -> Option<(&str, usize)> {
+    let (collection, key) = path.rsplit_once('/')?;
+    if !crate::snapshot::is_array_index(key) {
+        return None;
+    }
+    let index = key.parse::<usize>().ok()?;
+    (index <= 10000).then_some((collection, index))
+}
+
 fn draft_parents(
     old: &BTreeSet<String>,
     current: Bindings,
@@ -439,7 +448,7 @@ fn draft_parents(
         }
     }
     // Reading one selected item still depends on the entire edited selection.
-    let submitted_parents: BTreeSet<_> = current
+    let mut submitted_parents: BTreeSet<_> = current
         .submitted
         .iter()
         .flat_map(|field| {
@@ -449,6 +458,39 @@ fn draft_parents(
                 .map(move |(i, _)| &field[..i])
         })
         .collect();
+    // A sparse write also mounts editable null rows in the gap. Keep its
+    // creator when an action reads a gap, without enumerating every index.
+    let mut first_gap: BTreeMap<&str, usize> = BTreeMap::new();
+    for path in current
+        .submitted
+        .iter()
+        .map(String::as_str)
+        .chain(submitted_parents.iter().copied())
+    {
+        let Some((collection, index)) = array_row(path) else {
+            continue;
+        };
+        if before
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .is_some_and(|rows| index >= rows.len())
+        {
+            first_gap
+                .entry(collection)
+                .and_modify(|first| *first = (*first).min(index))
+                .or_insert(index);
+        }
+    }
+    for path in old {
+        if let Some((collection, index)) = array_row(path) {
+            if first_gap
+                .get(collection)
+                .is_some_and(|first| index > *first)
+            {
+                submitted_parents.insert(path.as_str());
+            }
+        }
+    }
     let mut parents = BTreeSet::new();
     for path in candidates {
         // Missing in both declarations still permits a local edit.

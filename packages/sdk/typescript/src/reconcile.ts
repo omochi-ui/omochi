@@ -214,6 +214,13 @@ function ancestorsOf(path: string) {
   return ancestors;
 }
 
+function arrayRow(path: string) {
+  const last = path.lastIndexOf('/');
+  const key = path.slice(last + 1);
+  if (!isArrayIndex(key) || Number(key) > 10000) return;
+  return { collection: path.slice(0, last), index: Number(key) };
+}
+
 function draftParents(
   previous: SurfaceSnapshot,
   components: Map<string, JsonObject>,
@@ -250,6 +257,24 @@ function draftParents(
   const submittedParents = new Set<string>();
   for (const field of current.submitted)
     for (const parent of ancestorsOf(field)) submittedParents.add(parent);
+  // A sparse write also mounts editable null rows in the gap. Keep its
+  // creator when an action reads a gap, without enumerating every index.
+  const firstGap = new Map<string, number>();
+  for (const path of [...current.submitted, ...submittedParents]) {
+    const row = arrayRow(path);
+    if (!row) continue;
+    const rows = lookup(previous.data, row.collection);
+    if (Array.isArray(rows) && row.index >= rows.length)
+      firstGap.set(
+        row.collection,
+        Math.min(row.index, firstGap.get(row.collection) ?? Infinity),
+      );
+  }
+  for (const path of old) {
+    const row = arrayRow(path);
+    if (row && row.index > (firstGap.get(row.collection) ?? Infinity))
+      submittedParents.add(path);
+  }
   const parents = new Set<string>();
   for (const path of candidates) {
     // Missing in both declarations still permits a local edit.
