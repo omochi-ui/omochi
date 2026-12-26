@@ -233,6 +233,99 @@ try {
     [sparse.expectedInputs.rows],
   );
 
+  // Observe the actual bound controls and the message on the socket.
+  // A label change after each patch is a barrier even for unchanged inputs.
+  const ownership = await fixture('draft-ownership');
+  const create = (surface) => {
+    remove();
+    send({
+      version: '1.0',
+      createSurface: { ...initialMessages[0].createSurface, ...surface },
+    });
+  };
+  const clickSave = async (id, index = 0) => {
+    const first = sent.length;
+    send({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [{ id: 'label', component: 'Text', text: id }],
+      },
+    });
+    await waitFor(
+      `document.querySelectorAll("button")[${index}]?.innerText === ${JSON.stringify(id)}`,
+    );
+    await tab.evaluate(`document.querySelectorAll('button')[${index}].click()`);
+    const events = () => sent.slice(first).filter((m) => m.action);
+    for (let i = 0; i < 100 && !events().length; i++) await Bun.sleep(20);
+    assert.equal(events().length, 1, id);
+    return events()[0].action.context;
+  };
+  const valueAt = (index) =>
+    `document.querySelectorAll("input")[${index}]?.value`;
+  for (const { name, server, display, context } of ownership.cases) {
+    const { edit, click } = ownership;
+    create(ownership.surface);
+    await waitFor(valueAt(edit.index) + ' === "original"');
+    await enter(edit.index, edit.value);
+    await waitFor(valueAt(edit.index) + ' === ' + JSON.stringify(edit.value));
+    send({ version: '1.0', updateDataModel: { surfaceId: 'main', ...server } });
+    assert.deepEqual(await clickSave(name, click.index), context);
+    assert.equal(await tab.evaluate(valueAt(edit.index)), display);
+  }
+
+  // Read the live projection after *each* SDK update. A transient
+  // duplicate would otherwise be invisible in the final server model.
+  const editor = (await fixture('data-model')).find(
+    (c) => c.name === 'edit a sibling column',
+  );
+  const delivery = await fixture('draft-delivery');
+  for (const [index, c] of delivery.rows.slice(0, 3).entries()) {
+    const rec = new Reconciler([], '1.0');
+    const renderRows = (rows) =>
+      rec.render({ ...declaration, root: editor.root, data: { rows } });
+    const initial = structuredClone(renderRows(c.before));
+    const controls = initial.find((m) => m.updateComponents).updateComponents
+      .components;
+    const list = controls.find((n) => n.id === 'root');
+    list.id = 'editors';
+    create({
+      dataModel: { rows: c.before },
+      components: [
+        ...controls,
+        { id: 'root', component: 'Column', children: ['editors', 'save'] },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: { name: 'save', context: { input: { '@path': '/rows' } } },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Save all' },
+      ],
+    });
+    await waitFor("document.querySelector('button')?.innerText === 'Save all'");
+    await enter(0, 'Tea');
+    const expected = structuredClone(c.before);
+    expected[0].name = 'Tea';
+    const updates = renderRows(c.after);
+    assert.deepEqual(
+      updates.map(({ updateDataModel: m }) => [m.path, m.value]),
+      c.patches,
+    );
+    for (const [step, message] of updates.entries()) {
+      const { path, value } = message.updateDataModel;
+      expected[Number(path.split('/')[2])].score = value;
+      send(message);
+      assert.deepEqual(
+        (await clickSave(`Order ${index} step ${step}`)).input,
+        expected,
+      );
+      assert.equal(await tab.evaluate(valueAt(0)), 'Tea');
+    }
+  }
+
   for (const [sample, dataModel, check] of [
     [
       list,
