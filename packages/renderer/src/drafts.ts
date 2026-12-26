@@ -296,11 +296,11 @@ class SurfaceDrafts {
           true,
           'literal',
         );
-    const bytes = scalar
-      ? this.liveBytes! -
+    const bytes =
+      patch?.byteSize ??
+      this.liveBytes! -
         measureJson(previous).byteSize +
-        measureJson(value).byteSize
-      : patch!.byteSize;
+        measureJson(value).byteSize;
     if (bytes > modelLimit) throw new SessionFault('CapacityExceeded');
     const base = this.base ?? new DataModel(this.model.get('/'));
     const edits = new Map(this.edits);
@@ -324,15 +324,11 @@ class SurfaceDrafts {
     this.publish(base, edits, () => {
       // Web Core leaves holes when extending arrays. Templates skip holes,
       // so publish the same explicit null rows as wire patches do.
-      const extend =
-        present &&
-        previous === undefined &&
-        dataPath(target, true).some(isArrayIndex);
       apply(
         restore
           ? materializeJson(overlay(base, edits), 'literal')
-          : extend
-            ? patch!.materialize()
+          : patch?.createsGaps
+            ? patch.materialize()
             : undefined,
       );
       this.liveBytes = restore ? undefined : bytes;

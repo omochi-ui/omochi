@@ -163,3 +163,16 @@ test('standalone literal keys do not bypass direct patch checks on cached models
     code: 'ProtocolError',
   });
 });
+
+test('distinguish newly created gaps from existing rows and map keys', () => {
+  const model = { rows: [{}], map: {} };
+  for (const path of ['/rows/0/note', '/rows/1/note', '/map/4']) {
+    assert.equal(
+      planDataPatch(model, path, true, 'x', true).createsGaps,
+      false,
+    );
+  }
+  for (const path of ['/rows/2/note', '/rows/0/cells/1']) {
+    assert.equal(planDataPatch(model, path, true, 'x', true).createsGaps, true);
+  }
+});
