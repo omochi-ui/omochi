@@ -56,6 +56,7 @@ function BasicView({
   implementation,
   context,
   captureChange,
+  captureBlur,
   clockValue,
   clockMin,
   clockMax,
@@ -63,6 +64,7 @@ function BasicView({
   implementation: WebComponentImplementation;
   context: ComponentContext;
   captureChange?: (event: Event) => void;
+  captureBlur?: (event: Event) => void;
   clockValue?: string;
   clockMin?: unknown;
   clockMax?: unknown;
@@ -122,7 +124,12 @@ function BasicView({
       element.context = context;
       if (captureChange) {
         element.addEventListener('change', captureChange, true);
-        return () => element.removeEventListener('change', captureChange, true);
+        if (captureBlur) element.addEventListener('blur', captureBlur, true);
+        return () => {
+          element.removeEventListener('change', captureChange, true);
+          if (captureBlur)
+            element.removeEventListener('blur', captureBlur, true);
+        };
       }
     },
   });
@@ -564,8 +571,11 @@ export function createV1Catalog(policy: ImagePolicy) {
               day &&
               (!calendarDate(day) || (min && day < min) || (max && day > max))
             ) {
-              event.stopPropagation();
-              field.value = clock?.date ?? calendarDate(props.value) ?? '';
+              if (event.type === 'change') event.stopPropagation();
+              // Chromium fires change for each digit. Replacing a focused
+              // field after the first digit would discard its input buffer.
+              if (event.type === 'blur' || document.activeElement !== field)
+                field.value = clock?.date ?? calendarDate(props.value) ?? '';
             }
             return;
           }
@@ -604,6 +614,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureChange={editClock}
+            captureBlur={props.enableTime ? undefined : editClock}
             clockMin={props.min}
             clockMax={props.max}
             clockValue={
