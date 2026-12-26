@@ -228,6 +228,13 @@ function clockView(
   };
 }
 
+// Chromium can keep a partial segment without changing the DOM value.
+function simulatePartialInput(input: HTMLInputElement) {
+  const validity = { badInput: true };
+  Object.defineProperty(input, 'validity', { value: validity });
+  return validity;
+}
+
 for (const [type, enableDate, enableTime] of [
   ['date', true, false],
   ['date', true, true],
@@ -239,10 +246,8 @@ for (const [type, enableDate, enableTime] of [
     t.after(view.dispose);
     await view.settle();
     await view.submit('');
-    // Chromium can keep a partial segment without changing the DOM value.
     const input = view.field(type);
-    const validity = { badInput: true };
-    Object.defineProperty(input, 'validity', { value: validity });
+    const validity = simulatePartialInput(input);
     input.dispatchEvent(new Event('blur'));
     await view.submit('', true);
     if (enableDate && enableTime) {
@@ -265,8 +270,7 @@ for (const type of ['date', 'time'] as const) {
     t.after(view.dispose);
     await view.settle();
     const input = view.field(type);
-    const validity = { badInput: true };
-    Object.defineProperty(input, 'validity', { value: validity });
+    const validity = simulatePartialInput(input);
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await view.submit(initial, true);
@@ -285,8 +289,7 @@ test('a partial date cannot clear a previous value on change', async (t) => {
   const view = clockView('2026-12-21', { enableTime: false });
   t.after(view.dispose);
   await view.settle();
-  const validity = { badInput: true };
-  Object.defineProperty(view.field('date'), 'validity', { value: validity });
+  const validity = simulatePartialInput(view.field('date'));
   await view.change('date', '');
   await view.submit('2026-12-21', true);
   validity.badInput = false;
