@@ -546,3 +546,35 @@ fn only_the_owning_row_can_submit_a_shared_absolute_draft() {
         assert!(panel.activate_instance("main", &b[1].key).is_ok());
     }
 }
+
+#[test]
+fn a_save_all_button_in_any_row_can_submit_the_whole_edited_list() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"items":[{"id":"A","selection":"a"},{"id":"B","selection":"b"}]},
+        "components":[
+            {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Column","children":["field","save"]},
+            {"id":"field","component":"TextField","label":"Selection","value":{"@path":"selection"}},
+            {"component":"Button","id":"save","child":"label","action":{"event":{
+                "name":"saveAll","context":{"input":{"@path":"/items"}}}}},
+            {"component":"Text","id":"label","text":"Save all"}
+        ]
+    }})).unwrap();
+    let rows = panel.tree("main").unwrap().children;
+    let mut expected = json!([{"id":"A","selection":"a"},{"id":"B","selection":"b"}]);
+    for (i, value) in ["edited A", "edited B"].iter().enumerate() {
+        panel
+            .edit_instance("main", &rows[i].children[0].key, json!(value))
+            .unwrap();
+        expected[i]["selection"] = json!(value);
+        for row in &rows {
+            let save = panel
+                .activate_instance("main", &row.children[1].key)
+                .unwrap()
+                .unwrap();
+            assert_eq!(save["action"]["context"]["input"], expected);
+        }
+    }
+}

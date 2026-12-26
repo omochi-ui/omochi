@@ -299,16 +299,22 @@ impl Drafts {
         if scope.is_empty() || self.edits.is_empty() {
             return false;
         }
-        let foreign = |edit: &Edit| !covers(&edit.scope, scope) && !covers(scope, &edit.scope);
+        let foreign = |key: &str, edit: &Edit| {
+            // Reading the common list preserves each row's identity. A shared
+            // field outside those rows would still be attributed to this button.
+            let whole_list =
+                covers(path, scope) && covers(path, &edit.scope) && covers(&edit.scope, key);
+            !whole_list && !covers(&edit.scope, scope) && !covers(scope, &edit.scope)
+        };
         // A context may read a field, a member of it, or the whole form.
         std::iter::once(path)
             .chain(path.match_indices('/').map(|(end, _)| &path[..end]))
-            .any(|key| self.edits.get(key).is_some_and(foreign))
+            .any(|key| self.edits.get(key).is_some_and(|edit| foreign(key, edit)))
             || self
                 .edits
                 .range(format!("{path}/")..)
                 .take_while(|(key, _)| covers(path, key))
-                .any(|(_, edit)| foreign(edit))
+                .any(|(key, edit)| foreign(key, edit))
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
