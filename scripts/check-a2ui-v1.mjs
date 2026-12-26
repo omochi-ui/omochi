@@ -36,23 +36,24 @@ function fixture(name) {
   return JSON.parse(readFileSync(join(dir, file)));
 }
 // Only server steps describe wire updates. Entries named edit are renderer operations.
-for (const { steps } of fixture('draft-state'))
-  for (const { server } of steps)
-    if (server)
-      validateBasicMessage({
-        version: '1.0',
-        updateDataModel: { surfaceId: 'main', ...server },
-      });
-const ownership = fixture('draft-ownership');
-validateBasicMessage({
-  version: '1.0',
-  createSurface: { surfaceId: 'main', catalogId: catalog.$id, ...ownership.surface },
-});
-for (const { server } of ownership.cases)
+function validateDraftUpdate(server) {
   validateBasicMessage({
     version: '1.0',
     updateDataModel: { surfaceId: 'main', ...server },
   });
+}
+for (const { steps } of fixture('draft-state'))
+  for (const { server } of steps) if (server) validateDraftUpdate(server);
+const ownership = fixture('draft-ownership');
+validateBasicMessage({
+  version: '1.0',
+  createSurface: {
+    surfaceId: 'main',
+    catalogId: catalog.$id,
+    ...ownership.surface,
+  },
+});
+for (const { server } of ownership.cases) validateDraftUpdate(server);
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [

@@ -22,7 +22,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
-import { draftsFor } from './drafts.js';
+import { draftsFor, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -441,6 +441,32 @@ function weightStyle(weight?: number): CSSProperties {
   };
 }
 
+const DraftRows = createContext<readonly DraftOwner[]>([]);
+
+function TemplateRow({
+  template,
+  binding,
+  row,
+  children,
+}: DraftOwner & { children: ReactNode }) {
+  const ancestors = useContext(DraftRows);
+  const owners = useMemo(
+    () => [...ancestors, { template, binding, row }],
+    [ancestors, template, binding, row],
+  );
+  return <DraftRows.Provider value={owners}>{children}</DraftRows.Provider>;
+}
+
+function useDraftEditor(context: ComponentContext) {
+  const owners = useContext(DraftRows);
+  const data = context.dataContext;
+  useLayoutEffect(
+    () => draftsFor(data.dataModel).bindEditor(data, owners),
+    [data, owners],
+  );
+  return owners;
+}
+
 export function createV1Catalog(policy: ImagePolicy) {
   const catalog = v1.basicCatalog;
   const views = new Map<string, ReactCatalogComponent>();
@@ -526,11 +552,26 @@ export function createV1Catalog(policy: ImagePolicy) {
       );
     }),
   );
+  for (const api of [
+    v1.A2uiTextField,
+    v1.A2uiChoicePicker,
+    v1.A2uiCheckBox,
+    v1.A2uiSlider,
+  ] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(api, ({ context }) => {
+        useDraftEditor(context);
+        return <BasicView implementation={api} context={context} />;
+      }),
+    );
+  }
   views.set(
     'DateTimeInput',
     createComponentImplementation(
       v1.A2uiDateTimeInput,
       ({ props, context }) => {
+        const owners = useDraftEditor(context);
         const clock = parseClock(props.value);
         const cleared = useRef<string | undefined>(undefined);
         // updateComponents may replace the binding object just to change a
@@ -542,8 +583,9 @@ export function createV1Catalog(policy: ImagePolicy) {
             ? context.dataContext.resolvePath(path)
             : '/';
         const fieldState = useMemo(
-          () => draftsFor(model).field(target),
+          () => draftsFor(model).field(target, owners),
           [
+            owners,
             model,
             target,
             context.dataContext.path,
@@ -685,9 +727,17 @@ export function createV1Catalog(policy: ImagePolicy) {
             Array.isArray(props.children) &&
               props.children.map((child) => {
                 const content =
-                  typeof child === 'string'
-                    ? buildChild(child)
-                    : buildChild(child.id, child.basePath);
+                  typeof child === 'string' ? (
+                    buildChild(child)
+                  ) : (
+                    <TemplateRow
+                      template={context.componentModel.id}
+                      binding={context.componentModel.properties.children.path}
+                      row={child.basePath}
+                    >
+                      {buildChild(child.id, child.basePath)}
+                    </TemplateRow>
+                  );
                 const identity =
                   typeof child === 'string'
                     ? child

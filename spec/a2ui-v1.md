@@ -157,8 +157,12 @@ Record all enclosing template occurrences at edit time. Each occurrence
 identifies a template, its resolved collection and a position or map key.
 An absolute binding or inner collection does not cancel an outer owner.
 Invalidate the edit if any owning row is replaced, removed or made
-ambiguous, even while its editor is hidden. Preserve edits on unrelated
-changes. Explicitly editing the same path again transfers ownership.
+ambiguous, even while its editor is hidden. Apply the same checks to
+ancestors of the write target. Reassigning the template to another
+collection invalidates ownership. Hiding the form alone does not.
+A standalone editor may explicitly replace a draft at the same path
+for the same confirmed record. Never merge conflicting parent and child
+edits across rows, or implicitly transfer an edit to a different row.
 A different row cannot submit a shared draft as its own. A form may still
 submit a collection containing each row's own fields. On reconnect require
 the same key or position and the entire confirmed row, even with an ID.
