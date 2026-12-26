@@ -184,9 +184,10 @@ confirmed and edited parent, retaining list length edits. Drop differences
 that disappear. Deletion removes local-only containers but preserves
 server siblings and explicit nulls. Replacing a root clears all drafts.
 Changing a record's confirmed string or numeric id invalidates edits for
-that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
-position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
-makes two anonymous records identical, invalidate edits on both. Always
+that record, including a locally edited id. Treat ID removal as a change. Never
+follow a row to another position, even when multiple rows have the same
+ID. For anonymous rows preserve siblings across leaf patches. If an
+update makes two anonymous records identical, invalidate edits on both. Always
 use the full confirmed row to check a reconnect. A map key identifies its
 row. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
@@ -197,3 +198,17 @@ models, edit is local, server is an update body without surfaceId, display
 is the visible model and input is the expected Save payload for @path "/"
 unless inputPath chooses a narrower reference. A blocked step gives the
 reason that no Action may be emitted. Local edit null deletes a property.
+
+When testing the sparse list confirmation in [data-model.json](fixtures/a2ui-v1/data-model.json),
+replay `initialMessages`, enter the SKU and the name in the first gap using
+the live editors, then replay only `messages`. The `edit` entries describe
+local input for SDK simulations. Including them in server replay would
+incorrectly confirm the drafts. Click Save once and check the entire typed
+row array, including the remaining null row.
+
+Run `bun run build:web` and `bun tests/browser/a2ui-v1.mjs` for Chromium.
+With the mobile test bridge configured, run `flutter test --no-pub
+test/draft_state_test.dart test/native_forms_test.dart test/v1_test.dart`
+from `apps/mobile`. For native validation, run `cargo test --locked
+--manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core
+-p omochi-renderer-ffi` from the repository root.

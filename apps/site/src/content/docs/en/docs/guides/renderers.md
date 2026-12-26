@@ -42,6 +42,14 @@ renderer.apply(messages);
 
 If the connection drops or `apply` throws during replay, call `renderer.reset()` and wait for a fresh snapshot before accepting interactions. Call `renderer.close()` at final teardown. For `omochi://resources/…` URIs, pass a `resolveResource` callback that maps each URI to a URL the view can load. See the [complete example](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer) and the [SDK and renderer migration guide](https://github.com/omochi-ui/omochi/blob/main/docs/migrations/sdk-renderer-separation.md).
 
+## Preserve edits while data changes
+
+Each Surface keeps the latest accepted server values separate from local drafts. Both the view and the Action use the combined values. A replay contains only server values. Sending an Action leaves the drafts in place.
+
+For example, edit row A from `[a,b]` to `[a,c]`. If the server updates the first choice to `d`, both the view and the Action use `[d,c]`. If row B takes the same position, the renderer drops A's edit and uses `[d,b]`. Give each row a stable `id`.
+
+Update the changed leaf to preserve sibling edits. Replacing a parent clears the drafts below it. A delayed server write to the same path still takes precedence. To move to a confirmation screen, replace the components and leave the input data in place.
+
 ## Embed a panel in a native window
 
 egui, GPUI, Qt Widgets, and Dear ImGui render the A2UI 1.0 Basic Catalog. The host owns the window, event loop, and connection. Keep one panel per producer, apply JSON updates in order, and route each Action to the producer that owns the Surface.

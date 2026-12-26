@@ -20,6 +20,14 @@ Each template occurrence resolves relative paths within its own array element. I
 
 The Rust host can advertise `Panel::capabilities()` in A2A metadata. `Panel::tree` returns the current hierarchy. Pass a node's instance key to `edit_instance` or `activate_instance` when writing a custom adapter. `items` is a compatibility projection of the last applied server message. A malformed update preserves the previous surface. Forward references resolve as definitions arrive.
 
+After a component update, a root replacement, or a change of row owner, read the new tree and bind callbacks to its current keys. Discard a rejected callback. Retrying by component ID can target a different row. When a shared handle edits an input, call `panel.refresh_items(surface)` to refresh the borrowed compatibility rows. The C interface refreshes them on each successful edit.
+
+The [draft tests](core/tests/drafts.rs) cover row changes, rejected updates, hidden editors and the values sent from a confirmation screen. Run them from the repository root.
+
+```sh
+cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core --test drafts
+```
+
 Audio and video use Qt Multimedia in Qt Widgets. Install libmpv ABI 2 on the runtime library path for playback in egui, GPUI and Dear ImGui. The available codecs depend on the installed media backend. GPUI 0.2.2 and Dear ImGui expose accessibility labels and descriptions as tooltips. Qt Widgets and egui also set accessibility metadata on native controls.
 
 Qt Widgets and egui keep `@accessibility.hidden` content on screen while hiding the entire subtree from assistive technology. egui forwards `live` to AccessKit. Qt 6.8 and later announce changed text, labels and descriptions with the requested politeness. Qt announcements omit editable values.
