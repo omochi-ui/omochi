@@ -677,10 +677,15 @@ fn can_be_boolean(value: &Value) -> bool {
 }
 
 // Keep scope separate and split before decoding so escaped slashes stay in keys.
-fn merge_path(path: &str) -> Vec<&str> {
-    let mut parts = vec![if path.starts_with('/') { "/" } else { "." }];
+fn merge_path(path: &str) -> Vec<String> {
+    let scope = if path.starts_with('/') { "/" } else { "." };
+    let mut parts = vec![scope.to_owned()];
     if path != "." {
-        parts.extend(path.split('/').filter(|part| !part.is_empty()));
+        parts.extend(
+            path.split('/')
+                .filter(|part| !part.is_empty())
+                .map(|part| part.replace("~1", "/").replace("~0", "~")),
+        );
     }
     parts
 }
@@ -763,10 +768,10 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             }
             let parent = &source[..i];
             if let Some(count) = paths.get(parent) {
-                let key = source[i].replace("~1", "/").replace("~0", "~");
+                let key = source[i].as_str();
                 if *count > 1
                     || key == "valid"
-                    || keys.contains(key.as_str())
+                    || keys.contains(key)
                     || forced
                         .insert(key, parent)
                         .is_some_and(|seen| seen != parent)
