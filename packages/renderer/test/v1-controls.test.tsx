@@ -33,8 +33,22 @@ function render(
       <SurfaceView processor={renderer.processor} surfaceId="main" />,
     ),
   );
+  const errors: string[] = [];
+  renderer.processor.model.getSurface('main')!.onError.subscribe((error) => {
+    errors.push(error.message);
+  });
+  const settle = () =>
+    Promise.all(
+      [
+        ...container.querySelectorAll<
+          HTMLElement & { updateComplete?: Promise<unknown> }
+        >('*'),
+      ].map((node) => node.updateComplete),
+    );
   return {
     container,
+    errors,
+    settle,
     sent,
     replace(next: typeof components) {
       flushSync(() =>
@@ -91,6 +105,235 @@ test('a markerless template List labels one list with a listitem for every row',
     ),
   ).toEqual(['Tea', 'Coffee']);
 });
+
+const template = (id: string, componentId: string, path: string) => ({
+  id,
+  component: 'List',
+  children: { componentId, path },
+});
+
+function editableRows(
+  data: Record<string, unknown>,
+  options: {
+    inner?: string;
+    path?: string;
+    userMessage?: string;
+  } = {},
+) {
+  const path = { '@path': options.path ?? '/selection' };
+  const view = render(
+    [
+      template('root', options.inner ? 'inner' : 'row', '/items'),
+      ...(options.inner ? [template('inner', 'row', options.inner)] : []),
+      { id: 'row', component: 'Column', children: ['field', 'save'] },
+      { id: 'field', component: 'TextField', label: 'Name', value: path },
+      {
+        id: 'save',
+        component: 'Button',
+        child: 'label',
+        action: {
+          event: {
+            name: 'save',
+            context: { input: path },
+            ...(options.userMessage
+              ? {
+                  userMessage: {
+                    '@call': 'formatString',
+                    args: { value: options.userMessage },
+                  },
+                }
+              : {}),
+          },
+        },
+      },
+      { id: 'label', component: 'Text', text: 'Save' },
+    ],
+    { selection: 'original', ...data },
+  );
+  return {
+    ...view,
+    inputs: () => [...view.container.querySelectorAll('input')],
+    async edit(index: number, value: string) {
+      await view.settle();
+      flushSync(() => {
+        const input = view.container.querySelectorAll('input')[index]!;
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await view.settle();
+    },
+    async save(index: number, input?: string, message?: string) {
+      await view.settle();
+      const count = view.sent.length;
+      view.container.querySelectorAll('button')[index]!.click();
+      await Promise.resolve();
+      if (input === undefined) {
+        expect(view.sent).toHaveLength(count);
+        return;
+      }
+      expect(view.sent).toHaveLength(count + 1);
+      expect(view.sent.at(-1)).toMatchObject({
+        action: {
+          context: { input },
+          ...(message ? { userMessage: message } : {}),
+        },
+      });
+    },
+  };
+}
+
+test('a nested list keeps both occurrences of a repeated collection and row', async (t) => {
+  const view = editableRows(
+    { items: [{ id: 'A' }, { id: 'B' }] },
+    { inner: '/items' },
+  );
+  t.after(view.dispose);
+  await view.edit(1, 'A/B');
+  await view.save(0);
+  await view.save(1, 'A/B');
+  await view.save(2);
+  await view.save(3);
+  view.update('/selection', 'original');
+  await view.edit(0, 'A/A');
+  await view.save(1);
+  await view.save(0, 'A/A');
+});
+
+test('a collection rebind compares paths relative to the enclosing template row', async (t) => {
+  const view = editableRows(
+    {
+      items: [{ id: 'A', options: [{ id: 'Red' }] }],
+      options: [{ id: 'Green' }],
+    },
+    { inner: 'options' },
+  );
+  t.after(view.dispose);
+  await view.edit(0, 'Red');
+  view.replace([template('root', 'inner', 'items')]);
+  await view.save(0, 'Red');
+  view.replace([template('inner', 'row', '/items/0/options')]);
+  await view.save(0, 'Red');
+  view.replace([template('root', 'inner', '//items//')]);
+  await view.edit(0, 'also red');
+  await view.save(0, 'also red');
+  view.replace([template('inner', 'row', '/options')]);
+  await view.save(0, 'original');
+});
+
+test('an index-only message does not read another row’s edit', async (t) => {
+  const view = editableRows(
+    { items: [{ name: 'A' }, { name: 'B' }] },
+    { path: 'name', userMessage: 'Row: ${@index()}' },
+  );
+  t.after(view.dispose);
+  await view.save(1, 'B', 'Row: 1');
+  await view.edit(0, 'A edited');
+  await view.save(1, 'B', 'Row: 1');
+});
+
+test('a sparse row keeps its edit through an unrelated confirmation', async (t) => {
+  const view = editableRows({ items: [{ name: 'A' }], note: 'old' });
+  t.after(view.dispose);
+  flushSync(() => view.model.set('/items/3/name', 'D'));
+  await view.edit(1, 'gap 1');
+  flushSync(() => view.model.set('/note', 'edited'));
+  view.update('/note', 'confirmed');
+  await view.save(1, 'gap 1');
+});
+
+test('mounted map rows bind escaped keys and react to collection changes', async (t) => {
+  const view = editableRows(
+    { items: { 'tea/~': { name: 'Tea' }, coffee: { name: 'Coffee' } } },
+    { path: 'name' },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  expect(view.inputs().map((input) => input.value)).toEqual(['Tea', 'Coffee']);
+  await view.edit(0, 'Green tea');
+  expect(view.model.get('/items/tea~1~0/name')).toBe('Green tea');
+  await view.save(0, 'Green tea');
+  await view.save(1, 'Coffee');
+  view.update('/items', [{ name: 'Water' }]);
+  await view.save(0, 'Water');
+  view.update('/items', { soda: { name: 'Soda' } });
+  await view.save(0, 'Soda');
+});
+
+for (const [first, second] of [
+  ['tea/~', 'coffee'],
+  ['17', '42'],
+] as const) {
+  test(`map template indices use display order for ${first} and ${second}`, async (t) => {
+    const message = {
+      '@call': 'formatString',
+      args: { value: 'Row: ${@index()}' },
+    };
+    const view = render(
+      [
+        template('root', 'row', '/items'),
+        {
+          id: 'row',
+          component: 'Column',
+          children: ['position', 'ordinal', 'save'],
+        },
+        { id: 'position', component: 'Text', text: message },
+        {
+          id: 'ordinal',
+          component: 'Text',
+          text: {
+            '@call': 'formatNumber',
+            args: { value: { '@call': '@index', args: {} } },
+          },
+        },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: {
+              name: 'save',
+              userMessage: message,
+              context: {
+                input: { '@path': 'name' },
+                position: { '@call': '@index', args: {} },
+                offset: { '@call': '@index', args: { offset: 2 } },
+              },
+            },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Save' },
+      ],
+      { items: { [first]: { name: 'Tea' }, [second]: { name: 'Coffee' } } },
+    );
+    t.after(view.dispose);
+    const check = async (index: number) => {
+      await view.settle();
+      const row = view.container.querySelectorAll('[role=listitem]')[index]!;
+      const count = view.sent.length;
+      row.querySelector('button')!.click();
+      await Promise.resolve();
+      expect(view.sent).toHaveLength(count + 1);
+      expect(view.sent.at(-1)).toMatchObject({
+        action: {
+          userMessage: 'Row: ' + index,
+          context: { input: 'Coffee', position: index, offset: index + 2 },
+        },
+      });
+      expect(row.textContent).toContain('Row: ' + index);
+      expect(
+        [...row.querySelectorAll('span')].some(
+          (span) => span.textContent === String(index),
+        ),
+      ).toBe(true);
+    };
+    await check(1);
+    view.update('/items', { [second]: { name: 'Coffee' } });
+    await check(0);
+    view.update('/items', [{ name: 'Tea' }, { name: 'Coffee' }]);
+    await check(1);
+    expect(view.errors).toEqual([]);
+  });
+}
 
 test('a labelled Row or Column renders a single accessible group', (t) => {
   for (const component of ['Row', 'Column']) {
@@ -152,15 +395,29 @@ function clockView(
   options: Record<string, unknown> = {},
   data: Record<string, unknown> = {},
 ) {
+  return fieldView(
+    value,
+    {
+      component: 'DateTimeInput',
+      enableDate: true,
+      enableTime: true,
+      ...options,
+    },
+    data,
+  );
+}
+
+function fieldView(
+  value: string,
+  options: { component: string; [key: string]: unknown },
+  data: Record<string, unknown> = {},
+) {
   const path = '/$local/book';
   const view = render(
     [
       { id: 'root', component: 'Column', children: ['when', 'save'] },
       {
         id: 'when',
-        component: 'DateTimeInput',
-        enableDate: true,
-        enableTime: true,
         value: { '@path': path },
         ...options,
       },
@@ -178,18 +435,10 @@ function clockView(
   );
   const field = (type: 'date' | 'time') =>
     view.container.querySelector<HTMLInputElement>(`input[type=${type}]`)!;
-  const settle = () =>
-    Promise.all(
-      [
-        ...view.container.querySelectorAll<
-          HTMLElement & { updateComplete?: Promise<unknown> }
-        >('*'),
-      ].map((node) => node.updateComplete),
-    );
+  const { settle } = view;
   return {
     ...view,
     field,
-    settle,
     async reset(next: string) {
       view.update(path, next);
       await settle();
@@ -341,6 +590,105 @@ test('date-only bounds allow typing a second digit before restoring on blur', as
   date.blur();
   expect(date.value).toBe('2026-12-23');
   await view.submit('2026-12-23');
+});
+
+test('a numeric field distinguishes an unfinished sign from an explicit clear', async (t) => {
+  for (const initial of ['', '3']) {
+    const view = fieldView(initial, {
+      component: 'TextField',
+      variant: 'number',
+      label: 'Amount',
+    });
+    t.after(view.dispose);
+    await view.settle();
+    await view.submit(initial);
+    const field =
+      view.container.querySelector<HTMLInputElement>('input[type=number]')!;
+    const validity = simulatePartialInput(field);
+    function type(value: string) {
+      flushSync(() => {
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('blur'));
+      });
+    }
+    type('');
+    await view.submit(initial, true);
+    validity.badInput = false;
+    type('5');
+    await view.submit('5');
+    validity.badInput = true;
+    type('');
+    await view.submit('5', true);
+    validity.badInput = false;
+    flushSync(() => field.dispatchEvent(new Event('blur')));
+    await view.submit('');
+    type('7');
+    type('');
+    await view.submit('');
+  }
+});
+
+test('a pending date becomes valid before blur when the minimum changes', async (t) => {
+  const view = clockView(
+    '2026-12-21',
+    { enableTime: false, min: { '@path': '/start' } },
+    { start: '2026-12-18' },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  const date = view.field('date');
+  date.focus();
+  await view.change('date', '2026-12-02');
+  await view.submit('2026-12-21', true);
+  view.update('/start', '2026-12-01');
+  await view.settle();
+  flushSync(() => date.blur());
+  expect(date.value).toBe('2026-12-02');
+  await view.submit('2026-12-02');
+});
+
+test('an in-range digit does not rewrite unchanged date limits', async (t) => {
+  const view = clockView('2026-12-21T14:20:00Z');
+  t.after(view.dispose);
+  await view.settle();
+  const date = view.field('date');
+  date.focus();
+  const assignments: string[] = [];
+  for (const side of ['min', 'max'] as const) {
+    const current = date[side];
+    Object.defineProperty(date, side, {
+      get: () => current,
+      set: () => {
+        assignments.push(side);
+      },
+    });
+  }
+  await view.change('date', '2026-12-02');
+  await view.change('date', '2026-12-23');
+  date.blur();
+  expect(assignments).toEqual([]);
+  await view.submit('2026-12-23T14:20:00Z');
+});
+
+test('a combined clock defers clamping until the user finishes typing', async (t) => {
+  const view = clockView('2026-12-21T14:20:00Z', { min: '2026-12-18' });
+  t.after(view.dispose);
+  await view.settle();
+  const date = view.field('date');
+  date.focus();
+  await view.change('date', '2026-12-02');
+  expect(date.value).toBe('2026-12-02');
+  await view.submit('2026-12-21T14:20:00Z', true);
+  await view.change('date', '2026-12-23');
+  date.blur();
+  await view.submit('2026-12-23T14:20:00Z');
+  date.focus();
+  await view.change('date', '2026-12-02');
+  flushSync(() => date.blur());
+  await view.settle();
+  expect(date.value).toBe('2026-12-18');
+  await view.submit('2026-12-18T14:20:00Z');
 });
 
 test('a root replacement discards both incomplete fields even if the timestamp stays the same', async (t) => {
@@ -563,7 +911,7 @@ test('a cleared time keeps its suffix only on the same binding', async (t) => {
   const view = clockView(
     '17:20:35+09:00',
     { enableDate: false },
-    { other: '' },
+    { other: '', start: '10:00:00' },
   );
   t.after(view.dispose);
   await view.settle();
@@ -576,7 +924,7 @@ test('a cleared time keeps its suffix only on the same binding', async (t) => {
         enableDate: false,
         enableTime: true,
         value: { '@path': path },
-        min: '10:00:00',
+        min: { '@path': '/start' },
       },
     ]);
     await view.settle();

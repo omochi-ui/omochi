@@ -22,7 +22,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
-import { draftsFor, type DraftOwner } from './drafts.js';
+import { bindTemplate, draftsFor, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -47,8 +47,9 @@ function restoreClock(
   clock: ReturnType<typeof parseClock>,
 ) {
   for (const input of element.querySelectorAll('input')) {
-    if (input.type === 'date') input.value = clock?.date ?? '';
-    if (input.type === 'time') input.value = clock?.time ?? '';
+    if (input.type !== 'date' && input.type !== 'time') continue;
+    const next = clock?.[input.type] ?? '';
+    if (input.value !== next || input.validity.badInput) input.value = next;
   }
 }
 
@@ -93,12 +94,14 @@ function BasicView({
         for (const side of ['min', 'max'] as const) {
           const raw = side === 'min' ? clockMin : clockMax;
           const bound = clockLimit(raw, clock);
-          if (date) date[side] = bound?.date ?? calendarDate(raw) ?? '';
-          if (time)
-            time[side] =
-              bound && (!date || !bound.date || bound.date === day)
-                ? bound.time
-                : '';
+          // Even assigning an unchanged limit resets Chromium's digit buffer.
+          const dateLimit = bound?.date ?? calendarDate(raw) ?? '';
+          const timeLimit =
+            bound && (!date || !bound.date || bound.date === day)
+              ? bound.time
+              : '';
+          if (date && date[side] !== dateLimit) date[side] = dateLimit;
+          if (time && time[side] !== timeLimit) time[side] = timeLimit;
         }
       }
       if (resetClock.current) {
@@ -465,6 +468,83 @@ function useDraftEditor(context: ComponentContext) {
   return owners;
 }
 
+// A server reset or a new binding discards incomplete browser input. A
+// change to a limit alone must keep the mounted fields and their contents.
+function useDraftField(
+  context: ComponentContext,
+  mode: string,
+  value: unknown,
+) {
+  const owners = useDraftEditor(context);
+  const path = context.componentModel.properties.value?.['@path'];
+  const { dataContext } = context;
+  const model = dataContext.dataModel;
+  const target = typeof path === 'string' ? dataContext.resolvePath(path) : '/';
+  const fieldState = useMemo(
+    () => draftsFor(model).field(target, owners),
+    [owners, model, target, dataContext.path, mode],
+  );
+  useLayoutEffect(fieldState.mount, [fieldState]);
+  useLayoutEffect(() => {
+    fieldState.incomplete(false);
+  }, [value, fieldState]);
+  const revision = useSignalValue(fieldState.revision);
+  const binding = JSON.stringify([
+    revision,
+    dataContext.path,
+    typeof path === 'string' ? target : null,
+    mode,
+  ]);
+  return { fieldState, binding };
+}
+
+function DraftEditor({
+  context,
+  implementation,
+}: {
+  context: ComponentContext;
+  implementation: WebComponentImplementation;
+}) {
+  useDraftEditor(context);
+  return <BasicView implementation={implementation} context={context} />;
+}
+
+function NumberInput({
+  context,
+  value,
+  setValue,
+}: {
+  context: ComponentContext;
+  value: unknown;
+  setValue?: (next: string) => void;
+}) {
+  const { fieldState, binding } = useDraftField(context, 'number', value);
+  function editNumber(event: Event) {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== 'number') return;
+    // A sign or a partial exponent shares the DOM value of an explicit clear.
+    const incomplete = input.validity.badInput;
+    const pending = fieldState.isIncomplete;
+    fieldState.incomplete(incomplete);
+    if (incomplete && event.type === 'input') event.stopPropagation();
+    if (
+      pending &&
+      !incomplete &&
+      event.type === 'blur' &&
+      input.value !== value
+    )
+      setValue?.(input.value);
+  }
+  return (
+    <BasicView
+      key={binding}
+      implementation={v1.A2uiTextField}
+      context={context}
+      captureEdit={editNumber}
+    />
+  );
+}
+
 export function createV1Catalog(policy: ImagePolicy) {
   const catalog = v1.basicCatalog;
   const views = new Map<string, ReactCatalogComponent>();
@@ -550,18 +630,30 @@ export function createV1Catalog(policy: ImagePolicy) {
       );
     }),
   );
+  views.set(
+    'TextField',
+    createComponentImplementation(v1.A2uiTextField, ({ props, context }) =>
+      props.variant === 'number' ? (
+        <NumberInput
+          context={context}
+          value={props.value}
+          setValue={props.setValue}
+        />
+      ) : (
+        <DraftEditor implementation={v1.A2uiTextField} context={context} />
+      ),
+    ),
+  );
   for (const api of [
-    v1.A2uiTextField,
     v1.A2uiChoicePicker,
     v1.A2uiCheckBox,
     v1.A2uiSlider,
   ] as const) {
     views.set(
       api.name,
-      createComponentImplementation(api, ({ context }) => {
-        useDraftEditor(context);
-        return <BasicView implementation={api} context={context} />;
-      }),
+      createComponentImplementation(api, ({ context }) => (
+        <DraftEditor implementation={api} context={context} />
+      )),
     );
   }
   views.set(
@@ -569,44 +661,19 @@ export function createV1Catalog(policy: ImagePolicy) {
     createComponentImplementation(
       v1.A2uiDateTimeInput,
       ({ props, context }) => {
-        const owners = useDraftEditor(context);
         const clock = parseClock(props.value);
         const cleared = useRef<string | undefined>(undefined);
-        // updateComponents may replace the binding object just to change a
-        // limit. Keep the mounted fields and hidden suffix on the same path.
-        const path = context.componentModel.properties.value?.['@path'];
-        const model = context.dataContext.dataModel;
-        const target =
-          typeof path === 'string'
-            ? context.dataContext.resolvePath(path)
-            : '/';
-        const fieldState = useMemo(
-          () => draftsFor(model).field(target, owners),
-          [
-            owners,
-            model,
-            target,
-            context.dataContext.path,
-            props.enableDate,
-            props.enableTime,
-          ],
+        const { fieldState, binding } = useDraftField(
+          context,
+          props.enableDate ? (props.enableTime ? 'datetime' : 'date') : 'time',
+          props.value,
         );
-        useLayoutEffect(fieldState.mount, [fieldState]);
-        const revision = useSignalValue(fieldState.revision);
-        const binding = JSON.stringify([
-          revision,
-          context.dataContext.path,
-          typeof path === 'string' ? target : null,
-          props.enableDate,
-          props.enableTime,
-        ]);
         useLayoutEffect(() => {
           cleared.current = undefined;
         }, [context.dataContext.dataModel, binding]);
         useLayoutEffect(() => {
-          fieldState.incomplete(false);
           if (props.value !== '') cleared.current = undefined;
-        }, [props.value, fieldState]);
+        }, [props.value]);
 
         function editClock(event: Event) {
           const field = event.target;
@@ -632,12 +699,11 @@ export function createV1Catalog(policy: ImagePolicy) {
           const time = timeField?.value;
           // Deleting the last segment may also leave value unchanged. Commit
           // that clear on blur only if this field had an unfinished edit.
-          const clearedOnBlur =
-            event.type === 'blur' && fieldState.isIncomplete;
+          const pending = event.type === 'blur' && fieldState.isIncomplete;
           if (
             !date &&
             !time &&
-            (clearedOnBlur || (props.enableTime && event.type === 'change'))
+            (pending || (props.enableTime && event.type === 'change'))
           ) {
             if (event.type === 'change') event.stopPropagation();
             fieldState.incomplete(false);
@@ -664,23 +730,31 @@ export function createV1Catalog(policy: ImagePolicy) {
               // field after the first digit would discard its input buffer.
               if (!typing)
                 field.value = clock?.date ?? calendarDate(props.value) ?? '';
+            } else if (pending && day !== props.value) {
+              // A limit may have changed since we suppressed the change.
+              props.setValue?.(day);
             }
             return;
           }
           const incomplete =
             Boolean(props.enableDate) && Boolean(date) !== Boolean(time);
           fieldState.incomplete(incomplete);
-          if (event.type === 'blur') return;
-          event.stopPropagation();
+          if (event.type === 'blur' && !pending) return;
+          if (event.type === 'change') event.stopPropagation();
           if (incomplete || !time) return;
           const day = date ? date + (clock?.separator ?? 'T') : '';
           const suffix =
             clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
-          const next = limitClock(
-            day + time.slice(0, 5) + suffix,
-            props.min,
-            props.max,
-          );
+          const value = day + time.slice(0, 5) + suffix;
+          const next = limitClock(value, props.min, props.max);
+          if (
+            next !== value &&
+            event.type === 'change' &&
+            document.activeElement === field
+          ) {
+            fieldState.incomplete(true);
+            return;
+          }
           if (next === undefined || next === props.value) {
             // The model stays unchanged, so no render will reset these fields.
             restoreClock(host, clock);
@@ -715,6 +789,12 @@ export function createV1Catalog(policy: ImagePolicy) {
           const extensions = useSignalValue(
             context.componentModel.metadataSignal,
           )?.extensions;
+          const path = context.componentModel.properties.children?.path;
+          const data = context.dataContext;
+          useLayoutEffect(
+            () => (typeof path === 'string' ? bindTemplate(data) : undefined),
+            [data, path],
+          );
           const isList = api.name === 'List';
           const list = isList ? extensions?.omochiListStyle : undefined;
           const tag =
@@ -742,17 +822,24 @@ export function createV1Catalog(policy: ImagePolicy) {
             },
             Array.isArray(props.children) &&
               props.children.map((child) => {
+                const node =
+                  typeof child === 'string'
+                    ? buildChild(child)
+                    : buildChild(child.id, child.basePath);
+                // React collapses a child with the same data path to its ID.
                 const content =
-                  typeof child === 'string' ? (
-                    buildChild(child)
-                  ) : (
+                  typeof path === 'string' ? (
                     <TemplateRow
                       template={context.componentModel.id}
-                      binding={context.componentModel.properties.children.path}
-                      row={child.basePath}
+                      binding={data.resolvePath(path)}
+                      row={
+                        typeof child === 'string' ? data.path : child.basePath
+                      }
                     >
-                      {buildChild(child.id, child.basePath)}
+                      {node}
                     </TemplateRow>
+                  ) : (
+                    node
                   );
                 const identity =
                   typeof child === 'string'

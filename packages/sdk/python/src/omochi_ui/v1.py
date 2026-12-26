@@ -409,6 +409,14 @@ def _can_be_boolean(value: Any) -> bool:
     )
 
 
+def _merge_path(path: str) -> tuple[str, ...]:
+    # Separate relative paths until we know the template scope.
+    parts = tuple(p.replace("~1", "/").replace("~0", "~") for p in path.split("/") if p)
+    if path.startswith("/"):
+        return ("/", *parts)
+    return (".",) if path == "." else (".", *parts)
+
+
 def _non_condition_call(condition: dict[str, Any]) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
@@ -417,7 +425,7 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
     pending = [condition]
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
-    paths: Counter[str] = Counter()
+    paths: Counter[tuple[str, ...]] = Counter()
     valid_path = None
     extension = False
     while pending:
@@ -439,17 +447,46 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
                 return True
             extension = True
         elif isinstance(item.get("@path"), str):
-            paths[item["@path"]] += 1
+            paths[_merge_path(item["@path"])] += 1
         else:
-            if not keys.isdisjoint(item) or (
-                "valid" in item and not _can_be_boolean(item["valid"])
+            for wire, value in item.items():
+                key = wire[1:] if wire.startswith("@@") else wire
+                if key in keys or (key == "valid" and not _can_be_boolean(value)):
+                    return True
+                if key == "valid" and isinstance(value, dict):
+                    valid_path = value.get("@path")
+                keys.add(key)
+    valid = _merge_path(valid_path) if isinstance(valid_path, str) else None
+    if valid == ("/",) or valid in paths:
+        return True
+    # Descendant reads require keys in each ancestor operand. An operand
+    # contributes a key only once, even when multiple paths require it.
+    forced: dict[str, tuple[str, ...]] = {}
+    lengths = {len(path) for path in paths}
+    sources = list(paths)
+    if valid is not None:
+        sources.append(valid)
+    for source in sources:
+        if (
+            valid is not None
+            and len(source) > len(valid)
+            and source[: len(valid)] == valid
+        ):
+            return True
+        for i in range(1, len(source)):
+            if i not in lengths:
+                continue
+            parent = source[:i]
+            if parent not in paths:
+                continue
+            key = source[i]
+            if (
+                paths[parent] > 1
+                or key == "valid"
+                or key in keys
+                or forced.setdefault(key, parent) != parent
             ):
                 return True
-            if isinstance(item.get("valid"), dict):
-                valid_path = item["valid"].get("@path")
-            keys.update(item)
-    if isinstance(valid_path, str) and (valid_path == "/" or valid_path in paths):
-        return True
     return not extension and "valid" not in keys and 1 not in paths.values()
 
 
