@@ -150,7 +150,7 @@ function collisionGroups(
     }
   }
 
-  const classes = new Array<number>(links.length).fill(-1);
+  const classes = links.map(() => -1);
   for (let first = 0; first < links.length; first++) {
     if (classes[first] !== -1) continue;
     const pending = [first];

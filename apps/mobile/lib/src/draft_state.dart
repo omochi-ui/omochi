@@ -177,6 +177,64 @@ class DraftState {
     }
   }
 
+  // Removing the last child write can remove a locally created row and
+  // in turn the child writes of other rows. Follow that chain in one pass.
+  static void _dropMissingOwners(
+    Map<String, DraftChange> edits,
+    core.DataModel server,
+    core.DataModel projection,
+  ) {
+    final pending = <String>[];
+    final readers = <String, List<String>>{};
+    final ends = <String, int?>{};
+    for (final entry in edits.entries) {
+      for (final owner in entry.value.owners) {
+        if (!projection.hasPath(owner.row)) {
+          pending.add(entry.key);
+        } else if (!server.hasPath(owner.row)) {
+          (readers[owner.row] ??= []).add(entry.key);
+          ends.putIfAbsent(owner.collection, () {
+            final rows = projection.get(owner.collection);
+            return rows is List ? rows.length : null;
+          });
+        }
+      }
+    }
+    if (pending.isEmpty) return;
+    // Count writes only under the collections that have local-only owners.
+    final counts = <String, int>{};
+    void count(String path, int delta) {
+      while (path.isNotEmpty) {
+        final parent = path.substring(0, path.lastIndexOf('/'));
+        final end = ends[parent];
+        if (end != null || readers.containsKey(path)) {
+          final left = counts[path] = (counts[path] ?? 0) + delta;
+          if (left == 0 && end == null) {
+            pending.addAll(readers[path]!);
+          } else if (left == 0 && end != null) {
+            // Later writes keep intervening null slots alive. Each list
+            // index is retired at most once, from the tail backwards.
+            var i = end;
+            while (i > 0 && (counts['$parent/${i - 1}'] ?? 0) == 0) {
+              i--;
+              pending.addAll(readers['$parent/$i'] ?? const []);
+            }
+            ends[parent] = i;
+          }
+        }
+        path = parent;
+      }
+    }
+
+    for (final path in edits.keys) {
+      count(path, 1);
+    }
+    while (pending.isNotEmpty) {
+      final path = pending.removeLast();
+      if (edits.remove(path) != null) count(path, -1);
+    }
+  }
+
   DraftPlan _plan(
     core.DataModel server,
     Map<String, DraftChange> edits,
@@ -197,10 +255,7 @@ class DraftState {
         // A child edit can create its owning row. Recheck the projected
         // rows after any rollback, including rows created by removed edits.
         final count = edits.length;
-        edits.removeWhere(
-          (_, change) =>
-              change.owners.any((owner) => !projection.hasPath(owner.row)),
-        );
+        _dropMissingOwners(edits, server, projection);
         if (edits.length == count) {
           data = Map<String, dynamic>.from(projection.get('/') as Map);
         } else {
