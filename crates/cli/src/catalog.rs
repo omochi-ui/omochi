@@ -1,4 +1,6 @@
 //! Native catalog bindings. Remote common-type references are symbolic, never fetched.
+mod analysis;
+use analysis::{Constraints, Type, child_constraints};
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -40,11 +42,12 @@ enum Language {
 }
 struct Property {
     name: String,
-    schema: Value,
+    kind: Type,
+    string_enum: Option<Vec<Value>>,
+    sites: Sites,
     required: bool,
 }
 struct Component {
-    custom_names: BTreeSet<String>,
     name: String,
     properties: Vec<Property>,
 }
@@ -222,37 +225,83 @@ fn schemas(key: &str, value: &Value) -> Schemas {
     }
 }
 
-// Resolve relative resource names against the containing schema's URI.
-fn resource_id(base: &str, name: &str) -> String {
-    let name = name.trim_end_matches('#');
-    if url::Url::parse(name).is_ok() {
-        return name.to_owned();
+// A symbolic catalog ID determines schema identity, not where vendored
+// files live. Relative IDs move both bases, even without an on-disk schema.
+#[derive(Clone)]
+struct ResourceBase {
+    id: String,
+    local: url::Url,
+}
+
+impl ResourceBase {
+    fn nested(&self, name: &str) -> Result<Self> {
+        let name = name.trim_end_matches('#');
+        if let Ok(uri) = url::Url::parse(name) {
+            return Ok(Self {
+                id: name.to_owned(),
+                local: if uri.scheme() == "file" {
+                    uri
+                } else {
+                    self.local.clone()
+                },
+            });
+        }
+        let local = self.local.join(name)?;
+        let id = url::Url::parse(&self.id)
+            .and_then(|base| base.join(name))
+            .unwrap_or_else(|_| local.clone());
+        Ok(Self {
+            id: id.into(),
+            local,
+        })
     }
-    url::Url::parse(base)
-        .and_then(|base| base.join(name))
-        .map(String::from)
-        .unwrap_or_else(|_| name.to_owned())
+}
+
+struct Resource<'a> {
+    root: &'a Value,
+    base: ResourceBase,
 }
 
 struct Document<'a> {
+    parent: Option<&'a Document<'a>>,
     path: &'a Path,
     root_id: String,
-    resources: BTreeMap<String, &'a Value>,
+    resources: BTreeMap<String, Resource<'a>>,
 }
 
 impl<'a> Document<'a> {
     fn new(path: &'a Path, root: &'a Value) -> Result<Self> {
+        Self::index(path, root, None, None)
+    }
+
+    fn index(
+        path: &'a Path,
+        root: &'a Value,
+        parent: Option<&'a Self>,
+        retrieval_id: Option<String>,
+    ) -> Result<Self> {
         // Without an absolute $id, relative resource names start at the
         // retrieval URI. Nested names can then retain their parent directory.
         let file = url::Url::from_file_path(std::path::absolute(path)?)
             .map_err(|_| anyhow::anyhow!("invalid catalog path: {}", path.display()))?;
-        let root_id = resource_id(file.as_str(), root["$id"].as_str().unwrap_or(""));
+        let base = ResourceBase {
+            id: retrieval_id.unwrap_or_else(|| file.to_string()),
+            local: file,
+        }
+        .nested(root["$id"].as_str().unwrap_or(""))?;
         let mut doc = Self {
+            parent,
             path,
-            root_id: root_id.clone(),
-            resources: BTreeMap::from([(root_id.clone(), root)]),
+            root_id: base.id.clone(),
+            resources: BTreeMap::from([(
+                base.id.clone(),
+                Resource {
+                    root,
+                    base: base.clone(),
+                },
+            )]),
         };
-        let mut pending = vec![(root, root_id)];
+        let mut pending = vec![(root, base)];
         while let Some((schema, mut base)) = pending.pop() {
             let Some(object) = schema.as_object() else {
                 continue;
@@ -260,9 +309,13 @@ impl<'a> Document<'a> {
             if !std::ptr::eq(schema, root)
                 && let Some(id) = schema["$id"].as_str()
             {
-                base = resource_id(&base, id);
-                if doc.resources.insert(base.clone(), schema).is_some() {
-                    bail!("duplicate schema resource: {base}");
+                base = base.nested(id)?;
+                let resource = Resource {
+                    root: schema,
+                    base: base.clone(),
+                };
+                if doc.resources.insert(base.id.clone(), resource).is_some() {
+                    bail!("duplicate schema resource: {}", base.id);
                 }
             }
             let child = |value| (value, base.clone());
@@ -278,10 +331,23 @@ impl<'a> Document<'a> {
         Ok(doc)
     }
 
+    // Vendored files can refer back to a resource bundled by a caller.
+    fn owner(&self, id: &str) -> Option<&Self> {
+        if self.resources.contains_key(id) {
+            Some(self)
+        } else {
+            self.parent?.owner(id)
+        }
+    }
+
     // A pointer may enter a bundled resource and continue into one of its
     // children. Both nested refs and common-type roles use that inner scope.
     fn target(&self, mut id: String, fragment: &str) -> Result<(&Value, String, String)> {
-        let mut value = *self.resources.get(&id).context("missing schema resource")?;
+        let mut value = self
+            .resources
+            .get(&id)
+            .context("missing schema resource")?
+            .root;
         let mut local = fragment;
         let mut rest = fragment;
         for token in fragment.split('/').skip(1) {
@@ -290,11 +356,11 @@ impl<'a> Document<'a> {
                 .pointer(step)
                 .with_context(|| format!("unresolved JSON Schema fragment: #{fragment}"))?;
             if let Some(name) = value["$id"].as_str() {
-                let nested = resource_id(&id, name);
+                let nested = self.resources[&id].base.nested(name)?.id;
                 if self
                     .resources
                     .get(&nested)
-                    .is_some_and(|root| std::ptr::eq(*root, value))
+                    .is_some_and(|root| std::ptr::eq(root.root, value))
                 {
                     id = nested;
                     local = tail;
@@ -331,41 +397,36 @@ impl<'a> Document<'a> {
             let path;
             let external;
             let source;
+            let base = &self
+                .resources
+                .get(resource)
+                .context("missing schema resource")?
+                .base;
             let id = if file.is_empty() {
                 resource.to_owned()
             } else {
-                resource_id(resource, file)
+                base.nested(file)?.id
             };
-            let (doc, id) = if self.resources.contains_key(&id) {
-                (self, id)
+            let (doc, id) = if let Some(owner) = self.owner(&id) {
+                (owner, id)
             } else if common_name(reference).is_some() {
                 return Ok(compose_reference(json!({"$ref": reference}), siblings));
             } else {
-                if file.starts_with("http:") || file.starts_with("https:") {
+                let uri = base.local.join(file)?;
+                if uri.scheme() != "file" {
                     bail!("unresolved schema reference {reference}");
                 }
-                // A bundled file resource can change the base directory.
-                // For symbolic IDs keep looking for vendored files beside
-                // the document, without fetching the remote resource.
-                let local = match url::Url::parse(&id) {
-                    Ok(uri) if uri.scheme() == "file" => {
-                        if uri.has_host() {
-                            bail!("non-local schema reference {reference}");
-                        }
-                        uri.to_file_path()
-                            .map_err(|_| anyhow::anyhow!("invalid schema file URI: {id}"))?
-                    }
-                    _ => self
-                        .path
-                        .parent()
-                        .context("schema document has no parent directory")?
-                        .join(file),
-                };
+                if uri.has_host() {
+                    bail!("non-local schema reference {reference}");
+                }
+                let local = uri
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid schema file URI: {uri}"))?;
                 path = local
                     .canonicalize()
                     .with_context(|| format!("unresolved schema reference {reference}"))?;
                 external = serde_json::from_slice::<Value>(&std::fs::read(&path)?)?;
-                source = Document::new(&path, &external)?;
+                source = Document::index(&path, &external, Some(self), Some(id))?;
                 (&source, source.root_id.to_owned())
             };
             let (resolved, id, identity) = doc.target(id, fragment)?;
@@ -386,7 +447,10 @@ impl<'a> Document<'a> {
             return Ok(compose_reference(target, siblings));
         }
         let nested = |schema: &Value, depth| {
-            let id = schema["$id"].as_str().map(|id| resource_id(resource, id));
+            let id = schema["$id"]
+                .as_str()
+                .map(|id| self.resources[resource].base.nested(id).map(|r| r.id))
+                .transpose()?;
             self.resolve(schema, id.as_deref().unwrap_or(resource), stack, depth)
         };
         let child = |schema: &Value| nested(schema, depth + 2);
@@ -399,7 +463,11 @@ impl<'a> Document<'a> {
                             .as_object()
                             .unwrap()
                             .iter()
-                            .map(|(name, schema)| Ok((name.clone(), child(schema)?)))
+                            .map(|(name, schema)| {
+                                let resolved = child(schema)
+                                    .map_err(|err| anyhow::anyhow!("{key}.{name}: {err:#}"))?;
+                                Ok((name.clone(), resolved))
+                            })
                             .collect::<Result<_>>()?,
                     ),
                     Schemas::Array => Value::Array(
@@ -516,7 +584,7 @@ fn normalize_conjunction(mut schema: Value, inherited_type: Option<&str>) -> Val
                 value
             };
             // Retain the applicator even with no unconditional layers. Its
-            // existing language-specific approximation belongs to ty_schema.
+            // existing language-specific approximation belongs to the output type.
             constraints.push(json!({keyword: value}));
         }
     }
@@ -601,82 +669,11 @@ fn validate_enums(schema: &Value) -> Result<()> {
     Ok(())
 }
 
-// Retain the unconditional layers while rendering each part of a TypeScript
-// intersection. Different layers can describe the same nested property or item.
-fn type_layers<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
-    if schema.get("if").is_some() || schema.get("then").is_some() {
-        return;
-    }
-    layers.push(schema);
-    if let Some(parts) = schema["allOf"].as_array() {
-        for part in parts {
-            type_layers(part, layers);
-        }
-    }
-}
-
-fn child_layers<'a>(layers: &[&'a Value], key: Option<&str>) -> Vec<&'a Value> {
-    let mut children = Vec::new();
-    for layer in layers {
-        let child = match key {
-            Some(name) => layer["properties"]
-                .get(name)
-                .or_else(|| layer.get("additionalProperties")),
-            None => layer.get("items"),
-        };
-        if let Some(child) = child {
-            type_layers(child, &mut children);
-        }
-    }
-    children
-}
-
-fn map_expression_constraints(schema: &mut Value, wire: &str, sdk: &str) {
-    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
-        && let Some(constraint) = properties.remove(wire)
-    {
-        add_component_property(properties, sdk, constraint);
-    }
-    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-        for key in required {
-            if key == wire {
-                *key = json!(sdk);
-            }
-        }
-    }
-    // Applicators constrain this value, while properties and items describe
-    // different values with their own roles.
-    for keyword in ["allOf", "anyOf", "oneOf"] {
-        if let Some(layers) = schema.get_mut(keyword).and_then(Value::as_array_mut) {
-            for layer in layers {
-                map_expression_constraints(layer, wire, sdk);
-            }
-        }
-    }
-}
-
+#[cfg(test)]
 fn ty(schema: &Value, lang: Language) -> Result<String> {
-    let mut layers = Vec::new();
-    type_layers(schema, &mut layers);
-    ty_in_scope(schema, lang, &layers)
+    Ok(Type::analyze(schema, &Constraints::new(&[schema]))?.render(lang))
 }
 
-fn ty_in_scope(schema: &Value, lang: Language, scope: &[&Value]) -> Result<String> {
-    let mut schema = schema.clone();
-    let expression_key =
-        scope
-            .iter()
-            .find_map(|layer| match layer["$ref"].as_str().and_then(common_name) {
-                Some("DataBinding") => Some(("@path", "path")),
-                Some("FunctionCall") => Some(("@call", "call")),
-                _ => None,
-            });
-    let inherited_type = expression_key.map(|(wire, sdk)| {
-        map_expression_constraints(&mut schema, wire, sdk);
-        "object"
-    });
-    ty_schema(&normalize_conjunction(schema, inherited_type), lang, scope)
-}
 fn common_type(name: &str) -> Option<[&'static str; 3]> {
     Some(match name {
         "ComponentId" | "Child" => ["string", "str", "String"],
@@ -698,181 +695,124 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
         _ => return None,
     })
 }
-fn ty_schema(schema: &Value, lang: Language, scope: &[&Value]) -> Result<String> {
-    use Language::*;
-    if schema.as_object().is_some_and(Map::is_empty) {
-        return Ok(["unknown", "Any", "Value"][lang as usize].into());
-    }
-    if let Some(reference) = schema["$ref"].as_str() {
-        let mapped = common_name(reference)
-            .and_then(common_type)
-            .with_context(|| format!("unsupported schema reference: {reference}"))?;
-        return Ok(mapped[lang as usize].into());
-    }
-    if let Some(layers) = schema["allOf"].as_array() {
-        let values = layers
-            .iter()
-            .filter(|s| s.get("if").is_none() && s.get("then").is_none())
-            .map(|s| ty_schema(s, lang, scope))
-            .collect::<Result<Vec<_>>>()?;
-        if lang == Py {
-            // Python has no intersection operator for types. Reuse a shared
-            // approximation (e.g. dict[str, Any] for object layers); otherwise
-            // widen to Any without changing or coercing the JSON values.
-            return Ok(match values.first() {
-                Some(first) if values.iter().all(|value| value == first) => first.clone(),
-                _ => "Any".into(),
-            });
-        }
-        return Ok(if values.len() == 1 {
-            values[0].clone()
-        } else if lang == Rs {
-            "Value".into()
-        } else if values.is_empty() {
-            // Ignored conditional layers leave no static constraint.
-            "unknown".into()
-        } else {
-            // Intersections bind more tightly than unions, including unions
-            // expanded from enum schemas and symbolic references.
-            values
+impl Type {
+    fn render(&self, lang: Language) -> String {
+        use Language::*;
+        match self {
+            Self::Named(names) => names[lang as usize].to_owned(),
+            Self::Intersection(layers) => {
+                let values: Vec<_> = layers.iter().map(|item| item.render(lang)).collect();
+                match values.as_slice() {
+                    [only] => only.clone(),
+                    [first, ..] if lang == Py && values.iter().all(|v| v == first) => first.clone(),
+                    _ if lang == Py => "Any".into(),
+                    _ if lang == Rs => "Value".into(),
+                    [] => "unknown".into(),
+                    // Intersections bind more tightly than unions.
+                    _ => values
+                        .iter()
+                        .map(|v| {
+                            if v.contains('|') {
+                                format!("({v})")
+                            } else {
+                                v.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" & "),
+                }
+            }
+            Self::Union(branches) if lang != Rs => branches
                 .iter()
-                .map(|value| {
-                    if value.contains('|') {
-                        format!("({value})")
-                    } else {
-                        value.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" & ")
-        });
-    }
-    if let Some(union) = schema
-        .get("anyOf")
-        .or_else(|| schema.get("oneOf"))
-        .and_then(Value::as_array)
-    {
-        let values = union
-            .iter()
-            .map(|s| {
-                // A branch inherits surrounding constraints but never another alternative.
-                let mut branch = scope.to_vec();
-                type_layers(s, &mut branch);
-                ty_in_scope(s, lang, &branch)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        return Ok(if lang == Rs {
-            "Value".into()
-        } else {
-            values.join(" | ")
-        });
-    }
-    if let Some(values) = schema["enum"].as_array() {
-        return Ok(match lang {
-            Ts => values
-                .iter()
-                .map(Value::to_string)
+                .map(|item| item.render(lang))
                 .collect::<Vec<_>>()
                 .join(" | "),
-            Py => {
-                // Python Literal supports integers, but not floating-point values.
-                let literals = values
-                    .iter()
-                    .filter(|v| !v.is_f64())
-                    .map(|v| match v {
-                        Value::Bool(true) => "True".into(),
-                        Value::Bool(false) => "False".into(),
-                        Value::Null => "None".into(),
-                        _ => v.to_string(),
-                    })
-                    .collect::<Vec<_>>();
-                let mut kinds = Vec::new();
-                if !literals.is_empty() {
-                    kinds.push(format!("Literal[{}]", literals.join(", ")));
+            Self::Union(_) => "Value".into(),
+            Self::Array(item) => {
+                let item = item.render(lang);
+                match lang {
+                    Ts if item.contains(['|', '&']) => format!("({item})[]"),
+                    Ts => format!("{item}[]"),
+                    Py => format!("list[{item}]"),
+                    Rs => format!("Vec<{item}>"),
                 }
-                if values.iter().any(Value::is_f64) {
-                    kinds.push("float".into());
-                }
-                kinds.join(" | ")
             }
-            // Nested enums and non-string property enums use types that preserve
-            // JSON values; serde's renamed unit variants only serialize strings.
-            Rs if values.iter().all(Value::is_string) => "String".into(),
-            Rs if values.iter().all(Value::is_boolean) => "bool".into(),
-            Rs if values.iter().all(Value::is_number) => "serde_json::Number".into(),
-            Rs if values.iter().all(Value::is_null) => "()".into(),
-            Rs => "Value".into(),
-        });
-    }
-    let primitives = match schema["type"].as_str() {
-        Some("string") => Some(["string", "str", "String"]),
-        Some("number" | "integer") => Some(["number", "float", "f64"]),
-        Some("boolean") => Some(["boolean", "bool", "bool"]),
-        _ => None,
-    };
-    if let Some(types) = primitives {
-        return Ok(types[lang as usize].into());
-    }
-    if schema["type"] == "array" {
-        let item = match schema.get("items") {
-            Some(items) => ty_in_scope(items, lang, &child_layers(scope, None))?,
-            None => ["unknown", "Any", "Value"][lang as usize].into(),
-        };
-        return Ok(match lang {
-            // Array suffixes bind more tightly than unions and intersections,
-            // including compound types expanded from symbolic references.
-            Ts if item.contains(['|', '&']) => format!("({item})[]"),
-            Ts => format!("{item}[]"),
-            Py => format!("list[{item}]"),
-            Rs => format!("Vec<{item}>"),
-        });
-    }
-    if schema["type"] == "object" {
-        let mut props = schema["properties"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let required: BTreeSet<_> = schema["required"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        // A required-only sibling still requires the key, while its referenced
-        // schema supplies the property's type through the intersection.
-        for key in &required {
-            props.entry((*key).to_owned()).or_insert(Value::Null);
-        }
-        return Ok(match lang {
-            Ts if props.is_empty() => "Record<string, unknown>".into(),
-            Ts => format!(
-                "{{ {} }}",
-                props
+            Self::Object(fields, extra) => match lang {
+                Ts if fields.is_empty() => format!(
+                    "Record<string, {}>",
+                    extra
+                        .as_ref()
+                        .map_or_else(|| "unknown".to_owned(), |kind| kind.render(lang))
+                ),
+                Ts => {
+                    let fallback = extra.as_ref().map(|kind| kind.render(lang));
+                    let mut types: Vec<_> = fallback.iter().cloned().collect();
+                    let mut members = Vec::new();
+                    for field in fields {
+                        let value = field
+                            .kind
+                            .as_ref()
+                            .map(|kind| kind.render(lang))
+                            .or_else(|| fallback.clone())
+                            .unwrap_or_else(|| "unknown".into());
+                        members.push(format!(
+                            "{}{}: {value}",
+                            quote(&field.name),
+                            if field.required { "" } else { "?" }
+                        ));
+                        // A TypeScript index signature includes the named keys too.
+                        if fallback.is_some() && !types.contains(&value) {
+                            types.push(value);
+                        }
+                    }
+                    if fallback.is_some() {
+                        if fields.iter().any(|f| !f.required) {
+                            types.push("undefined".into());
+                        }
+                        members.push(format!("[key: string]: {}", types.join(" | ")));
+                    }
+                    format!("{{ {} }}", members.join("; "))
+                }
+                Py => "dict[str, Any]".into(),
+                Rs => "Value".into(),
+            },
+            Self::Enum(values) => match lang {
+                Ts => values
                     .iter()
-                    .map(|(key, value)| {
-                        Ok(format!(
-                            "{}{}: {}",
-                            quote(key),
-                            if required.contains(key.as_str()) {
-                                ""
-                            } else {
-                                "?"
-                            },
-                            if schema["properties"].get(key).is_none() {
-                                "unknown".into()
-                            } else {
-                                ty_in_scope(value, lang, &child_layers(scope, Some(key)))?
-                            }
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?
-                    .join("; ")
-            ),
-            Py => "dict[str, Any]".into(),
-            Rs => "Value".into(),
-        });
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                Py => {
+                    // Python Literal supports integers, but not floating-point values.
+                    let literals = values
+                        .iter()
+                        .filter(|v| !v.is_f64())
+                        .map(|v| match v {
+                            Value::Bool(true) => "True".into(),
+                            Value::Bool(false) => "False".into(),
+                            Value::Null => "None".into(),
+                            _ => v.to_string(),
+                        })
+                        .collect::<Vec<_>>();
+                    let mut kinds = Vec::new();
+                    if !literals.is_empty() {
+                        kinds.push(format!("Literal[{}]", literals.join(", ")));
+                    }
+                    if values.iter().any(Value::is_f64) {
+                        kinds.push("float".into());
+                    }
+                    kinds.join(" | ")
+                }
+                // Nested enums and non-string property enums use types that preserve
+                // JSON values; serde's renamed unit variants only serialize strings.
+                Rs if values.iter().all(Value::is_string) => "String".into(),
+                Rs if values.iter().all(Value::is_boolean) => "bool".into(),
+                Rs if values.iter().all(Value::is_number) => "serde_json::Number".into(),
+                Rs if values.iter().all(Value::is_null) => "()".into(),
+                Rs => "Value".into(),
+            },
+        }
     }
-    bail!("unsupported schema fragment: {schema}")
 }
 fn add_component_property(properties: &mut Map<String, Value>, name: &str, schema: Value) {
     let Some(previous) = properties.get_mut(name) else {
@@ -1016,25 +956,23 @@ fn model(catalog: Value, name: Option<&str>, hash: String) -> Result<Model> {
                 }
             }
         }
+        let custom = |key: &str| match key {
+            "metadata" | "catalogId" => catalog["protocolVersion"] == "1.0" || !inline_id,
+            "accessibility" | "checks" => declares_property(schema, key),
+            _ => false,
+        };
         components.push(Component {
-            custom_names: properties
-                .keys()
-                .filter(|key| match key.as_str() {
-                    "metadata" | "catalogId" => catalog["protocolVersion"] == "1.0" || !inline_id,
-                    "accessibility" | "checks" => declares_property(schema, key),
-                    _ => false,
-                })
-                .cloned()
-                .collect(),
             name: component.clone(),
             properties: properties
                 .into_iter()
-                .map(|(name, schema)| Property {
-                    required: required.contains(&name),
-                    name,
-                    schema,
+                .map(|(name, schema)| {
+                    let literal = custom(&name);
+                    let needed = required.contains(&name);
+                    Property::analyze(name.clone(), schema, needed, literal).map_err(|error| {
+                        anyhow::anyhow!("component {component:?}, property {name:?}: {error:#}")
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
         });
     }
     let id = catalog
@@ -1177,67 +1115,6 @@ fn scalar_allows_string(schema: &Value) -> Option<bool> {
     }
 }
 
-// Compare alternatives with the other allOf constraints already in scope.
-// Encoding an expression leaves a scalar alone, but encoding a child ID
-// changes strings. Never select a child conversion for an ordinary string.
-fn collect_layers<'a>(
-    schemas: &[&'a Value],
-    path: &str,
-    layers: &mut Vec<&'a Value>,
-) -> Result<()> {
-    let start = layers.len();
-    for schema in schemas {
-        conjuncts(schema, layers);
-    }
-    // A nullable role is unconditional for every non-null value. Include
-    // these layers too before comparing the remaining alternatives.
-    let mut unions = Vec::new();
-    let mut index = start;
-    while index < layers.len() {
-        let schema = layers[index];
-        index += 1;
-        for keyword in ["anyOf", "oneOf"] {
-            let Some(branches) = schema[keyword].as_array() else {
-                continue;
-            };
-            let alternatives: Vec<_> = branches
-                .iter()
-                .filter(|branch| branch["type"] != "null" && branch["enum"] != json!([null]))
-                .collect();
-            match alternatives.as_slice() {
-                [] => {}
-                [only] => conjuncts(only, layers),
-                _ => unions.push((keyword, alternatives)),
-            }
-        }
-    }
-    // An unambiguous union can constrain another union in the same allOf.
-    // Retry undecided alternatives only after another layer was resolved.
-    while !unions.is_empty() {
-        let mut deferred = Vec::new();
-        let mut failure = None;
-        let mut changed = false;
-        for (keyword, alternatives) in unions {
-            match union_layers(&alternatives, keyword, path, layers) {
-                Ok(Some(candidate)) => {
-                    *layers = candidate;
-                    changed = true;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    failure.get_or_insert(error);
-                    deferred.push((keyword, alternatives));
-                }
-            }
-        }
-        if !changed && let Some(error) = failure {
-            return Err(error);
-        }
-        unions = deferred;
-    }
-    Ok(())
-}
-
 // Expression conversion recursively visits the values of plain objects.
 // A required field distinct from a binding or call discriminates this form
 // (e.g. Basic Icon.name.svgPath). Never promote arbitrary literal fields.
@@ -1263,20 +1140,19 @@ fn expression_fields(schema: &Value, sites: &Sites, path: &str) -> bool {
         })
 }
 
-fn union_layers<'a>(
-    alternatives: &[&'a Value],
+fn select_conversions<'a>(
+    alternatives: &[analysis::Branch<'a>],
     keyword: &str,
     path: &str,
     layers: &[&'a Value],
 ) -> Result<Option<Vec<&'a Value>>> {
     let binding = alternatives
         .iter()
-        .any(|branch| branch["$ref"].as_str().and_then(common_name) == Some("DataBinding"));
+        .any(|(branch, _)| branch["$ref"].as_str().and_then(common_name) == Some("DataBinding"));
     let mut literal_string = false;
     let mut candidates = Vec::new();
-    for branch in alternatives {
-        let mut candidate = layers.to_vec();
-        collect_layers(&[branch], path, &mut candidate)?;
+    for (branch, scope) in alternatives {
+        let candidate = scope.conversions(path, layers.to_vec())?;
         let sites = conversion_sites(&candidate, path)?;
         if sites.is_empty()
             && let Some(allows_string) = scalar_allows_string(branch)
@@ -1334,8 +1210,7 @@ fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
 }
 
 fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
-    let mut layers = Vec::new();
-    collect_layers(schemas, path, &mut layers)?;
+    let layers = Constraints::new(schemas).conversions(path, Vec::new())?;
     layer_sites(&layers, path, out)
 }
 
@@ -1414,15 +1289,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     }
     for key in properties {
         let field = format!("{path}.{}", site_segment(key));
-        let mut constraints = Vec::new();
-        for layer in layers {
-            if let Some(child) = layer["properties"]
-                .get(key)
-                .or_else(|| layer.get("additionalProperties").filter(|v| v.is_object()))
-            {
-                constraints.push(child);
-            }
-        }
+        let constraints = child_constraints(layers, analysis::Position::Property(key));
         if !extras.is_empty() {
             add_site(out, field.clone(), "literal")?;
         }
@@ -1485,10 +1352,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
         for c in &m.components {
             rust_types.insert(format!("{}Props", c.name));
             for p in &c.properties {
-                if p.schema["enum"]
-                    .as_array()
-                    .is_some_and(|values| values.iter().all(Value::is_string))
-                {
+                if p.string_enum.is_some() {
                     preferred_enum_names.insert(rust_enum_name(c, p));
                 }
             }
@@ -1500,14 +1364,12 @@ fn render(m: &Model, lang: Language) -> Result<String> {
         let mut props = Vec::new();
         let mut rust_fields = BTreeSet::new();
         for p in &c.properties {
-            validate_enums(&p.schema)?;
-            let mut kind = ty(&p.schema, lang)?;
+            let mut kind = p.kind.render(lang);
             if lang == Ts {
                 typescript_symbols.extend(typescript_type_symbols(&kind));
             }
             if lang == Rs
-                && let Some(values) = p.schema["enum"].as_array()
-                && values.iter().all(Value::is_string)
+                && let Some(values) = &p.string_enum
             {
                 let base = rust_enum_name(c, p);
                 kind = base.clone();
@@ -1600,15 +1462,8 @@ fn render(m: &Model, lang: Language) -> Result<String> {
         let props = props.join("\n");
         let mut rust_fields = vec![];
         for p in &c.properties {
-            let mut roles = BTreeMap::new();
-            let path = site_segment(&p.name);
-            if c.custom_names.contains(&p.name) {
-                roles.insert(path.clone(), "literal");
-            }
-            wire_sites(&p.schema, &path, &mut roles)
-                .with_context(|| format!("component {:?}", c.name))?;
-            for (field, kind) in roles {
-                let entry = format!("{}, {}, {}", quote(&c.name), quote(&field), quote(kind));
+            for (field, kind) in &p.sites {
+                let entry = format!("{}, {}, {}", quote(&c.name), quote(field), quote(kind));
                 match lang {
                     Ts => sites.push(format!("[{entry}]")),
                     Py => sites.push(format!("({entry})")),
@@ -2142,21 +1997,20 @@ mod tests {
         }
         let mut patterned = child;
         patterned["patternProperties"] = json!({"^label_":{"type":"string"}});
-        let model = model(
+        let error = model(
             json!({"components":{"Badge":{"properties":{"byName":patterned}}}}),
             None,
             String::new(),
         )
-        .unwrap();
-        for lang in [Language::Ts, Language::Py, Language::Rs] {
-            let error = format!("{:#}", render(&model, lang).unwrap_err());
-            assert!(
-                error.contains("Badge")
-                    && error.contains("byName")
-                    && error.contains("patternProperties"),
-                "{error}"
-            );
-        }
+        .err()
+        .expect("ambiguous conversions must fail before rendering")
+        .to_string();
+        assert!(
+            error.contains("Badge")
+                && error.contains("byName")
+                && error.contains("patternProperties"),
+            "{error}"
+        );
     }
     #[test]
     fn generated_sites_distinguish_nested_roles_from_inline_envelopes() {
@@ -2909,10 +2763,10 @@ mod tests {
             ]});
             let m = model(json!({"components": {"Overlap": schema}}), None, "".into()).unwrap();
             let prop = &m.components[0].properties[0];
-            assert_eq!(prop.schema, json!({"allOf": layers}));
+            assert!(matches!(&prop.kind, Type::Intersection(parts) if parts.len() == 2));
             assert!(prop.required);
-            assert_eq!(ty(&prop.schema, Language::Py).unwrap(), "Any");
-            assert_eq!(ty(&prop.schema, Language::Rs).unwrap(), "Value");
+            assert_eq!(prop.kind.render(Language::Py), "Any");
+            assert_eq!(prop.kind.render(Language::Rs), "Value");
         }
         let common = json!({"$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/Checkable"});
         let narrow = json!({"properties": {"isValid": {"enum": [true]}}});

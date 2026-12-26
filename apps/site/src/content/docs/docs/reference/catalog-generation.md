@@ -42,9 +42,22 @@ Rustのフィールドはsnake caseになりますが、JSON出力ではカタ�
 
 ローカル`$ref`と兄弟キーワードは[JSON Schema 2020-12の参照規則](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3.1)に従い、参照先と兄弟の両方の制約を適用します。たとえば`enum: ["a", "b"]`への参照に`enum: ["b", "c"]`を添えると、TypeScriptでは`"b"`だけを受け付ける交差型になります。`description`などの注釈だけでは型を変えません。`required`・`properties`・`items`だけの制約には、参照先が保証するobjectまたはarray型を補います。ローカルにプロパティ定義がない必須フィールドはTypeScriptで`unknown`とし、交差型によって参照先の型も保持します。PythonとRustには下記の`allOf`近似を適用します。
 
-相対形式の `$ref` は、そのスキーマのベース URI を基準に解決します。たとえば `catalog.json` に含まれるスキーマに `"$id": "schemas/card.json"` を指定すると、その中で参照する `target.json` は `schemas/target.json` を指します。ベース URI を変更しなければ、カタログと同じディレクトリの `target.json` を読み込みます。CLI はリモートのスキーマを取得しません。
+相対形式の `$ref` は、そのスキーマのベース URI を基準に解決します。たとえば `catalog.json` に含まれるスキーマに `"$id": "schemas/card.json"` を指定すると、その中で参照する `target.json` は `schemas/target.json` を指します。ベース URI を変更しなければ、カタログと同じディレクトリの `target.json` を読み込みます。ルートの `$id` が `https://example.org/catalog.json` の場合も、同梱スキーマ内の `target.json` はローカルの `schemas/target.json` を指します。CLI はリモートのスキーマを取得しません。
 
 A2UI 1.0 の共通型 `DataBinding` と `FunctionCall` の制約は、スキーマでは `@path` と `@call` に指定します。参照と制約を別々の `allOf` 要素に分けることもできます。SDK では `path` と `call` を使います。生成したバインディングが式の送信時にキーを変換します。
+
+たとえば次の定義なら、SDK には `{ path: "/name" }` または `null` を渡せます。送信時のキーは `@path` です。`"required": ["@path"]` はオブジェクトに適用されます。同じ階層に `"type": "object"` を加えると `null` も除外できます。
+
+```json
+{
+  "anyOf": [
+    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+    { "enum": [null] }
+  ],
+  "properties": { "@path": { "enum": ["/name"] } },
+  "required": ["@path"]
+}
+```
 
 プロパティや配列要素のスキーマでは、`$ref`がなくても隣接する制約を合わせます。たとえば文字列または数値を受け付ける`anyOf`に`enum: ["allowed"]`を添えると、TypeScriptでは`"allowed"`だけを受け付けます。`allOf`に隣接するオブジェクトのプロパティや必須フィールドも交差型に残ります。PythonとRustには`allOf`と同じ近似を適用します。生成する型はJSON Schemaのすべての制約を検証するものではありません。
 
