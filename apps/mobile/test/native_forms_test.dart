@@ -44,6 +44,7 @@ void main() {
     (true, 'none'),
     (false, 'none'),
     (false, 'title'),
+    (false, 'confirm title'),
     (false, 'list'),
     (false, 'map'),
     (false, 'absent'),
@@ -103,7 +104,9 @@ void main() {
                 else
                   {
                     'note': 'before',
-                    'title': 'original',
+                    'title': fresh && change == 'confirm title'
+                        ? 'edited title'
+                        : 'original',
                     'list': [
                       'red',
                       {'color': 'green'},
@@ -135,9 +138,12 @@ void main() {
           'version': '1.0',
           'updateDataModel': {
             'surfaceId': counterId,
-            'path': '/groups/0/$change',
+            'path': change == 'confirm title'
+                ? '/groups/0/title'
+                : '/groups/0/$change',
             'value': switch (change) {
               'title' => 'original',
+              'confirm title' => 'edited title',
               'list' => [
                 'red',
                 {'color': 'green'},
@@ -709,6 +715,107 @@ void main() {
     });
   }
 
+  for (final change in ['replace ID', 'reconnect', 'confirm']) {
+    testWidgets('partial selection patch before $change', (tester) async {
+      final client = TestClient();
+      final hub = session(client);
+      await hub.startNative();
+      void replay(bool fresh) {
+        client.scope = TestScope(fresh ? 'fresh' : 'old');
+        client.onMessage(
+          _create(
+            [
+              {
+                'id': 'root',
+                'component': 'List',
+                'children': {'componentId': 'row', 'path': '/items'},
+              },
+              {
+                'id': 'row',
+                'component': 'Column',
+                'children': ['picker', 'save'],
+              },
+              {
+                'id': 'picker',
+                'component': 'ChoicePicker',
+                'variant': 'multipleSelection',
+                'options': [
+                  for (final value in ['a', 'b', 'c', 'd'])
+                    {'label': value, 'value': value},
+                ],
+                'value': {'@path': 'choices'},
+              },
+              buttonComponent(
+                'save',
+                'label',
+                'save',
+                context: {
+                  'input': {'@path': '.'},
+                },
+              ),
+              textComponent('label', 'Save'),
+            ],
+            data: {
+              'items': [
+                {
+                  'id': 'A',
+                  'choices': [fresh ? 'd' : 'a', 'b'],
+                },
+              ],
+            },
+          ),
+        );
+      }
+
+      void update(String field, String value) => client.onMessage({
+        'version': '1.0',
+        'updateDataModel': {
+          'surfaceId': counterId,
+          'path': '/items/0/$field',
+          'value': value,
+        },
+      });
+
+      replay(false);
+      await _mount(tester, hub);
+      for (final label in ['b', 'c']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      final model = hub.contextForSurface(counterId).dataModel;
+      expect(model.get('/items/0/choices'), ['a', 'c']);
+      update('choices/0', 'd');
+      expect(model.get('/items/0/choices'), ['d', 'c']);
+      if (change == 'replace ID') {
+        update('id', 'B');
+      } else {
+        if (change == 'confirm') update('choices/1', 'c');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        replay(true);
+        if (change == 'confirm') {
+          expect(hub.needsReview(counterId), isFalse);
+          await hub.stopNative();
+          hub.dispose();
+          return;
+        }
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        await _mount(tester, hub);
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(client.scope!.actions.single['action']['context']['input'], {
+        'id': change == 'replace ID' ? 'B' : 'A',
+        'choices': ['d', change == 'replace ID' ? 'b' : 'c'],
+      });
+      await tester.pumpWidget(const SizedBox());
+      await hub.stopNative();
+      hub.dispose();
+    });
+  }
+
   group('partial rollback', () {
     const base = '/items/0';
     late HubSession hub;
@@ -759,6 +866,21 @@ void main() {
       });
       model.set('/', update.data);
       update.commit();
+    }
+
+    for (final sibling in [false, true]) {
+      test('server deletes a local addition (sibling=$sibling)', () {
+        begin([]);
+        edit('extra/0/name', 'for A');
+        if (sibling) update('extra/0/server', 'new');
+        update('extra/0/name', null);
+        final expected = [
+          if (sibling) {'server': 'new'},
+        ];
+        expect(model.get('$base/extra'), expected);
+        update('id', 'B');
+        expect(model.get(base), {'id': 'B', 'extra': expected});
+      });
     }
 
     for (final (a, b, original) in [

@@ -100,7 +100,9 @@ class _LiveForm {
         path.length + jsonEncode(value).length + jsonEncode(guards).length;
     // Bound even a long-lived surface that continually changes bindings.
     // Reject before writing if the next edit could not be rolled back.
-    if (originals.length >= 10000 || _size + size > 4 * 1024 * 1024) {
+    final previous = originals[path];
+    if ((previous == null && originals.length >= 10000) ||
+        _size - (previous?.size ?? 0) + size > 4 * 1024 * 1024) {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
     return (
@@ -334,6 +336,64 @@ class FormDrafts {
       binding['@path'] is String &&
       core.DataModel.resolvePath(binding['@path'] as String, base) == path;
 
+  // Apply only the server's patch to a saved subtree. Reading the whole
+  // row from the live model would fold in unrelated, unconfirmed edits.
+  Object? _patchChild(Object? current, String suffix, Object? value) =>
+      patchedModel({'v': current}, {'path': '/v$suffix', 'value': value})['v'];
+
+  _Edit? _patchEdit(
+    _Edit edit,
+    String update,
+    Object? value, {
+    ({Object? original, Object? live})? selection,
+  }) {
+    final binding = edit.binding;
+    final rows = binding.rows;
+    if (rows == null || edit.value == null) return null;
+    if (selection != null) {
+      final (:original, :live) = selection;
+      if (edit.options == null ||
+          original is! List ||
+          live is! List ||
+          jsonEncode([original, live]).length > 32768) {
+        return null;
+      }
+      final options = (jsonDecode(edit.options!) as List)
+          .map((item) => item['value'])
+          .toSet();
+      if (!live.every(options.contains)) return null;
+    }
+    final next = <String, DraftRow>{};
+    var size = 0;
+    for (final entry in rows.entries) {
+      final prefix = entry.key;
+      var row = entry.value;
+      if (row.snapshot && update.startsWith('$prefix/')) {
+        final saved = jsonDecode(row.identity) as List;
+        saved[1] = _patchChild(
+          saved[1],
+          update.substring(prefix.length),
+          value,
+        );
+        row = (snapshot: true, identity: jsonEncode(saved));
+      }
+      size += prefix.length + row.identity.length;
+      if (size > 32768) break;
+      next[prefix] = row;
+    }
+    return (
+      original: selection?.original ?? edit.original,
+      value: selection?.live ?? edit.value,
+      component: edit.component,
+      options: edit.options,
+      binding: (
+        base: binding.base,
+        rows: size <= 32768 ? next : null,
+        present: binding.present,
+      ),
+    );
+  }
+
   // Plan the server write and any stale-row rollbacks as one candidate.
   // Keep the draft intact if validation or delivery of that candidate fails.
   ({Json data, void Function() commit}) planUpdate(
@@ -367,17 +427,46 @@ class FormDrafts {
         .where((item) => normalized(item.key) == update)
         .firstOrNull
         ?.value;
+    // Validate the ordinary deletion first. Only the cleanup pass may
+    // trim an array, and then only the tail introduced by the local edit.
+    if (value == null && reset?.creation != null) {
+      data = patchedModel(data, body, rollback: reset!.creation);
+    }
     final restoring =
         reset != null &&
         (value == null ? !reset.present : _same(reset.value, value));
     final removed = <String>{};
+    final rebased = <String, _Original>{};
+    final edits = <String, _Edit>{};
     // Undo later additions under a shared parent before the edit that
     // created that parent.
     for (final entry in active.originals.entries.toList().reversed) {
       final key = entry.key;
       final original = entry.value;
-      if (affects(key)) {
+      final target = normalized(key);
+      if (update.isEmpty || target == update || target.startsWith('$update/')) {
         removed.add(key);
+        continue;
+      }
+      if (target.isNotEmpty && update.startsWith('$target/')) {
+        // ChoicePicker writes the whole selection. An indexed server
+        // patch takes ownership of just that part, even if the client
+        // previously changed the length of the list.
+        final suffix = update.substring(target.length);
+        final baseline = _patchChild(original.value, suffix, value);
+        final live = _patchChild(model.get(key), suffix, value);
+        removed.add(key);
+        if (_same(baseline, live)) continue;
+        rebased[key] = active.capture(key, baseline, true, original.guards);
+        if (active.edits[key] case final edit?) {
+          final next = _patchEdit(
+            edit,
+            '/$update',
+            value,
+            selection: (original: baseline, live: live),
+          );
+          if (next != null) edits[key] = next;
+        }
         continue;
       }
       final changed = original.guards.entries.any((guard) {
@@ -395,7 +484,16 @@ class FormDrafts {
         if (target == update) return true;
         return !(restoring && reset.guards.containsKey(guard.key));
       });
-      if (!changed) continue;
+      if (!changed) {
+        // An acknowledgement changes the positional row's baseline
+        // even when the new value already matches the visible one.
+        final edit = active.edits[key];
+        if (edit != null && repeated && original.guards.keys.any(affects)) {
+          final next = _patchEdit(edit, '/$update', value);
+          if (next != null) edits[key] = next;
+        }
+        continue;
+      }
       removed.add(key);
       data = patchedModel(
         data,
@@ -408,6 +506,8 @@ class FormDrafts {
       data: data,
       commit: () {
         removed.forEach(active.remove);
+        rebased.forEach(active.add);
+        active.edits.addAll(edits);
         if (active.originals.isEmpty) _active.remove(id);
       },
     );
