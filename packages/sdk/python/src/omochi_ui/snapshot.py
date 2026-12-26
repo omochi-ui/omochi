@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import date
 from graphlib import TopologicalSorter
 from typing import Any
 
@@ -203,6 +204,29 @@ def _child_id(value: Any) -> bool:
     return isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None
 
 
+def _valid_clock_bound(value: Any) -> bool:
+    if not isinstance(value, str):
+        return _expression(value)
+    if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        try:
+            date.fromisoformat(value[:10])
+        except ValueError:
+            return False
+        if len(value) == 10:
+            return True
+        if value[10] not in "Tt ":
+            return False
+        value = value[11:]
+    return (
+        re.fullmatch(
+            r"(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+            value,
+            re.ASCII,
+        )
+        is not None
+    )
+
+
 def _valid_children(value: Any) -> bool:
     if isinstance(value, (list, tuple)):
         return all(_child_id(child) for child in value)
@@ -281,7 +305,9 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                     isinstance(node.get(k, False), bool)
                     for k in ("enableDate", "enableTime")
                 )
-                and all(k not in node or _string(node[k]) for k in ("min", "max"))
+                and all(
+                    k not in node or _valid_clock_bound(node[k]) for k in ("min", "max")
+                )
             )
         case "CheckBox":
             return _boolean(value)
