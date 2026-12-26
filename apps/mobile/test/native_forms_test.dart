@@ -2771,9 +2771,14 @@ void _ownershipTests() {
       '@call': 'formatString',
       'args': {'value': r'${/selection}'},
     },
+    {
+      '@call': 'formatString',
+      'args': {'value': r'${formatString(value: /pattern)}'},
+    },
   ]) {
     testWidgets('another outer row cannot submit $input', (tester) async {
       data['orders'].add({'id': 'B'});
+      data['pattern'] = r'${/selection}';
       component('save')['action']['event']['context'] = {'input': input};
       await mount(tester);
       await edit(tester);
@@ -2786,6 +2791,80 @@ void _ownershipTests() {
       expect(saved()['input'], 'for B');
     });
   }
+
+  testWidgets('deleting the last edited child releases its row drafts', (
+    tester,
+  ) async {
+    data['orders'] = [];
+    component('root')['id'] = 'orders';
+    component('orders')['children']['componentId'] = 'field';
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/selection'},
+    };
+    components.addAll([
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': ['name', 'orders', 'save'],
+      },
+      {
+        'id': 'name',
+        'component': 'TextField',
+        'label': 'Name',
+        'value': {'@path': '/orders/0/name'},
+      },
+    ]);
+    await mount(tester);
+    await edit(tester, value: 'A');
+    await edit(tester, index: 1);
+    update('/orders/0/name', null);
+    await tester.pumpAndSettle();
+    expect(find.byType(modern.TextField), findsOneWidget);
+    await save(tester);
+    expect(saved()['input'], 'original');
+  });
+
+  testWidgets('redirecting a list clears edits on the reattached model', (
+    tester,
+  ) async {
+    data['other'] = [
+      {'id': 'B'},
+    ];
+    Json column(String id, String child) => {
+      'id': id,
+      'component': 'Column',
+      'children': [child],
+    };
+    component('root')['children']['componentId'] = 'a';
+    components.addAll([column('a', 'b'), column('b', 'row')]);
+    component('save')['action']['event']['context'] = {
+      'order': {'@path': 'id'},
+      'input': {'@path': '/selection'},
+    };
+    await mount(tester);
+    await edit(tester);
+    final old = hub.contextForSurface(counterId);
+    client.onMessage({
+      'version': '1.0',
+      'updateComponents': {
+        'surfaceId': counterId,
+        'components': [
+          {
+            ...component('root'),
+            'children': {'componentId': 'b', 'path': '/other'},
+          },
+          column('b', 'a'),
+          column('a', 'row'),
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(hub.contextForSurface(counterId), isNot(same(old)));
+    await tester.pumpWidget(const SizedBox());
+    await _mount(tester, hub);
+    await save(tester);
+    expect(saved(), {'order': 'B', 'input': 'original'});
+  });
 
   for (final scenario in [
     'hidden',
@@ -2884,15 +2963,24 @@ void _ownershipTests() {
     'round trip',
     'other row',
     'same record',
+    'anonymous duplicate',
+    'anonymous round trip',
+    'anonymous sibling',
   ]) {
     testWidgets('a picker open in a nested row checks its owner ($change)', (
       tester,
     ) async {
       data['selection'] = '11:00:45Z';
+      final anonymous = change.startsWith('anonymous');
       data['orders'] = [
-        {'id': 7, 'name': 'A'},
-        {'id': change == 'same record' ? 8 : 7, 'name': 'B'},
+        {'name': 'A', if (!anonymous) 'id': 7},
+        {'name': 'B', if (!anonymous) 'id': change == 'same record' ? 8 : 7},
       ];
+      if (anonymous) {
+        component('save')['action']['event']['context']['order'] = {
+          '@path': '/orders/0/name',
+        };
+      }
       component('field').addAll({
         'component': 'DateTimeInput',
         'enableDate': false,
@@ -2918,6 +3006,13 @@ void _ownershipTests() {
           update('/orders/1/id', 8);
         case 'same record':
           update('/orders/0/progress', 1);
+        case 'anonymous duplicate':
+          update('/orders/1/name', 'A');
+        case 'anonymous round trip':
+          update('/orders/1/name', 'A');
+          update('/orders/1/name', 'B');
+        case 'anonymous sibling':
+          update('/orders/1/name', 'C');
       }
       await tester.pumpAndSettle();
       if (picker.evaluate().isNotEmpty) {
@@ -2928,7 +3023,7 @@ void _ownershipTests() {
       await save(tester);
       expect(
         saved()['input'],
-        change == 'other row' || change == 'same record'
+        ['other row', 'same record', 'anonymous sibling'].contains(change)
             ? '12:05:45Z'
             : '11:00:45Z',
       );

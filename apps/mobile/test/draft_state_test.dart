@@ -50,6 +50,43 @@ void main() {
       expect(plan.state.changes, isEmpty);
     },
   );
+  test('recompute missing owners until all remaining rows exist', () {
+    final live = core.DataModel({
+      'orders': [],
+      'options': [],
+      'selection': 'original',
+    });
+    var state = DraftState(live.get('/'));
+    void edit(String path, String? collection) {
+      final plan = state.edit(
+        live,
+        path,
+        'edited',
+        source,
+        owners: [
+          if (collection != null)
+            (template: 'rows', collection: collection, row: '$collection/0'),
+        ],
+      );
+      state = plan.state;
+      live.set('/', plan.data);
+    }
+
+    edit('/orders/0/name', null);
+    edit('/orders/0/note', null);
+    edit('/options/0/title', '/orders');
+    edit('/selection', '/options');
+    final first = state.server(live, {'path': '/orders/0/name', 'value': null});
+    expect(first.data['selection'], 'edited');
+    live.set('/', first.data);
+    final last = first.state.server(live, {
+      'path': '/orders/0/note',
+      'value': null,
+    });
+    expect(last.data, {'orders': [], 'options': [], 'selection': 'original'});
+    expect(last.state.changes, isEmpty);
+  });
+
   test('equivalent row pointers retain restore eligibility', () {
     final model = core.DataModel();
     var state = DraftState(model.get('/'));

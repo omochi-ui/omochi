@@ -25,4 +25,6 @@ AppsからサービスのSurfaceを選びます。アプリの内蔵Hubが接続
 
 HTTPSリンクからのアプリ直接起動は現在利用できません。招待の貼り付けか`omochi://`リンクによる受け渡しを使います。
 
-内蔵Hubの上限は2 Gateway・8サービスです。外部Hubへの接続では公開画像を表示できますが、リモートの音声・動画は未対応です。LinuxのVideo再生も未対応です。対応範囲の詳細は[アプリのREADME](https://github.com/omochi-ui/omochi/blob/main/apps/mobile/README.ja.md)を参照してください。
+内蔵Hubの上限は2 Gateway・8サービスです。外部Hubへの接続では公開画像を表示できます。音声・動画を再生するには、外部Hubが認証済みの `ping` 応答でメディア対応を示し、現在のSurfaceで対象のURIを公開している必要があります。
+
+Linuxで音声・動画を再生するには、libmpv 2（`libmpv.so.2`）をインストールしてください。対応範囲の詳細は[アプリのREADME](https://github.com/omochi-ui/omochi/blob/main/apps/mobile/README.ja.md)を参照してください。

@@ -25,4 +25,6 @@ Open a sharing link temporarily or save it on the device to reconnect with the s
 
 HTTPS links do not currently launch the app directly. Paste invitations or use `omochi://` handoff links.
 
-The embedded Hub supports up to two Gateways and eight services. External-Hub connections display published images; remote audio/video are unavailable. Linux Video playback is also unavailable. See the [app README](https://github.com/omochi-ui/omochi/blob/main/apps/mobile/README.md) for support details.
+The embedded Hub supports up to two Gateways and eight services. The app displays images published by external Hubs. To play audio or video, the external Hub must advertise media support in its authenticated `ping` response and publish the media URI on the current Surface.
+
+On Linux, install libmpv 2 (`libmpv.so.2`) to play audio and video. See the [app README](https://github.com/omochi-ui/omochi/blob/main/apps/mobile/README.md) for support details.
