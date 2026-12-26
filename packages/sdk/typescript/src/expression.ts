@@ -1,5 +1,18 @@
 import { DeclarationError } from './errors.js';
-import type { JsonValue } from './types.js';
+import type { JsonObject, JsonValue, NodeIR } from './types.js';
+
+// Ownership is private to the SDK. A literal {path} has no owner, even
+// when its path happens to name a local in another render.
+const owners = new WeakMap<object, object>();
+export function localReference<T extends object>(ref: T, owner: object): T {
+  owners.set(ref, owner);
+  return ref;
+}
+
+function encodedReference(source: object, encoded: JsonObject): JsonObject {
+  const owner = owners.get(source);
+  return owner ? localReference(encoded, owner) : encoded;
+}
 
 export class Expr<T> {
   declare private readonly result: T;
@@ -41,7 +54,8 @@ export function encodeInput(
       ancestors.delete(value);
     }
   }
-  if (value instanceof Expr) return { path: value.path };
+  if (value instanceof Expr)
+    return encodedReference(value, { path: value.path });
   if (value === null || typeof value === 'string' || typeof value === 'boolean')
     return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -60,10 +74,13 @@ export function encodeInput(
   try {
     if (Array.isArray(value))
       return value.map((v) => encodeInput(v, ancestors));
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, v]) => v !== undefined)
-        .map(([k, v]) => [k, encodeInput(v, ancestors)]),
+    return encodedReference(
+      value,
+      Object.fromEntries(
+        Object.entries(value)
+          .filter(([, v]) => v !== undefined)
+          .map(([k, v]) => [k, encodeInput(v, ancestors)]),
+      ),
     );
   } finally {
     ancestors.delete(value);
@@ -107,8 +124,34 @@ export function mergeObjects<P extends readonly object[]>(
 > {
   return new ObjectMerge(objects);
 }
-export function usesObjectMerge(value: JsonValue): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if (!Array.isArray(value) && value.call === 'omochiMergeObjects') return true;
-  return Object.values(value).some(usesObjectMerge);
+
+// Check each reference while copying the final props, before it becomes a
+// plain path. Subsequent changes to a caller's options cannot bypass this.
+export function snapshotRoot(root: NodeIR, owner: object) {
+  const ancestors = new Set<object>();
+  const requiredCapabilities = new Set<string>();
+  function copy(value: unknown): unknown {
+    if (!value || typeof value !== 'object') return value;
+    const origin = owners.get(value);
+    if (origin && origin !== owner)
+      throw new DeclarationError('reference belongs to another render');
+    if (ancestors.has(value))
+      throw new DeclarationError('cyclic component props');
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) return value.map(copy);
+      const result = Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, copy(item)]),
+      );
+      if (result.call === 'omochiMergeObjects')
+        requiredCapabilities.add(MERGE_OBJECTS_CAPABILITY);
+      return result;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  return {
+    root: copy(root) as NodeIR,
+    requiredCapabilities: [...requiredCapabilities].sort(),
+  };
 }
