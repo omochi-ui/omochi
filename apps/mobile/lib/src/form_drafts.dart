@@ -35,14 +35,22 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
-// Open pickers and reconnect both need the full row at its original
-// key/index. An ID alone cannot distinguish two rows with the same ID.
+// A live picker can follow a stable ID at the same position. Keep the
+// full row for duplicate IDs and whenever a connection is interrupted.
+bool _uniqueId(Object? parent, Object? key) {
+  if (key is! num && key is! String) return false;
+  if (parent is! List) return true;
+  return parent.where((row) => row is Map && row['id'] == key).take(2).length ==
+      1;
+}
+
 DraftBinding draftBinding(
   core.DataModel model,
   String base,
   String path, {
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
+  DraftBinding? opened,
 }) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
@@ -71,7 +79,11 @@ DraftBinding draftBinding(
       if (parent is! List && !template && key is! num && key is! String) {
         continue;
       }
-      final snapshot = parent is List || template;
+      final snapshot =
+          (parent is List || template) &&
+          (snapshots != null ||
+              opened?.rows?[prefix]?.snapshot == true ||
+              !_uniqueId(parent, key));
       if (size > 32768) continue;
       final shared = snapshot ? snapshots : null;
       final captured =

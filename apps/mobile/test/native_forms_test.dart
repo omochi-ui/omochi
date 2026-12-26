@@ -2878,14 +2878,20 @@ void _ownershipTests() {
     });
   }
 
-  for (final change in ['new ID', 'same ID', 'round trip', 'other row']) {
+  for (final change in [
+    'new ID',
+    'same ID',
+    'round trip',
+    'other row',
+    'same record',
+  ]) {
     testWidgets('a picker open in a nested row checks its owner ($change)', (
       tester,
     ) async {
       data['selection'] = '11:00:45Z';
       data['orders'] = [
         {'id': 7, 'name': 'A'},
-        {'id': 7, 'name': 'B'},
+        {'id': change == 'same record' ? 8 : 7, 'name': 'B'},
       ];
       component('field').addAll({
         'component': 'DateTimeInput',
@@ -2910,6 +2916,8 @@ void _ownershipTests() {
           update('/orders/0/id', 7);
         case 'other row':
           update('/orders/1/id', 8);
+        case 'same record':
+          update('/orders/0/progress', 1);
       }
       await tester.pumpAndSettle();
       if (picker.evaluate().isNotEmpty) {
@@ -2920,7 +2928,9 @@ void _ownershipTests() {
       await save(tester);
       expect(
         saved()['input'],
-        change == 'other row' ? '12:05:45Z' : '11:00:45Z',
+        change == 'other row' || change == 'same record'
+            ? '12:05:45Z'
+            : '11:00:45Z',
       );
     });
   }

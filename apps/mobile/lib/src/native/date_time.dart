@@ -86,7 +86,13 @@ class _WallTimeInputState extends State<WallTimeInput> {
         return false;
       }
       if (initial.rows == null) return true;
-      final next = draftBinding(model, base, path, owners: owners);
+      final next = draftBinding(
+        model,
+        base,
+        path,
+        owners: owners,
+        opened: initial,
+      );
       return next.present == initial.present &&
           sameDraftRows(next.rows, initial.rows);
     }
