@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
+use crate::data_path::{json_equal, optional_equal};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 // The SDK knows which declarations may still read a draft, not its value.
@@ -216,38 +217,6 @@ impl Reconciler {
 struct Change {
     path: String,
     value: Option<Value>,
-}
-
-// Compare an integer and float without rounding a large integer through f64.
-fn json_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
-            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
-            let f = f.as_f64().unwrap();
-            f.fract() == 0.0
-                && f as i128
-                    == n.as_i64()
-                        .map(i128::from)
-                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
-        }
-        _ => a == b,
-    }
-}
-
-fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => json_equal(x, y),
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 fn resolve(base: &str, path: &str) -> String {

@@ -1,10 +1,11 @@
-use super::{Item, Settings};
+use super::{Item, Settings, drafts::Drafts};
 use crate::expressions::{Context, absolute, boolean, resolve_url};
 use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Validation feedback that does not prevent activation.
 #[derive(Clone, Debug, Serialize)]
@@ -112,6 +113,7 @@ pub(super) enum Interaction {
         id: String,
         kind: String,
         path: Option<String>,
+        scope: String,
         props: Value,
     },
 }
@@ -122,7 +124,8 @@ enum Alias {
 }
 
 pub(super) struct Surface {
-    pub snapshot: A2uiSnapshot,
+    pub snapshot: Arc<A2uiSnapshot>,
+    pub drafts: Drafts,
     pub root: Option<Node>,
     pub version: String,
     pub theme: Value,
@@ -133,6 +136,13 @@ pub(super) struct Surface {
 }
 
 impl Surface {
+    pub fn input_scope(&self, key: &str) -> Option<&str> {
+        match self.interactions.get(key)? {
+            Interaction::Input { scope, .. } => Some(scope),
+            _ => None,
+        }
+    }
+
     pub fn find(&self, key: &str, instance_only: bool) -> Option<(&str, &Interaction)> {
         let instance = match self.aliases.get(key)? {
             Alias::Instance(key) => key,
@@ -144,7 +154,8 @@ impl Surface {
             .map(|(k, v)| (k.as_str(), v))
     }
     pub fn compile(
-        snapshot: A2uiSnapshot,
+        snapshot: Arc<A2uiSnapshot>,
+        drafts: Drafts,
         generation: u64,
         mut local: HashMap<String, (String, Value)>,
         settings: &Settings,
@@ -169,7 +180,9 @@ impl Surface {
                 }
             }
         }
+        let model = model.map(|root| drafts.compose(root)).transpose()?;
         let mut builder = Builder {
+            generation,
             defs: &defs,
             model: model.as_ref(),
             settings,
@@ -180,13 +193,7 @@ impl Surface {
             remaining: 100_000,
         };
         let root = if defs.contains_key("root") {
-            Some(builder.visit(
-                "root",
-                format!("@{generation}/root"),
-                "",
-                None,
-                &Value::Null,
-            )?)
+            Some(builder.visit("root", "/root".to_owned(), "", None, &Value::Null)?)
         } else {
             None
         };
@@ -210,6 +217,7 @@ impl Surface {
         }
         Ok(Self {
             snapshot,
+            drafts,
             root,
             version: create["version"].as_str().unwrap_or("1.0").into(),
             theme,
@@ -222,6 +230,7 @@ impl Surface {
 }
 
 struct Builder<'a> {
+    generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
     settings: &'a Settings,
@@ -250,7 +259,9 @@ impl Builder<'_> {
         }
         // Generated keys end in a digit (or /root). A trailing # disambiguates
         // a producer ID without colliding with another generated sibling key.
-        let mut public_key = key.clone();
+        // Only host callbacks carry the generation. Local widget state keeps
+        // its structural key until the owning component is replaced.
+        let mut public_key = format!("@{}{key}", self.generation);
         while self.defs.contains_key(&public_key) {
             public_key.push('#');
         }
@@ -456,6 +467,7 @@ impl Builder<'_> {
                     id: id.into(),
                     kind: node.kind.clone(),
                     props: node.props.clone(),
+                    scope: scope.to_owned(),
                     path: value["path"].as_str().map(|p| absolute(scope, p)),
                 })
             }

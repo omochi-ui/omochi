@@ -94,3 +94,68 @@ fn identical_server_root_revokes_mounted_instances_and_discards_drafts() {
             .is_err()
     );
 }
+
+#[test]
+fn replacing_scalar_rows_cannot_retarget_a_mounted_button() {
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"]},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"save","path":"/items"}},
+                {"component":"Button","id":"save","child":"label","action":{"event":{
+                    "name":"save","context":{"input":{"@path":"."}}}}},
+                {"component":"Text","id":"label","text":"Save"}
+            ]
+        }}))
+        .unwrap();
+    let tree = panel.tree("main").unwrap();
+    let old = &tree.children[0].key;
+    assert_eq!(
+        panel.activate_instance("main", old).unwrap().unwrap()["action"]["context"]["input"],
+        "A"
+    );
+    panel.apply(&patch("/items/0", json!("B"))).unwrap();
+    assert!(panel.activate_instance("main", old).is_err());
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+        "B"
+    );
+}
+
+#[test]
+fn sdk_sparse_confirmation_uses_only_current_drafts() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/data-model.json"
+    ))
+    .unwrap();
+    let case = cases
+        .iter()
+        .find(|c| {
+            c["name"]
+                == "submit a list with multiple gaps and confirm all rows except the first gap"
+        })
+        .unwrap();
+    let mut panel = Panel::default();
+    for message in case["initialMessages"].as_array().unwrap() {
+        panel.apply(message).unwrap();
+    }
+    let tree = panel.tree("main").unwrap();
+    panel
+        .edit_instance("main", &tree.children[0].key, json!("Tea"))
+        .unwrap();
+    let updated = panel.tree("main").unwrap();
+    let rows = &updated.children[2].children;
+    assert_eq!(rows.len(), 4);
+    panel
+        .edit_instance("main", &rows[1].key, json!("Edited"))
+        .unwrap();
+    for message in case["messages"].as_array().unwrap() {
+        panel.apply(message).unwrap();
+    }
+    let action = panel.activate("main", "root").unwrap().unwrap();
+    assert_eq!(
+        action["action"]["context"]["input"],
+        case["expectedInputs"]["rows"]
+    );
+}

@@ -1,5 +1,4 @@
 //! Transport-independent A2UI 1.0 Basic Catalog client.
-#[cfg(test)]
 mod drafts;
 mod expressions;
 mod inputs;
@@ -203,7 +202,9 @@ impl Panel {
                     })?;
                 }
             }
-            let mut snapshot = existing.map(|s| s.snapshot.clone()).unwrap_or_default();
+            let mut snapshot = existing
+                .map(|s| s.snapshot.as_ref().clone())
+                .unwrap_or_default();
             snapshot.apply(message).map_err(|e| e.to_string())?;
             snapshot
         };
@@ -215,11 +216,34 @@ impl Panel {
                     .any(|wire| wire["id"].as_str() == Some(component))
             });
         }
+        let (drafts, remount) = match existing {
+            Some(s) if kind == "updateDataModel" => {
+                let empty = json!({});
+                let (candidate, reset) = s.drafts.server(
+                    s.snapshot.data_model(id).unwrap_or(&empty),
+                    snapshot.data_model(id).unwrap_or(&empty),
+                    body,
+                )?;
+                local.retain(|key, _| {
+                    !s.input_scope(key)
+                        .is_some_and(|scope| drafts::invalidated(&reset, scope))
+                });
+                (candidate, !reset.is_empty())
+            }
+            Some(s) => (s.drafts.clone(), true),
+            None => (drafts::Drafts::default(), true),
+        };
         let generation = existing
-            .map(|s| s.generation)
-            .unwrap_or(state.next_generation);
-        let surface = Surface::compile(snapshot, generation, local, &state.settings)?;
-        if kind == "createSurface" {
+            .filter(|_| !remount)
+            .map_or(state.next_generation, |s| s.generation);
+        let surface = Surface::compile(
+            Arc::new(snapshot),
+            drafts,
+            generation,
+            local,
+            &state.settings,
+        )?;
+        if remount {
             state.next_generation += 1;
         }
         let mut items = Vec::new();
@@ -292,7 +316,13 @@ impl Panel {
             .map(|(id, s)| {
                 Ok((
                     id.clone(),
-                    Surface::compile(s.snapshot.clone(), s.generation, s.local.clone(), &settings)?,
+                    Surface::compile(
+                        s.snapshot.clone(),
+                        s.drafts.clone(),
+                        s.generation,
+                        s.local.clone(),
+                        &settings,
+                    )?,
                 ))
             })
             .collect::<Result<IndexMap<_, _>, String>>()?;
@@ -348,6 +378,7 @@ impl PanelHandle {
             .ok_or("unknown or ambiguous component instance")?;
         let Interaction::Input {
             kind,
+            scope,
             path,
             id,
             props,
@@ -356,16 +387,27 @@ impl PanelHandle {
             return Err("component is not editable".into());
         };
         let value = inputs::normalize(kind, props, value)?;
-        let mut snapshot = s.snapshot.clone();
         let mut local = s.local.clone();
-        if let Some(path) = path {
-            let message = json!({"version":s.version,"updateDataModel":{"surfaceId":surface,"path":path,"value":value}});
+        let drafts = if let Some(path) = path {
+            let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            snapshot.apply(&message).map_err(|e| e.to_string())?;
+            s.drafts.edit(
+                s.snapshot.data_model(surface).unwrap_or(&json!({})),
+                path,
+                scope,
+                &value,
+            )?
         } else {
             local.insert(key.to_owned(), (id.clone(), value));
-        }
-        let updated = Surface::compile(snapshot, s.generation, local, &state.settings)?;
+            s.drafts.clone()
+        };
+        let updated = Surface::compile(
+            s.snapshot.clone(),
+            drafts,
+            s.generation,
+            local,
+            &state.settings,
+        )?;
         state.surfaces.insert(surface.into(), updated);
         Ok(())
     }

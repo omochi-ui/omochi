@@ -980,6 +980,10 @@ fn user_message_is_resolved_in_the_clicked_row() {
     panel
         .apply(&update(json!([button(json!("Send"))])))
         .unwrap();
+    assert!(panel.activate_instance("main", &key).is_err());
+    let key = panel.tree("main").unwrap().children[1].children[0]
+        .key
+        .clone();
     assert_eq!(
         panel.activate_instance("main", &key).unwrap().unwrap()["action"]["userMessage"],
         "Send"
