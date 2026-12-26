@@ -84,13 +84,30 @@ described below.
 A relative `$ref` uses the enclosing schema's base URI. For example, if a schema
 inside `catalog.json` declares `"$id": "schemas/card.json"`, a reference to
 `target.json` inside that schema reads `schemas/target.json`. Without a new base
-URI, the same reference reads `target.json` next to the catalog. The CLI does
-not fetch remote schemas.
+URI, the same reference reads `target.json` next to the catalog. Even when the
+catalog's root `$id` is `https://example.org/catalog.json`, the reference inside
+the bundled schema reads the local `schemas/target.json`. The CLI does not fetch
+remote schemas.
 
 For the A2UI 1.0 common types `DataBinding` and `FunctionCall`, write constraints
 on `@path` and `@call` in the schema, including in separate `allOf` branches.
 Use `path` and `call` in SDK code. The generated bindings convert these keys
 when sending the expression.
+
+For example, the following definition accepts `{ path: "/name" }` or `null` in SDK
+code. The wire key is `@path`. The `required` constraint applies to objects.
+Add `"type": "object"` alongside `anyOf` to exclude `null`.
+
+```json
+{
+  "anyOf": [
+    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+    { "enum": [null] }
+  ],
+  "properties": { "@path": { "enum": ["/name"] } },
+  "required": ["@path"]
+}
+```
 
 Property and array-item schemas also combine adjacent constraints without a `$ref`.
 For example, `anyOf` accepting strings or numbers alongside `enum: ["allowed"]`
