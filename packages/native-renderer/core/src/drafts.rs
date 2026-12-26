@@ -10,6 +10,8 @@ pub(super) struct Drafts(BTreeMap<String, Edit>);
 
 #[derive(Clone, serde::Serialize)]
 struct Edit {
+    // Remains blocked if a confirmation page hides an invalid editor.
+    invalid: bool,
     scope: String,
     value: Value,
 }
@@ -26,6 +28,14 @@ pub(super) fn invalidated(paths: &BTreeSet<String>, path: &str) -> bool {
         || path
             .match_indices('/')
             .any(|(end, _)| paths.contains(&path[..end]))
+}
+
+pub(super) fn overlaps(paths: &BTreeSet<String>, path: &str) -> bool {
+    invalidated(paths, path)
+        || paths
+            .range(format!("{path}/")..)
+            .next()
+            .is_some_and(|key| covers(path, key))
 }
 
 fn id(value: Option<&Value>) -> Option<&Value> {
@@ -84,6 +94,40 @@ fn discard_local_row(model: &mut Value, row: &str) {
 }
 
 impl Drafts {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn touches(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+            || path
+                .match_indices('/')
+                .any(|(end, _)| self.0.contains_key(&path[..end]))
+            || self
+                .0
+                .range(format!("{path}/")..)
+                .next()
+                .is_some_and(|(k, _)| covers(path, k))
+    }
+
+    // An invalid parent selection also blocks a read of one selected member.
+    pub fn validate(
+        &mut self,
+        checked: &BTreeSet<String>,
+        invalid: &BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        let mut blocked = invalid.clone();
+        for (path, edit) in &mut self.0 {
+            if overlaps(checked, path) {
+                edit.invalid = overlaps(invalid, path);
+            }
+            if edit.invalid {
+                blocked.insert(path.clone());
+            }
+        }
+        blocked
+    }
+
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
         if self.0.is_empty() {
             return Ok(confirmed);
@@ -161,6 +205,7 @@ impl Drafts {
             Edit {
                 value: visible.pointer(&target).cloned().unwrap_or_default(),
                 scope: scope.to_owned(),
+                invalid: false,
             },
         );
         self.bounded()
@@ -236,6 +281,7 @@ impl Drafts {
                 Edit {
                     value,
                     scope: edit.scope.clone(),
+                    invalid: edit.invalid,
                 },
             );
         }
@@ -244,6 +290,15 @@ impl Drafts {
         // allowing absolute inputs scoped to those rows to survive.
         if body["value"].is_null() {
             let projected = next.compose(after.clone())?;
+            // Removing one leaf can collapse several placeholder rows.
+            // A null row is still mounted, an absent row is not.
+            next.0.retain(|_, edit| {
+                if projected.pointer(&edit.scope).is_none() {
+                    reset.insert(edit.scope.clone());
+                    return false;
+                }
+                true
+            });
             for (end, _) in path.match_indices('/').skip(1) {
                 let parent = &path[..end];
                 if visible.pointer(parent).is_some_and(container)

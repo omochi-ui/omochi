@@ -180,12 +180,16 @@ fn bounds(value: f64, args: &Value, subject: &str) -> Value {
 
 pub(super) struct Context<'a> {
     pub index: Option<usize>,
+    pub reads: Option<&'a std::cell::RefCell<std::collections::HashSet<String>>>,
     pub model: Option<&'a Value>,
     pub scope: &'a str,
     pub settings: &'a Settings,
 }
 impl Context<'_> {
     pub fn lookup(&self, path: &str) -> Option<&Value> {
+        if let Some(reads) = self.reads {
+            reads.borrow_mut().insert(path.to_owned());
+        }
         if path.is_empty() || path == "/" {
             self.model
         } else {

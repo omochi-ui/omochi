@@ -205,13 +205,17 @@ fn removing_and_recreating_local_rows_revokes_previous_callbacks() {
 }
 #[test]
 fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
-    for path in ["/items", "/items/0/name"] {
+    for (path, index) in [("/items", 0), ("/items/0/name", 0), ("/items/3/name", 3)] {
         let mut panel = Panel::default();
+        let mut initial = json!({"selection":"original"});
+        if index > 0 {
+            initial["items"] = json!([]);
+        }
         panel.apply(&json!({"version":"1.0","createSurface":{
-        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"selection":"original"},
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":initial,
         "components":[
             {"id":"root","component":"Column","children":["name","rows","save"]},
-            {"id":"name","component":"TextField","label":"Name","value":{"@path":"/items/0/name"}},
+            {"id":"name","component":"TextField","label":"Name","value":{"@path":format!("/items/{index}/name")}},
             {"id":"rows","component":"List","children":{"componentId":"select","path":"/items"}},
             {"id":"select","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
             {"component":"Button","id":"save","child":"label","action":{"event":{
@@ -220,9 +224,9 @@ fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
         ]
     }})).unwrap();
         panel.edit("main", "name", json!("A")).unwrap();
-        panel.edit("main", "select", json!("for A")).unwrap();
         let tree = panel.tree("main").unwrap();
         let key = &tree.children[1].children[0].key;
+        panel.edit_instance("main", key, json!("for A")).unwrap();
         assert!(panel.apply(&patch("/items/0", Value::Null)).is_err());
         panel.apply(&patch(path, Value::Null)).unwrap();
         panel.apply(&patch("/items/0/name", json!("B"))).unwrap();
@@ -232,4 +236,56 @@ fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
             "original"
         );
     }
+}
+
+#[test]
+fn recheck_drafts_before_submitting_when_constraints_change() {
+    let mut panel = Panel::default();
+    let picker = |value: &str| {
+        json!({
+            "id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/form/pick"},
+            "options":[{"label":"A","value":"a"},{"label":value,"value":value}]
+        })
+    };
+    let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
+    let root = |children: Value| json!({"id":"root","component":"Column","children":children});
+    let fields = root(json!(["save", "summary", "cancel", "date", "pick"]));
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"form":{"date":"2026-12-10","pick":["a"]},"min":"2026-12-01"},
+        "components":[fields,picker("b"),
+            {"id":"date","component":"DateTimeInput","label":"Date","enableDate":true,
+                "value":{"@path":"/form/date"},"min":{"@path":"/min"}},
+            {"component":"Button","id":"save","child":"label","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/form"}}}}},
+            {"component":"Button","id":"summary","child":"label","action":{"event":{
+                "name":"summary","userMessage":{"@path":"/form/date"}}}},
+            {"component":"Button","id":"cancel","child":"label","action":{"event":{"name":"cancel"}}},
+            {"component":"Text","id":"label","text":"OK"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "date", json!("2026-12-15")).unwrap();
+    panel.edit("main", "pick", json!(["b"])).unwrap();
+    assert!(panel.can_activate("main", "save"));
+    panel.apply(&patch("/min", json!("2026-12-16"))).unwrap();
+    let tree = panel.tree("main").unwrap();
+    assert!(!tree.children[0].enabled);
+    assert!(!tree.children[3].errors.is_empty());
+    assert!(panel.activate("main", "summary").is_err());
+    assert!(panel.activate("main", "save").is_err());
+    assert!(panel.can_activate("main", "cancel"));
+    panel.apply(&patch("/min", json!("2026-12-14"))).unwrap();
+    assert!(panel.can_activate("main", "save"));
+    panel.apply(&update(json!([picker("c")]))).unwrap();
+    assert!(panel.activate("main", "save").is_err());
+    assert!(panel.can_activate("main", "summary"));
+    panel
+        .apply(&update(json!([root(json!(["save"]))])))
+        .unwrap();
+    assert!(panel.activate("main", "save").is_err());
+    panel.apply(&update(json!([fields, picker("b")]))).unwrap();
+    assert_eq!(
+        panel.activate("main", "save").unwrap().unwrap()["action"]["context"]["input"],
+        json!({"date":"2026-12-15","pick":["b"]})
+    );
 }

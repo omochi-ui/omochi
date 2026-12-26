@@ -4,7 +4,7 @@ use crate::text::dynamic_string;
 use omochi_ui::A2uiSnapshot;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Validation feedback that does not prevent activation.
@@ -166,7 +166,7 @@ impl Surface {
     }
     pub fn compile(
         snapshot: Arc<A2uiSnapshot>,
-        drafts: Drafts,
+        mut drafts: Drafts,
         generation: u64,
         mut local: HashMap<String, (String, Value)>,
         settings: &Settings,
@@ -194,6 +194,10 @@ impl Surface {
         let model = model.map(|root| drafts.compose(root)).transpose()?;
         let mut builder = Builder {
             generation,
+            drafts: &drafts,
+            checked: BTreeSet::new(),
+            invalid: BTreeSet::new(),
+            reads: HashMap::new(),
             defs: &defs,
             model: model.as_ref(),
             settings,
@@ -204,17 +208,39 @@ impl Surface {
             ancestors: HashSet::new(),
             remaining: 100_000,
         };
-        let root = if defs.contains_key("root") {
+        let mut root = if defs.contains_key("root") {
             Some(builder.visit("root", "/root".to_owned(), "", None, &Value::Null)?)
         } else {
             None
         };
         let Builder {
-            interactions,
+            mut interactions,
             aliases,
             templates,
+            checked,
+            invalid,
+            reads,
             ..
         } = builder;
+        // A button may be visited before the field it submits. Finish all
+        // checks before publishing either the tree or the interaction map.
+        let blocked = drafts.validate(&checked, &invalid);
+        if !blocked.is_empty()
+            && let Some(root) = &mut root
+        {
+            let mut pending = vec![root];
+            while let Some(node) = pending.pop() {
+                if let Some(Alias::Instance(key)) = aliases.get(&node.key)
+                    && reads.get(key).is_some_and(|paths| {
+                        paths.iter().any(|p| crate::drafts::overlaps(&blocked, p))
+                    })
+                {
+                    node.enabled = false;
+                    interactions.remove(key);
+                }
+                pending.extend(&mut node.children);
+            }
+        }
         local.retain(|k, _| interactions.contains_key(k));
         let body = &create["createSurface"];
         let mut theme = body
@@ -244,6 +270,10 @@ impl Surface {
 }
 
 struct Builder<'a> {
+    drafts: &'a Drafts,
+    checked: BTreeSet<String>,
+    invalid: BTreeSet<String>,
+    reads: HashMap<String, HashSet<String>>,
     generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
@@ -304,6 +334,7 @@ impl Builder<'_> {
         }
         node.kind = wire["component"].as_str().unwrap().into();
         let ctx = Context {
+            reads: None,
             index,
             model: self.model,
             scope,
@@ -436,6 +467,11 @@ impl Builder<'_> {
         node.enabled = true;
         let interaction = match node.kind.as_str() {
             "Button" => {
+                let reads = std::cell::RefCell::default();
+                let ctx = Context {
+                    reads: (!self.drafts.is_empty()).then_some(&reads),
+                    ..ctx
+                };
                 let action = &wire["action"];
                 let interaction = if !node.errors.is_empty() || node.children[0].kind == "Missing" {
                     None
@@ -473,18 +509,39 @@ impl Builder<'_> {
                         ctx.eval(f).map(|_| Interaction::Local { url: None })
                     }
                 };
+                if !reads.borrow().is_empty() {
+                    self.reads.insert(key.clone(), reads.into_inner());
+                }
                 node.enabled = interaction.is_some();
                 interaction
             }
             "CheckBox" | "Slider" | "TextField" | "ChoicePicker" | "DateTimeInput" => {
                 let value = &wire["value"];
+                let path = value["path"].as_str().map(|p| absolute(scope, p));
+                if let Some(path) = &path
+                    && matches!(
+                        node.kind.as_str(),
+                        "ChoicePicker" | "DateTimeInput" | "Slider"
+                    )
+                    && self.drafts.touches(path)
+                {
+                    self.checked.insert(path.clone());
+                    let current = &node.props["value"];
+                    let normalized =
+                        crate::inputs::normalize(&node.kind, &node.props, current.clone());
+                    if !normalized.is_ok_and(|v| omochi_ui::data_path::json_equal(&v, current)) {
+                        self.invalid.insert(path.clone());
+                        node.errors
+                            .push("Value no longer satisfies the input constraints".into());
+                    }
+                }
                 node.enabled = value.get("call").is_none();
                 node.enabled.then(|| Interaction::Input {
                     id: id.into(),
                     kind: node.kind.clone(),
                     props: node.props.clone(),
                     scope: scope.to_owned(),
-                    path: value["path"].as_str().map(|p| absolute(scope, p)),
+                    path,
                 })
             }
             _ => None,
