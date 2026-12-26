@@ -20,7 +20,7 @@ interface SurfaceSnapshot {
   components: Map<string, JsonObject>;
   scopes: Map<string, IndexScope>;
   submittedDrafts: Set<string>;
-  gapSamples: Set<string>;
+  gapSamples: Map<string, Set<string>>;
   selections: Set<string>;
   data: JsonObject;
   locals: Declaration['locals'];
@@ -110,6 +110,7 @@ function inputPaths(
   data: JsonObject,
   inherited: Set<string>,
   gapRows?: Map<string, Set<string>>,
+  samples?: Map<string, Set<string>>,
 ) {
   const paths = new Set<string>();
   const submitted = new Set<string>();
@@ -162,6 +163,8 @@ function inputPaths(
     if (scope.binding !== undefined) {
       const bound = resolve(base, scope.binding);
       paths.add(bound);
+      if (!scope.binding.startsWith('/'))
+        samples?.get(base)?.add(bound.slice(base.length));
       if (node.component === 'ChoicePicker') markRow(bound);
       for (const parent of ancestorsOf(bound)) {
         const rows = lookup(data, parent);
@@ -239,10 +242,10 @@ function referencedGapRows(
   previous: SurfaceSnapshot,
   after: JsonObject,
   current: ReturnType<typeof inputPaths>,
-  samples: Set<string>,
+  samples: Map<string, Set<string>>,
 ) {
   const gaps = new Map<string, { start: number; end: number }>();
-  for (const path of [...old, ...previous.gapSamples]) {
+  for (const path of [...old, ...previous.gapSamples.keys()]) {
     const row = arrayRow(path);
     if (!row) continue;
     // The creating write lies just outside the gap. A saved sample lies inside.
@@ -264,7 +267,8 @@ function referencedGapRows(
     const rows = new Set([sample]);
     const next = lookup(after, collection);
     if (Array.isArray(next)) {
-      if (next.length < end) samples.add(sample);
+      if (next.length < end)
+        samples.set(sample, new Set(previous.gapSamples.get(sample)));
       for (let i = start; i < Math.min(next.length, end); i++)
         rows.add(collection + '/' + i);
     }
@@ -281,18 +285,14 @@ function referencedGapRows(
       referenced.set(row.collection, rows);
     }
   }
-  // Once the list closes, only the submitted paths on its sample survive.
-  // Restore those relative bindings as individual gap rows become relevant.
-  if (previous.gapSamples.size)
-    for (const field of previous.submittedDrafts) {
-      for (const sample of [...ancestorsOf(field), field]) {
-        if (!previous.gapSamples.has(sample)) continue;
-        const { collection, index } = arrayRow(sample)!;
-        for (const row of referenced.get(collection) ?? [])
-          if (arrayRow(row)!.index <= index)
-            old.add(row + field.slice(sample.length));
-      }
-    }
+  // Only relative template bindings repeat. An absolute editor may
+  // target the sample itself without applying to any other row.
+  for (const [sample, suffixes] of previous.gapSamples) {
+    const { collection, index } = arrayRow(sample)!;
+    for (const row of referenced.get(collection) ?? [])
+      if (arrayRow(row)!.index <= index)
+        for (const suffix of suffixes) old.add(row + suffix);
+  }
   return referenced;
 }
 
@@ -303,7 +303,7 @@ function draftParents(
   data: JsonObject,
   submittedDrafts: Set<string>,
   selections: Set<string>,
-  gapSamples: Set<string>,
+  gapSamples: Map<string, Set<string>>,
 ) {
   const { paths: old, selections: prior } = inputPaths(
     previous.components,
@@ -328,6 +328,7 @@ function draftParents(
       previous.data,
       previous.selections,
       gaps,
+      gapSamples,
     );
     for (const path of expanded.paths) old.add(path);
   }
@@ -494,7 +495,7 @@ export class Reconciler {
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     const submittedDrafts = new Set<string>();
-    const gapSamples = new Set<string>();
+    const gapSamples = new Map<string, Set<string>>();
     const selections = new Set<string>();
     if (previous && previous.catalogId !== declaration.catalogId) {
       messages.push(wire.delete());
