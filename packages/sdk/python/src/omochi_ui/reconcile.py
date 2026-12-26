@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import chain
 from typing import Any
 
 from .errors import CapabilityError, DeclarationError
@@ -169,6 +170,13 @@ def _ancestors(path: str) -> set[str]:
     return {path[:i] for i, c in enumerate(path) if c == "/" and i}
 
 
+def _array_row(path: str) -> tuple[str, int] | None:
+    collection, _, key = path.rpartition("/")
+    if len(key) > 5 or not _is_array_index(key) or int(key) > 10000:
+        return None
+    return collection, int(key)
+
+
 def _draft_parents(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
@@ -198,6 +206,21 @@ def _draft_parents(
         )
     # Reading one selected item still depends on the entire edited selection.
     submitted_parents = {parent for field in submitted for parent in _ancestors(field)}
+    # A sparse write also mounts editable null rows in the gap. Keep its
+    # creator when an action reads a gap, without enumerating every index.
+    first_gap: dict[str, int] = {}
+    for path in chain(submitted, submitted_parents):
+        row = _array_row(path)
+        if row is None:
+            continue
+        collection, index = row
+        rows = _lookup(previous.data, collection)
+        if isinstance(rows, (list, tuple)) and index >= len(rows):
+            first_gap[collection] = min(index, first_gap.get(collection, index))
+    for path in old:
+        row = _array_row(path)
+        if row is not None and row[1] > first_gap.get(row[0], row[1]):
+            submitted_parents.add(path)
     parents: set[str] = set()
     for path in candidates:
         # Absent in both declarations is also unchanged: a client may already
