@@ -17,14 +17,15 @@ ComponentWidgetBuilder nativeButton(
   final event = action?['event'];
   final child = props.child('child');
   final label = child == null ? const SizedBox.shrink() : buildChild(child);
+  final version = draftVersion(owner.surface.dataModel);
   Future<void> submit() async {
+    if (draftVersion(owner.surface.dataModel) != version) return;
     if (node.disposed || owner.surface.isDisposed) return;
     if (event is! Map) {
       props.action('action')?.call();
       return;
     }
     try {
-      final version = draftVersion(owner.surface.dataModel);
       final resolver = ActionInputFunction(
         owner.dataContext.withUserActivation(),
         catalog.invoke,

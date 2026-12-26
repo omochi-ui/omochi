@@ -15,7 +15,7 @@ typedef DraftSource = ({
 typedef DraftChange = ({Object? value, DraftSource source, int size});
 typedef DraftPlan = ({Json data, DraftState state});
 
-String _path(String path) =>
+String draftPath(String path) =>
     path.split('/').where((s) => s.isNotEmpty).map((s) => '/$s').join();
 
 bool _covers(String parent, String target) =>
@@ -46,11 +46,10 @@ String _affected(
   String path,
   Set<String> ambiguous,
 ) {
-  if (path.endsWith('/id') &&
+  final changedId =
+      path.endsWith('/id') &&
       (_id(before.get(path)) != _id(after.get(path)) ||
-          _id(live.get(path)) != _id(after.get(path)))) {
-    return path.substring(0, path.lastIndexOf('/'));
-  }
+          _id(live.get(path)) != _id(after.get(path)));
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
@@ -69,7 +68,7 @@ String _affected(
       }
     }
   }
-  return path;
+  return changedId ? path.substring(0, path.lastIndexOf('/')) : path;
 }
 
 /// One immutable candidate per operation. The model has no subscriptions,
@@ -140,10 +139,17 @@ class DraftState {
     Object? value,
     DraftSource source,
   ) {
-    final path = _path(pointer);
+    final path = draftPath(pointer);
     final edits = Map.of(changes);
     var target = path;
     for (final key in changes.keys) {
+      if ((_covers(path, key) || _covers(key, path)) &&
+          changes[key]!.source.base != source.base) {
+        throw core.A2uiDataError(
+          'Conflicting row for a nested input',
+          path: pointer,
+        );
+      }
       if (_covers(path, key)) {
         edits.remove(key);
       } else if (_covers(key, path)) {
@@ -152,13 +158,6 @@ class DraftState {
     }
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[target];
-    // Two different row owners cannot share a single list override.
-    if (target != path && prior!.source.base != source.base) {
-      throw core.A2uiDataError(
-        'Conflicting row for a nested input',
-        path: pointer,
-      );
-    }
     final next = target == path
         ? value
         : patchedModel(
@@ -188,7 +187,7 @@ class DraftState {
 
   DraftPlan server(core.DataModel live, Json body) {
     final data = patchedModel(live.get('/'), body);
-    final path = _path(body['path'] as String? ?? '/');
+    final path = draftPath(body['path'] as String? ?? '/');
     final server = core.DataModel(patchedModel(confirmed.get('/'), body));
     final ambiguous = <String>{};
     final affected = _affected(confirmed, server, live, path, ambiguous);
@@ -197,21 +196,23 @@ class DraftState {
     for (final entry in changes.entries) {
       final key = entry.key;
       final change = entry.value;
-      final base = _path(change.source.base);
+      final base = draftPath(change.source.base);
       if (ambiguous.any((row) => _covers(row, key) || _covers(row, base)) ||
           _covers(affected, key) ||
           base.isNotEmpty && _covers(affected, base)) {
         edits.remove(key);
         rebuild = true;
-      } else if (_covers(key, affected)) {
-        final next = patchedModel(
-          {'v': change.value},
-          {
-            'path': '/v${affected.substring(key.length)}',
-            'value': server.get(affected),
-          },
-        )['v'];
-        _put(edits, server, key, next, change.source);
+      } else {
+        final replacements = {
+          ...ambiguous,
+          affected,
+        }.where((row) => _covers(key, row));
+        if (replacements.isEmpty) continue;
+        final value = core.DataModel({'v': change.value});
+        for (final row in replacements) {
+          value.set('/v${row.substring(key.length)}', server.get(row));
+        }
+        _put(edits, server, key, value.get('/v'), change.source);
         rebuild = true;
       }
     }
@@ -219,8 +220,11 @@ class DraftState {
   }
 }
 
-final _versions = Expando<int>();
-int draftVersion(core.DataModel model) => _versions[model] ?? 0;
+final _versions = Expando<core.Signal<int>>();
+core.Signal<int> _version(core.DataModel model) =>
+    _versions[model] ??= core.signal(0);
+int draftVersion(core.DataModel model) => _version(model).value;
 void advanceDraftVersion(core.DataModel model) {
-  _versions[model] = draftVersion(model) + 1;
+  final version = _version(model);
+  version.value = version.peek() + 1;
 }

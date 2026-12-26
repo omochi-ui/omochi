@@ -925,6 +925,42 @@ void main() {
       update.commit();
     }
 
+    for (final prefix in ['', '/record']) {
+      test('restore checks confirmed owner at $prefix', () {
+        final path = '$prefix/note';
+        final owner = '$prefix/id';
+        final model = core.DataModel()
+          ..set(owner, 'A')
+          ..set(path, 'before');
+        final binding = draftBinding(model, '/', path);
+        model.set(owner, 'B');
+        expect(
+          sameDraftRows(binding.rows, draftBinding(model, '/', path).rows),
+          isFalse,
+        );
+      });
+    }
+
+    test('opposite row owners cannot share a parent and child draft', () {
+      for (final childFirst in [true, false]) {
+        final state = FormDrafts();
+        model.set('/choices', ['a', 'b']);
+        void write(bool child, String base) => state.edit(
+          counterId,
+          surface,
+          surface.componentsModel.get('root')!,
+          child ? '/choices/1' : '/choices',
+          base,
+          child ? 'c' : ['x', 'c'],
+        );
+        write(childFirst, '/items/0');
+        expect(
+          () => write(!childFirst, '/items/1'),
+          throwsA(isA<core.A2uiDataError>()),
+        );
+      }
+    });
+
     test('a child edit can temporarily cancel its parent selection', () {
       begin(['a', 'b']);
       edit('extra', ['a', 'c']);

@@ -52,6 +52,12 @@ DraftBinding draftBinding(core.DataModel model, String base, String path) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   var size = 0;
+  final id = model.get('/id');
+  if (id is num || id is String) {
+    final identity = jsonEncode([false, id]);
+    size += identity.length;
+    if (size <= 32768) rows['/'] = (snapshot: false, identity: identity);
+  }
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
   for (final target in {base, path}) {
@@ -59,11 +65,12 @@ DraftBinding draftBinding(core.DataModel model, String base, String path) {
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);
       prefix = '$prefix/$segment';
-      if (rows.containsKey(prefix) || (parent is! List && prefix != base)) {
-        continue;
-      }
+      if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
       final key = row is Map ? row['id'] : null;
+      if (parent is! List && prefix != base && key is! num && key is! String) {
+        continue;
+      }
       final snapshot = parent is List && key is! String && key is! num;
       if (size > 32768) continue;
       final identity = jsonEncode([parent is List, snapshot ? row : key]);
@@ -160,7 +167,8 @@ class FormDrafts {
   bool _matches(Object? binding, String base, String path) =>
       binding is Map &&
       binding['@path'] is String &&
-      core.DataModel.resolvePath(binding['@path'] as String, base) == path;
+      draftPath(core.DataModel.resolvePath(binding['@path'] as String, base)) ==
+          draftPath(path);
 
   ({Json data, void Function() commit}) planUpdate(
     String id,
