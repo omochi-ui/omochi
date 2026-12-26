@@ -6,13 +6,15 @@ use std::rc::Rc;
 enum Expression {
     Binding,
     Call,
+    BindingOrCall,
 }
 
 impl Expression {
-    fn keys(self) -> (&'static str, &'static str) {
+    fn keys(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Binding => ("@path", "path"),
-            Self::Call => ("@call", "call"),
+            Self::Binding => &[("@path", "path")],
+            Self::Call => &[("@call", "call")],
+            Self::BindingOrCall => &[("@path", "path"), ("@call", "call")],
         }
     }
 }
@@ -89,7 +91,21 @@ impl<'a> Constraints<'a> {
         }
     }
 
-    fn expression(&self) -> Option<Expression> {
+    fn kind(&self) -> Option<&'a str> {
+        self.layers.iter().find_map(|schema| known_type(schema))
+    }
+
+    fn allows_object(&self) -> bool {
+        self.kind().is_none_or(|kind| kind == "object")
+            && self.layers.iter().all(|layer| {
+                layer["enum"]
+                    .as_array()
+                    .is_none_or(|values| values.iter().any(Value::is_object))
+            })
+    }
+
+    fn expression(&self, inherited: Option<&str>) -> Option<Expression> {
+        let kind = self.kind().or(inherited);
         self.layers
             .iter()
             .find_map(|s| match s["$ref"].as_str().and_then(common_name) {
@@ -99,9 +115,21 @@ impl<'a> Constraints<'a> {
             })
             .or_else(|| {
                 self.alternatives.iter().find_map(|(_, branches)| {
-                    let mut keys = branches.iter().map(|(_, branch)| branch.expression());
-                    let first = keys.next()??;
-                    keys.all(|key| key == Some(first)).then_some(first)
+                    // An outer constraint can exclude literal alternatives.
+                    // Every remaining branch must be an expression, but the
+                    // binding and call branches use distinct SDK keys.
+                    let mut roles = branches
+                        .iter()
+                        .filter(|(_, branch)| kind != Some("object") || branch.allows_object())
+                        .map(|(_, branch)| branch.expression(kind));
+                    let first = roles.next()??;
+                    roles.try_fold(first, |role, next| {
+                        Some(if role == next? {
+                            role
+                        } else {
+                            Expression::BindingOrCall
+                        })
+                    })
                 })
             })
     }
@@ -109,12 +137,12 @@ impl<'a> Constraints<'a> {
     fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
         // A constraint on a named field can be outside the union of the
-        // objects defining it. Only a role common to every applicable branch
-        // can determine the spelling of that outer constraint.
+        // objects defining it. Inspect the projected layers at this position,
+        // not the original alternative from an enclosing object.
         for (keyword, choices) in &self.alternatives {
             let projected: Rc<[_]> = choices
                 .iter()
-                .filter(|(schema, _)| match (position, known_type(schema)) {
+                .filter(|(_, branch)| match (position, branch.kind()) {
                     (_, None) => true,
                     (Position::Item, Some(kind)) => kind == "array",
                     (_, Some(kind)) => kind == "object",
@@ -254,7 +282,7 @@ impl Type {
         if let Some(values) = schema["enum"].as_array() {
             return Ok(Self::Enum(values.clone()));
         }
-        let expression = scope.expression();
+        let expression = scope.expression(None);
         let explicit = schema["type"].as_str();
         let kind = explicit
             .or_else(|| expression.map(|_| "object"))
@@ -282,8 +310,7 @@ impl Type {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect();
-                if let Some(expression) = expression {
-                    let (wire, sdk) = expression.keys();
+                for &(wire, sdk) in expression.map_or(&[][..], Expression::keys) {
                     if let Some(value) = properties.remove(wire) {
                         add_component_property(&mut properties, sdk, value);
                     }

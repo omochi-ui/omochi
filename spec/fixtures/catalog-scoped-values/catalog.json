@@ -52,6 +52,39 @@
             {
               "type": "object",
               "properties": {
+                "narrowed": {
+                  "allOf": [
+                    { "anyOf": [{ "type": "string" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }] },
+                    { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } } }
+                  ]
+                },
+                "expression": {
+                  "type": "object",
+                  "anyOf": [{ "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }],
+                  "properties": {
+                    "@path": { "enum": ["/name"] },
+                    "@call": { "enum": ["getName"] }
+                  }
+                },
+                "choice": {
+                  "allOf": [
+                    { "anyOf": [
+                      { "type": "object", "properties": {
+                        "mode": { "enum": ["a"] },
+                        "items": { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                      } },
+                      { "type": "object", "properties": {
+                        "mode": { "enum": ["b"] },
+                        "items": { "type": "array", "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                      } }
+                    ] },
+                    { "type": "object", "properties": {
+                      "items": { "type": "array", "items": {
+                        "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } }
+                      } }
+                    } }
+                  ]
+                },
                 "dictionary": {
                   "type": "object",
                   "required": ["chosen"],
