@@ -36,7 +36,7 @@ fn materializes_gap_boundary_leaf() {
     snapshot.apply(&fixture["messages"][0]).unwrap();
     snapshot.apply(&fixture["acceptedGapBoundary"]).unwrap();
     assert_eq!(
-        snapshot.messages().last().unwrap()["updateDataModel"]["value"][50_000][50_000],
+        snapshot.messages().last().unwrap()["updateDataModel"]["value"]["items"][10_000][10_000],
         true
     );
 }
@@ -45,34 +45,34 @@ fn materializes_gap_boundary_leaf() {
 fn rejects_duplicate_and_unknown_surfaces() {
     let mut snapshot = A2uiSnapshot::new();
     let create =
-        json!({ "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } });
+        json!({ "version": "1.0", "createSurface": { "surfaceId": "main", "catalogId": "test" } });
     snapshot.apply(&create).unwrap();
     assert!(snapshot.apply(&create).is_err());
     assert!(
         snapshot
-            .apply(&json!({ "version": "v0.9", "updateComponents": { "surfaceId": "other", "components": [] } }))
+            .apply(&json!({ "version": "1.0", "updateComponents": { "surfaceId": "other", "components": [] } }))
             .is_err()
     );
     assert_eq!(snapshot.surface_ids(), vec!["main".to_string()]);
 }
 
 #[test]
-fn keeps_a_root_deletion_visible_in_the_replay() {
+fn rejects_root_deletion_without_changing_replay() {
     let mut snapshot = A2uiSnapshot::new();
     snapshot
-        .apply(&json!({ "version": "v0.9", "createSurface": { "surfaceId": "main", "catalogId": "test" } }))
+        .apply(&json!({ "version": "1.0", "createSurface": { "surfaceId": "main", "catalogId": "test" } }))
         .unwrap();
     snapshot
-        .apply(&json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "a": 1 } } }))
+        .apply(&json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "a": 1 } } }))
         .unwrap();
     snapshot
         .apply(
-            &json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/" } }),
+            &json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/" } }),
         )
-        .unwrap();
+        .unwrap_err();
     assert_eq!(
         snapshot.messages().last().unwrap().clone(),
-        json!({ "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/" } })
+        json!({ "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/", "value":{"a":1} } })
     );
 }
 
@@ -115,6 +115,16 @@ fn validated_replacements_check_every_entry_and_keep_first_id_order() {
         json!({"id":"a","value":1}),
         json!({"id":"a","value":2}),
     ];
+    assert!(
+        snapshot
+            .with_validated_components("main", &batch, |_, _| Ok(()))
+            .is_err()
+    );
+    let batch = [
+        batch[0].clone(),
+        batch[1].clone(),
+        json!({"id":"c","component":"Third","value":2}),
+    ];
     let mut seen = Vec::new();
     let updated = snapshot
         .with_validated_components("main", &batch, |index, wire| {
@@ -127,14 +137,13 @@ fn validated_replacements_check_every_entry_and_keep_first_id_order() {
         [
             (0, json!("First")),
             (1, json!("Second")),
-            (2, json!("First")),
-            (3, json!("First"))
+            (2, json!("Third"))
         ]
     );
     assert_eq!(
         updated.messages()[1]["updateComponents"]["components"],
         json!([
-            {"id":"a","component":"First","value":2}, {"id":"b","component":"Second"}
+            {"id":"a","component":"First"}, {"id":"b","component":"Second"}, {"id":"c","component":"Third","value":2}
         ])
     );
     assert!(
@@ -149,4 +158,29 @@ fn validated_replacements_check_every_entry_and_keep_first_id_order() {
             .is_err()
     );
     assert_eq!(snapshot.messages().len(), 1);
+}
+
+#[test]
+fn composing_local_writes_leaves_replay_untouched_and_limits_total_gaps() {
+    use omochi_ui::data_path::overlay_model;
+    let mut snapshot = A2uiSnapshot::new();
+    let initial = json!({"rows":[{"note":"confirmed"}]});
+    snapshot
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":"test","dataModel":initial
+        }}))
+        .unwrap();
+    let replay = snapshot.messages();
+    let model = snapshot.data_model("main").unwrap();
+    let value = json!("draft");
+    let visible = overlay_model(
+        model.clone(),
+        [("/rows/2/note", &value), ("/rows/0/note", &Value::Null)],
+    )
+    .unwrap();
+    assert_eq!(visible, json!({"rows":[{},null,{"note":"draft"}]}));
+    let paths: Vec<_> = (0..11).map(|i| format!("/group{i}/10000")).collect();
+    assert!(overlay_model(model.clone(), paths.iter().map(|p| (p.as_str(), &value))).is_err());
+    assert_eq!(model, &initial);
+    assert_eq!(snapshot.messages(), replay);
 }

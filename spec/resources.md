@@ -4,7 +4,7 @@
 its surface. IDs are 16 random bytes, lowercase hex (32 characters). They are opaque,
 not file paths or cross-service addresses. Applications never embed node IDs or ports.
 
-A2UI remains v0.9. Resource control frames are separate JSON objects on the existing
+A2UI 1.0 uses this resource protocol. Resource control frames are separate JSON objects on the existing
 stdio, Unix JSONL, or WebSocket connection. Native Hub/Gateway transport uses
 [Gateway v4](gateway-v4.md); upgrade hub and gateway together. Old SDKs without a
 resource announcement still serve A2UI, but resource HTTP requests return 501.

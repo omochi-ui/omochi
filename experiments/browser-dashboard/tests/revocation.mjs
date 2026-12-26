@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sendIncrement } from './action.mjs';
 
 /** The production native remote listener, with only the SDK Unix bytes held by a transparent proxy. */
 export async function revocationChecks({
@@ -33,21 +34,8 @@ export async function revocationChecks({
   const bLease = await browser.evaluate(
     `window.__browserTest.controller.getSnapshot().images.scope(${JSON.stringify(second)}).token`,
   );
-  const send = (tag, padding) => {
-    const message = {
-      version: 'v0.9',
-      action: {
-        surfaceId: first,
-        name: 'increment',
-        sourceComponentId: 'button',
-        timestamp: new Date().toISOString(),
-        context: { input: { draft: tag, tag, padding: '' } },
-      },
-    };
-    return browser.evaluate(
-      `(async()=>{const message=${JSON.stringify(message)};message.action.context.input.padding='x'.repeat(${padding});try{await window.__browserTest.source.action(${JSON.stringify(lease)},message);return {ok:true}}catch(error){return {ok:false,code:error.code}}})()`,
-    );
-  };
+  const send = (tag, padding) =>
+    sendIncrement(browser, lease, first, tag, padding);
   fixture.send({ op: 'sdk-arm' });
   await fixture.until(
     () => fixture.messages.some((message) => message.kind === 'sdk-armed'),
@@ -136,12 +124,10 @@ export async function revocationChecks({
     ),
     bLease,
   );
-  assert.equal(
-    await browser.evaluate(
-      `(async()=>{try{await window.__browserTest.source.action(${JSON.stringify(lease)},{version:'v0.9',action:{surfaceId:${JSON.stringify(first)},name:'increment'}});return false}catch(error){return error.code==='ScopeExpired'}})()`,
-    ),
-    true,
-  );
+  assert.deepEqual(await sendIncrement(browser, lease, first, 'expired'), {
+    ok: false,
+    code: 'ScopeExpired',
+  });
   await browser.evaluate(
     `Array.from(document.querySelectorAll('[data-surface]')).find(node=>node.dataset.surface===${JSON.stringify(second)}).querySelector('button').click()`,
   );

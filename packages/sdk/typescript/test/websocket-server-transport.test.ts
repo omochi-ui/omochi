@@ -179,19 +179,16 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
 
   first.send(
     JSON.stringify({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'increment',
         surfaceId: 'main',
-        sourceComponentId: 'increment',
+        sourceComponentId: (
+          (firstInitial[1]!.updateComponents as JsonObject)
+            .components as JsonObject[]
+        ).find((node) => node.component === 'Button')!.id,
         timestamp: '2026-08-12T00:00:00.000Z',
         context: {},
-      },
-      metadata: {
-        a2uiClientDataModel: {
-          version: 'v0.9',
-          surfaces: { main: { inputs: {} } },
-        },
       },
     }),
   );
@@ -202,7 +199,7 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
   const components = (firstUpdate.updateComponents as JsonObject)
     .components as JsonObject[];
   assert.equal(
-    components.find((component) => component.id === 'count')?.text,
+    components.find((component) => component.id === 'x636f756e74')?.text,
     'Count: 1',
   );
 
@@ -214,7 +211,7 @@ test('hosts one shared app and snapshots its latest state for late clients', asy
   const lateComponents = (lateSnapshot[1]!.updateComponents as JsonObject)
     .components as JsonObject[];
   assert.equal(
-    lateComponents.find((component) => component.id === 'count')?.text,
+    lateComponents.find((component) => component.id === 'x636f756e74')?.text,
     'Count: 1',
   );
 
@@ -233,32 +230,32 @@ test('rejects empty surface IDs and excessive array growth before broadcast or r
   await opened(first);
   await assert.rejects(
     transport.send({
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: '', catalogId: 'test' },
     }),
     /nonempty string/,
   );
 
   const create = {
-    version: 'v0.9' as const,
+    version: '1.0' as const,
     createSurface: { surfaceId: 'main', catalogId: 'test' },
   };
   await transport.send(create);
   assert.deepEqual(await next(), create);
   await assert.rejects(
     transport.send({
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/extra/50000/50001',
         value: 1,
       },
     }),
-    RangeError,
+    /index|array/i,
   );
   const update = {
-    version: 'v0.9' as const,
-    updateDataModel: { surfaceId: 'main', path: '/rows/100000', value: 'ok' },
+    version: '1.0' as const,
+    updateDataModel: { surfaceId: 'main', path: '/rows/10000', value: 'ok' },
   };
   await transport.send(update);
   assert.deepEqual(await next(), update);
@@ -272,9 +269,9 @@ test('rejects empty surface IDs and excessive array growth before broadcast or r
   const root = data.value as JsonObject;
   assert.deepEqual(Object.keys(root), ['rows']);
   const rows = root.rows as unknown[];
-  assert.equal(rows.length, 100001);
-  assert.equal(rows[99999], null);
-  assert.equal(rows[100000], 'ok');
+  assert.equal(rows.length, 10001);
+  assert.equal(rows[9999], null);
+  assert.equal(rows[10000], 'ok');
 });
 
 test('rejects invalid input without disconnecting other clients', async (t) => {
@@ -306,7 +303,7 @@ test('rejects invalid input without disconnecting other clients', async (t) => {
   const invalidMessage = new WebSocket(transport.url!);
   await opened(invalidMessage);
   invalidMessage.send(
-    JSON.stringify({ version: 'v0.9', error: { message: 'not an action' } }),
+    JSON.stringify({ version: '1.0', error: { message: 'not an action' } }),
   );
   assert.equal(
     await new Promise<number>((resolve) =>

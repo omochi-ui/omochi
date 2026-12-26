@@ -54,15 +54,15 @@ Instead pin framing/control/session conformance with shared v4 fixtures.
 
 Define these public TypeScript interfaces in core's browser subpath. The code
 below is normative; `A2uiMessage`/`A2uiClientMessage` are imported as types from
-`@a2ui/web_core/v0_9`. `Processor` remains a renderer-owned type.
+`@omochi-ui/core/browser`. `Processor` remains a renderer-owned type.
 
 ```ts
 type Unsubscribe = () => void;
 type ServiceKey = string; // opaque locally; direct mode uses <64-hex>~<serviceId>
 type LeaseId = string;    // random UUID allocated locally, never serialized upstream
 type ImagePolicy = 'native' | 'sdk-png';
-type ClientMessage = A2uiClientMessage & {
-  metadata?: { a2uiClientDataModel?: unknown };
+type ClientMessage = A2uiClientMessage;
+
 };
 interface ServiceView {
   id: ServiceKey; name: string; node: { id: string; name: string; local: boolean };
@@ -127,9 +127,7 @@ it never enables actions. The remove callback must retract partial state and
 return ok:true. It is idempotent; callback exceptions are caught and reported as
 RenderError, never used to mark ready. Other services are not stopped.
 
-`ClientMessage` is A2uiClientMessage with optional raw metadata
-`{a2uiClientDataModel?: unknown}` preserved; action accepts that intersection,
-not a schema-parsed object that has discarded metadata.
+Client messages carry the submitted action context or an error. Full client data model metadata is rejected.
 
 `createBrowserSession(profile, transport)` is exported by browser-hub. Its source
 set is the profile's selected accepted gateways. ProfileSnapshot is exactly
@@ -234,10 +232,9 @@ in addition to the active routed payload, returns an idempotent release callback
 and never queues. Use it before candidate normalization/cloning and release in
 finally after application. CapacityExceeded fails/retracts only that service.
 
-Action callbacks construct createActionMessage(action, processor.getClientDataModel()),
-then call source.action with the current lease. Validate the client message but
-retain raw metadata: the upstream schema strips metadata. routeClientMessage
-narrows it to the captured service and strips the gateway/service prefix once.
+Action callbacks call createActionMessage(action) and pass the result to
+source.action with the current lease. Validate the message before routing.
+routeClientMessage strips the gateway/service prefix once.
 Never copy the spike's null-model shortcut or replay an action on error.
 An action promise resolves after the frame is written, not after app execution.
 
@@ -250,7 +247,7 @@ valid for SDK/dev transports. Surface IDs are nonblank, at most 4096 UTF-16 code
 units and may contain `/`; split only the first `/` after a channel.
 
 Modify existing core service-id helpers for v4; do not retain legacy 16-character
-nodes in new validation. prefix helpers keep target-service metadata narrowing.
+nodes in new validation. Prefix helpers validate the action envelope.
 Update their existing fixtures rather than adding a second conflicting parser.
 Do not use readdressServerMessage's old gateway namespace assumption for native
 v4: the chosen service stream's payload has bare SDK Surface IDs. Prefix it with
@@ -322,12 +319,12 @@ The frame reader reserves its declared byte length before allocation; zero,
 over-4-MiB, malformed UTF-8 or truncated bodies are errors. A receive returns
 actual native payload bytes, excluding the four-byte header, for accounting.
 Rust's typed outer envelopes reject unknown fields. A2UI bodies remain data and
-cannot impersonate controls. JS validates the one-message v0.9 schema and
+cannot impersonate controls. JS validates the one-message 1.0 envelope and
 exactly one of the four server operations before applying state. Validate model
 paths before sparse allocation: at most 128 slash-separated segments, no decoded
 prototype/constructor/__proto__ segment, combined numeric indices <=100000.
 Reject those prototype keys in JSON objects before merging and reject nesting
-over 128. CatalogId must be the built-in basic v0.9 catalog in direct mode.
+over 128. CatalogId must be the built-in Basic Catalog for the wire version in direct mode.
 
 ## 4. Session state, admission, and budgets
 

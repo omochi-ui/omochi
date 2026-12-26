@@ -2,24 +2,17 @@ import { draftsFor } from './drafts.js';
 import {
   jsonBytes,
   parseSurfaceMessage,
-  validateReplayDepth,
   type ClientMessage,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
-import type { ServerMessage } from './messages.js';
+import {
+  messageSurfaceId,
+  createActionMessage,
+  type ServerMessage,
+} from './messages.js';
 import { applyDirectCreate, applyDirectDataPatch } from './data-patch.js';
 import { installCatalogValidation } from './catalog.js';
-import {
-  guardTemplateData,
-  orderComponentUpdates,
-  validateExpansion,
-} from './expansion.js';
-import {
-  createActionMessage,
-  messageSurfaceId,
-  prepareSurfaceMessage,
-} from './messages.js';
-import { applyDataModelUpdate, initializeWireModel } from './data-model.js';
+import { orderComponentUpdates, validateExpansion } from './expansion.js';
 import { assertResolvedInput, renewButtons } from './expressions.js';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { ResourceContext } from './resources.js';
@@ -29,95 +22,16 @@ import {
   A2uiSurface,
   MarkdownContext,
   type ReactCatalogComponent,
-} from '@a2ui/react/v0_9';
-import {
-  MessageProcessor,
-  DataModel,
-  ComponentModel,
-  batchWrite,
-  type A2uiMessage,
-  type Catalog,
-} from '@a2ui/web_core/v0_9';
-
-// Web Core 0.18 only routes inherited catalogs on v0.9. Seed explicitly
-// named catalogs for validation and restore the prior models on rejection.
-function applyLegacy(processor: Processor, message: A2uiMessage) {
-  if ('updateComponents' in message) {
-    const { surfaceId, components } = message.updateComponents;
-    const surface = processor.model.getSurface(surfaceId);
-    if (surface) validateExpansion(surface, components);
-  }
-  if (
-    !('updateComponents' in message) ||
-    !message.updateComponents.components.some(
-      (c) => typeof c.catalogId === 'string',
-    )
-  ) {
-    processor.processMessages([message]);
-    return;
-  }
-  const surface = processor.model.getSurface(
-    message.updateComponents.surfaceId,
-  );
-  if (!surface) throw new Error('unknown surface');
-  const model = surface.componentsModel;
-  const restore = new Map<string, ComponentModel | undefined>();
-  batchWrite(() => {
-    try {
-      const components = message.updateComponents.components.map((node) => {
-        if (typeof node.catalogId !== 'string') return node;
-        const { catalogId, ...payload } = node;
-        const catalog = surface.availableCatalogs.get(catalogId);
-        const old = model.get(node.id);
-        const type = node.component ?? old?.type;
-        if (!type || !catalog) throw new Error('invalid component catalog');
-        if (!restore.has(node.id)) restore.set(node.id, old);
-        if (old) model.removeComponent(node.id);
-        model.addComponent(new ComponentModel(node.id, type, {}, catalog));
-        return payload;
-      });
-      processor.processMessages([
-        {
-          ...message,
-          updateComponents: { ...message.updateComponents, components },
-        },
-      ]);
-    } catch (error) {
-      for (const [id, previous] of restore) {
-        model.removeComponent(id);
-        if (previous) model.addComponent(previous);
-      }
-      throw error;
-    }
-  });
-}
+} from '@a2ui/react';
+import { MessageProcessor, DataModel, type Catalog } from '@a2ui/web_core';
 
 export type Processor = MessageProcessor<ReactCatalogComponent>;
 
 export interface A2uiRendererOptions {
   catalogs: Catalog<ReactCatalogComponent>[];
-  /** Delegate data edits unchanged when the connection owns its model semantics. */
-  dataModelUpdates?: 'v0.9' | 'processor';
-  /** Apply direct connection key restrictions during snapshot replay, too. */
+  /** Apply the browser connection's literal-key restrictions even without a budget. */
   restrictDataKeys?: boolean;
   onMessage(message: ClientMessage): void;
-}
-
-function clientDataModel(processor: Processor) {
-  const metadata = processor.getClientDataModel('v0.9');
-  const surface = processor.model.getSurface('__proto__');
-  if (
-    metadata &&
-    surface?.protocolVersion === 'v0.9' &&
-    surface.sendDataModel
-  ) {
-    // Web Core 0.15 assigns IDs into a plain object, dropping this own key.
-    metadata.surfaces = {
-      ...(metadata.surfaces as Record<string, unknown>),
-      [surface.id]: surface.dataModel.get('/'),
-    };
-  }
-  return metadata;
 }
 
 /** A transport-independent A2UI sink. Surface IDs are opaque. */
@@ -140,39 +54,10 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
         });
         return;
       }
-      options.onMessage(
-        surface?.protocolVersion === '1.0'
-          ? {
-              version: '1.0',
-              action: {
-                name: action.name,
-                surfaceId: action.surfaceId,
-                sourceComponentId: action.sourceComponentId,
-                timestamp: action.timestamp,
-                context: action.context,
-                ...(action.metadata === undefined
-                  ? {}
-                  : { metadata: action.metadata }),
-                ...(action.userMessage === undefined
-                  ? {}
-                  : { userMessage: action.userMessage }),
-                ...(action.catalogId === undefined
-                  ? {}
-                  : { catalogId: action.catalogId }),
-              },
-            }
-          : createActionMessage(action, clientDataModel(processor)),
-      );
+      options.onMessage(createActionMessage(action));
     },
   );
   installCatalogValidation(processor);
-  processor.onSurfaceCreated((surface) => {
-    if (surface.protocolVersion === 'v0.9') {
-      if (options.dataModelUpdates !== 'processor')
-        initializeWireModel(surface.dataModel);
-      guardTemplateData(surface);
-    }
-  });
   let snapshot: readonly string[] = [];
   const publish = () => {
     snapshot = [...processor.model.surfacesMap.keys()];
@@ -210,59 +95,43 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             throw new Error('duplicate or mismatched surface');
           if (id === '')
             throw new Error('Surface ID must be a nonempty string');
-          if (message.version === '1.0') {
-            parseSurfaceMessage(message);
-            if ('createSurface' in message) {
-              const { dataModel } = message.createSurface;
-              validateReplayDepth(dataModel);
-              // With a budget, applyDirectCreate validates the whole message.
-              if (
-                options.restrictDataKeys &&
-                !budget &&
-                dataModel !== undefined
-              )
-                jsonBytes(dataModel);
-              applyDirectCreate(processor, message, budget);
-            } else if (!surface) {
-              if ('deleteSurface' in message) continue;
-              throw new Error('unknown surface');
-            } else if ('updateDataModel' in message) {
-              applyDirectDataPatch(
-                processor,
-                message,
-                budget,
-                budget || options.restrictDataKeys ? 'restricted' : 'literal',
-              );
-            } else if ('updateComponents' in message) {
-              const update = message.updateComponents;
-              const components = orderComponentUpdates(
-                surface,
-                update.components,
-              );
-              const drafts = draftsFor(surface.dataModel);
-              const plan = drafts.planComponents(components);
-              if (plan)
-                validateExpansion(
-                  surface,
-                  components,
-                  () => new DataModel(plan.root as Record<string, unknown>),
-                );
-              processor.processMessages([
-                { ...message, updateComponents: { ...update, components } },
-              ]);
-              drafts.changed(plan);
-              renewButtons(surface.componentsModel.values);
-            } else processor.processMessages([message]);
-          } else if (
-            'updateDataModel' in message &&
-            options.dataModelUpdates !== 'processor'
-          )
-            applyDataModelUpdate(processor, message);
-          else
-            applyLegacy(
+          if (!('createSurface' in message)) parseSurfaceMessage(message);
+          if ('createSurface' in message) {
+            const { dataModel } = message.createSurface;
+            // With a budget, applyDirectCreate validates the whole message.
+            if (options.restrictDataKeys && !budget && dataModel !== undefined)
+              jsonBytes(dataModel);
+            applyDirectCreate(processor, message, budget);
+          } else if (!surface) {
+            if ('deleteSurface' in message) continue;
+            throw new Error('unknown surface');
+          } else if ('updateDataModel' in message) {
+            applyDirectDataPatch(
               processor,
-              prepareSurfaceMessage(message, processor.model),
+              message,
+              budget,
+              budget || options.restrictDataKeys ? 'restricted' : 'literal',
             );
+          } else if ('updateComponents' in message) {
+            const update = message.updateComponents;
+            const components = orderComponentUpdates(
+              surface,
+              update.components,
+            );
+            const drafts = draftsFor(surface.dataModel);
+            const plan = drafts.planComponents(components);
+            if (plan)
+              validateExpansion(
+                surface,
+                components,
+                () => new DataModel(plan.root as Record<string, unknown>),
+              );
+            processor.processMessages([
+              { ...message, updateComponents: { ...update, components } },
+            ]);
+            drafts.changed(plan);
+            renewButtons(surface.componentsModel.values);
+          } else processor.processMessages([message]);
           changed = true;
         }
       } finally {

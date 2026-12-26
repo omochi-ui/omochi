@@ -7,7 +7,7 @@ const optional: NestedProps = {
   ...nested,
   note: 'note',
   accessibility: { label: 'accessible' },
-  checks: [],
+  '@checks': [],
   validationErrors: ['error'],
 };
 // @ts-expect-error Required parent properties survive allOf.

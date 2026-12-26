@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
-import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
+import { isV1Client } from '@omochi-ui/core';
 import {
   App,
   schema,
@@ -104,18 +104,16 @@ test('shared action messages preserve input precedence', async () => {
     new URL('../../../../spec/fixtures/action-input.json', import.meta.url),
   ).json();
   for (const { name, message, input } of fixture.messages) {
-    assert.equal(
-      A2uiClientMessageSchema.safeParse(message).success,
-      true,
-      name,
-    );
+    assert.equal(isV1Client(message), true, name);
     const calls: (string | null)[] = [];
     const app = new App({});
     app.action('run', schema.nullable(schema.string()), (value) => {
       calls.push(value);
     });
-    app.surface('main', () => {});
-    assert.deepEqual(await app.build().handle(message), [], name);
+    app.surface('main', (ui) => {
+      ui.text('Main');
+    });
+    await app.build().handle(message);
     assert.deepEqual(calls, [input], name);
   }
 });
@@ -135,22 +133,29 @@ test('action input presence follows own JSON properties', async () => {
   ]) {
     const message = JSON.parse(
       JSON.stringify({
-        version: 'v0.9',
-        action: { surfaceId: 'main', name: 'run', context, input: 'legacy' },
+        version: '1.0',
+        action: {
+          sourceComponentId: 'root',
+          timestamp: '2026-12-17T00:00:00Z',
+          surfaceId: 'main',
+          name: 'run',
+          context,
+        },
       }),
     );
     await runtime.handle(message);
   }
   await runtime.handle({
-    version: 'v0.9',
+    version: '1.0',
     action: {
+      sourceComponentId: 'root',
+      timestamp: '2026-12-17T00:00:00Z',
       surfaceId: 'main',
       name: 'run',
       context: Object.create({ input: 'inherited' }),
-      input: 'legacy',
     },
   });
-  assert.deepEqual(calls, ['legacy', 'legacy', 'legacy']);
+  assert.deepEqual(calls, [null, null, null]);
 });
 
 test('optional members stay optional through nullable and union', () => {
@@ -177,16 +182,24 @@ test('invalid action inputs do not terminate the receive loop', async () => {
     async send() {},
     async *[Symbol.asyncIterator]() {
       yield {
-        version: 'v0.9',
+        version: '1.0',
         action: {
+          sourceComponentId: 'root',
+          timestamp: '2026-12-17T00:00:00Z',
           surfaceId: 'main',
           name: 'run',
           context: { input: 'invalid' },
         },
       };
       yield {
-        version: 'v0.9',
-        action: { surfaceId: 'main', name: 'run', context: { input: 42 } },
+        version: '1.0',
+        action: {
+          sourceComponentId: 'root',
+          timestamp: '2026-12-17T00:00:00Z',
+          surfaceId: 'main',
+          name: 'run',
+          context: { input: 42 },
+        },
       };
     },
   });
@@ -208,8 +221,14 @@ test('handler and transport failures still terminate the receive loop', async ()
         async send() {},
         async *[Symbol.asyncIterator]() {
           yield {
-            version: 'v0.9',
-            action: { surfaceId: 'main', name: 'run', context: { input: 42 } },
+            version: '1.0',
+            action: {
+              sourceComponentId: 'root',
+              timestamp: '2026-12-17T00:00:00Z',
+              surfaceId: 'main',
+              name: 'run',
+              context: { input: 42 },
+            },
           };
         },
       }),
@@ -338,7 +357,10 @@ test('object merges are typed and require an explicit renderer capability', asyn
   assert.deepEqual(declaration.requiredCapabilities, [
     MERGE_OBJECTS_CAPABILITY,
   ]);
-  assert.throws(() => new Reconciler().render(declaration), CapabilityError);
+  assert.throws(
+    () => new Reconciler([], '1.0').render(declaration),
+    CapabilityError,
+  );
   assert.ok(
     new Reconciler([MERGE_OBJECTS_CAPABILITY]).render(declaration).length,
   );

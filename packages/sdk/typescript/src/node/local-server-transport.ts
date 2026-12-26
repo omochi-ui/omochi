@@ -5,8 +5,6 @@ import {
 } from '@omochi-ui/core';
 import { type ResourceStore } from '../resources.js';
 
-import { A2uiClientMessageSchema } from '@a2ui/web_core/v0_9';
-
 import { ReceiveQueue, ReceiveQueueOverflowError } from '../receive-queue.js';
 import type { Transport } from '../transport.js';
 import type { A2UIMessage, JsonObject } from '../types.js';
@@ -227,18 +225,6 @@ export class LocalServerTransport implements Transport {
         }
         if (!this.snapshot.checkClient(value)) return true;
         const message = value as JsonObject;
-        if (message.version !== '1.0') {
-          const parsed = A2uiClientMessageSchema.safeParse(value);
-          if (
-            !parsed.success ||
-            parsed.data.version !== 'v0.9' ||
-            ('error' in message &&
-              ('action' in message ||
-                !('error' in parsed.data) ||
-                !('code' in parsed.data.error)))
-          )
-            throw new Error('invalid client frame');
-        }
         if (
           'error' in message ||
           outbound.retired.has(

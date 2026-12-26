@@ -17,6 +17,11 @@ SDK = ROOT / "packages/sdk/python/src"
 CLI = ROOT / "crates/target/debug/omochi-ui"
 ENV = {**os.environ, "MYPYPATH": str(SDK), "PYTHONPATH": str(SDK)}
 BADGE = {
+    "allOf": [
+        {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon"
+        }
+    ],
     "properties": {
         "label": {"type": "string"},
         "id": {"type": "string"},
@@ -81,7 +86,7 @@ assert {constant}.name == "{catalog_name}"
 assert {constant}.ui_type is {catalog_name}UI
 """
 POSITIVE = """from catalog import BadgeProps
-props: BadgeProps = {"label": "hello", "tone": "info", "self": "self", "data-label": "literal", "details": {"key": "Enter"}}
+props: BadgeProps = {"label": "hello","accessibility":{"hidden":True}, "tone": "info", "self": "self", "data-label": "literal", "details": {"key": "Enter"}}
 ui.component("Badge", key="badge", **props)
 ui.component(component="Badge", key="keyword", label="hello", self="self")
 nodes = ui.build().root.slots[0].nodes
@@ -96,6 +101,7 @@ ui.component("Badge", key="wrong", label=1)  # error: label type
 ui.component("Badge", key="enum", label="hello", tone="bad")  # error: enum
 ui.component("Badge", key="extra", label="hello", typo=True)  # error: unknown prop
 ui.component("Badge", key="self", label="hello", self=1)  # error: literal self prop
+wrong_access: BadgeProps = {"label":"hello","accessibility":{"label":False}}  # error: accessibility label
 invalid: BadgeProps = {"label": "hello", "data-label": 1}  # error: literal-key type
 ui.component("Missing", key="unknown")  # error: unknown component
 ui.component("Text", key="builtin", text="hello")  # error: outside catalog
@@ -300,10 +306,15 @@ def main() -> None:
                         ]
                     },
                     "Empty": {
+                        "allOf": [
+                            {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Checkable"
+                            }
+                        ],
                         "properties": {
                             "checks": {"type": "string"},
                             "accessibility": {"type": "string"},
-                        }
+                        },
                     },
                 },
                 "TestCatalog",
@@ -392,7 +403,9 @@ basic.text("hello", key="label")
                 positive += 'other.component("Empty", key="empty")\n'
                 positive += """from omochi_ui.reconcile import Reconciler
 other.component("Empty", key="a", accessibility="private", checks="private")
-other.component("Empty", key="x61")
+from catalog import EmptyProps
+common_props: EmptyProps = {"@checks": [{"condition": {"path": "/ok"}}]}
+other.component("Empty", key="x61", **common_props)
 other.component("Badge", key="b", label="L", rule={"condition": {"path": "/valid"}},
     metadata="display", catalogId="private", target="x61", title={"path": "/title"},
     byChild={"selected": "x61", "other": "x61"}, caption={"label": {"path": "/title"}}, byName={"selected": "x61", "fixed": "x61", "~3": "a"})
@@ -411,6 +424,8 @@ assert declaration.root.slots[0].nodes[0].props == {}
 messages = Reconciler(version="1.0").render(declaration, TESTCATALOG.wire_sites)
 empty = messages[1]["updateComponents"]["components"][1]
 assert empty["checks"] == empty["accessibility"] == "private"
+checked = messages[1]["updateComponents"]["components"][2]
+assert "checks" not in checked and checked["@checks"] == [{"condition": {"@path": "/ok"}}]
 badge = messages[1]["updateComponents"]["components"][3]
 assert badge["byChild"] == {"selected": "x783631", "other": "x783631"}
 assert badge["target"] == "x783631" and badge["title"] == {"@path": "/title"}

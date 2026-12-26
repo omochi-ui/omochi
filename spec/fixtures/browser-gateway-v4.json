@@ -69,25 +69,25 @@
     {
       "name": "escaped and empty data pointer segments are preserved",
       "kind": "service",
-      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"v0.9\",\"updateDataModel\":{\"surfaceId\":\"main/nested\",\"path\":\"/a~1b//~0\",\"value\":null}}}",
+      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"main/nested\",\"path\":\"/a~1b//~0\",\"value\":null}}}",
       "valid": true
     },
     {
       "name": "prototype data keys are rejected before merging",
       "kind": "service",
-      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"v0.9\",\"updateDataModel\":{\"surfaceId\":\"main\",\"value\":{\"__proto__\":{\"polluted\":true}}}}}",
+      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"main\",\"value\":{\"__proto__\":{\"polluted\":true}}}}}",
       "valid": false
     },
     {
-      "name": "combined numeric pointer budget",
+      "name": "numeric keys require a live model to determine the container",
       "kind": "service",
-      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"v0.9\",\"updateDataModel\":{\"surfaceId\":\"main\",\"path\":\"/50000/50001\",\"value\":1}}}",
-      "valid": false
+      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"main\",\"path\":\"/50000/50001\",\"value\":1}}}",
+      "valid": true
     },
     {
       "name": "only one A2UI operation per message",
       "kind": "service",
-      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"v0.9\",\"updateDataModel\":{\"surfaceId\":\"main\",\"value\":1},\"deleteSurface\":{\"surfaceId\":\"main\"}}}",
+      "wire": "{\"kind\":\"message\",\"message\":{\"version\":\"1.0\",\"updateDataModel\":{\"surfaceId\":\"main\",\"value\":1},\"deleteSurface\":{\"surfaceId\":\"main\"}}}",
       "valid": false
     },
     {

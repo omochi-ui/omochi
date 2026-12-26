@@ -45,7 +45,6 @@ ComponentProps guardFormBinding(
   final binding = props.writable('value');
   if (binding == null) return props;
   final context = node.context!;
-  if (context.surface.protocolVersion != '1.0') return props;
   final path = context.dataContext.resolvePath(binding.path);
   return ComponentProps({
     ...props,
@@ -89,8 +88,7 @@ List<LayoutNode> layoutChildren(LayoutNode parent, ComponentProps props) {
   }
   final path = context.dataContext.resolvePath(template['path'] as String);
   final rows = context.dataContext.dataModel.watch<Object?>(path).value;
-  if ((rows is Map || context.surface.protocolVersion == '1.0') &&
-      !_canExpand(context.surface)) {
+  if (!_canExpand(context.surface)) {
     _instances[parent]?.clear();
     return const [];
   }

@@ -5,7 +5,7 @@ sidebar:
   order: 8
 ---
 
-Generate typed bindings from a local A2UI v0.9 catalog for any subset of SDKs.
+Generate typed bindings from a local A2UI 1.0 catalog for any subset of SDKs.
 Create output directories before running the command.
 
 ```sh

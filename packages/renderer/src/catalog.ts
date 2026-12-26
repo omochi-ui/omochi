@@ -172,6 +172,8 @@ function validationAction(action: object) {
   };
 }
 
+const adaptedProcessors = new WeakSet<object>();
+
 // Web Core 0.18 performs a second, untyped nested-call scan, even inside
 // z.unknown() fields. Its processor has no public hook for that pass. Adapt
 // this processor only. Validate the original expressions, then give the
@@ -179,6 +181,7 @@ function validationAction(action: object) {
 export function installCatalogValidation<T extends ComponentApi>(
   processor: MessageProcessor<T>,
 ) {
+  if (adaptedProcessors.has(processor)) return;
   // Keep the adapter local to the processor's surfaces. Caller-owned
   // catalogs (including their function maps and invokers) remain unchanged.
   let id = 'urn:omochi-ui:action-bindings';
@@ -235,4 +238,5 @@ export function installCatalogValidation<T extends ComponentApi>(
       expressions,
     });
   };
+  adaptedProcessors.add(processor);
 }

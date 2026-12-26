@@ -81,7 +81,7 @@ omochi-utils http --interval 30s --timeout 5s \
 
 | ツール | 引数 | 結果 |
 | --- | --- | --- |
-| `publish_messages` | `messages`: 空でないA2UI v0.9メッセージ配列 | `accepted`・`serviceId`・`surfaceIds` |
+| `publish_messages` | `messages`: 空でないA2UI 1.0メッセージ配列 | `accepted`・`serviceId`・`surfaceIds` |
 | `list_surfaces` | なし | `serviceId`・`surfaceIds` |
 | `read_events` | `after`（既定0）、`timeoutMs`（既定0、最大30000） | `events`・`nextCursor`・`dropped`・`closed` |
 
@@ -93,37 +93,37 @@ omochi-utils http --interval 30s --timeout 5s \
 {
   "messages": [
     {
-      "version": "v0.9",
+      "version": "1.0",
       "createSurface": {
         "surfaceId": "main",
-        "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
         "sendDataModel": true
       }
     },
     {
-      "version": "v0.9",
+      "version": "1.0",
       "updateComponents": {
         "surfaceId": "main",
         "components": [
           { "id": "root", "component": "Column", "children": ["title", "request", "submit"] },
           { "id": "title", "component": "Text", "text": "What should we build?" },
-          { "id": "request", "component": "TextField", "label": "Request", "value": { "path": "/request" } },
-          { "id": "submit", "component": "Button", "child": "label", "action": { "event": { "name": "submit", "context": { "request": { "path": "/request" } } } } },
+          { "id": "request", "component": "TextField", "label": "Request", "value": { "@path": "/request" } },
+          { "id": "submit", "component": "Button", "child": "label", "action": { "event": { "name": "submit", "context": { "request": { "@path": "/request" } } } } },
           { "id": "label", "component": "Text", "text": "Send" }
         ]
       }
     },
-    { "version": "v0.9", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "request": "" } } }
+    { "version": "1.0", "updateDataModel": { "surfaceId": "main", "path": "/", "value": { "request": "" } } }
   ]
 }
 ```
 
-`read_events`へ`{ "after": 0, "timeoutMs": 30000 }`を渡します。イベントには`sequence`・`receivedAt`（ISO時刻）・元のA2UIクライアント`message`が含まれ、`action.context`とクライアントのデータモデル情報を読めます。この例の送信テキストは`message.action.context.request`です。続けて次のバッチで表示を更新できます。
+`read_events`へ`{ "after": 0, "timeoutMs": 30000 }`を渡します。イベントには`sequence`・`receivedAt`（ISO時刻）・元のA2UIクライアント`message`が含まれ、`action.context`を読めます。1.0では必要な値を明示的にcontextに含めます。この例の送信テキストは`message.action.context.request`です。続けて次のバッチで表示を更新できます。
 
 ```json
 {
   "messages": [{
-    "version": "v0.9",
+    "version": "1.0",
     "updateComponents": {
       "surfaceId": "main",
       "components": [{ "id": "title", "component": "Text", "text": "Working…" }]
@@ -134,7 +134,7 @@ omochi-utils http --interval 30s --timeout 5s \
 
 次の読み取りでは`nextCursor`を`after`へ渡します。読み取りでイベントを消費しないので、同じカーソルで再試行できます。最新1000件を保持し、期限切れになった件数を`dropped`で返します。タイムアウトは空配列です。待機中の読み取りはMCPのキャンセルと終了通知に対応します。ボタンだけでは待機中のエージェントは起動せず、`read_events`が必要です。これらのツール自身はシェルコマンドやコールバックを実行しません。
 
-取り下げは`{"version":"v0.9","deleteSurface":{"surfaceId":"main"}}`を公開します。永続保存はせず、標準入力のEOF・SIGINT・SIGTERMでサーバーを終了してサービスを取り下げます。後から接続したGatewayには現在のSurfaceを送ります。
+取り下げは`{"version":"1.0","deleteSurface":{"surfaceId":"main"}}`を公開します。永続保存はせず、標準入力のEOF・SIGINT・SIGTERMでサーバーを終了してサービスを取り下げます。後から接続したGatewayには現在のSurfaceを送ります。
 
 ## 共通オプションとライフタイム
 

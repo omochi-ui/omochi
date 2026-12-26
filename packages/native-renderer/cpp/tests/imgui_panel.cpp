@@ -7,12 +7,75 @@
 static ImGuiID button_id(omochi::Panel &panel, std::string surface,
                          std::string id) {
   panel.apply(
-      R"({"version":"v0.9","updateComponents":{"surfaceId":")" + surface +
+      R"({"version":"1.0","updateComponents":{"surfaceId":")" + surface +
       R"(","components":[{"id":"root","component":"Column","children":[")" +
       id + R"("]},{"id":")" + id +
       R"(","component":"Button","child":"label","action":{"event":{"name":"run"}}},{"id":"label","component":"Text","text":"Run"}]}})");
   omochi::draw(panel, surface);
   return ImGui::GetItemID();
+}
+
+static bool slider_edits_follow_steps() {
+  omochi::Panel panel;
+  panel.apply(
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Slider","max":0.0004,"value":0,"steps":4}]}})");
+  auto &io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  auto value = [&] {
+    return omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+        .asDouble();
+  };
+  ImVec2 center;
+  auto frame = [&] {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(io.DisplaySize);
+    ImGui::Begin("Slider steps");
+    omochi::draw(panel, "main");
+    const auto min = ImGui::GetItemRectMin();
+    const auto max = ImGui::GetItemRectMax();
+    center = {(min.x + max.x) / 2, (min.y + max.y) / 2};
+    ImGui::End();
+    ImGui::Render();
+  };
+  frame();
+  io.AddMousePosEvent(center.x, center.y);
+  frame();
+  io.AddMouseButtonEvent(0, true);
+  frame();
+  io.AddMouseButtonEvent(0, false);
+  frame();
+  if (value() != 0.0002)
+    return false;
+
+  // Clicking the slider above gave it keyboard focus. Space activates it
+  // without switching to the text editor used for direct numeric entry.
+  ImGui::SetNavCursorVisible(true);
+  auto press = [&](ImGuiKey key) {
+    io.AddKeyEvent(key, true);
+    frame();
+    io.AddKeyEvent(key, false);
+    frame();
+    return value();
+  };
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","max":100,"value":0,"steps":4}]}})");
+  frame();
+  if (press(ImGuiKey_Space) != 0 || press(ImGuiKey_RightArrow) != 25 ||
+      press(ImGuiKey_RightArrow) != 50 || press(ImGuiKey_LeftArrow) != 25) {
+    std::fprintf(stderr, "Unexpected keyboard slider value: %g\n", value());
+    return false;
+  }
+  // With more than 100 intervals, a 1% nudge would skip ticks instead.
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","max":100,"value":0,"steps":200}]}})");
+  frame();
+  if (press(ImGuiKey_RightArrow) != 0.5)
+    return false;
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","max":100,"value":0}]}})");
+  frame();
+  return press(ImGuiKey_RightArrow) == 1;
 }
 
 static bool clicks_reach_their_mount() {
@@ -111,14 +174,19 @@ int main(int argc, char **argv) {
   omochi::Panel panel;
   for (std::string surface : {"a###main", "b###main"})
     panel.apply(
-        R"({"version":"v0.9","createSurface":{"surfaceId":")" + surface +
-        R"(","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}})");
-  auto first = button_id(panel, "a###main", "approve###decision");
-  auto second = button_id(panel, "a###main", "reject###decision");
-  auto third = button_id(panel, "b###main", "approve###decision");
+        R"({"version":"1.0","createSurface":{"surfaceId":")" + surface +
+        R"(","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}})");
+  // Surface IDs can contain ImGui hash delimiters. Component IDs must be
+  // identifiers in A2UI 1.0.
+  auto first = button_id(panel, "a###main", "approveDecision");
+  auto second = button_id(panel, "a###main", "rejectDecision");
+  auto third = button_id(panel, "b###main", "approveDecision");
   ImGui::End();
   ImGui::Render();
   const bool routed = clicks_reach_their_mount();
+  const bool stepped = slider_edits_follow_steps();
   ImGui::DestroyContext();
-  return first != 0 && first != second && first != third && routed ? 0 : 1;
+  return first != 0 && first != second && first != third && routed && stepped
+             ? 0
+             : 1;
 }

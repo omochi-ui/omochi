@@ -101,8 +101,8 @@ async fn invalid_inputs_do_not_stop_the_shared_receive_loop() {
     let messages = Arc::new(Mutex::new(VecDeque::from([
         json!({"type": "invoke", "action": "add", "input": "invalid"}),
         json!({"type": "invoke", "action": "add", "input": 2}),
-        json!({"version":"v0.9","action": {"surfaceId":"main","name": "add", "context": {"input": false}}}),
-        json!({"version":"v0.9","action": {"surfaceId":"main","name": "add", "context": {"input": 3}}}),
+        json!({"version":"1.0","action": {"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": false}}}),
+        json!({"version":"1.0","action": {"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": 3}}}),
     ])));
     let transport = CallbackTransport::new(
         |_| async { Ok(()) },

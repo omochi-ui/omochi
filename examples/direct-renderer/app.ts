@@ -53,7 +53,7 @@ export async function startExample(transport: Transport): Promise<void> {
   const setDetails = async (visible: boolean) => {
     const messages = visible
       ? detailRuntime.surface('details')
-      : [{ version: 'v0.9' as const, deleteSurface: { surfaceId: 'details' } }];
+      : [{ version: '1.0' as const, deleteSurface: { surfaceId: 'details' } }];
     for (const message of messages) await transport.send(message);
   };
   const runtime = createApp(setDetails).build();

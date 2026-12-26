@@ -191,15 +191,14 @@ const action = (
   surfaceId: string,
   model: Record<string, unknown> = {},
 ): ClientMessage => ({
-  version: 'v0.9',
+  version: '1.0',
   action: {
     name: 'save',
     surfaceId,
     sourceComponentId: 'root',
     timestamp: '2026-11-03T00:00:00Z',
-    context: {},
+    context: { input: model[surfaceId] ?? null },
   },
-  metadata: { a2uiClientDataModel: { version: 'v0.9', surfaces: model } },
 });
 async function until(condition: () => boolean) {
   for (let i = 0; i < 1000; i++) {
@@ -350,7 +349,7 @@ class WireConnection implements Connection {
       stream.push({
         kind: 'message',
         message: {
-          version: 'v0.9',
+          version: '1.0',
           createSurface: {
             surfaceId: 'main/nested',
             catalogId: BASIC_CATALOG_ID,
@@ -361,7 +360,7 @@ class WireConnection implements Connection {
       stream.push({
         kind: 'message',
         message: {
-          version: 'v0.9',
+          version: '1.0',
           updateDataModel: { surfaceId: 'main/nested', value: { server: 1 } },
         },
       });
@@ -526,12 +525,8 @@ test('two selected sources authenticate, commit atomically and route full form m
   const sent = f.servers.get(A)!.latest.service()!.sent[0] as ClientMessage;
   assert('action' in sent);
   assert.equal(sent.action.surfaceId, 'main/nested');
-  assert.deepEqual(sent.metadata, {
-    a2uiClientDataModel: {
-      version: 'v0.9',
-      surfaces: { 'main/nested': { draft: 'unfinished' } },
-    },
-  });
+  assert.deepEqual(sent.action.context, { input: { draft: 'unfinished' } });
+  assert.ok(!('metadata' in sent));
   assert.equal(f.servers.get(B)!.latest.service()!.sent.length, 0);
   await assert.rejects(f.source.action(a.id, action(b.surfaceId)), {
     code: 'ScopeExpired',
@@ -563,12 +558,12 @@ test('generation replacement and same-ID recreation expire old leases without to
   const stream = server.latest.service()!;
   stream.push({
     kind: 'message',
-    message: { version: 'v0.9', deleteSurface: { surfaceId: 'main/nested' } },
+    message: { version: '1.0', deleteSurface: { surfaceId: 'main/nested' } },
   });
   stream.push({
     kind: 'message',
     message: {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'main/nested', catalogId: BASIC_CATALOG_ID },
     },
   });
@@ -864,7 +859,7 @@ test('quiet ready streams survive beyond 30 seconds and heartbeat failure/backof
     .push({
       kind: 'message',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         updateDataModel: {
           surfaceId: 'main/nested',
           path: '/server',
@@ -913,7 +908,7 @@ test('render queue overflow allows one fresh snapshot, then becomes terminal; ex
       stream.push({
         kind: 'message',
         message: {
-          version: 'v0.9',
+          version: '1.0',
           updateDataModel: {
             surfaceId: 'main/nested',
             path: '/server',
@@ -956,7 +951,7 @@ test('all retained snapshot, delivery, queue, action and lease charges reach zer
   stream.push({
     kind: 'message',
     message: {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main/nested',
         path: '/queued',
@@ -1023,7 +1018,7 @@ test('action and render queues enforce their shared byte budgets independently o
       {
         kind: 'message',
         message: {
-          version: 'v0.9',
+          version: '1.0',
           updateDataModel: {
             surfaceId: 'main/nested',
             path: '/server',

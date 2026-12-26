@@ -40,6 +40,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     ['Badge', 'accessibility', 'literal'],
     ['Badge', 'accessibility.label', 'child'],
     ['Badge', 'checks', 'literal'],
+    ['Badge', '@checks.*.condition', 'expression'],
     ['Badge', 'panels.*.child', 'child'],
     ['Badge', 'panels.*.title', 'expression'],
     ['Badge', 'action.event.context', 'fields'],
@@ -446,7 +447,7 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   for (let i = 0; i < 2; i++)
     fresh.apply({ version: '1.0', deleteSurface: { surfaceId: 'main' } });
   fresh.apply({
-    version: 'v0.9',
+    version: '1.0',
     createSurface: { surfaceId: 'main', catalogId: 'test' },
   });
   assert.equal(fresh.messages().length, 1);

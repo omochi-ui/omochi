@@ -7,7 +7,6 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:flutter/foundation.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
-import 'context_codec.dart';
 import 'models.dart';
 import 'draft_state.dart';
 import 'form_drafts.dart';
@@ -285,8 +284,7 @@ class HubSession extends ChangeNotifier {
         'updateDataModel',
         'deleteSurface',
       ];
-      if (!const {'v0.9', '1.0'}.contains(j['version']) ||
-          keys.where(j.containsKey).length != 1) {
+      if (j['version'] != '1.0' || keys.where(j.containsKey).length != 1) {
         throw FormatException(messages.errorInvalidServerMessage);
       }
       record('IN', j);
@@ -394,23 +392,6 @@ class HubSession extends ChangeNotifier {
             _overLimit.add(id);
           }
         }
-      } else if (key == 'updateDataModel' &&
-          body.containsKey('value') &&
-          body['value'] == null &&
-          body['path'] != null &&
-          body['path'] != '/' &&
-          body['path'] != '') {
-        // The legacy adapter loses the distinction between omitted and
-        // explicit null. A complete root preserves the latter.
-        final root = patchedModel(
-          existing!.dataModel.get('/'),
-          body,
-          legacyNull: true,
-        );
-        renderMessage = {
-          ...j,
-          key: {'surfaceId': renderId, 'path': '/', 'value': root},
-        };
       }
       if (existing != null &&
           (key == 'deleteSurface' || key == 'createSurface')) {
@@ -420,7 +401,7 @@ class HubSession extends ChangeNotifier {
           allowRestore: _renderScopes.containsKey(existing.id),
         );
       }
-      renderer.processMessages(prepareMessage(renderMessage));
+      renderer.processMessages(renderMessage);
       update?.commit();
       if (key == 'updateDataModel' || key == 'updateComponents') {
         advanceDraftVersion(renderer.model.getSurface(renderId)!.dataModel);
@@ -498,25 +479,7 @@ class HubSession extends ChangeNotifier {
               .toUtc()
               .toIso8601String(),
     };
-    final target = action['surfaceId'] as String;
-    if (contextForSurface(target).protocolVersion == '1.0') {
-      return {'version': '1.0', 'action': action};
-    }
-    final models = <String, dynamic>{};
-    for (final id in surfaceIds) {
-      if (contextForSurface(id).protocolVersion == 'v0.9' &&
-          contextForSurface(id).sendDataModel &&
-          channelOf(id) == channelOf(target)) {
-        models[id] = contextForSurface(id).dataModel.get('/');
-      }
-    }
-    return {
-      'version': 'v0.9',
-      'action': action,
-      'metadata': {
-        'a2uiClientDataModel': {'version': 'v0.9', 'surfaces': models},
-      },
-    };
+    return {'version': '1.0', 'action': action};
   }
 
   void _submit(Json message) {

@@ -164,7 +164,7 @@ mod tests {
         let (hub, attached) = Hub::attach_stdio(input, output);
         let mut sdk = Framed::new(sdk, LinesCodec::new());
         sdk.send(
-            json!({"version":"v0.9","createSurface":{"surfaceId":"legacy","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"legacy","catalogId":"test"}})
                 .to_string(),
         )
         .await
@@ -201,7 +201,7 @@ mod tests {
             .await
             .unwrap();
         sdk.send(
-            json!({"version":"v0.9","createSurface":{"surfaceId":"ready","catalogId":"test"}})
+            json!({"version":"1.0","createSurface":{"surfaceId":"ready","catalogId":"test"}})
                 .to_string(),
         )
         .await
@@ -280,7 +280,7 @@ mod tests {
                 .send(json!({"omochi":"resources/1","kind":"hello"}).to_string())
                 .await
                 .unwrap();
-            frames.send(json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
+            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
             while let Some(Ok(line)) = frames.next().await {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let mut response = json!({"omochi":"resources/1","kind":"response","id":request["id"],"status":200});

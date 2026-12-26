@@ -12,7 +12,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'package:a2ui_flutter/basic_catalog.dart' as current;
-import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as legacy;
 
 import '../messages.dart';
 import 'button.dart';
@@ -42,48 +41,47 @@ List<CatalogImplementation> nativeCatalogs(
   final clipNumbers = Expando<int>();
   var nextClip = 1;
 
-  CatalogImplementation adapt(CatalogImplementation base, bool v1) {
+  CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
       'Button': nativeButton(base, canRead),
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,
-      if (v1)
-        'List': (context, node, data, buildChild) {
-          final style =
-              node.context!.componentModel.extensions?['omochiListStyle'];
-          final children = layoutChildren(node, data);
-          if (style != 'ordered' && style != 'unordered') {
-            return base.components['List']!.builder(
-              context,
-              node,
-              ComponentProps({...data, 'children': children}),
-              buildChild,
-            );
-          }
-          final horizontal = data.string('direction') == 'horizontal';
-          final axis = horizontal ? Axis.horizontal : Axis.vertical;
-          return SingleChildScrollView(
-            primary: false,
-            scrollDirection: axis,
-            child: Flex(
-              direction: axis,
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (index, child) in children.indexed)
-                  Row(
-                    key: NodeKey(child.instanceId),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(style == 'ordered' ? '${index + 1}. ' : '• '),
-                      Flexible(child: buildChild(child)),
-                    ],
-                  ),
-              ],
-            ),
+      'List': (context, node, data, buildChild) {
+        final style =
+            node.context!.componentModel.extensions?['omochiListStyle'];
+        final children = layoutChildren(node, data);
+        if (style != 'ordered' && style != 'unordered') {
+          return base.components['List']!.builder(
+            context,
+            node,
+            ComponentProps({...data, 'children': children}),
+            buildChild,
           );
-        },
+        }
+        final horizontal = data.string('direction') == 'horizontal';
+        final axis = horizontal ? Axis.horizontal : Axis.vertical;
+        return SingleChildScrollView(
+          primary: false,
+          scrollDirection: axis,
+          child: Flex(
+            direction: axis,
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (index, child) in children.indexed)
+                Row(
+                  key: NodeKey(child.instanceId),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(style == 'ordered' ? '${index + 1}. ' : '• '),
+                    Flexible(child: buildChild(child)),
+                  ],
+                ),
+            ],
+          ),
+        );
+      },
       'Text': (context, node, data, buildChild) {
         final surface = node.context!.surface.id;
         final text = data.string('text') ?? '';
@@ -92,7 +90,6 @@ List<CatalogImplementation> nativeCatalogs(
         final markdown =
             node.context!.componentModel.extensions?['omochiMarkdown'];
         final renderMarkdown =
-            !v1 ||
             markdown == true ||
             (markdown != false &&
                 RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(text));
@@ -265,7 +262,7 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
-              final clock = v1 && component.name == 'DateTimeInput';
+              final clock = component.name == 'DateTimeInput';
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)
@@ -328,10 +325,7 @@ List<CatalogImplementation> nativeCatalogs(
           f,
     ],
   );
-  return [
-    adapt(legacy.basicCatalog(locale: language.value), false),
-    adapt(localized, true),
-  ];
+  return [adapt(localized)];
 }
 
 class _ResourceImage extends StatefulWidget {

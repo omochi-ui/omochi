@@ -1216,7 +1216,7 @@ async fn catalog_component_allof_preserves_parent_and_nested_properties() {
         is_valid: true,
         note: None,
         accessibility: None,
-        checks: None,
+        _checks: None,
         validation_errors: None,
     };
     assert_eq!(
@@ -1241,7 +1241,7 @@ async fn catalog_component_allof_preserves_parent_and_nested_properties() {
             NestedProps {
                 note: Some("note".into()),
                 accessibility: Some(json!({"label": "accessible"})),
-                checks: Some(vec![]),
+                _checks: Some(vec![]),
                 validation_errors: Some(vec!["error".into()]),
                 ..nested
             }
@@ -1249,7 +1249,7 @@ async fn catalog_component_allof_preserves_parent_and_nested_properties() {
         ),
         json!({
             "label": "label", "count": 2.0, "isValid": true, "note": "note",
-            "accessibility": {"label": "accessible"}, "checks": [], "validationErrors": ["error"]
+            "accessibility": {"label": "accessible"}, "@checks": [], "validationErrors": ["error"]
         })
     );
 }

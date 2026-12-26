@@ -2,39 +2,50 @@
   "webhook": {
     "empty": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "createSurface": {
           "surfaceId": "main",
-          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-          "sendDataModel": true
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "main",
           "components": [
             {
-              "id": "title",
+              "id": "x7469746c65",
               "component": "Text",
               "text": "Received notifications",
-              "variant": "h2"
+              "@metadata": {
+                "extensions": {
+                  "omochiHeading": "h2"
+                }
+              }
             },
             {
-              "id": "detail",
+              "id": "x64657461696c",
               "component": "Text",
-              "text": "Waiting for notifications"
+              "text": "Waiting for notifications",
+              "@metadata": {
+                "extensions": {
+                  "omochiMarkdown": true
+                }
+              }
             },
             {
               "id": "root",
               "component": "Column",
-              "children": ["title", "detail"]
+              "children": [
+                "x7469746c65",
+                "x64657461696c"
+              ]
             }
           ]
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateDataModel": {
           "surfaceId": "main",
           "path": "/",
@@ -47,17 +58,17 @@
     ],
     "github": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "main",
           "components": [
             {
-              "id": "receipt-1:label",
+              "id": "x726563656970742d313a6c6162656c",
               "component": "Text",
               "text": "GitHub · 2026-11-01T12:00:00+00:00 · octo/kitchen · refs/heads/main · 1 commit"
             },
             {
-              "id": "receipt-1",
+              "id": "x726563656970742d31",
               "component": "Button",
               "action": {
                 "event": {
@@ -67,28 +78,37 @@
                   }
                 }
               },
-              "child": "receipt-1:label"
+              "child": "x726563656970742d313a6c6162656c"
             },
             {
-              "id": "detail",
+              "id": "x64657461696c",
               "component": "Text",
-              "text": "Select a receipt to view its details"
+              "text": "Select a receipt to view its details",
+              "@metadata": {
+                "extensions": {
+                  "omochiMarkdown": true
+                }
+              }
             },
             {
               "id": "root",
               "component": "Column",
-              "children": ["title", "receipt-1", "detail"]
+              "children": [
+                "x7469746c65",
+                "x726563656970742d31",
+                "x64657461696c"
+              ]
             }
           ]
         }
       }
     ],
     "githubAction": {
-      "version": "v0.9",
+      "version": "1.0",
       "action": {
         "name": "select",
         "surfaceId": "main",
-        "sourceComponentId": "receipt-1",
+        "sourceComponentId": "x726563656970742d31",
         "context": {
           "input": 1
         },
@@ -97,14 +117,19 @@
     },
     "githubDetails": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "main",
           "components": [
             {
-              "id": "detail",
+              "id": "x64657461696c",
               "component": "Text",
-              "text": "octo/kitchen · refs/heads/main\n\nGitHub · 2026-11-01T12:00:00+00:00 · 1 commit\n\nabcdef123456 Add soup recipe with \\&amp; in the XML feed\n\n[Compare changes](https://github.com/octo/kitchen/compare/123...456)"
+              "text": "octo/kitchen · refs/heads/main\n\nGitHub · 2026-11-01T12:00:00+00:00 · 1 commit\n\nabcdef123456 Add soup recipe with \\&amp; in the XML feed\n\n[Compare changes](https://github.com/octo/kitchen/compare/123...456)",
+              "@metadata": {
+                "extensions": {
+                  "omochiMarkdown": true
+                }
+              }
             }
           ]
         }
@@ -112,17 +137,17 @@
     ],
     "grafana": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "main",
           "components": [
             {
-              "id": "receipt-2:label",
+              "id": "x726563656970742d323a6c6162656c",
               "component": "Text",
               "text": "Grafana · 2026-11-01T12:00:00+00:00 · firing · Kitchen temperatures · 2 alerts"
             },
             {
-              "id": "receipt-2",
+              "id": "x726563656970742d32",
               "component": "Button",
               "action": {
                 "event": {
@@ -132,23 +157,28 @@
                   }
                 }
               },
-              "child": "receipt-2:label"
+              "child": "x726563656970742d323a6c6162656c"
             },
             {
               "id": "root",
               "component": "Column",
-              "children": ["title", "receipt-2", "receipt-1", "detail"]
+              "children": [
+                "x7469746c65",
+                "x726563656970742d32",
+                "x726563656970742d31",
+                "x64657461696c"
+              ]
             }
           ]
         }
       }
     ],
     "grafanaAction": {
-      "version": "v0.9",
+      "version": "1.0",
       "action": {
         "name": "select",
         "surfaceId": "main",
-        "sourceComponentId": "receipt-2",
+        "sourceComponentId": "x726563656970742d32",
         "context": {
           "input": 2
         },
@@ -157,14 +187,19 @@
     },
     "grafanaDetails": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "main",
           "components": [
             {
-              "id": "detail",
+              "id": "x64657461696c",
               "component": "Text",
-              "text": "firing · Kitchen temperatures\n\nGrafana · 2026-11-01T12:00:00+00:00 · 2 alerts\n\nAlert 1 · firing\n\nalertname = Oven hot\n\nzone = east\n\nOven above threshold\n\n\\---\n\nInspect sensor\n\nAlert 2 · resolved\n\nalertname = Fridge warm\n\nzone = west\n\nFridge back in range"
+              "text": "firing · Kitchen temperatures\n\nGrafana · 2026-11-01T12:00:00+00:00 · 2 alerts\n\nAlert 1 · firing\n\nalertname = Oven hot\n\nzone = east\n\nOven above threshold\n\n\\---\n\nInspect sensor\n\nAlert 2 · resolved\n\nalertname = Fridge warm\n\nzone = west\n\nFridge back in range",
+              "@metadata": {
+                "extensions": {
+                  "omochiMarkdown": true
+                }
+              }
             }
           ]
         }
@@ -174,61 +209,64 @@
   "training": {
     "initial": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "createSurface": {
           "surfaceId": "Training",
-          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-          "sendDataModel": true
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "Training",
           "components": [
             {
-              "id": "title",
+              "id": "x7469746c65",
               "component": "Text",
               "text": "Training",
-              "variant": "h2"
+              "@metadata": {
+                "extensions": {
+                  "omochiHeading": "h2"
+                }
+              }
             },
             {
-              "id": "Status",
+              "id": "x537461747573",
               "component": "Text",
               "text": "Status: Training"
             },
             {
-              "id": "Epoch",
+              "id": "x45706f6368",
               "component": "Text",
               "text": "Epoch: 1"
             },
             {
-              "id": "Step",
+              "id": "x53746570",
               "component": "Text",
               "text": "Step: 5"
             },
             {
-              "id": "Train loss",
+              "id": "x547261696e206c6f7373",
               "component": "Text",
               "text": "Train loss: 1.234"
             },
             {
-              "id": "Validation loss",
+              "id": "x56616c69646174696f6e206c6f7373",
               "component": "Text",
               "text": "Validation loss: 1.5"
             },
             {
-              "id": "Gradient norm",
+              "id": "x4772616469656e74206e6f726d",
               "component": "Text",
               "text": "Gradient norm: 4.5"
             },
             {
-              "id": "Learning rate",
+              "id": "x4c6561726e696e672072617465",
               "component": "Text",
               "text": "Learning rate: 0.01"
             },
             {
-              "id": "Last updated (UTC)",
+              "id": "x4c6173742075706461746564202855544329",
               "component": "Text",
               "text": "Last updated (UTC): 2026-11-01T12:00:00+00:00"
             },
@@ -236,22 +274,22 @@
               "id": "root",
               "component": "Column",
               "children": [
-                "title",
-                "Status",
-                "Epoch",
-                "Step",
-                "Train loss",
-                "Validation loss",
-                "Gradient norm",
-                "Learning rate",
-                "Last updated (UTC)"
+                "x7469746c65",
+                "x537461747573",
+                "x45706f6368",
+                "x53746570",
+                "x547261696e206c6f7373",
+                "x56616c69646174696f6e206c6f7373",
+                "x4772616469656e74206e6f726d",
+                "x4c6561726e696e672072617465",
+                "x4c6173742075706461746564202855544329"
               ]
             }
           ]
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateDataModel": {
           "surfaceId": "Training",
           "path": "/",
@@ -264,22 +302,22 @@
     ],
     "update": [
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "Training",
           "components": [
             {
-              "id": "Epoch",
+              "id": "x45706f6368",
               "component": "Text",
               "text": "Epoch: 2"
             },
             {
-              "id": "Step",
+              "id": "x53746570",
               "component": "Text",
               "text": "Step: 10"
             },
             {
-              "id": "Train loss",
+              "id": "x547261696e206c6f7373",
               "component": "Text",
               "text": "Train loss: 0.75"
             }
@@ -287,39 +325,45 @@
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "createSurface": {
           "surfaceId": "GPU",
-          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-          "sendDataModel": true
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "GPU",
           "components": [
             {
-              "id": "title",
+              "id": "x7469746c65",
               "component": "Text",
               "text": "GPU",
-              "variant": "h2"
+              "@metadata": {
+                "extensions": {
+                  "omochiHeading": "h2"
+                }
+              }
             },
             {
-              "id": "GPU 0 · Example",
+              "id": "x475055203020c2b7204578616d706c65",
               "component": "Text",
               "text": "GPU 0 · Example: 80% · 512 / 1024 MiB"
             },
             {
               "id": "root",
               "component": "Column",
-              "children": ["title", "GPU 0 · Example"]
+              "children": [
+                "x7469746c65",
+                "x475055203020c2b7204578616d706c65"
+              ]
             }
           ]
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateDataModel": {
           "surfaceId": "GPU",
           "path": "/",
@@ -330,46 +374,49 @@
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "createSurface": {
           "surfaceId": "Step timing",
-          "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
-          "sendDataModel": true
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateComponents": {
           "surfaceId": "Step timing",
           "components": [
             {
-              "id": "title",
+              "id": "x7469746c65",
               "component": "Text",
               "text": "Step timing",
-              "variant": "h2"
+              "@metadata": {
+                "extensions": {
+                  "omochiHeading": "h2"
+                }
+              }
             },
             {
-              "id": "Step",
+              "id": "x53746570",
               "component": "Text",
               "text": "Step: 10"
             },
             {
-              "id": "data loading",
+              "id": "x64617461206c6f6164696e67",
               "component": "Text",
               "text": "data loading: 0.100 ms"
             },
             {
-              "id": "forward",
+              "id": "x666f7277617264",
               "component": "Text",
               "text": "forward: 2.000 ms"
             },
             {
-              "id": "backward",
+              "id": "x6261636b77617264",
               "component": "Text",
               "text": "backward: 4.000 ms"
             },
             {
-              "id": "optimizer step",
+              "id": "x6f7074696d697a65722073746570",
               "component": "Text",
               "text": "optimizer step: 1.000 ms"
             },
@@ -377,19 +424,19 @@
               "id": "root",
               "component": "Column",
               "children": [
-                "title",
-                "Step",
-                "data loading",
-                "forward",
-                "backward",
-                "optimizer step"
+                "x7469746c65",
+                "x53746570",
+                "x64617461206c6f6164696e67",
+                "x666f7277617264",
+                "x6261636b77617264",
+                "x6f7074696d697a65722073746570"
               ]
             }
           ]
         }
       },
       {
-        "version": "v0.9",
+        "version": "1.0",
         "updateDataModel": {
           "surfaceId": "Step timing",
           "path": "/",

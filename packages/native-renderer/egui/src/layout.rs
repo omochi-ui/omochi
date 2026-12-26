@@ -116,7 +116,14 @@ impl View<'_> {
             if row && matches!(align, "" | "stretch") && cross_size.is_finite() {
                 slot.set_min_height(cross_size);
             }
-            self.draw(&mut slot, child);
+            if let Some(marker) = node.list_marker(i) {
+                slot.horizontal_top(|ui| {
+                    ui.label(marker);
+                    ui.vertical(|ui| self.draw(ui, child));
+                });
+            } else {
+                self.draw(&mut slot, child);
+            }
             let size = slot.min_rect().size();
             measured.push(size);
             offset += assigned.unwrap_or(axis(size)) + gap;

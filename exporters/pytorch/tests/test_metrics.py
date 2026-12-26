@@ -46,7 +46,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(set(timing.durations), set(PHASES))
         updates = ui.report({"Epoch": 3}, {}, None)
         self.assertIn(
-            {"version": "v0.9", "deleteSurface": {"surfaceId": "GPU"}}, updates
+            {"version": "1.0", "deleteSurface": {"surfaceId": "GPU"}}, updates
         )
 
 

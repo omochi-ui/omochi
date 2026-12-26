@@ -94,7 +94,7 @@ pub async fn run(
                     let mut controls = vec![if schedule.paused { ("resume","Resume") } else { ("pause","Pause") }];
                     if current.is_none() { controls.push(("run","Run now")); }
                     let mut sections = Vec::new();
-                    if options.diff { sections.push(("diff","Changes since previous run",difference.fenced())); }
+                    if options.diff { sections.push(("diff","Changes since previous run",difference.display_text())); }
                     if !history.is_empty() { sections.push(("history","History",history.iter().cloned().collect::<Vec<_>>().join("\n"))); }
                     surface.render_sections(&format!("{status}{}",if schedule.paused { " · Paused" } else { "" }),&displayed,&controls,&sections).await?;
                     dirty = false;

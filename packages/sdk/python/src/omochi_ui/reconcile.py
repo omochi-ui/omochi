@@ -402,7 +402,7 @@ def _finish_inputs(
 
 
 def _data_diff(
-    before: Any, after: Any, protected: set[str], modern: bool, path: str = ""
+    before: Any, after: Any, protected: set[str], path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
@@ -423,15 +423,14 @@ def _data_diff(
                     raise DeclarationError("array index limit exceeded")
                 continue
             row_path = f"{path}/{index}"
-            patches.extend(_data_diff(left, right, protected, modern, row_path))
+            patches.extend(_data_diff(left, right, protected, row_path))
         return order_rows(before, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
         before = {}
     if isinstance(before, dict) and isinstance(after, dict):
         if (
-            modern
-            and path
+            path
             # Replacing unchanged inputs would overwrite client-side edits.
             # Fall through to leaf patches and reject unrepresentable values.
             and (
@@ -460,9 +459,7 @@ def _data_diff(
                 changes.append((child_path, False, None))
             else:
                 changes.extend(
-                    _data_diff(
-                        before.get(key, ...), after[key], protected, modern, child_path
-                    )
+                    _data_diff(before.get(key, ...), after[key], protected, child_path)
                 )
         return changes
     return [(path or "/", True, deepcopy(after))]
@@ -470,9 +467,9 @@ def _data_diff(
 
 class Reconciler:
     def __init__(
-        self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
+        self, capabilities: set[str] | None = None, *, version: WireVersion = "1.0"
     ):
-        if version not in ("v0.9", "1.0"):
+        if version != "1.0":
             raise ValueError("unsupported A2UI version")
         self._version = version
         self.capabilities = capabilities or set()
@@ -490,9 +487,7 @@ class Reconciler:
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         wire = SurfaceWire(surface_id, self._version)
-        components, scopes = flatten(
-            self._version, declaration.root, declaration.catalog_id, sites
-        )
+        components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         protection = _InputProtection()
@@ -526,16 +521,10 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            if self._version == "1.0":
-                protection = _protect_inputs(
-                    previous, components, scopes, declaration.data
-                )
+            protection = _protect_inputs(previous, components, scopes, declaration.data)
             protected = protection.parents
-            changes = _data_diff(
-                previous.data, declaration.data, protected, self._version == "1.0"
-            )
-            if self._version == "1.0":
-                _finish_inputs(protection.inputs, changes, previous.data)
+            changes = _data_diff(previous.data, declaration.data, protected)
+            _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
                     raise DeclarationError("replacement would reset an input")

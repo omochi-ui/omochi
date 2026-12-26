@@ -381,7 +381,7 @@ class FormDrafts {
         model = patchedModel(model, {
           'path': path,
           'value': draft.edits[path]!.original,
-        }, legacyNull: true);
+        }, preserveNull: true);
       }
     }
     return result;

@@ -51,7 +51,7 @@ async function roundTrip() {
     await wait(() => JSON.stringify(messages).includes('Hello'));
     socket.send(
       JSON.stringify({
-        version: 'v0.9',
+        version: '1.0',
         action: {
           surfaceId,
           sourceComponentId: 'root',

@@ -5,7 +5,6 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
 
 import '../action_input.dart';
-import '../context_codec.dart';
 import '../draft_state.dart';
 import '../messages.dart';
 import 'map_template.dart';
@@ -34,14 +33,13 @@ ComponentWidgetBuilder nativeButton(
         owner.dataContext.withUserActivation(),
         catalog.invoke,
         functions: catalog.functions.keys.toSet(),
-        checkRead: owner.dataContext.atLeastV10
-            ? (path) {
-                if (!canRead(node, path)) throw _OtherRow();
-              }
-            : null,
+        checkRead: (path) {
+          if (!canRead(node, path)) throw _OtherRow();
+        },
       );
-      final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
-      final input = await resolver.resolveFields(fields);
+      final input = await resolver.resolveFields(
+        event['context'] as Map? ?? {},
+      );
       final summary = await resolver.resolve(event['userMessage']);
       if (node.disposed ||
           owner.surface.isDisposed ||
@@ -63,7 +61,9 @@ ComponentWidgetBuilder nativeButton(
     } on _OtherRow {
       return;
     } catch (error) {
-      if (!context.mounted || node.disposed || owner.surface.isDisposed) return;
+      if (!context.mounted || node.disposed || owner.surface.isDisposed) {
+        return;
+      }
       await owner.surface.dispatchError(
         core.A2uiRendererError(
           code: 'INVALID_ACTION',

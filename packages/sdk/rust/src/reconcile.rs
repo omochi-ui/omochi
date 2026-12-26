@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
+use crate::data_path::{json_equal, optional_equal};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -70,7 +71,7 @@ impl Reconciler {
     }
 
     pub fn new(capabilities: impl IntoIterator<Item = String>) -> Self {
-        Self::with_version(capabilities, WireVersion::V0_9)
+        Self::with_version(capabilities, WireVersion::default())
     }
     pub fn with_version(
         capabilities: impl IntoIterator<Item = String>,
@@ -105,13 +106,11 @@ impl Reconciler {
         }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        let scopes = if self.version == WireVersion::V1 {
+        let scopes = {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?
-        } else {
-            BTreeMap::new()
         };
         let (component_values, components) = flatten(&declaration.root);
         if self.version == WireVersion::V1 {
@@ -158,20 +157,10 @@ impl Reconciler {
                 messages.push(wire.components(changed));
             }
             let before = &previous.data;
-            if self.version == WireVersion::V1 {
-                protection = protect_inputs(previous, &components, &scopes, &after)?;
-            }
+            protection = protect_inputs(previous, &components, &scopes, &after)?;
             let protected = &protection.parents;
-            let changes = data_diff(
-                Some(before),
-                &after,
-                "",
-                protected,
-                self.version == WireVersion::V1,
-            )?;
-            if self.version == WireVersion::V1 {
-                finish_inputs(&mut protection.inputs, &changes, before)?;
-            }
+            let changes = data_diff(Some(before), &after, "", protected)?;
+            finish_inputs(&mut protection.inputs, &changes, before)?;
             for change in changes {
                 if protected.contains(&change.path) {
                     return Err(Error::Declaration(
@@ -301,38 +290,6 @@ impl Reconciler {
 struct Change {
     path: String,
     value: Option<Value>,
-}
-
-// Compare an integer and float without rounding a large integer through f64.
-fn json_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
-            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
-            let f = f.as_f64().unwrap();
-            f.fract() == 0.0
-                && f as i128
-                    == n.as_i64()
-                        .map(i128::from)
-                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
-        }
-        _ => a == b,
-    }
-}
-
-fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => json_equal(x, y),
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 fn resolve(base: &str, path: &str) -> String {
@@ -749,7 +706,6 @@ fn data_diff(
     after: &Value,
     path: &str,
     protected: &BTreeSet<String>,
-    modern: bool,
 ) -> Result<Vec<Change>> {
     if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);
@@ -773,7 +729,7 @@ fn data_diff(
                 continue;
             }
             let row_path = format!("{path}/{index}");
-            changes.extend(data_diff(Some(a), b, &row_path, protected, modern)?);
+            changes.extend(data_diff(Some(a), b, &row_path, protected)?);
         }
         return row_order::order_rows(left, path, protected, changes);
     }
@@ -783,8 +739,7 @@ fn data_diff(
         .and_then(Value::as_object)
         .or(creating.then_some(&empty));
     if let (Some(left), Some(right)) = (left, after.as_object()) {
-        if modern
-            && !path.is_empty()
+        if !path.is_empty()
             // Preserve client edits on unchanged inputs. The wire codec
             // rejects null writes and empty keys on individual fields.
             && (!optional_equal(left.get(""),right.get(""))
@@ -817,13 +772,9 @@ fn data_diff(
                     path: child_path,
                     value: None,
                 }),
-                Some(value) => changes.extend(data_diff(
-                    left.get(key),
-                    value,
-                    &child_path,
-                    protected,
-                    modern,
-                )?),
+                Some(value) => {
+                    changes.extend(data_diff(left.get(key), value, &child_path, protected)?)
+                }
             }
         }
         return Ok(changes);

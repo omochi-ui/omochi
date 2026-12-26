@@ -8,6 +8,7 @@ import {
   ComponentContext,
   createFunctionImplementation,
   GenericBinder,
+  MessageProcessor,
   NodeResolver,
 } from '@a2ui/web_core';
 import {
@@ -20,6 +21,7 @@ import { createComponentImplementation } from '@a2ui/react';
 import { z } from 'zod';
 import { ButtonApi } from '@a2ui/web_core/catalogs/basic/v1';
 import { createA2uiRenderer } from '../src/a2ui.js';
+import { applyDirectCreate } from '../src/data-patch.js';
 import { validateExpansion } from '../src/expansion.js';
 import { createV1Catalog } from '../src/resources.js';
 
@@ -98,6 +100,57 @@ test('a rejected inline create leaves no surface or notifications and can be ret
   expect(
     renderer.processor.model.getSurface('main')!.dataModel.get('/'),
   ).toEqual({ hello: null });
+});
+
+test('direct inline creates validate action literals before publishing exactly once', async (t) => {
+  const sent: unknown[] = [];
+  const processor = new MessageProcessor([catalog], (event) => {
+    sent.push(event.context);
+  });
+  t.after(() => processor.dispose());
+  const created: string[] = [];
+  processor.onSurfaceCreated((surface) => created.push(surface.id));
+  const insert = (title: unknown) =>
+    applyDirectCreate(processor, {
+      version,
+      createSurface: {
+        ...main,
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: {
+              event: {
+                name: 'run',
+                context: { file: { path: ['folder', 'doc'], call: 5, title } },
+              },
+            },
+          },
+          text,
+        ],
+        dataModel: { draft: 'old' },
+      },
+    });
+  expect(() => insert({ '@path': 123 })).toThrow();
+  expect(created).toEqual([]);
+  expect(processor.model.getSurface('main')).toBeUndefined();
+  insert({ '@path': '/draft' });
+  expect(created).toEqual(['main']);
+  processor.model.deleteSurface('main');
+  insert({ '@path': '/draft' });
+  expect(created).toEqual(['main', 'main']);
+  const surface = processor.model.getSurface('main')!;
+  const binder = new GenericBinder<{ action: () => Promise<void> }>(
+    new ComponentContext(surface, 'root'),
+    ButtonApi.schema,
+  );
+  t.after(() => binder.dispose());
+  surface.dataModel.set('/draft', 'new');
+  await binder.snapshot.action();
+  expect(sent).toEqual([
+    { file: { path: ['folder', 'doc'], call: 5, title: 'new' } },
+  ]);
 });
 
 test('unbudgeted inline models use the same key policy as subsequent patches', (t) => {
@@ -1223,6 +1276,68 @@ test('1.0 expression depth follows the invoked action even with identical event 
   expect(errors).toHaveLength(2);
   for (const message of errors)
     expect(message).toContain('maximum expression depth');
+});
+
+test('formatting actions match the native renderer for resolved values', async (t) => {
+  const { formatActions } = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../spec/fixtures/native-renderer-1.0.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  for (const { event, examples } of formatActions) {
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [catalog],
+      onMessage: (message) => sent.push(message),
+    });
+    t.after(() => renderer.close());
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          ...main,
+          components: [
+            {
+              id: 'root',
+              component: 'Button',
+              child: 'label',
+              action: { event },
+            },
+            text,
+          ],
+        },
+      },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const binder = new GenericBinder<{ action: () => Promise<void> }>(
+      new ComponentContext(surface, 'root'),
+      ButtonApi.schema,
+    );
+    t.after(() => binder.dispose());
+    for (const { value, context, blocked, userMessage } of examples) {
+      renderer.apply([
+        {
+          version,
+          updateDataModel: { surfaceId: 'main', path: '/', value: { value } },
+        },
+      ]);
+      await binder.snapshot.action();
+      if (blocked) {
+        expect(sent).toHaveLength(0);
+        continue;
+      }
+      expect(sent).toHaveLength(1);
+      const action = (sent.pop() as { action: unknown }).action;
+      expect(action).toMatchObject({ name: event.name, context });
+      if (userMessage === undefined)
+        expect(action).not.toHaveProperty('userMessage');
+      else expect(action).toHaveProperty('userMessage', userMessage);
+    }
+  }
 });
 
 const cases = JSON.parse(

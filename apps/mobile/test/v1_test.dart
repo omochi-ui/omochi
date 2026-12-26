@@ -649,11 +649,11 @@ void main() {
     hub.dispose();
   });
   testWidgets(
-    'inline 1.0 templates and null fields survive patches alongside v0.9',
+    'inline 1.0 templates and null fields survive patches alongside another surface',
     (tester) async {
       final hub = HubSession();
-      for (final m in surfaceMessages('legacy', [
-        textComponent('root', 'Legacy'),
+      for (final m in surfaceMessages('sibling', [
+        textComponent('root', 'Sibling'),
       ], {})) {
         hub.receive(m);
       }
@@ -679,7 +679,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('tea'), findsOneWidget);
-      expect(find.text('Legacy'), findsOneWidget);
+      expect(find.text('Sibling'), findsOneWidget);
       expect(find.text('water'), findsNothing);
       expect(hub.surfaceErrors, isEmpty);
       await tester.pumpWidget(const SizedBox());

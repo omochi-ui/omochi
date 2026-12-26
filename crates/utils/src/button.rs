@@ -91,7 +91,7 @@ mod tests {
                 .unwrap();
         for _ in 0..3 {
             publisher.events.push(serde_json::json!({
-                "version":"v0.9", "action":{"surfaceId":"main", "name":"run", "context":{}}
+                "version":"1.0", "action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","surfaceId":"main", "name":"run", "context":{}}
             }));
         }
         // The closed page is an explicit end-of-input barrier: run_with must

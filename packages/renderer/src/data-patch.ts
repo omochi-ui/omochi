@@ -2,7 +2,10 @@ import { installCatalogValidation } from './catalog.js';
 import { rendererBatch } from './messages.js';
 import {
   SessionFault,
+  assertMessageSurfaceId,
   jsonBytes,
+  parseSurfaceMessage,
+  validateReplayDepth,
   type JsonKeyPolicy,
   type V1Message,
   type RenderBudget,
@@ -18,10 +21,13 @@ export function applyDirectDataPatch<T extends ComponentApi>(
   budget?: RenderBudget,
   keys: JsonKeyPolicy = 'restricted',
 ): void {
-  if (!('updateDataModel' in message)) throw new SessionFault('RenderError');
-  const update = message.updateDataModel;
+  const parsed = parseSurfaceMessage(message);
+  if (!('updateDataModel' in parsed)) throw new SessionFault('RenderError');
+  const update = parsed.updateDataModel;
   const surface = processor.model.surfacesMap.get(update.surfaceId);
   if (!surface) throw new SessionFault('RenderError');
+  if (surface.protocolVersion !== parsed.version)
+    throw new SessionFault('ProtocolError');
 
   const normalized = {
     version: '1.0' as const,
@@ -50,11 +56,14 @@ export function applyDirectCreate<T extends ComponentApi>(
   message: V1Message,
   budget?: RenderBudget,
 ): void {
-  if (!('createSurface' in message)) throw new SessionFault('RenderError');
-  const release = budget?.reserve(jsonBytes(message));
+  const parsed = parseSurfaceMessage(message);
+  if (!('createSurface' in parsed)) throw new SessionFault('RenderError');
+  assertMessageSurfaceId(parsed);
+  const { surfaceId, components, dataModel } = parsed.createSurface;
+  validateReplayDepth(dataModel);
+  const release = budget?.reserve(jsonBytes(parsed));
   try {
-    const batch = rendererBatch(message);
-    const { surfaceId, components, dataModel } = message.createSurface;
+    const batch = rendererBatch(parsed);
     if (processor.model.getSurface(surfaceId))
       throw new SessionFault('ProtocolError');
     if (components || dataModel) {
@@ -69,6 +78,9 @@ export function applyDirectCreate<T extends ComponentApi>(
         staging.dispose();
       }
     }
+    // Direct callers can supply a bare Web Core processor. Its validation
+    // and action bindings must match staging before it publishes the create.
+    installCatalogValidation(processor);
     try {
       processor.processMessages(batch);
       guardTemplateData(processor.model.getSurface(surfaceId)!);

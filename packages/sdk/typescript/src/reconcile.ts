@@ -445,7 +445,6 @@ function dataDiff(
   before: JsonValue | undefined,
   after: JsonValue,
   protectedParents: Set<string>,
-  modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
@@ -471,7 +470,7 @@ function dataDiff(
         }
         const rowPath = `${path}/${index}`;
         const next = after[index]!;
-        return dataDiff(item, next, protectedParents, modern, rowPath);
+        return dataDiff(item, next, protectedParents, rowPath);
       }),
     );
   const creating = before == null && protectedParents.has(path);
@@ -481,7 +480,6 @@ function dataDiff(
     // A null patch deletes a field. Keep nullable fields by replacing only
     // their server-owned parent, never the root containing client drafts.
     if (
-      modern &&
       path &&
       // Unchanged input declarations can have different live values. Keep
       // leaf patches here so the wire codec rejects unrepresentable edits.
@@ -494,7 +492,7 @@ function dataDiff(
       return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
-    ].sort(modern ? compareKeys : undefined);
+    ].sort(compareKeys);
     if (creating) {
       // A numeric first write would create an array on a client with no draft.
       const first = keys.findIndex((key) => !isArrayIndex(key));
@@ -510,7 +508,6 @@ function dataDiff(
         Object.hasOwn(left, key) ? left[key] : undefined,
         right[key]!,
         protectedParents,
-        modern,
         childPath,
       );
     });
@@ -524,10 +521,9 @@ export class Reconciler {
 
   constructor(
     capabilities: Iterable<string> = [],
-    readonly version: WireVersion = 'v0.9',
+    readonly version: WireVersion = '1.0',
   ) {
-    if (version !== 'v0.9' && version !== '1.0')
-      throw new Error('unsupported A2UI version');
+    if (version !== '1.0') throw new Error('unsupported A2UI version');
     this.capabilities = new Set(capabilities);
   }
 
@@ -551,7 +547,6 @@ export class Reconciler {
       ]),
     );
     const { components, scopes } = flatten(
-      this.version,
       declaration.root,
       declaration.catalogId,
       sites,
@@ -580,19 +575,20 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      const protection =
-        this.version === '1.0'
-          ? protectInputs(previous, components, scopes, declaration.data)
-          : { parents: new Set<string>(), inputs };
+      const protection = protectInputs(
+        previous,
+        components,
+        scopes,
+        declaration.data,
+      );
       inputs = protection.inputs;
       const protectedParents = protection.parents;
       const changes = dataDiff(
         previous.data,
         declaration.data,
         protectedParents,
-        this.version === '1.0',
       );
-      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
+      finishInputs(inputs, changes, previous.data);
       for (const change of changes) {
         if (protectedParents.has(change.path))
           throw new DeclarationError('replacement would reset an input');
@@ -603,7 +599,7 @@ export class Reconciler {
           ...Object.keys(previous.locals),
           ...Object.keys(declaration.locals),
         ]),
-      ].sort(this.version === '1.0' ? compareKeys : undefined);
+      ].sort(compareKeys);
       const resets = new Set<string>();
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)

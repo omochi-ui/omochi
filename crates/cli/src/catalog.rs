@@ -689,8 +689,8 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
         "DynamicNumber" => ["DynamicNumber", "DynamicNumber", "Value"],
         "DynamicBoolean" => ["DynamicBoolean", "DynamicBoolean", "Value"],
         "DynamicStringList" => ["DynamicStringList", "DynamicStringList", "Value"],
-        "AccessibilityAttributes" => ["Accessibility", "dict[str, DynamicString]", "Value"],
-        "CheckRule" => ["CheckRule", "dict[str, Any]", "Value"],
+        "AccessibilityAttributes" => ["Accessibility", "Accessibility", "Value"],
+        "CheckRule" => ["CheckRule", "CheckRule", "Value"],
         "Action" => ["WireAction", "dict[str, Any]", "Value"],
         _ => return None,
     })
@@ -869,23 +869,13 @@ fn collect_properties(
                 } else {
                     "accessibility"
                 },
-                json!({"$ref":"https://a2ui.org/specification/v0_9/common_types.json#/$defs/AccessibilityAttributes"}),
+                json!({"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/AccessibilityAttributes"}),
             );
         } else if common_name(reference) == Some("Checkable") {
             add_component_property(
                 properties,
-                if declares_property(root, "checks") || declares_property(root, "@checks") {
-                    "@checks"
-                } else {
-                    "checks"
-                },
-                json!({"type":"array","items":{"$ref":"https://a2ui.org/specification/v0_9/common_types.json#/$defs/CheckRule"}}),
-            );
-            add_component_property(properties, "isValid", json!({"type":"boolean"}));
-            add_component_property(
-                properties,
-                "validationErrors",
-                json!({"type":"array","items":{"type":"string"}}),
+                "@checks",
+                json!({"type":"array","items":{"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/CheckRule"}}),
             );
         } else {
             bail!("unsupported component mixin: {reference}");
@@ -1543,7 +1533,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             // Mixed case and a Base suffix keep the SDK alias distinct from
             // uppercase catalog constants and generated Props/UI classes.
             format!(
-                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
+                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import Accessibility, CheckRule, DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
                 quote(name)
             )
         }
@@ -2768,7 +2758,7 @@ mod tests {
             assert_eq!(prop.kind.render(Language::Py), "Any");
             assert_eq!(prop.kind.render(Language::Rs), "Value");
         }
-        let common = json!({"$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/Checkable"});
+        let common = json!({"$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Checkable"});
         let narrow = json!({"properties": {"isValid": {"enum": [true]}}});
         for layers in [json!([common, narrow]), json!([narrow, common])] {
             let mut properties = Map::new();
@@ -2778,9 +2768,9 @@ mod tests {
                 &mut BTreeSet::new(),
             )
             .unwrap();
-            let constraints = properties["isValid"]["allOf"].as_array().unwrap();
-            assert!(constraints.contains(&json!({"type": "boolean"})));
-            assert!(constraints.contains(&json!({"enum": [true]})));
+            assert_eq!(properties["isValid"], json!({"enum": [true]}));
+            assert!(properties.contains_key("@checks"));
+            assert!(!properties.contains_key("validationErrors"));
         }
         let mut properties = Map::new();
         for _ in 0..3 {
@@ -2839,7 +2829,7 @@ mod tests {
     }
     #[test]
     fn typescript_imports_use_rendered_symbols_instead_of_literal_text() {
-        let reference = |name: &str| json!({"$ref": format!("https://a2ui.org/specification/v0_9/common_types.json#/$defs/{name}")});
+        let reference = |name: &str| json!({"$ref": format!("https://a2ui.org/specification/v1_0/common_types.json#/$defs/{name}")});
         for (schema, expected) in [
             (
                 reference("DynamicStringList"),

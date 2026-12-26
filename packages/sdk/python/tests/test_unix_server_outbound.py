@@ -41,15 +41,19 @@ async def wait_until(predicate):
 
 def create(surface):
     return {
-        "version": "v0.9",
+        "version": "1.0",
         "createSurface": {"surfaceId": surface, "catalogId": "test"},
     }
 
 
 def update(surface, value):
     return {
-        "version": "v0.9",
-        "updateDataModel": {"surfaceId": surface, "path": "/", "value": value},
+        "version": "1.0",
+        "updateDataModel": {
+            "surfaceId": surface,
+            "path": "/",
+            "value": value if isinstance(value, dict) else {"payload": value},
+        },
     }
 
 

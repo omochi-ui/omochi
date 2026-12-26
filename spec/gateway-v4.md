@@ -1,6 +1,6 @@
 # Native gateway protocol v4
 
-This is the breaking Rust gateway/hub contract. SDK Unix JSONL, A2UI v0.9 and
+This is the breaking Rust gateway/hub contract. SDK Unix JSONL, A2UI 1.0 and
 browser HTTP/WebSocket contracts remain separate. The executable definitions are
 in `crates/protocol/src/{lib,session}.rs`; enrollment is in
 `crates/transport/src/pairing.rs`.
@@ -80,8 +80,8 @@ remain connected. Removal or smaller metadata can release capacity for waiting I
 A service stream emits `snapshotStart`, zero or more `message` frames carrying an
 A2UI `message`, then `snapshotEnd`, followed by incremental `message` frames.
 The reverse direction carries A2UI client actions/errors. Hub browser surface IDs
-are `<nodeId>~<serviceId>/<surfaceId>`; SDK-facing IDs remain unchanged. Client
-model metadata is restricted to the target service before forwarding.
+are `<nodeId>~<serviceId>/<surfaceId>`; SDK-facing IDs remain unchanged. The client sends
+only the event context. Full model metadata is rejected.
 
 A v4 action cannot echo a Surface generation. Before reusing a deleted ID,
 the Gateway ends that service stream and the Hub resubscribes for a fresh
@@ -90,10 +90,6 @@ a stream when its deleted-ID history exceeds 1,024 entries or 64 KiB.
 An action from a previous subscription is never replayed.
 
 The snapshot retains one component definition per ID in first-insertion order.
-In A2UI v0.9 only, replacements apply in wire order even for repeated IDs in
-one batch. A replacement that omits `component` inherits the preceding type
-for that ID. Its other properties come from the replacement alone.
-
 In A2UI 1.0, component IDs must be unique within each batch. Every definition
 must include `component`, including replacements of known IDs. An invalid batch
 leaves the previous definitions available for replay.

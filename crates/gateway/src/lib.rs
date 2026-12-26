@@ -153,9 +153,7 @@ impl Gateway {
         if surface.is_some_and(|generation| generation > delivered) {
             // This connection has not received the new owner. Validate the
             // envelope independently of the replacement's version/catalog.
-            if A2uiSnapshot::new().is_expired_client(&message)
-                || A2uiSnapshot::is_legacy_client_message(&message)
-            {
+            if A2uiSnapshot::new().is_expired_client(&message) {
                 return Ok(());
             }
             bail!("invalid client frame");
@@ -728,7 +726,11 @@ mod tests {
             },
             input: input.clone(),
             state: Mutex::new(StreamState {
-                snapshot: A2uiSnapshot::new(),
+                snapshot: {
+                    let mut snapshot = A2uiSnapshot::new();
+                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).unwrap();
+                    snapshot
+                },
                 events,
                 resources: true,
             }),
@@ -740,18 +742,21 @@ mod tests {
             session: session.clone(),
         };
         let task = tokio::spawn(serve_sdk(socket, running, receiver));
-        let first = json!({"version":"v0.9","action":{"surfaceId":"main","name":"started","payload":"x".repeat(16384)}});
+        let first = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{"payload":"x".repeat(16384)},"surfaceId":"main","name":"started"}});
         input
-            .try_send(Command::Action(first.clone(), origin.clone(), None), 17000)
+            .try_send(
+                Command::Action(first.clone(), origin.clone(), Some(1)),
+                17000,
+            )
             .unwrap();
         let mut first_byte = [0u8; 1];
         tokio::time::timeout(Duration::from_secs(1), sdk.read_exact(&mut first_byte))
             .await
             .unwrap()
             .unwrap();
-        let cancelled = json!({"version":"v0.9","action":{"surfaceId":"main","name":"revoked"}});
+        let cancelled = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"revoked"}});
         input
-            .try_send(Command::Action(cancelled, origin.clone(), None), 100)
+            .try_send(Command::Action(cancelled, origin.clone(), Some(1)), 100)
             .unwrap();
         let (reply, response) = oneshot::channel();
         input
@@ -760,10 +765,10 @@ mod tests {
                 100,
             )
             .unwrap();
-        let local = json!({"version":"v0.9","action":{"surfaceId":"main","name":"local"}});
+        let local = json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"local"}});
         input
             .try_send(
-                Command::Action(local.clone(), CommandOrigin::Local, None),
+                Command::Action(local.clone(), CommandOrigin::Local, Some(1)),
                 100,
             )
             .unwrap();
@@ -1091,7 +1096,11 @@ mod tests {
             },
             input: input.clone(),
             state: Mutex::new(StreamState {
-                snapshot: A2uiSnapshot::new(),
+                snapshot: {
+                    let mut snapshot = A2uiSnapshot::new();
+                    snapshot.apply(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}})).unwrap();
+                    snapshot
+                },
                 events,
                 resources: true,
             }),
@@ -1107,9 +1116,9 @@ mod tests {
         input
             .try_send(
                 Command::Action(
-                    json!({"version":"v0.9","action":{"surfaceId":"main","name":"local"}}),
+                    json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"local"}}),
                     CommandOrigin::Local,
-                    None,
+                    Some(1),
                 ),
                 100,
             )
@@ -1123,7 +1132,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&line).unwrap(),
-            json!({"version":"v0.9","action":{"surfaceId":"main","name":"local"}})
+            json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"local"}})
         );
         task.abort();
         let _ = task.await;
@@ -1133,11 +1142,11 @@ mod tests {
         let mut snapshot = A2uiSnapshot::new();
         snapshot
             .apply(
-                &json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}),
+                &json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test"}}),
             )
             .unwrap();
         for key in ["a", "b"] {
-            let patch = json!({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":format!("/{key}"),"value":"x".repeat(MAX_FRAME_BYTES / 2)}});
+            let patch = json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":format!("/{key}"),"value":"x".repeat(MAX_FRAME_BYTES / 2)}});
             validate_service_message_frame(&patch).unwrap();
             snapshot.apply(&patch).unwrap();
         }
@@ -1147,7 +1156,7 @@ mod tests {
                 .iter()
                 .any(|message| validate_service_message_frame(message).is_err())
         );
-        let message = json!({"version":"v0.9"});
+        let message = json!({"version":"1.0"});
         let wrapped = omochi_protocol::session::ServiceFrame::Message {
             message: message.clone(),
         };
@@ -1175,7 +1184,7 @@ mod tests {
         let sdk = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut frames = Framed::new(socket, LinesCodec::new());
-            frames.send(json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
+            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}).to_string()).await.unwrap();
             frames
                 .send(json!({"omochi":"resources/1","kind":"hello"}).to_string())
                 .await
@@ -1200,13 +1209,13 @@ mod tests {
                         assert_eq!(subscription.snapshot[0]["createSurface"]["surfaceId"], "main");
                         let second = gateway.subscribe("app", service.generation).await.unwrap();
                         assert_eq!(second.snapshot, subscription.snapshot);
-                        gateway.action("app", service.generation, json!({"version":"v0.9","action":{"surfaceId":"main","name":"click"}})).await.unwrap();
+                        gateway.action("app", service.generation, json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"click"}})).await.unwrap();
                         let result = gateway.resource("app", service.generation, json!({"op":"stat","resource":"a".repeat(32)})).await.unwrap();
                         assert_eq!(result["size"], 3);
                         finish_tx.send(()).unwrap(); sdk.await.unwrap();
                         gateway.shutdown(); task.await.unwrap().unwrap();
                         assert!(gateway.list().await.is_empty());
-                        assert!(gateway.action("app", service.generation, json!({"version":"v0.9","action":{"surfaceId":"main"}})).await.is_err());
+                        assert!(gateway.action("app", service.generation, json!({"version":"1.0","action":{"surfaceId":"main"}})).await.is_err());
                         break
                     }
                 }

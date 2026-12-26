@@ -25,7 +25,7 @@ class FakeSocket {
   }
 }
 const catalogId =
-  'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json';
+  'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 
 async function mount(t: TestContext) {
   const saved = globalThis.WebSocket;
@@ -69,7 +69,7 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       sequence: 1,
       handle: 'first',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: { surfaceId: 'main', catalogId },
       },
     });
@@ -79,7 +79,7 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       sequence: 2,
       handle: 'first',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId: 'main',
           components: [
@@ -126,7 +126,7 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       sequence: 3,
       handle: 'replacement',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: { surfaceId: 'main', catalogId },
       },
     }),
@@ -139,7 +139,7 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       sequence: 4,
       handle: 'first',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         deleteSurface: { surfaceId: 'main' },
       },
     });
@@ -149,7 +149,7 @@ test('preview negotiates scoped images, ACKs updates, and revokes requests on re
       sequence: 5,
       handle: 'replacement',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         createSurface: { surfaceId: 'main', catalogId },
       },
     });
@@ -167,9 +167,9 @@ test('preview routes registered media through the owning Hub service or standalo
   const resource = 'b'.repeat(32);
   await act(async () => {
     for (const surfaceId of ['main', `${node}~media/main`]) {
-      socket.push({ version: 'v0.9', createSurface: { surfaceId, catalogId } });
+      socket.push({ version: '1.0', createSurface: { surfaceId, catalogId } });
       socket.push({
-        version: 'v0.9',
+        version: '1.0',
         updateComponents: {
           surfaceId,
           components: [

@@ -356,15 +356,15 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
+    let roles = if catalog == BASIC_V1 {
+        &[][..]
+    } else {
+        sites.get(component).copied().unwrap_or_default()
+    };
+    let custom_field = |name: &str| roles.iter().any(|(field, _)| *field == name);
     props
         .iter()
         .map(|(name, v)| {
-            let roles = if catalog == BASIC_V1 {
-                &[][..]
-            } else {
-                sites.get(component).copied().unwrap_or_default()
-            };
-            let custom_field = |key: &str| roles.iter().any(|(field, _)| *field == key);
             let common = matches!(
                 name.as_str(),
                 "@accessibility" | "@checks" | "@metadata" | "@catalogId"

@@ -1,4 +1,4 @@
-/** Surface id carriers in the four A2UI v0.9 server messages. */
+/** Surface id carriers in the four A2UI 1.0 server messages. */
 export const SERVER_SURFACE_KEYS = [
   'createSurface',
   'updateComponents',
@@ -34,7 +34,7 @@ export function ownComponentType(
     return value.component;
 }
 
-/** Retain the type needed to replay a v0.9 replacement as a new definition. */
+/** Retain the type needed to replay a 1.0 replacement as a new definition. */
 export function withComponentType(
   component: Record<string, unknown>,
   previous: Record<string, unknown> | undefined,

@@ -19,11 +19,11 @@ async def sequence():
             lambda state, note=note: state.add(note, "2026-11-01T12:00:00+00:00")
         )
         action = {
-            "version": "v0.9",
+            "version": "1.0",
             "action": {
                 "name": "select",
                 "surfaceId": "main",
-                "sourceComponentId": f"receipt-{number}",
+                "sourceComponentId": "x" + f"receipt-{number}".encode().hex(),
                 "context": {"input": number},
                 "timestamp": "2026-11-01T12:00:00Z",
             },

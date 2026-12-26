@@ -1,3 +1,4 @@
+export { BASIC_V1 } from './v1.js';
 export { Action, App, Runtime } from './app.js';
 export { Local, STANDARD_CATALOG, UI } from './builder.js';
 export type { ModelBinding } from './builder.js';

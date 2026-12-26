@@ -31,13 +31,47 @@ After substituting a2ui_flutter/a2ui_flutter.dart for genui/genui.dart,
 Port SurfaceController, ChatMessage, Surface and client functions to the new
 Core and Flutter APIs. Include integration tests and custom widgets in the port.
 
-Keep v0.9 as the default until both renderers, the three SDKs and native
-transport pass mixed-version, replay and authorization tests.
+## Breaking change and rollout
+
+TypeScript, Python, Rust, native utilities, Gateway, Hub, Web and Flutter
+support only the wire version `"1.0"`. A v0.9 frame is rejected, including
+when it targets a live 1.0 surface. There is no fallback or negotiation.
+
+Upgrade publishers and consumers together. For a staged rollout, first
+use the dual-version stack through [PR #43](https://github.com/omochi-ui/omochi/pull/43),
+switch every producer to 1.0, and then deploy the 1.0-only release.
+Remove explicit legacy version settings. A rollback to v0.9 requires
+compatible binaries on both sides. Reconnect services to recreate their
+surfaces after changing versions.
+
+SDK declarations keep IR v2. The standard catalog ID and generated common
+type references now use `v1_0`. Regenerate custom catalog bindings and
+check their renderer implementations. For hand-written messages, use
+`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json` for Basic.
+
+| Consumer | Released support | Omochi adapters and limits |
+| --- | --- | --- |
+| Native Gateway v4, Hub and browser transport | 1.0 | Route by surface version, validate before replay and preserve resource leases |
+| Web Core 0.18.0, React 0.17.1, Markdown-it 0.2.6 | 1.0 | Restore missing-reference checks, inline nulls and local drafts. Basic Buttons omit a null `context.input` and retain other context fields. A missing input resolves to null in the handler. |
+| a2ui_core 0.11.0, a2ui_flutter 0.7.0, material_ui 1.14.0 | 1.0 | Replace GenUI controllers and widgets, preserve keyed templates, adapt validation, actions and resource access |
+
+Web hosts should pass each update once to `renderer.apply()` and remove any
+separate data patch handler and the old delegation option.
+
+Bind submitted fields explicitly in event context. A 1.0 action omits the
+legacy full-model metadata. Text headings and List styles use
+`@metadata.extensions.omochiHeading` and `omochiListStyle`. TextField
+requires a value and regex validation uses `@checks`. These presentation
+extensions may be ignored by other renderers.
+
+Check the shared dashboard with `bun run test:dashboard-sharing`, the CLI
+with `bun run test:native-renderer` and a Python form with
+`bun run test:python-renderer`. Run `flutter test` from `apps/mobile` with
+the native bridge built as described in the [mobile README](../apps/mobile/README.md).
 
 ## Supported profile
 
-A service selects one explicit wire version. Each active surface keeps the
-version of its create message. A new generation may reuse a deleted ID.
+Use `"1.0"` on every message. A new generation may reuse a deleted ID.
 Reject an active duplicate, a mismatched update or action, and unknown
 versions. A 1.0 delete for an absent surface has no effect. Do not translate
 between versions in Gateway v4 or change resources/1. Route client events
@@ -55,8 +89,7 @@ Pong does not acknowledge a UI update. On close code 1012, reconnect and
 render the fresh snapshot for all surfaces on that socket. Discard pending
 actions from the old connection, including clicks waiting for a new render.
 
-Use one default catalog per surface. Translate the standard v0.9 catalog ID
-to the pinned Basic Catalog for 1.0. Keep custom catalog IDs distinct.
+Use one default catalog per surface. Use the pinned Basic Catalog by default. Keep custom catalog IDs distinct.
 Use the existing child ID, child list, template and event structures.
 Do not accept reverse RPC, partial messages or cross-catalog dispatch as
 part of this profile.
@@ -64,8 +97,7 @@ part of this profile.
 ### Rust button migration
 
 The Rust `ButtonProps` struct is an exception to the public API compatibility
-goal in [#13](https://github.com/omochi-ui/omochi/issues/13). This change applies
-to both wire versions during the transition. The child and action are required,
+goal in [#13](https://github.com/omochi-ui/omochi/issues/13). The child and action are required,
 so replace `action: Some(...)` and `..Default::default()` with the constructor.
 Set optional properties on the returned button.
 
@@ -103,6 +135,16 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+Generated catalogs can supply `@checks` and `@accessibility` directly.
+The SDK rejects two spellings of the same common attribute on one node.
+If the catalog declares its own `checks` property, it is independent of
+`@checks` and both may appear together. The same rule applies to a
+catalog-defined `accessibility` and the common `@accessibility`.
+
+Web and Flutter display plain Text literally. Set
+`@metadata.extensions.omochiMarkdown` to true to render Markdown.
+Markdown image syntax also enables this mode for existing producers unless the extension is explicitly false, as it is for command output and watch diffs.
+Image requests use the same scoped resolver as Image components.
 
 ### State
 
@@ -110,8 +152,12 @@ Require value on 1.0 updates. Preserve inline null fields and interpret a
 non-root null patch as deletion. Use object roots and replace arrays as a
 unit for deletions. Reject invalid indices before allocation. Validate a
 candidate before publishing or notifying. Reset only the changed local
-key and preserve drafts on other keys. Keep the v0.9 distinction between
-an absent value and an explicit null.
+key and preserve drafts on other keys. For an explicit null field or
+empty key, replace its containing object. Reject a diff that would require
+replacing the entire model, all local drafts, or an unchanged input to preserve
+such a field. Literal JSON keys are preserved in values, but Gateway v4
+forbids the path segments `__proto__`, `constructor` and `prototype`.
+SDKs reject these patches before committing their reconciliation state.
 
 ## Conformance
 
@@ -138,9 +184,10 @@ confirmed and edited parent, retaining list length edits. Drop differences
 that disappear. Deletion removes local-only containers but preserves
 server siblings and explicit nulls. Replacing a root clears all drafts.
 Changing a record's confirmed string or numeric id invalidates edits for
-that record, including a locally edited id. Treat ID removal as a change. Never follow a row to another
-position, even when multiple rows have the same ID. For anonymous rows preserve siblings across leaf patches. If an update
-makes two anonymous records identical, invalidate edits on both. Always
+that record, including a locally edited id. Treat ID removal as a change. Never
+follow a row to another position, even when multiple rows have the same
+ID. For anonymous rows preserve siblings across leaf patches. If an
+update makes two anonymous records identical, invalidate edits on both. Always
 use the full confirmed row to check a reconnect. A map key identifies its
 row. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
@@ -151,6 +198,26 @@ models, edit is local, server is an update body without surfaceId, display
 is the visible model and input is the expected Save payload for @path "/"
 unless inputPath chooses a narrower reference. A blocked step gives the
 reason that no Action may be emitted. Local edit null deletes a property.
+
+When testing the sparse list confirmation in [data-model.json](fixtures/a2ui-v1/data-model.json),
+replay `initialMessages` and enter `Tea` in SKU (row index 3). Enter
+`Edited` in the Name field of the first gap (row index 1), then replay
+only `messages`. The `edit` entries describe
+local input for SDK simulations. Including them in server replay would
+incorrectly confirm the drafts. Click Save once and check the entire typed
+row array, including the remaining null row.
+
+The [native draft tests](../packages/native-renderer/core/tests/drafts.rs)
+also cover changes of owner, rejected updates and changing constraints
+after closing an editor. From the repository root, with the mobile test
+bridge configured, run the following checks.
+
+```sh
+bun run build:web
+bun tests/browser/a2ui-v1.mjs
+(cd apps/mobile && flutter test --no-pub test/draft_state_test.dart test/native_forms_test.dart test/v1_test.dart)
+cargo test --locked --manifest-path packages/native-renderer/Cargo.toml -p omochi-renderer-core -p omochi-renderer-ffi -p omochi-renderer-egui
+```
 
 ### Ownership across templates
 

@@ -43,4 +43,4 @@ bun run omochi-ui up --open exporters/agent-approval/omochi.toml
 
 ## WebhookやPyTorchを標準入出力で接続する
 
-Webhook inboxでは `omochi-webhook --stdio` を使います。PyTorchでは学習プロセスの環境変数に `OMOCHI_TORCH_STDIO=1` を設定します。どちらもA2UI v0.9 Basic CatalogのメッセージをJSONLで出力します。Webhook inboxは受信履歴を選んだときのActionを標準入力から読み取り、PyTorchは更新を送るだけです。[開発プレビュー](../../reference/cli/#dev)で表示するか、[自分のレンダラー](../renderers/)にメッセージを渡します。
+Webhook inboxでは `omochi-webhook --stdio` を使います。PyTorchでは学習プロセスの環境変数に `OMOCHI_TORCH_STDIO=1` を設定します。どちらもA2UI 1.0 Basic CatalogのメッセージをJSONLで出力します。Webhook inboxは受信履歴を選んだときのActionを標準入力から読み取り、PyTorchは更新を送るだけです。[開発プレビュー](../../reference/cli/#dev)で表示するか、[自分のレンダラー](../renderers/)にメッセージを渡します。

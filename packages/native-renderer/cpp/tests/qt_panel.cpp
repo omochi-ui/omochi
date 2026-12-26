@@ -22,6 +22,44 @@ static void check(bool condition, const char *message) {
     throw std::runtime_error(message);
 }
 
+static void check_slider_steps() {
+  omochi::Panel panel;
+  panel.apply(
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Slider","max":100,"value":20,"steps":5}]}})");
+  omochi::QtPanel view(panel, "main", [](std::string) {});
+  auto *slider = view.findChild<QSlider *>();
+  check(slider && slider->maximum() == 5 && slider->value() == 1,
+        "initial slider divisions missing");
+  check(panel.edit("main", "root", "53") &&
+            omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                    .asDouble() == 60.,
+        "FFI edit did not snap to the nearest division");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","min":0.25,"max":1.25,"value":0.5,"steps":4}]}})");
+  view.refresh();
+  check(slider->maximum() == 4 && slider->value() == 1,
+        "slider divisions did not update");
+  slider->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+  check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                .asDouble() == 0.75,
+        "Qt single step did not update the value");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","min":-1,"max":0.1,"value":-1,"steps":5}]}})");
+  view.refresh();
+  slider->setValue(slider->maximum());
+  check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                .asDouble() == 0.1,
+        "Qt could not select the exact decimal maximum");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","min":-1e308,"max":1e308,"value":1e308,"steps":2}]}})");
+  view.refresh();
+  check(slider->value() == 2, "Qt overflowed positioning the maximum");
+  slider->triggerAction(QAbstractSlider::SliderSingleStepSub);
+  check(omochi::parse_json(panel.tree_json("main"))["props"]["value"]
+                .asDouble() == 0.,
+        "Qt could not select the midpoint of a wide range");
+}
+
 static void tab_to(const char *label) {
   press(Qt::Key_Tab);
   auto *button = qobject_cast<QPushButton *>(QApplication::focusWidget());
@@ -69,6 +107,7 @@ int main(int argc, char **argv) {
     return std::cin.get() == '\n' ? 0 : 1;
   }
   try {
+    check_slider_steps();
     check_repeated_image_source();
     omochi::Panel panel;
     QWidget window;
@@ -118,18 +157,18 @@ int main(int argc, char **argv) {
 
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{"input":{"path":"/later"}}}}}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{"input":{"@path":"/later"}}}}}]}})");
     surface.refresh();
     check(!run->isEnabled() && !run->hasFocus(), "disabled Run kept focus");
     panel.apply(
-        R"({"version":"v0.9","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
+        R"({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
     surface.refresh();
     check(run->isEnabled() && after.hasFocus(), "enabling Run stole focus");
 
     tab_to("Host");
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run"]},{"id":"first","component":"Button","child":"first-label","action":{"event":{"name":"first"}}},{"id":"first-label","component":"Text","text":"First"}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run"]},{"id":"first","component":"Button","child":"firstLabel","action":{"event":{"name":"first"}}},{"id":"firstLabel","component":"Text","text":"First"}]}})");
     surface.refresh();
     app.processEvents();
     check(run->hasFocus(), "prepending a button moved focus away from Run");
@@ -138,7 +177,7 @@ int main(int argc, char **argv) {
     tab_to("First");
     tab_to("Run");
     panel.apply(
-        R"({"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run","last"]},{"id":"last","component":"Button","child":"last-label","action":{"event":{"name":"last"}}},{"id":"last-label","component":"Text","text":"Last"}]}})");
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Column","children":["first","run","last"]},{"id":"last","component":"Button","child":"lastLabel","action":{"event":{"name":"last"}}},{"id":"lastLabel","component":"Text","text":"Last"}]}})");
     surface.refresh();
     app.processEvents();
     check(run->hasFocus(), "appending a button moved focus away from Run");
@@ -147,7 +186,7 @@ int main(int argc, char **argv) {
     tab_to("Host");
     tab_to("First");
     tab_to("Run");
-    panel.apply(R"({"version":"v0.9","deleteSurface":{"surfaceId":"main"}})");
+    panel.apply(R"({"version":"1.0","deleteSurface":{"surfaceId":"main"}})");
     surface.refresh();
     check(after.hasFocus(), "deleting the focused button lost host navigation");
     tab_to("Host");

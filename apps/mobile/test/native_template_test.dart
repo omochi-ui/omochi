@@ -37,7 +37,7 @@ void main() {
                 'id': 'input',
                 'component': 'TextField',
                 'label': 'Edit row',
-                'value': {'path': 'value'},
+                'value': {'@path': 'value'},
               },
               buttonComponent(
                 'select',
@@ -45,13 +45,13 @@ void main() {
                 'select',
                 context: {
                   'input': {
-                    'value': {'path': 'value'},
-                    'nullable': {'path': 'nullable'},
-                    'row': {'path': ''},
+                    'value': {'@path': 'value'},
+                    'nullable': {'@path': 'nullable'},
+                    'row': {'@path': ''},
                   },
                 },
               ),
-              textComponent('label', {'path': 'label'}),
+              textComponent('label', {'@path': 'label'}),
             ],
             data: {'rows': rows(row)},
           );

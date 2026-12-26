@@ -1,7 +1,10 @@
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
+
+const MAX_GAPS: usize = 100_000;
 
 pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
@@ -10,7 +13,7 @@ pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/c
 /// Mirrors `packages/sdk/typescript/src/node/snapshot.ts` and
 /// `packages/sdk/python/src/omochi_ui/snapshot.py`; `spec/fixtures/snapshot.json` pins the
 /// three implementations to the same output. Only messages the Runtime itself produced
-/// are applied, so the four v0.9 message kinds are matched structurally.
+/// are applied, so the four 1.0 message kinds are matched structurally.
 #[derive(Debug, Default, Clone)]
 pub struct A2uiSnapshot {
     next_generation: u64,
@@ -156,10 +159,11 @@ fn assign(
 }
 
 fn update_at_pointer(
-    root: Option<&Value>,
+    root: Option<Cow<'_, Value>>,
     path: &str,
     value: Option<Value>,
     modern: bool,
+    remaining: &mut usize,
 ) -> Result<Option<Value>> {
     if path.len() > 8192 {
         return Err(Error::Protocol("path too long".into()));
@@ -181,7 +185,6 @@ fn update_at_pointer(
     if parts.len() > 127 || parts.iter().any(|p| p.len() > 1024) {
         return Err(Error::Protocol("path limit exceeded".into()));
     }
-    let mut remaining = 100_000;
     let check_index = |part: &str| -> Result<usize> {
         let invalid = || Error::Protocol("array index limit exceeded".into());
         if part.len() > 6 {
@@ -195,7 +198,7 @@ fn update_at_pointer(
         Ok(index)
     };
     let mut result = match root {
-        Some(existing) if is_container(existing) => existing.clone(),
+        Some(existing) if is_container(&existing) => existing.into_owned(),
         _ if !modern && is_array_index(&parts[0]) => Value::Array(Vec::new()),
         _ => Value::Object(Map::new()),
     };
@@ -210,14 +213,14 @@ fn update_at_pointer(
             };
             if modern && !child.is_some_and(is_container) {
                 if value.is_none() {
-                    return Ok(root.cloned().or_else(|| Some(serde_json::json!({}))));
+                    return Ok(Some(result));
                 }
                 if child.is_some_and(|v| !v.is_null()) {
                     return Err(Error::Protocol("cannot traverse scalar".into()));
                 }
             }
             let next_is_index = is_array_index(&parts[index + 1]);
-            current = descend(current, &parts[index], next_is_index, &mut remaining)?;
+            current = descend(current, &parts[index], next_is_index, remaining)?;
         }
         let last = parts.last().unwrap();
         if current.is_array() {
@@ -228,9 +231,31 @@ fn update_at_pointer(
                 ));
             }
         }
-        assign(current, last, value, &mut remaining)?;
+        assign(current, last, value, remaining)?;
     }
     Ok(Some(result))
+}
+
+/// Apply validated 1.0 bindings to one detached candidate, sharing the sparse
+/// allocation budget across all writes. No intermediate model is published.
+#[doc(hidden)]
+pub fn overlay_model<'a>(
+    mut root: Value,
+    edits: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> Result<Value> {
+    let mut remaining = MAX_GAPS;
+    for (path, value) in edits {
+        root = update_at_pointer(
+            Some(Cow::Owned(root)),
+            path,
+            (!value.is_null()).then(|| value.clone()),
+            true,
+            &mut remaining,
+        )?
+        .ok_or_else(|| Error::Protocol("missing data model".into()))?;
+    }
+    depth(&root, 3)?;
+    Ok(root)
 }
 
 pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
@@ -835,6 +860,7 @@ const KINDS: [&str; 4] = [
     "deleteSurface",
 ];
 
+#[cfg(feature = "runtime")]
 fn body<'a>(message: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
     message.get(key).and_then(Value::as_object)
 }
@@ -954,6 +980,7 @@ pub fn validate_client(
     Ok(())
 }
 
+#[cfg(feature = "runtime")]
 fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
     body(message, key)
         .and_then(|object| object.get("surfaceId"))
@@ -963,33 +990,6 @@ fn surface_id<'a>(message: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 impl A2uiSnapshot {
-    /// Check the v0.9 envelope even when the surface has already expired.
-    pub fn is_legacy_client_message(value: &Value) -> bool {
-        let Some(message) = value.as_object() else {
-            return false;
-        };
-        if message.get("version").and_then(Value::as_str) != Some("v0.9")
-            || message.contains_key("action") == message.contains_key("error")
-        {
-            return false;
-        }
-        if let Some(action) = message.get("action") {
-            return action.as_object().is_some_and(|action| {
-                ["name", "surfaceId", "sourceComponentId", "timestamp"]
-                    .iter()
-                    .all(|key| action.get(*key).is_some_and(Value::is_string))
-                    && action.get("context").is_some_and(Value::is_object)
-            });
-        }
-        message["error"].as_object().is_some_and(|error| {
-            error.contains_key("code")
-                && error.get("surfaceId").is_some_and(Value::is_string)
-                && error.get("message").is_some_and(Value::is_string)
-                && (error.get("code").and_then(Value::as_str) != Some("VALIDATION_FAILED")
-                    || (error.len() == 4 && error.get("path").is_some_and(Value::is_string)))
-        })
-    }
-
     /// Number of successful creates, including deleted surfaces. Subscribers
     /// advance their delivery cursor once per ordered create after replay.
     pub fn generation_watermark(&self) -> u64 {
@@ -1054,7 +1054,6 @@ impl A2uiSnapshot {
             return Err(invalid());
         }
         match version {
-            "v0.9" => Ok(()),
             "1.0" => {
                 let surface = &self.surfaces[self.index_of(&scoped).ok_or_else(invalid)?].1;
                 let catalog = surface.create["createSurface"]["catalogId"]
@@ -1097,6 +1096,12 @@ impl A2uiSnapshot {
         Ok(next)
     }
 
+    /// Borrow an accepted model without replaying or copying its components.
+    #[doc(hidden)]
+    pub fn data_model(&self, id: &str) -> Option<&Value> {
+        self.surfaces[self.index_of(id)?].1.data.as_ref()
+    }
+
     pub fn version(&self, id: &str) -> Option<&str> {
         self.surfaces[self.index_of(id)?].1.create["version"].as_str()
     }
@@ -1106,7 +1111,6 @@ impl A2uiSnapshot {
         let version = message["version"].as_str().ok_or_else(invalid)?;
         let modern = match version {
             "1.0" => true,
-            "v0.9" => false,
             _ => return Err(invalid()),
         };
         let mut kinds = KINDS.into_iter().filter(|k| message.get(k).is_some());
@@ -1210,7 +1214,14 @@ impl A2uiSnapshot {
                     value = value.filter(|v| !v.is_null());
                 }
                 let surface = self.surface_mut(id)?;
-                let candidate = update_at_pointer(surface.data.as_ref(), path, value, modern)?;
+                let mut remaining = MAX_GAPS;
+                let candidate = update_at_pointer(
+                    surface.data.as_ref().map(Cow::Borrowed),
+                    path,
+                    value,
+                    modern,
+                    &mut remaining,
+                )?;
                 if modern {
                     if let Some(v) = &candidate {
                         depth(v, 3)?;

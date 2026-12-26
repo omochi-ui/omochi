@@ -1,7 +1,7 @@
-use super::{View, accessible, string};
+use super::{View, string};
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Id, Response, Ui};
-use omochi_renderer_core::{Node, parse_input_datetime};
+use omochi_renderer_core::{Node, parse_input_datetime, slider_position, slider_value};
 use serde_json::{Value, json};
 
 impl View<'_> {
@@ -22,8 +22,40 @@ impl View<'_> {
                 let min = node.props["min"].as_f64().unwrap_or(0.);
                 let max = node.props["max"].as_f64().unwrap_or(100.);
                 let mut number = value.as_f64().unwrap_or(min);
-                let r = ui.add(egui::Slider::new(&mut number, min..=max).text(label));
+                // egui computes its rail and ticks from max - min. Switch to
+                // positions when that difference cannot be represented.
+                let wide = max > min && !(max - min).is_finite();
+                let mut slider = if wide {
+                    number = slider_position(min, max, number);
+                    egui::Slider::new(&mut number, 0.0..=1.)
+                        .custom_formatter(move |t, _| format!("{:e}", slider_value(min, max, t)))
+                        .custom_parser(move |text| {
+                            let value = text.parse::<f64>().ok()?;
+                            value.is_finite().then(|| slider_position(min, max, value))
+                        })
+                } else {
+                    egui::Slider::new(&mut number, min..=max)
+                }
+                .text(label);
+                if let Some(steps) = node.props["steps"].as_f64() {
+                    // The model may supply a value between ticks. Only a
+                    // user edit should snap it to the current grid.
+                    slider = slider
+                        .clamping(egui::SliderClamping::Edits)
+                        .step_by(if wide {
+                            1. / steps
+                        } else {
+                            (max - min) / steps
+                        });
+                }
+                let r = ui.add(slider);
                 if r.changed() {
+                    if wide {
+                        number = slider_value(min, max, number);
+                    } else if max >= min {
+                        // Rounding to a step can put the last tick just outside the range.
+                        number = number.clamp(min, max);
+                    }
                     next = Some(json!(number));
                 }
                 r
@@ -42,6 +74,7 @@ impl View<'_> {
                 let r = ui.add(
                     widget
                         .id(id.with("input"))
+                        .hint_text(string(node, "placeholder"))
                         .desired_width(ui.available_width().min(320.)),
                 );
                 if r.changed()
@@ -119,7 +152,6 @@ impl View<'_> {
             }
             _ => return None,
         };
-        accessible(&r, node);
         if let Some(next) = next
             && let Err(error) = self.panel.edit_instance(self.surface, &node.key, next)
         {

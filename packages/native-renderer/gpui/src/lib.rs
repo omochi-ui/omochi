@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn button_references_preserve_unique_ids_and_resolve_each_repeated_action() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../spec/fixtures/native-renderer-v0.9.1.json"
+            "../../../../spec/fixtures/native-renderer-1.0.json"
         ))
         .unwrap();
         let mut panel = Panel::default();

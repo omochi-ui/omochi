@@ -10,13 +10,14 @@ use gpui_component::{
     input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
     slider::{Slider, SliderEvent, SliderState},
 };
-use omochi_renderer_core::Node;
+use omochi_renderer_core::{Node, slider_position, slider_value};
 use serde_json::json;
 use std::rc::Rc;
 
 type Change = Rc<dyn Fn(String, &mut Window, &mut App)>;
 struct Field {
     input: Entity<InputState>,
+    placeholder: String,
     last_value: String,
     last_model: Option<String>,
     change: Change,
@@ -43,6 +44,7 @@ fn commit_clock_draft(
 fn editor(
     variant: &str,
     value: Option<&str>,
+    placeholder: &str,
     change: Change,
     w: &mut Window,
     cx: &mut App,
@@ -55,11 +57,7 @@ fn editor(
         |w, cx| {
             let input = cx.new(|cx| {
                 let mut field = InputState::new(w, cx)
-                    .placeholder(if variant == "filter" {
-                        "Filter choices"
-                    } else {
-                        ""
-                    })
+                    .placeholder(placeholder.to_owned())
                     .masked(variant == "obscured")
                     .multi_line(variant == "longText")
                     .default_value(value.unwrap_or("").to_owned());
@@ -122,6 +120,7 @@ fn editor(
             }
             Field {
                 input,
+                placeholder: placeholder.to_owned(),
                 last_model: value.map(str::to_owned),
                 last_value: value.unwrap_or("").into(),
                 change: change.clone(),
@@ -131,6 +130,12 @@ fn editor(
     );
     state.update(cx, |field, cx| {
         field.change = change;
+        if field.placeholder != placeholder {
+            field.placeholder = placeholder.to_owned();
+            field.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder.to_owned(), w, cx)
+            });
+        }
         if let Some(text) = value
             && field.last_model.as_deref() != Some(text)
         {
@@ -172,6 +177,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             let input = editor(
                 variant,
                 Some(string(p, "value")),
+                string(p, "placeholder"),
                 Rc::new(move |text, w, cx| edit(json!(text), w, cx)),
                 w,
                 cx,
@@ -187,33 +193,39 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             }
         }
         "Slider" => {
-            let min = p["min"].as_f64().unwrap_or(0.) as f32;
-            let max = p["max"].as_f64().unwrap_or(100.) as f32;
-            let val = p["value"].as_f64().unwrap_or(min as f64) as f32;
+            let min = p["min"].as_f64().unwrap_or(0.);
+            let max = p["max"].as_f64().unwrap_or(100.);
+            let val = p["value"].as_f64().unwrap_or(min);
+            let steps = p["steps"].as_f64();
             if max > min {
+                // GPUI rounds from zero. Use a unit interval so the first
+                // division always corresponds to the declared minimum.
+                let divisions = steps
+                    .unwrap_or(1000.)
+                    .min(f64::from(1 << f32::MANTISSA_DIGITS));
+                let fraction = slider_position(min, max, val);
+                let position = fraction as f32;
                 let state = w.use_keyed_state(
-                    SharedString::from(format!("slider/{min}/{max}")),
+                    SharedString::from(format!("slider/{min}/{max}/{divisions}")),
                     cx,
                     |_, _| {
                         SliderState::new()
-                            .min(min)
-                            .max(max)
-                            .step((max - min) / 1000.)
-                            .default_value(val.clamp(min, max))
+                            .min(0.)
+                            .max(1.)
+                            .step((1. / divisions) as f32)
+                            .default_value(position)
                     },
                 );
-                if state.read(cx).value().start() != val.clamp(min, max) {
-                    state.update(cx, |slider, cx| {
-                        slider.set_value(val.clamp(min, max), w, cx)
-                    });
+                if state.read(cx).value().start() != position {
+                    state.update(cx, |slider, cx| slider.set_value(position, w, cx));
                 }
                 w.use_keyed_state(
-                    SharedString::from(format!("listen/{min}/{max}")),
+                    SharedString::from(format!("listen/{min}/{max}/{divisions}")),
                     cx,
                     |w, cx| {
                         cx.subscribe_in(&state, w, move |_, _, event, w, cx| {
                             let SliderEvent::Change(value) = event;
-                            edit(json!(value.start()), w, cx);
+                            edit(json!(slider_value(min, max, value.start().into())), w, cx);
                         })
                     },
                 );
@@ -233,15 +245,15 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                             .track_focus(&focus)
                             .focus(|style| style.border_1().border_color(rgb(0x52749b)))
                             .on_key_down(move |event, w, cx| {
-                                let step = (max - min) / 100.;
+                                let step = 1. / steps.unwrap_or(100.);
                                 let next = match event.keystroke.key.as_str() {
-                                    "left" | "down" => val - step,
-                                    "right" | "up" => val + step,
-                                    "home" => min,
-                                    "end" => max,
+                                    "left" | "down" => fraction - step,
+                                    "right" | "up" => fraction + step,
+                                    "home" => 0.,
+                                    "end" => 1.,
                                     _ => return,
                                 };
-                                surf.edit(&key, json!(next.clamp(min, max)), w, cx);
+                                surf.edit(&key, json!(slider_value(min, max, next)), w, cx);
                                 cx.stop_propagation();
                             })
                             .child(slider),
@@ -253,7 +265,14 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
         }
         "ChoicePicker" => {
             let filter = if p["filterable"].as_bool() == Some(true) {
-                let input = editor("filter", None, Rc::new(|_, _, _| {}), w, cx);
+                let input = editor(
+                    "filter",
+                    None,
+                    "Filter choices",
+                    Rc::new(|_, _, _| {}),
+                    w,
+                    cx,
+                );
                 group = group.child(Input::new(&input));
                 input.read(cx).value().to_lowercase()
             } else {
@@ -508,6 +527,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                 let input = editor(
                     "clock",
                     Some(&format!("{value:02}")),
+                    "",
                     Rc::new(move |v, w, cx| {
                         if let Ok(v) = v.parse::<i32>() {
                             write(v.clamp(0, limit), w, cx);

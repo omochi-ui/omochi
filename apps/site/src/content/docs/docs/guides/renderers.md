@@ -42,9 +42,17 @@ renderer.apply(messages);
 
 切断した場合や、スナップショットの適用中に `apply` が例外を投げた場合は、`renderer.reset()` を呼び、新しいスナップショットを受け取ってから操作を再開します。終了時は `renderer.close()` を呼びます。`omochi://resources/…` のURIには、ビューが読み込めるURLへ変換する `resolveResource` コールバックを渡します。[サンプルコード](https://github.com/omochi-ui/omochi/tree/main/examples/direct-renderer)と[SDK・レンダラーの移行ガイド](https://github.com/omochi-ui/omochi/blob/main/docs/migrations/sdk-renderer-separation.md)も参照してください。
 
+## 編集中の値を保つ
+
+レンダラーは Surface ごとに、最後に受理したサーバー値と手元の下書きを分けて保持します。画面と Action は両方を反映した値を使います。再接続用のスナップショットには受理したサーバー値だけが入ります。Action を送信した時点では下書きは残ります。
+
+たとえば行 A の選択を `[a,b]` から `[a,c]` に変更し、サーバーが先頭だけを `d` に更新すると、画面と送信値は `[d,c]` になります。同じ位置の行が B に切り替わると、A の入力を破棄して `[d,b]` を使います。各行に安定した `id` を付けてください。
+
+ほかの入力欄の下書きを保つには、変更した葉のパスだけを更新します。サーバーが親を置換すると、その配下の下書きが消えます。同じパスに遅れて届いた更新も適用されます。確認画面へ移るときは、値を初期化せずに部品だけを切り替えます。
+
 ## ネイティブのウィンドウにパネルを埋め込む
 
-egui・GPUI・Qt Widgets・Dear ImGuiはA2UI v0.9.1 Basic Catalogを描画し、v0.9のメッセージも受け付けます。ウィンドウ、イベントループ、接続はホストが管理します。公開元ごとにパネルを1つ用意し、JSONの更新を順番に適用して、ActionをSurfaceの公開元へ返します。
+egui・GPUI・Qt Widgets・Dear ImGuiはA2UI 1.0 Basic Catalogを描画します。ウィンドウ、イベントループ、接続はホストが管理します。公開元ごとにパネルを1つ用意し、JSONの更新を順番に適用して、ActionをSurfaceの公開元へ返します。
 
 ビルドに必要なグラフィックス関連の依存関係を導入したLinux x86_64のデスクトップで、eguiのサンプルを試せます。Catalog全体のデモは `--example sdk` を `--example panel -- --catalog` に置き換えて起動します。
 

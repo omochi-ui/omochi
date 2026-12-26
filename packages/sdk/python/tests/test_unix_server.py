@@ -19,7 +19,7 @@ from omochi_ui.local_server import validate_service_id
 
 
 def counter_app() -> App:
-    app = App({"count": 0})
+    app = App({"count": 0}, version="1.0")
 
     @app.action("increment", schema=schema.literal(None))
     async def increment(input, context):
@@ -185,6 +185,10 @@ class LocalServerTransportTests(unittest.TestCase):
                     self.assertEqual(
                         json.loads(await reader.readline())["kind"], "hello"
                     )
+                    self.assertIn("createSurface", json.loads(await reader.readline()))
+                    self.assertIn(
+                        "updateComponents", json.loads(await reader.readline())
+                    )
                     return reader, writer
 
                 def send(writer, message):
@@ -192,6 +196,18 @@ class LocalServerTransportTests(unittest.TestCase):
 
                 try:
                     await transport.start()
+                    await transport.send(
+                        {
+                            "version": "1.0",
+                            "createSurface": {
+                                "surfaceId": "main",
+                                "catalogId": "test",
+                                "components": [
+                                    {"id": "increment", "component": "Button"}
+                                ],
+                            },
+                        }
+                    )
                     reader, writer = await connect()
                     received = transport.receive()
 
@@ -304,11 +320,11 @@ class LocalServerTransportTests(unittest.TestCase):
                     (
                         json.dumps(
                             {
-                                "version": "v0.9",
+                                "version": "1.0",
                                 "action": {
                                     "name": "increment",
                                     "surfaceId": "main",
-                                    "sourceComponentId": "increment",
+                                    "sourceComponentId": "x696e6372656d656e74",
                                     "timestamp": "2026-08-12T00:00:00.000Z",
                                     "context": {},
                                 },
@@ -327,7 +343,7 @@ class LocalServerTransportTests(unittest.TestCase):
                     c["id"]: c.get("text")
                     for c in components["updateComponents"]["components"]
                 }
-                self.assertEqual(labels["count"], "Count: 1")
+                self.assertEqual(labels["x636f756e74"], "Count: 1")
 
                 writer.close()
                 late_writer.close()

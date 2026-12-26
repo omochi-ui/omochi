@@ -286,13 +286,13 @@ mod tests {
     #[test]
     fn replay_accounting_includes_origin_and_exact_array_separators() {
         let mut snapshot = A2uiSnapshot::new();
-        snapshot.apply(&serde_json::json!({"version":"v0.9","createSurface":{"surfaceId":"node~app/main","catalogId":"test"}})).unwrap();
+        snapshot.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":"node~app/main","catalogId":"test"}})).unwrap();
         assert_eq!(
             snapshot_bytes(&snapshot, "node~app", false).unwrap(),
             serde_json::to_vec(&snapshot.messages()).unwrap().len()
         );
         let mut oversized = A2uiSnapshot::new();
-        oversized.apply(&serde_json::json!({"version":"v0.9","createSurface":{"surfaceId":format!("node~app/{}", "x".repeat(2 * 1024 * 1024)),"catalogId":"test"}})).unwrap();
+        oversized.apply(&serde_json::json!({"version":"1.0","createSurface":{"surfaceId":format!("node~app/{}", "x".repeat(2 * 1024 * 1024)),"catalogId":"test"}})).unwrap();
         for native in [false, true] {
             assert_eq!(
                 snapshot_bytes(&oversized, "node~app", native)

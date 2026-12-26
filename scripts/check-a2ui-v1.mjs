@@ -65,6 +65,8 @@ for (const message of [
     version: '1.0',
     updateComponents: { surfaceId: 'main', components: expected },
   })),
+  ...JSON.parse(readFileSync('spec/fixtures/native-renderer-1.0.json', 'utf8'))
+    .initial,
   ...basic.initialMessages,
   ...basic.afterActionMessages,
   ...snapshot.messages,

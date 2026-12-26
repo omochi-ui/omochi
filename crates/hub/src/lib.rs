@@ -926,7 +926,7 @@ mod tests {
         let surface = lifetime.child_token();
         let tab = CancellationToken::new();
         let action = |name: &str, subscription: &CancellationToken| OutboundAction {
-            message: json!({"version":"v0.9","action":{"surfaceId":"main","name":name}}),
+            message: json!({"version":"1.0","action":{"surfaceId":"main","name":name,"sourceComponentId":"root","timestamp":"2026-01-01T00:00:00Z","context":{}}}),
             scope: Some((surface.clone(), subscription.clone())),
         };
         let first = action("admitted", &tab);
@@ -981,7 +981,7 @@ mod tests {
         let sdk = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut frames = Framed::new(socket, LinesCodec::new());
-            frames.send(json!({"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"test"}}).to_string()).await.unwrap();
+            frames.send(json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}).to_string()).await.unwrap();
             let action: Value =
                 serde_json::from_str(&frames.next().await.unwrap().unwrap()).unwrap();
             action_tx.send(action).unwrap();
@@ -1038,6 +1038,12 @@ mod tests {
             serde_json::from_str::<Value>(&first).unwrap()["createSurface"]["surfaceId"],
             format!("{route}/main")
         );
+        let definitions = browser.next().await.unwrap().unwrap().into_text().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&definitions).unwrap()["updateComponents"]["components"]
+                [0]["id"],
+            "root"
+        );
         // Keep the shared socket alive for the next service when the renderer
         // has no destination, or a service is between subscriptions.
         let report = json!({"version":"1.0","error":{
@@ -1055,18 +1061,14 @@ mod tests {
                 .await
                 .unwrap();
         }
-        browser.send(tokio_tungstenite::tungstenite::Message::Text(json!({"version":"v0.9","action":{"surfaceId":format!("{route}/main"),"name":"click"},"metadata":{"a2uiClientDataModel":{"surfaces":{format!("{route}/main"): {"value":"local"},format!("{node}~other/main"): {"value":"secret"}}}}}).to_string().into())).await.unwrap();
+        browser.send(tokio_tungstenite::tungstenite::Message::Text(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","surfaceId":format!("{route}/main"),"name":"click","context":{"value":"local"}}}).to_string().into())).await.unwrap();
         let action = tokio::time::timeout(Duration::from_secs(3), action_rx)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(action["action"]["surfaceId"], "main");
-        assert_eq!(
-            action
-                .pointer("/metadata/a2uiClientDataModel/surfaces")
-                .unwrap(),
-            &json!({"main":{"value":"local"}})
-        );
+        assert_eq!(action["action"]["context"], json!({"value":"local"}));
+        assert!(action.get("metadata").is_none());
         let mut invalid = report;
         invalid["error"]["path"] = Value::Null;
         assert!(hub.action(invalid).await.is_err());

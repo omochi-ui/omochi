@@ -85,7 +85,7 @@ test('splits on the first separator so backend surface ids may contain slashes',
 test('prefixes every server surface id and leaves surface-local fields alone', () => {
   assert.deepEqual(
     prefixServerMessage('mic', {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: {
         surfaceId: 'main',
         catalogId: 'test',
@@ -93,7 +93,7 @@ test('prefixes every server surface id and leaves surface-local fields alone', (
       },
     }),
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: {
         surfaceId: 'mic/main',
         catalogId: 'test',
@@ -103,14 +103,14 @@ test('prefixes every server surface id and leaves surface-local fields alone', (
   );
   assert.deepEqual(
     prefixServerMessage('mic', {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'main',
         components: [{ id: 'root', component: 'Text' }],
       },
     }),
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: {
         surfaceId: 'mic/main',
         components: [{ id: 'root', component: 'Text' }],
@@ -119,7 +119,7 @@ test('prefixes every server surface id and leaves surface-local fields alone', (
   );
   assert.deepEqual(
     prefixServerMessage('mic', {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'main',
         path: '/$local/form/temperature',
@@ -127,7 +127,7 @@ test('prefixes every server surface id and leaves surface-local fields alone', (
       },
     }),
     {
-      version: 'v0.9',
+      version: '1.0',
       updateDataModel: {
         surfaceId: 'mic/main',
         path: '/$local/form/temperature',
@@ -137,60 +137,37 @@ test('prefixes every server surface id and leaves surface-local fields alone', (
   );
   assert.deepEqual(
     prefixServerMessage(joinRouteId(NODE_A, 'mic'), {
-      version: 'v0.9',
+      version: '1.0',
       deleteSurface: { surfaceId: 'main' },
     }),
-    { version: 'v0.9', deleteSurface: { surfaceId: `${NODE_A}~mic/main` } },
+    { version: '1.0', deleteSurface: { surfaceId: `${NODE_A}~mic/main` } },
   );
 });
 
-test('routes an action and scopes the client data model to its own service', () => {
-  const routed = routeClientMessage({
-    version: 'v0.9',
-    action: {
-      name: 'run',
-      surfaceId: 'beta/main',
-      sourceComponentId: 'root',
-      timestamp: '2026-08-12T00:00:00.000Z',
-      context: {},
-    },
-    metadata: {
-      a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: {
-          'alpha/main': { $local: { form: { secret: 'typed into alpha' } } },
-          'beta/main': { count: 1 },
-        },
-      },
-      trace: 'kept',
-    },
-  });
-  assert.deepEqual(routed, {
-    channelId: 'beta',
-    message: {
-      version: 'v0.9',
-      action: {
-        name: 'run',
-        surfaceId: 'main',
-        sourceComponentId: 'root',
-        timestamp: '2026-08-12T00:00:00.000Z',
-        context: {},
-      },
-      metadata: {
-        a2uiClientDataModel: {
-          version: 'v0.9',
-          surfaces: { main: { count: 1 } },
-        },
-        trace: 'kept',
-      },
-    },
-  });
+const event = (surfaceId: string) => ({
+  version: '1.0',
+  action: {
+    surfaceId,
+    name: 'run',
+    timestamp: '2026-08-12T00:00:00.000Z',
+    sourceComponentId: 'root',
+    context: { input: 1 },
+  },
 });
-
+test('routes only an explicit action context', () => {
+  assert.deepEqual(routeClientMessage(event('beta/main')), {
+    channelId: 'beta',
+    message: event('main'),
+  });
+  assert.equal(
+    routeClientMessage({ ...event('beta/main'), version: 'v0.9' }),
+    null,
+  );
+});
 test('routes client error messages, which also carry a surface id', () => {
   assert.deepEqual(
     routeClientMessage({
-      version: 'v0.9',
+      version: '1.0',
       error: {
         code: 'VALIDATION_FAILED',
         surfaceId: 'mic/main',
@@ -201,7 +178,7 @@ test('routes client error messages, which also carry a surface id', () => {
     {
       channelId: 'mic',
       message: {
-        version: 'v0.9',
+        version: '1.0',
         error: {
           code: 'VALIDATION_FAILED',
           surfaceId: 'main',
@@ -216,7 +193,7 @@ test('routes client error messages, which also carry a surface id', () => {
 test('refuses messages that carry no routable surface id', () => {
   assert.equal(
     routeClientMessage({
-      version: 'v0.9',
+      version: '1.0',
       action: {
         name: 'run',
         surfaceId: 'main',
@@ -227,40 +204,22 @@ test('refuses messages that carry no routable surface id', () => {
     }),
     null,
   );
-  assert.equal(routeClientMessage({ version: 'v0.9' }), null);
+  assert.equal(routeClientMessage({ version: '1.0' }), null);
   assert.equal(routeClientMessage('nope'), null);
 });
 
-test('scopes the client data model across nodes running the same service', () => {
-  // Two machines both publish `mic`. Without the node prefix these collide, and one
-  // backend would receive the other's surfaces, including unsent `$local` drafts.
-  const routed = routeClientMessage({
-    version: 'v0.9',
-    action: {
-      name: 'run',
-      surfaceId: `${NODE_B}~mic/main`,
-      sourceComponentId: 'root',
-      timestamp: '',
-      context: {},
-    },
+test('rejects model metadata across nodes running the same service', () => {
+  const frame = {
+    ...event(`${NODE_B}~mic/main`),
     metadata: {
       a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: {
-          [`${NODE_A}~mic/main`]: {
-            $local: { form: { secret: 'typed on the other machine' } },
-          },
-          [`${NODE_B}~mic/main`]: { count: 1 },
-        },
+        surfaces: { [`${NODE_A}~mic/main`]: { draft: 'private' } },
       },
     },
-  });
-  assert.equal(routed?.channelId, `${NODE_B}~mic`);
-  assert.deepEqual(routed?.message.metadata, {
-    a2uiClientDataModel: { version: 'v0.9', surfaces: { main: { count: 1 } } },
-  });
+  };
+  assert.equal(routeClientMessage(frame), null);
+  assert.throws(() => prefixClientMessage('mic', frame));
 });
-
 test('joins and splits route ids', () => {
   assert.equal(joinRouteId(NODE_A, 'mic'), `${NODE_A}~mic`);
   assert.deepEqual(splitRouteId(`${NODE_A}~mic`), {
@@ -287,103 +246,45 @@ test('joins and splits route ids', () => {
 test('re-addresses a gateway stream into the hub namespace', () => {
   assert.deepEqual(
     readdressServerMessage(NODE_A, {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: 'mic/main', catalogId: 'test' },
     }),
     {
-      version: 'v0.9',
+      version: '1.0',
       createSurface: { surfaceId: `${NODE_A}~mic/main`, catalogId: 'test' },
     },
   );
   assert.deepEqual(
     readdressServerMessage(NODE_A, {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: { surfaceId: 'mic/a/b', components: [] },
     }),
     {
-      version: 'v0.9',
+      version: '1.0',
       updateComponents: { surfaceId: `${NODE_A}~mic/a/b`, components: [] },
     },
   );
   // A gateway that failed to namespace would let two nodes' surfaces collide.
   assert.equal(
     readdressServerMessage(NODE_A, {
-      version: 'v0.9',
+      version: '1.0',
       deleteSurface: { surfaceId: 'main' },
     }),
     null,
   );
   // A message with no surface id at all passes through untouched.
-  assert.deepEqual(readdressServerMessage(NODE_A, { version: 'v0.9' }), {
-    version: 'v0.9',
+  assert.deepEqual(readdressServerMessage(NODE_A, { version: '1.0' }), {
+    version: '1.0',
   });
 });
 
-test('re-prefixes a client message for the gateway that routes it again', () => {
-  const routed = routeClientMessage({
-    version: 'v0.9',
-    action: {
-      name: 'run',
-      surfaceId: `${NODE_A}~mic/main`,
-      sourceComponentId: 'root',
-      timestamp: '',
-      context: {},
-    },
-    metadata: {
-      a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: { [`${NODE_A}~mic/main`]: { count: 1 } },
-      },
-    },
-  });
-  const split = splitRouteId(routed!.channelId)!;
-  const forGateway = prefixClientMessage(split.serviceId, routed!.message);
-
-  // The gateway sees exactly what a renderer attached straight to it would send.
-  assert.deepEqual(forGateway, {
-    version: 'v0.9',
-    action: {
-      name: 'run',
-      surfaceId: 'mic/main',
-      sourceComponentId: 'root',
-      timestamp: '',
-      context: {},
-    },
-    metadata: {
-      a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: { 'mic/main': { count: 1 } },
-      },
-    },
-  });
-  assert.deepEqual(routeClientMessage(forGateway)?.channelId, 'mic');
-});
-
-test('metadata routing never assigns a Surface ID through Object.prototype setters', () => {
-  const routed = routeClientMessage({
-    version: 'v0.9',
-    action: { surfaceId: `${NODE_A}~app/__proto__` },
-    metadata: {
-      a2uiClientDataModel: {
-        version: 'v0.9',
-        surfaces: {
-          [`${NODE_A}~app/__proto__`]: { field: 'literal Surface ID' },
-        },
-      },
-    },
-  })!;
-  const metadata = routed.message.metadata as {
-    a2uiClientDataModel: { surfaces: Record<string, unknown> };
-  };
-  assert.equal(
-    Object.getPrototypeOf(metadata.a2uiClientDataModel.surfaces),
-    Object.prototype,
-  );
-  assert.equal(
-    Object.hasOwn(metadata.a2uiClientDataModel.surfaces, '__proto__'),
-    true,
-  );
-  assert.deepEqual(metadata.a2uiClientDataModel.surfaces.__proto__, {
-    field: 'literal Surface ID',
-  });
+test('re-prefixes only the target surface, including literal prototype keys', () => {
+  for (const id of ['main', '__proto__', 'nested/main']) {
+    const routed = routeClientMessage(event(`${NODE_A}~mic/${id}`))!;
+    const split = splitRouteId(routed.channelId)!;
+    assert.deepEqual(
+      prefixClientMessage(split.serviceId, routed.message),
+      event('mic/' + id),
+    );
+  }
 });

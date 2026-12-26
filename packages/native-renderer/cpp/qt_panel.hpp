@@ -1,5 +1,6 @@
 #pragma once
 #include "qt_media.hpp"
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDateTimeEdit>
@@ -16,6 +17,7 @@
 #include <QTimer>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -51,6 +53,38 @@ inline void empty_layout(QLayout *layout) {
 }
 
 class QtPanel : public QWidget {
+  // Hide the whole accessible subtree without changing painting, focus,
+  // or the widget-specific interfaces of visible controls.
+  class AccessibleGroup final : public QAccessibleWidget {
+    bool hidden() const {
+      return widget()->property("accessibilityHidden").toBool();
+    }
+
+  public:
+    explicit AccessibleGroup(QWidget *widget) : QAccessibleWidget(widget) {}
+    QAccessible::State state() const override {
+      auto result = QAccessibleWidget::state();
+      if (hidden())
+        result.invisible = true;
+      return result;
+    }
+    int childCount() const override {
+      return hidden() ? 0 : QAccessibleWidget::childCount();
+    }
+    QAccessibleInterface *child(int index) const override {
+      return hidden() ? nullptr : QAccessibleWidget::child(index);
+    }
+    int indexOfChild(const QAccessibleInterface *item) const override {
+      return hidden() ? -1 : QAccessibleWidget::indexOfChild(item);
+    }
+    QAccessibleInterface *focusChild() const override {
+      return hidden() ? nullptr : QAccessibleWidget::focusChild();
+    }
+    QAccessibleInterface *childAt(int x, int y) const override {
+      return hidden() ? nullptr : QAccessibleWidget::childAt(x, y);
+    }
+  };
+
   struct Slot {
     QPointer<QWidget> wrapper, control;
     QLabel *label{}, *error{};
@@ -58,6 +92,7 @@ class QtPanel : public QWidget {
     QDialog *dialog{};
     QLineEdit *filter{};
     QString type;
+    QString announcement;
   };
   Panel &panel;
   std::string surface;
@@ -126,6 +161,8 @@ class QtPanel : public QWidget {
     if (fresh) {
       slot.type = type;
       slot.wrapper = new QWidget(parent);
+      QAccessible::registerAccessibleInterface(
+          new AccessibleGroup(slot.wrapper));
       slot.wrapper->setObjectName(QString::fromStdString(key));
       slot.wrapper->setProperty("componentId", qtext(node, "id"));
       auto *outer = new QVBoxLayout(slot.wrapper);
@@ -145,6 +182,18 @@ class QtPanel : public QWidget {
     }
     if (slot.wrapper->parentWidget() != parent)
       slot.wrapper->setParent(parent);
+    const auto &a11y = p["accessibility"];
+    // The modal uses this same control for its trigger.
+    const bool hidden =
+        flag(a11y, "hidden") ||
+        (kind == "Modal" &&
+         flag(children[0u]["props"]["accessibility"], "hidden"));
+    if (hidden != slot.wrapper->property("accessibilityHidden").toBool()) {
+      slot.wrapper->setProperty("accessibilityHidden", hidden);
+      QAccessibleEvent event(slot.wrapper, hidden ? QAccessible::ObjectHide
+                                                  : QAccessible::ObjectShow);
+      QAccessible::updateAccessibility(&event);
+    }
     auto *control = slot.control.data();
     const auto label = qtext(p, "label");
     bool show_label = !label.isEmpty() && kind != "CheckBox";
@@ -157,9 +206,10 @@ class QtPanel : public QWidget {
     for (const auto &msg : node["errors"])
       if (msg.isString())
         errors << QString::fromStdString(msg.asString());
+    for (const auto &notice : node["notices"])
+      errors << qtext(notice, "message");
     slot.error->setText(errors.join('\n'));
     slot.error->setVisible(!errors.empty());
-    const auto &a11y = p["accessibility"];
     control->setAccessibleName(
         qtext(a11y, "label").isEmpty() ? label : qtext(a11y, "label"));
     auto description = qtext(a11y, "description");
@@ -197,15 +247,23 @@ class QtPanel : public QWidget {
     } else if (kind == "Button" || kind == "Modal") {
       auto *button = static_cast<QPushButton *>(control);
       const auto &trigger = children[0u];
+      if (kind == "Modal" && !hidden && button->accessibleName().isEmpty())
+        button->setAccessibleName(
+            qtext(trigger["props"]["accessibility"], "label"));
       const auto &child = kind == "Modal" && trigger["kind"] == "Button"
                               ? trigger["children"][0u]
                               : trigger;
-      const bool plain = child.isNull() || (child["kind"] == "Text" &&
-                                            styled_html(child).isEmpty());
+      // Qt falls back to QPushButton::text() when its accessible name
+      // is empty. Keep hidden captions in their own visual-only subtree.
+      const bool hiddenCaption =
+          flag(child["props"]["accessibility"], "hidden");
+      const bool plain =
+          child.isNull() || (child["kind"] == "Text" && !hiddenCaption &&
+                             styled_html(child).isEmpty());
       QString text =
           plain ? QString::fromStdString(visible_text(child)) : QString();
       button->setText(text.replace("&", "&&"));
-      if (button->accessibleName().isEmpty())
+      if (!hiddenCaption && button->accessibleName().isEmpty())
         button->setAccessibleName(QString::fromStdString(visible_text(child)));
       empty_layout(slot.body);
       QWidget *content = nullptr;
@@ -294,11 +352,16 @@ class QtPanel : public QWidget {
       double lo = number(p, "min"), hi = number(p, "max", 1);
       slider->setProperty("minimumValue", lo);
       slider->setProperty("maximumValue", hi);
-      slider->setValue(
-          hi > lo
-              ? int(10000 *
-                    std::clamp((number(p, "value") - lo) / (hi - lo), 0., 1.))
-              : 0);
+      slider->setRange(0, static_cast<int>(std::min(
+                              number(p, "steps", 10000),
+                              double(std::numeric_limits<int>::max()))));
+      double position = 0;
+      if (hi > lo) {
+        const double value = std::clamp(number(p, "value"), lo, hi);
+        const double scale = std::isfinite(hi - lo) ? 1. : .5;
+        position = (value * scale - lo * scale) / (hi * scale - lo * scale);
+      }
+      slider->setValue(int(std::round(slider->maximum() * position)));
       focusable(slider);
     } else if (kind == "ChoicePicker") {
       configure_choices(slot, p, key);
@@ -339,6 +402,26 @@ class QtPanel : public QWidget {
         date->setSpecialValueText({});
       focusable(date);
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Announce changed content once. Never include editable text, which
+    // can contain obscured input.
+    QStringList parts{control->accessibleName(),
+                      QString::fromStdString(visible_text(node)),
+                      control->accessibleDescription()};
+    parts.removeAll(QString());
+    parts.removeDuplicates();
+    const auto announcement = parts.join(' ');
+    const auto mode = str(a11y, "live");
+    if (!fresh && !hidden && !announcement.isEmpty() &&
+        announcement != slot.announcement &&
+        (mode == "polite" || mode == "assertive")) {
+      QAccessibleAnnouncementEvent event(control, announcement);
+      if (mode == "assertive")
+        event.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
+      QAccessible::updateAccessibility(&event);
+    }
+    slot.announcement = announcement;
+#endif
     return slot.wrapper;
   }
 
@@ -468,11 +551,12 @@ class QtPanel : public QWidget {
     }
     if (kind == "Slider") {
       auto *slider = new QSlider(Qt::Horizontal, parent);
-      slider->setRange(0, 10000);
       connect(slider, &QSlider::valueChanged, this, [this, key, slider](int x) {
         auto lo = slider->property("minimumValue").toDouble(),
              hi = slider->property("maximumValue").toDouble();
-        edit(key, lo + (hi - lo) * x / 10000.);
+        const double fraction = double(x) / slider->maximum();
+        if (hi >= lo)
+          edit(key, std::clamp(lo * (1. - fraction) + hi * fraction, lo, hi));
       });
       return slider;
     }

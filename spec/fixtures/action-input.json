@@ -1,23 +1,23 @@
 {
   "messages": [
     {
-      "name": "explicit null takes precedence over legacy input",
-      "message": {"version": "v0.9", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "run", "timestamp": "2026-08-12T00:00:00.000Z", "context": {"input": null}, "input": "legacy"}},
+      "name": "explicit null input",
+      "message": {"version": "1.0", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {"input": null}}},
       "input": null
     },
     {
-      "name": "context input takes precedence over legacy input",
-      "message": {"version": "v0.9", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "run", "timestamp": "2026-08-12T00:00:00.000Z", "context": {"input": "context"}, "input": "legacy"}},
+      "name": "string input",
+      "message": {"version": "1.0", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {"input": "context"}}},
       "input": "context"
     },
     {
-      "name": "absent context input falls back to legacy input",
-      "message": {"version": "v0.9", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "run", "timestamp": "2026-08-12T00:00:00.000Z", "context": {}, "input": "legacy"}},
-      "input": "legacy"
+      "name": "empty string is preserved",
+      "message": {"version": "1.0", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {"input": ""}}},
+      "input": ""
     },
     {
-      "name": "absent inputs default to null",
-      "message": {"version": "v0.9", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "run", "timestamp": "2026-08-12T00:00:00.000Z", "context": {}}},
+      "name": "empty context defaults to null",
+      "message": {"version": "1.0", "action": {"name": "run", "surfaceId": "main", "sourceComponentId": "root", "timestamp": "2026-08-12T00:00:00.000Z", "context": {}}},
       "input": null
     }
   ],

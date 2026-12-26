@@ -279,10 +279,12 @@ mod tests {
             kind: "Image".into(),
             id: "photo".into(),
             key: "photo".into(),
+            view_generation: 0,
             props: serde_json::json!({"url":"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1'%20height='1'/%3E"}),
             children: Vec::new(),
             enabled: true,
             errors: Vec::new(),
+            notices: Vec::new(),
         };
         let ctx = egui::Context::default();
         let id = Id::unique("photo");

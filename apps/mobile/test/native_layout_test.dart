@@ -10,7 +10,7 @@ import 'scoped_renderer_test.dart' show TestClient, TestScope;
 import 'support/renderer_fixture.dart';
 
 void update(TestClient client, List<Json> components) => client.onMessage({
-  'version': 'v0.9',
+  'version': '1.0',
   'updateComponents': {'surfaceId': counterId, 'components': components},
 });
 
@@ -21,8 +21,8 @@ List<Json> longColumn({String id = 'root'}) => [
     'children': [for (var i = 0; i < 40; i++) 'line$i', 'finish'],
   },
   for (var i = 0; i < 40; i++) textComponent('line$i', 'Line $i'),
-  buttonComponent('finish', 'finish-label', 'finish'),
-  textComponent('finish-label', 'Finish'),
+  buttonComponent('finish', 'finish_label', 'finish'),
+  textComponent('finish_label', 'Finish'),
 ];
 
 Future<void> finish(WidgetTester tester) async {
@@ -192,7 +192,7 @@ void main() {
             'children': {'path': '/rows', 'componentId': 'item'},
           },
           {
-            ...textComponent('item', {'path': 'label'}),
+            ...textComponent('item', {'@path': 'label'}),
             'weight': 0.5,
           },
         ], data: model(['A', 'B']));
@@ -528,10 +528,10 @@ void main() {
               'label',
               'row',
               context: {
-                'index': {'path': 'index'},
+                'index': {'@path': 'index'},
               },
             ),
-            textComponent('label', {'path': 'label'}),
+            textComponent('label', {'@path': 'label'}),
           ] else
             ...longColumn(id: 'nested'),
         ],
@@ -570,7 +570,7 @@ void main() {
           'children': {'path': '/rows', 'componentId': 'row'},
         },
         {
-          ...textComponent('row', {'path': 'label'}),
+          ...textComponent('row', {'@path': 'label'}),
           'weight': 1,
         },
       ],
@@ -746,7 +746,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Owned sheet'), findsOneWidget);
     client.onMessage({
-      'version': 'v0.9',
+      'version': '1.0',
       'deleteSurface': {'surfaceId': counterId},
     });
     await tester.pumpAndSettle();
