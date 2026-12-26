@@ -7,23 +7,11 @@ import 'models.dart';
 import 'surface_update.dart';
 import 'wall_clock.dart';
 
-typedef _Edit = ({
-  Object? original,
-  Object? value,
-  String component,
-  String? options,
-  DraftBinding binding,
-  Set<String> requires,
-});
+typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 
 typedef DraftRow = ({bool snapshot, String identity});
-typedef DraftBinding = ({
-  String base,
-  List<DraftOwner> owners,
-  Map<String, DraftRow>? rows,
-  bool present,
-});
+typedef DraftBinding = ({Map<String, DraftRow>? rows, bool present});
 
 class _LiveForm {
   _LiveForm(this.form, this.state);
@@ -47,14 +35,22 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
-// Open pickers can use stable IDs. Reconnect must compare the entire
-// confirmed row at the same key/index, even when an ID is available.
+// A live picker can follow a stable ID at the same position. Keep the
+// full row for duplicate IDs and whenever a connection is interrupted.
+bool _uniqueId(Object? parent, Object? key) {
+  if (key is! num && key is! String) return false;
+  if (parent is! List) return true;
+  return parent.where((row) => row is Map && row['id'] == key).take(2).length ==
+      1;
+}
+
 DraftBinding draftBinding(
   core.DataModel model,
   String base,
   String path, {
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
+  DraftBinding? opened,
 }) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
@@ -78,14 +74,16 @@ DraftBinding draftBinding(
       final key = row is Map && prefix != r'/$local' ? row['id'] : null;
       final template = owned.contains(prefix);
       if (template && !model.hasPath(prefix)) {
-        return (base: base, owners: owners, rows: null, present: present);
+        return (rows: null, present: present);
       }
       if (parent is! List && !template && key is! num && key is! String) {
         continue;
       }
       final snapshot =
           (parent is List || template) &&
-          (snapshots != null || key is! String && key is! num);
+          (snapshots != null ||
+              opened?.rows?[prefix]?.snapshot == true ||
+              !_uniqueId(parent, key));
       if (size > 32768) continue;
       final shared = snapshot ? snapshots : null;
       final captured =
@@ -100,12 +98,7 @@ DraftBinding draftBinding(
       rows[prefix] = captured;
     }
   }
-  return (
-    base: base,
-    owners: owners,
-    rows: size > 32768 ? null : rows,
-    present: present,
-  );
+  return (rows: size > 32768 ? null : rows, present: present);
 }
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
@@ -289,11 +282,8 @@ class FormDrafts {
           : v;
       edits[path] = (
         original: copy(original),
-        value: copy(value),
+        change: safe ? entry.value : null,
         binding: binding,
-        requires: entry.value.requires,
-        component: source.component,
-        options: source.options,
       );
     }
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
@@ -306,55 +296,54 @@ class FormDrafts {
 
   bool pending(String id) => _pending.containsKey(id);
 
-  ({Map<String, _Edit> fields, Object? data}) _restorable(
-    String id,
-    core.SurfaceModel surface,
-  ) {
+  Map<String, DraftChange> _restorable(String id, core.SurfaceModel surface) {
     final draft = _pending[id];
     if (draft == null || draft.form == null || draft.form != _form(surface)) {
-      return (fields: <String, _Edit>{}, data: null);
+      return {};
     }
     Object? model = surface.dataModel.get('/');
-    final result = <String, _Edit>{};
+    final result = <String, DraftChange>{};
     final snapshots = <String, DraftRow>{};
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
-      final component = surface.componentsModel.get(edit.component);
+      final change = edit.change;
+      if (change == null) continue;
+      final component = surface.componentsModel.get(change.source.component);
       final binding = component?.properties['value'];
       final current = draftBinding(
         surface.dataModel,
-        edit.binding.base,
+        change.source.base,
         entry.key,
-        owners: edit.binding.owners,
+        owners: change.owners,
         snapshots: snapshots,
       );
-      if (edit.value == null ||
-          component == null ||
-          !_matches(binding, edit.binding.base, entry.key) ||
+      if (component == null ||
+          !_matches(binding, change.source.base, entry.key) ||
           !current.present ||
           !sameDraftRows(current.rows, edit.binding.rows) ||
           !sameValue(surface.dataModel.get(entry.key), edit.original)) {
         continue;
       }
       if (component.type == 'ChoicePicker') {
-        if (edit.options == null || _options(component) != edit.options) {
+        if (change.source.options == null ||
+            _options(component) != change.source.options) {
           continue;
         }
         final values = {
           for (final item in component.properties['options'] as List)
             item['value'],
         };
-        if (!(edit.value as List).every(values.contains)) continue;
+        if (!(change.value as List).every(values.contains)) continue;
       }
       // New surrounding data can make a previously safe edit over-expand.
       try {
         final candidate = patchedModel(model, {
           'path': entry.key,
-          'value': edit.value,
+          'value': change.value,
         });
         validateExpansion(surface, data: candidate);
         model = candidate;
-        result[entry.key] = edit;
+        result[entry.key] = change;
       } on FormatException {
         continue;
       }
@@ -364,7 +353,7 @@ class FormDrafts {
     // at least one of the (at most 32) edits or finishes.
     final clocks = {
       for (final entry in result.entries)
-        if (surface.componentsModel.get(entry.value.component)?.type ==
+        if (surface.componentsModel.get(entry.value.source.component)?.type ==
             'DateTimeInput')
           entry.key,
     };
@@ -388,19 +377,25 @@ class FormDrafts {
       if (rejected.isEmpty) break;
       for (final path in rejected) {
         clocks.remove(path);
-        final edit = result.remove(path)!;
+        result.remove(path);
         model = patchedModel(model, {
           'path': path,
-          'value': edit.original,
+          'value': draft.edits[path]!.original,
         }, legacyNull: true);
       }
     }
-    return (fields: result, data: model);
+    return result;
   }
 
-  bool _validTime(core.SurfaceModel surface, core.DataModel model, _Edit edit) {
-    final props = surface.componentsModel.get(edit.component)!.properties;
-    final base = edit.binding.base;
+  bool _validTime(
+    core.SurfaceModel surface,
+    core.DataModel model,
+    DraftChange edit,
+  ) {
+    final props = surface.componentsModel
+        .get(edit.source.component)!
+        .properties;
+    final base = edit.source.base;
     int? index;
     if (base != '/') {
       final split = base.lastIndexOf('/');
@@ -444,10 +439,10 @@ class FormDrafts {
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
-      _restorable(id, surface).fields.isNotEmpty;
+      _restorable(id, surface).isNotEmpty;
 
   List<String> skipped(String id, core.SurfaceModel surface) {
-    final kept = _restorable(id, surface).fields;
+    final kept = _restorable(id, surface);
     return [
       for (final path in _pending[id]?.edits.keys ?? const <String>[])
         if (!kept.containsKey(path)) path,
@@ -457,31 +452,13 @@ class FormDrafts {
 
   void decide(String id, core.SurfaceModel surface, {required bool restore}) {
     if (restore) {
-      final (:fields, :data) = _restorable(id, surface);
+      final fields = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
       final model = surface.dataModel;
-      final active = _LiveForm(_pending[id]!.form, DraftState(model.get('/')));
-      for (final entry in fields.entries) {
-        final edit = entry.value;
-        active.state = active.state
-            .edit(
-              model,
-              entry.key,
-              edit.value,
-              (
-                base: edit.binding.base,
-                component: edit.component,
-                options: edit.options,
-                eligible: true,
-              ),
-              owners: edit.binding.owners,
-              requires: edit.requires,
-            )
-            .state;
-      }
+      final plan = DraftState(model.get('/')).restore(fields);
       core.batch(() {
-        model.set('/', data);
-        _active[id] = active;
+        model.set('/', plan.data);
+        _active[id] = _LiveForm(_pending[id]!.form, plan.state);
         advanceDraftVersion(model);
       });
     }

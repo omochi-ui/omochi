@@ -2,6 +2,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../draft_state.dart';
 import '../form_drafts.dart';
 import '../wall_clock.dart';
 import 'map_template.dart';
@@ -74,53 +75,65 @@ class _WallTimeInputState extends State<WallTimeInput> {
     final base = owner.dataContext.resolvePath('.');
     final owners = draftOwners(owner.dataContext);
     final initial = draftBinding(model, base, path, owners: owners);
-    final root = initial.rows == null ? model.get('/') : null;
+    var stale = false;
     bool stillCurrent() {
-      if (!mounted ||
+      if (stale ||
+          !mounted ||
           surface.isDisposed ||
           widget.node.disposed ||
           !identical(owner, widget.node.context) ||
           model.get(path) != binding.value) {
         return false;
       }
-      // The resolved value alone cannot identify a row after a reorder.
-      // Oversized snapshots are usable only while the root is unchanged.
-      if (initial.rows == null) return identical(root, model.get('/'));
-      final next = draftBinding(model, base, path, owners: owners);
+      if (initial.rows == null) return true;
+      final next = draftBinding(
+        model,
+        base,
+        path,
+        owners: owners,
+        opened: initial,
+      );
       return next.present == initial.present &&
           sameDraftRows(next.rows, initial.rows);
     }
 
     final clock = _clock(widget.props);
     if (clock.hasEmptyRange) return;
-    final current = clock.initial ?? DateTime.now();
-    var day = current;
-    if (clock.date) {
-      final first = DateUtils.dateOnly(clock.firstDay ?? DateTime(1));
-      final last = DateUtils.dateOnly(clock.lastDay ?? DateTime(9999, 12, 31));
-      final today = DateUtils.dateOnly(current);
-      final selected = await _show<DateTime>(
-        DatePickerDialog(
-          firstDate: first,
-          lastDate: last,
-          initialDate: today.isBefore(first)
-              ? first
-              : today.isAfter(last)
-              ? last
-              : today,
-        ),
-      );
-      if (selected == null || !stillCurrent()) return;
-      day = selected;
-    }
-    TimeOfDay? time;
-    if (clock.time) {
-      time = await _show<TimeOfDay>(
-        TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
-      );
-      if (time == null || !stillCurrent()) return;
-    }
+    // A row can disappear and return while a dialog is open. Once the
+    // owner changes, the result stays stale even if the original returns.
+    final stopWatching = watchDraftVersion(model, () {
+      stale = initial.rows == null || !stillCurrent();
+    });
     try {
+      final current = clock.initial ?? DateTime.now();
+      var day = current;
+      if (clock.date) {
+        final first = DateUtils.dateOnly(clock.firstDay ?? DateTime(1));
+        final last = DateUtils.dateOnly(
+          clock.lastDay ?? DateTime(9999, 12, 31),
+        );
+        final today = DateUtils.dateOnly(current);
+        final selected = await _show<DateTime>(
+          DatePickerDialog(
+            firstDate: first,
+            lastDate: last,
+            initialDate: today.isBefore(first)
+                ? first
+                : today.isAfter(last)
+                ? last
+                : today,
+          ),
+        );
+        if (selected == null || !stillCurrent()) return;
+        day = selected;
+      }
+      TimeOfDay? time;
+      if (clock.time) {
+        time = await _show<TimeOfDay>(
+          TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
+        );
+        if (time == null || !stillCurrent()) return;
+      }
       final value = _clock(widget.props)
           .combine(day, time?.hour ?? 0, time?.minute ?? 0);
       if (value != null) widget.props.writable('value')?.set(value);
@@ -133,6 +146,8 @@ class _WallTimeInputState extends State<WallTimeInput> {
           path: error.path,
         ),
       );
+    } finally {
+      stopWatching();
     }
   }
 
