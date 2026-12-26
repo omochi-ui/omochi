@@ -238,14 +238,14 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
+      const edge = { target, owners, template: id, binding: path };
       // Local rows are client-owned. A single representative preserves
       // absolute bindings without guessing their current count.
       if (prefix === '/$local' || prefix.startsWith('/$local/')) {
-        pending.push([target, '/$local', owners]);
+        mount(edge, prefix + '/0');
         continue;
       }
       const targets = templates.get(prefix) ?? [];
-      const edge = { target, owners, template: id, binding: path };
       targets.push(edge);
       templates.set(prefix, targets);
       for (const row of newRows.get(prefix) ?? []) visitRow(edge, row);
@@ -415,7 +415,6 @@ function finishInputs(
     )
       writes.add(parent);
   }
-  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
   let count = 0,
     size = 0;
   const encoder = new TextEncoder();
@@ -427,8 +426,10 @@ function finishInputs(
   for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
     for (const path of paths.keys()) {
       if (submitsPath(writes, path)) paths.delete(path);
-      else charge(path);
     }
+  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
+  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+    for (const path of paths.keys()) charge(path);
   for (const chains of inputs.owners.values())
     for (const chain of chains.values())
       for (const { row, template, binding } of chain) {
@@ -603,6 +604,7 @@ export class Reconciler {
           ...Object.keys(declaration.locals),
         ]),
       ].sort(this.version === '1.0' ? compareKeys : undefined);
+      const resets = new Set<string>();
       for (const key of localKeys) {
         const before = Object.hasOwn(previous.locals, key)
           ? previous.locals[key]
@@ -611,10 +613,14 @@ export class Reconciler {
           ? declaration.locals[key]
           : undefined;
         const path = `/$local/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
-        if (!after) messages.push(wire.data(path));
-        else if (!before || !equal(before.resetKey, after.resetKey))
-          messages.push(wire.data(path, clone(after.initial)));
+        if (after && before && equal(before.resetKey, after.resetKey)) continue;
+        messages.push(
+          after ? wire.data(path, clone(after.initial)) : wire.data(path),
+        );
+        resets.add(path);
       }
+      if (resets.size)
+        pruneOwners(inputs, ({ row }) => submitsPath(resets, row));
     }
 
     this.surfaces.set(surfaceId, {

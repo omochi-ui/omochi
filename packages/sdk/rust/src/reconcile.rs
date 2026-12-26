@@ -186,6 +186,7 @@ impl Reconciler {
                 .chain(declaration.locals.keys())
                 .cloned()
                 .collect();
+            let mut resets = BTreeSet::new();
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
@@ -197,6 +198,12 @@ impl Reconciler {
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
                 messages.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
+                resets.insert(path);
+            }
+            if !resets.is_empty() {
+                protection
+                    .inputs
+                    .prune_owners(|owner| submits_path(&resets, &owner.row));
             }
         } else {
             let values: Vec<_> = component_values
@@ -683,18 +690,18 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
-            // Local rows can be client-created. Use one representative so
-            // absolute bindings remain reachable without assuming a count.
-            if prefix == "/$local" || prefix.starts_with("/$local/") {
-                pending.push((target.as_str(), "/$local".to_owned(), owners.clone()));
-                continue;
-            }
             let edge = Template {
                 template: id,
                 binding: path,
                 target,
                 owners: owners.clone(),
             };
+            // Local rows can be client-created. Use one representative so
+            // absolute bindings remain reachable without assuming a count.
+            if prefix == "/$local" || prefix.starts_with("/$local/") {
+                pending.push(edge.occurrence(format!("{prefix}/0")));
+                continue;
+            }
             for row in new_rows.get(&prefix).into_iter().flatten() {
                 edge.visit_row(&mut bindings, &mut pending, row);
             }

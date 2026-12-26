@@ -115,7 +115,7 @@ export function orderRows(
     return { index, keys };
   });
   // Two rows with different untouched fields can never collide.
-  // Search each group separately, preserving the slots of unrelated writes.
+  // Search each group separately, then merge in declaration order.
   const changed = new Set<string | undefined>(ops.map((op) => op.keys[0]));
   const groups = new Map<string | undefined, number[]>();
   let group: number[] = [];
@@ -200,7 +200,7 @@ export function orderRows(
     failed.add(mask);
     return false;
   }
-  const result = changes.slice();
+  const result = changes.map((change, rank) => ({ change, rank }));
   for (active of groups.values()) {
     failed.clear();
     order.length = 0;
@@ -215,9 +215,14 @@ export function orderRows(
     }
     if (order.length !== active.length)
       throw new DeclarationError('ambiguous intermediate array rows');
+    // A write waits only for earlier writes in its group. Stable sorting
+    // by their greatest original index merges all available heads in order.
+    let rank = 0;
     active.forEach((slot, i) => {
-      result[slot] = changes[order[i]!]!;
+      const op = order[i]!;
+      rank = Math.max(rank, op);
+      result[slot] = { change: changes[op]!, rank };
     });
   }
-  return result;
+  return result.sort((a, b) => a.rank - b.rank).map(({ change }) => change);
 }

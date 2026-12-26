@@ -222,8 +222,7 @@ pub(super) fn order_rows(
             nested,
         });
     }
-    // Rows with different untouched fields can never collide. Keep
-    // unrelated writes in their original slots across group boundaries.
+    // Rows with different untouched fields can never collide.
     let changed: HashSet<_> = ops.iter().filter_map(|op| op.keys.first()).collect();
     let whole = ops.iter().any(|op| op.keys.is_empty());
     let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
@@ -271,7 +270,7 @@ pub(super) fn order_rows(
     for i in 0..before.len() {
         plan.register(i);
     }
-    let mut order: Vec<usize> = (0..changes.len()).collect();
+    let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
     for group in groups.into_values() {
         plan.order.clear();
         plan.active = group;
@@ -294,13 +293,18 @@ pub(super) fn order_rows(
                 "ambiguous intermediate array rows".into(),
             ));
         }
+        // A stable sort by the greatest prerequisite index merges the
+        // available group heads in declaration order.
+        let mut rank = 0;
         for (&slot, &op) in plan.active.iter().zip(&plan.order) {
-            order[slot] = op;
+            rank = rank.max(op);
+            order[slot] = (rank, op);
         }
     }
+    order.sort_by_key(|&(rank, _)| rank);
     let mut changes: Vec<_> = changes.into_iter().map(Some).collect();
     Ok(order
         .into_iter()
-        .map(|i| changes[i].take().unwrap())
+        .map(|(_, i)| changes[i].take().unwrap())
         .collect())
 }

@@ -878,7 +878,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
     for (let i = 0; i < c.loading; i++) {
       previous = {
         ...previous,
-        root: {
+        root: c.viaRoot ?? {
           key: 'root',
           component: 'Text',
           props: { text: 'Loading ' + i },

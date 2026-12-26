@@ -30,6 +30,20 @@ class _Owner(NamedTuple):
 _Chain = tuple[_Owner, ...]
 
 
+class _Template(NamedTuple):
+    target: str
+    owners: _Chain
+    template: str
+    binding: str
+
+    def occurrence(self, row: str) -> tuple[str, str, _Chain]:
+        return (
+            self.target,
+            row,
+            self.owners + (_Owner(self.template, self.binding, row),),
+        )
+
+
 @dataclass(slots=True)
 class _InputHistory:
     # Possible writes, never user values. A sparse write to index n
@@ -125,18 +139,16 @@ def _bindings(
     # A picker or a write below a collection can populate it. Visit
     # its templates whether we found the template or the input first.
     created: set[str] = set()
-    templates: dict[str, list[tuple[str, _Chain, str, str]]] = {}
+    templates: dict[str, list[_Template]] = {}
     new_rows: dict[str, set[str]] = {}
     # The encoder records ordinary and template edges, including custom slots.
     pending: list[tuple[str, str, _Chain]] = [("root", "", ())]
     visited: set[tuple[str, str, _Chain]] = set()
 
-    def visit_row(
-        target: str, row: str, owners: _Chain, template: str, binding: str
-    ) -> None:
+    def visit_row(edge: _Template, row: str) -> None:
         paths.add(row)
         created.add(row)
-        pending.append((target, row, owners + (_Owner(template, binding, row),)))
+        pending.append(edge.occurrence(row))
 
     def mark_row(collection: str, row: str) -> None:
         created.add(row)
@@ -144,8 +156,8 @@ def _bindings(
         if row in extra:
             return
         extra.add(row)
-        for target, owners, template, binding in templates.get(collection, []):
-            visit_row(target, row, owners, template, binding)
+        for edge in templates.get(collection, []):
+            visit_row(edge, row)
 
     # A confirmation list may outlive the editor that introduced the row.
     for row in inherited:
@@ -211,26 +223,27 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
+            edge = _Template(target, owners, key, path)
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
-                pending.append((target, "/$local", owners))
+                pending.append(edge.occurrence(prefix + "/0"))
                 continue
-            templates.setdefault(prefix, []).append((target, owners, key, path))
+            templates.setdefault(prefix, []).append(edge)
             for row in new_rows.get(prefix, set()):
-                visit_row(target, row, owners, key, path)
+                visit_row(edge, row)
             rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 for i in range(len(rows)):
                     row = f"{prefix}/{i}"
-                    pending.append((target, row, owners + (_Owner(key, path, row),)))
+                    pending.append(edge.occurrence(row))
             elif isinstance(rows, dict):
                 for name in rows:
                     if not name:
                         continue
                     segment = name.replace("~", "~0").replace("/", "~1")
                     row = f"{prefix}/{segment}"
-                    pending.append((target, row, owners + (_Owner(key, path, row),)))
+                    pending.append(edge.occurrence(row))
     return paths, submitted, created
 
 
@@ -364,7 +377,6 @@ def _finish_inputs(
                 or row_id({"id": value}) is not ...
             ):
                 writes.add(parent)
-    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
     count = size = 0
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
         for path in list(paths):
@@ -373,9 +385,10 @@ def _finish_inputs(
                     del paths[path]
                 else:
                     paths.remove(path)
-            else:
-                count += 1
-                size += len(path.encode())
+    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
+    for paths in (inputs.paths, inputs.rows, inputs.ranges):
+        count += len(paths)
+        size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
         for chain in chains:
             for owner in chain:
@@ -527,6 +540,7 @@ class Reconciler:
                 if path in protected:
                     raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
+            resets: set[str] = set()
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)
                 after = declaration.locals.get(key)
@@ -539,6 +553,13 @@ class Reconciler:
                     messages.append(wire.data(path, True, deepcopy(after["initial"])))
                 elif after is None:
                     messages.append(wire.data(path, False, None))
+                else:
+                    continue
+                resets.add(path)
+            if resets:
+                protection.inputs.prune_owners(
+                    lambda owner: _submits_path(resets, owner.row)
+                )
 
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,

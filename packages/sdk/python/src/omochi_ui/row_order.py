@@ -175,7 +175,7 @@ def order_rows(
         failed.add(mask)
         return False
 
-    result = changes.copy()
+    result = list(enumerate(changes))
     for active in groups.values():
         order.clear()
         failed.clear()
@@ -191,6 +191,10 @@ def order_rows(
                 pending = blocked[::-1]
         if len(order) != len(active):
             raise DeclarationError("ambiguous intermediate array rows")
+        # Merge available group heads by original index. Stable sorting
+        # keeps each dependent write behind its last prerequisite.
+        rank = 0
         for slot, op in zip(active, order, strict=True):
-            result[slot] = changes[op]
-    return result
+            rank = max(rank, op)
+            result[slot] = (rank, changes[op])
+    return [change for _, change in sorted(result, key=lambda entry: entry[0])]

@@ -753,7 +753,9 @@ class WireTests(unittest.TestCase):
                 for i in range(c["loading"]):
                     previous = replace(
                         previous,
-                        root=Node("root", "Text", {"text": f"Loading {i}"}),
+                        root=node(c["viaRoot"])
+                        if "viaRoot" in c
+                        else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
                     )
                     r.render(previous)
