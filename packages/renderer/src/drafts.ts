@@ -29,6 +29,10 @@ function pointer(path: string) {
     .join('');
 }
 
+function parentPath(path: string) {
+  return path.slice(0, path.lastIndexOf('/'));
+}
+
 function covers(parent: string, path: string) {
   return path === parent || path.startsWith(parent + '/');
 }
@@ -47,7 +51,7 @@ function affectedPath(
   if (update === '/$local/id' || !update.endsWith('/id')) return update;
   const id = recordId(before.get(update));
   return id !== recordId(value) || id !== recordId(live.get(update))
-    ? update.slice(0, update.lastIndexOf('/'))
+    ? parentPath(update)
     : update;
 }
 
@@ -70,21 +74,21 @@ function foreignInput(
   edits: Map<string, Draft>,
 ) {
   if (!edits.size || !reads.length) return false;
-  const rows = new Set<string>();
+  const rows: string[] = [];
   for (let c: DataContext | undefined = context; c; c = c.parent)
-    if (c.path !== '/') rows.add(pointer(c.path));
-  if (!rows.size) return false;
+    if (c.path !== '/' && c.path !== c.parent?.path) rows.push(pointer(c.path));
+  if (!rows.length) return false;
+  rows.reverse();
   for (const read of reads) {
     const path = pointer(context.resolvePath(read));
     for (const [key, edit] of edits) {
       if (!covers(path, key) && !covers(key, path)) continue;
-      for (const { row } of edit.owners) {
-        if (rows.has(row)) continue;
-        const list = row.slice(0, row.lastIndexOf('/'));
-        for (const other of rows) {
-          if (other.slice(0, other.lastIndexOf('/')) !== list) continue;
-          if (!covers(path, list) || !covers(row, key)) return true;
-        }
+      for (const [index, { row }] of edit.owners.entries()) {
+        const reader = rows[index];
+        if (reader === undefined || reader === row) continue;
+        // A whole-list save carries each input under its own row.
+        if (!covers(path, reader) || !covers(path, row) || !covers(row, key))
+          return true;
       }
     }
   }
@@ -174,11 +178,7 @@ function projectRemaining(
           if (next === undefined) return true;
           // The old list may still have a server row at this index. Compare
           // the row supplied by the removed draft before accepting it.
-          for (
-            let parent = row;
-            ;
-            parent = parent.slice(0, parent.lastIndexOf('/'))
-          ) {
+          for (let parent = row; ; parent = parentPath(parent)) {
             const old = previous.get(parent);
             if (old && !edits.has(parent))
               return !equal(lookup(old.value, row.slice(parent.length)), next);
@@ -365,8 +365,7 @@ class SurfaceDrafts {
     };
   }
 
-  changed(components: readonly { id: string; children?: unknown }[]) {
-    this.version++;
+  planComponents(components: readonly { id: string; children?: unknown }[]) {
     if (!this.edits.size) return;
     const bindings = new Map<string, string>();
     for (const { id, children } of components)
@@ -391,10 +390,17 @@ class SurfaceDrafts {
     const projection = projectRemaining(this.base!, edits, this.edits);
     if (measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
-    const root = materializeJson(projection, 'literal');
-    this.publish(this.base, edits, () => {
+    return { root: materializeJson(projection, 'literal'), edits };
+  }
+
+  changed(plan?: { root: unknown; edits: Map<string, Draft> }) {
+    if (!plan) {
+      this.version++;
+      return;
+    }
+    this.publish(this.base, plan.edits, () => {
       this.installingRoot = true;
-      this.model.set('/', root);
+      this.model.set('/', plan.root);
       this.liveBytes = undefined;
     });
   }
@@ -540,7 +546,7 @@ class SurfaceDrafts {
     keys: JsonKeyPolicy,
     wrapperBytes: number,
     budget: RenderBudget | undefined,
-    apply: (root: unknown) => void,
+    apply: (root: unknown, reset: boolean) => void,
   ) {
     if (this.writing) throw new SessionFault('RenderError');
     const update = pointer(path);
@@ -567,7 +573,7 @@ class SurfaceDrafts {
       if (covers(affected, path)) return true;
       while (ambiguous.size && path) {
         if (ambiguous.has(path)) return true;
-        path = path.slice(0, path.lastIndexOf('/'));
+        path = parentPath(path);
       }
       return false;
     };
@@ -581,7 +587,7 @@ class SurfaceDrafts {
     for (const row of ambiguous) {
       let parent = row;
       while (parent) {
-        parent = parent.slice(0, parent.lastIndexOf('/'));
+        parent = parentPath(parent);
         if (edits.has(parent)) {
           restore.add(row);
           break;
@@ -620,7 +626,13 @@ class SurfaceDrafts {
       }
       this.publish(base, edits, () => {
         this.installingRoot = true;
-        apply(root);
+        apply(
+          root,
+          !update ||
+            ambiguous.size > 0 ||
+            Array.isArray(old.get(parentPath(update))) ||
+            Array.isArray(value),
+        );
         this.liveBytes = projected.byteSize;
         this.resetFields(fields);
       });

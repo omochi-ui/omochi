@@ -212,7 +212,7 @@ export function guardTemplateData<T extends ComponentApi>(
       const context = payload?.event?.context ?? payload?.context;
       const button =
         surface.componentsModel.get(id)?.properties.action?.event?.context?.[0]
-          ?.args?.button;
+          ?.args;
       if (
         !draftsFor(model).ready ||
         (context && !currentAction(context, button))

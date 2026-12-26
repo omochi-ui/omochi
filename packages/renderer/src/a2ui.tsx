@@ -32,6 +32,7 @@ import {
 } from '@a2ui/react/v0_9';
 import {
   MessageProcessor,
+  DataModel,
   ComponentModel,
   batchWrite,
   type A2uiMessage,
@@ -238,10 +239,18 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
                 surface,
                 update.components,
               );
+              const drafts = draftsFor(surface.dataModel);
+              const plan = drafts.planComponents(components);
+              if (plan)
+                validateExpansion(
+                  surface,
+                  components,
+                  () => new DataModel(plan.root as Record<string, unknown>),
+                );
               processor.processMessages([
                 { ...message, updateComponents: { ...update, components } },
               ]);
-              draftsFor(surface.dataModel).changed(components);
+              drafts.changed(plan);
             } else processor.processMessages([message]);
           } else if (
             'updateDataModel' in message &&
