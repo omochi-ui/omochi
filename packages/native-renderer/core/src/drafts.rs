@@ -299,18 +299,16 @@ impl Drafts {
         if scope.is_empty() || self.edits.is_empty() {
             return false;
         }
-        let foreign = |key: &str, edit: &Edit| {
-            !covers(&edit.scope, key) && !covers(&edit.scope, scope) && !covers(scope, &edit.scope)
-        };
+        let foreign = |edit: &Edit| !covers(&edit.scope, scope) && !covers(scope, &edit.scope);
         // A context may read a field, a member of it, or the whole form.
         std::iter::once(path)
             .chain(path.match_indices('/').map(|(end, _)| &path[..end]))
-            .any(|key| self.edits.get(key).is_some_and(|edit| foreign(key, edit)))
+            .any(|key| self.edits.get(key).is_some_and(foreign))
             || self
                 .edits
                 .range(format!("{path}/")..)
                 .take_while(|(key, _)| covers(path, key))
-                .any(|(key, edit)| foreign(key, edit))
+                .any(|(_, edit)| foreign(edit))
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {

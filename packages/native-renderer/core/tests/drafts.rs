@@ -514,15 +514,20 @@ fn remounted_and_nested_lists_release_hidden_inputs_before_rows_arrive() {
 
 #[test]
 fn only_the_owning_row_can_submit_a_shared_absolute_draft() {
-    for path in ["/form", "/form/selection"] {
+    for (field, path) in [
+        ("/form/selection", "/form"),
+        ("/form/selection", "/form/selection"),
+        ("/items/0/selection", "/items/0/selection"),
+        ("/items/0/selection", "/items/0"),
+    ] {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
             "surfaceId":"main","catalogId":BASIC_CATALOG,
-            "dataModel":{"items":[{"id":"A"},{"id":"B"}],"form":{"selection":"initial"}},
+            "dataModel":{"items":[{"id":"A","selection":"initial"},{"id":"B"}],"form":{"selection":"initial"}},
             "components":[
                 {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
                 {"id":"row","component":"Column","children":["field","save"]},
-                {"id":"field","component":"TextField","label":"Selection","value":{"@path":"/form/selection"}},
+                {"id":"field","component":"TextField","label":"Selection","value":{"@path":field}},
                 {"component":"Button","id":"save","child":"label","action":{"event":{
                     "name":"save","context":{"id":{"@path":"id"},"input":{"@path":path}}}}},
                 {"component":"Text","id":"label","text":"Save"}
@@ -537,9 +542,7 @@ fn only_the_owning_row_can_submit_a_shared_absolute_draft() {
         assert!(panel.activate_instance("main", &a[1].key).is_ok());
         assert!(!panel.tree("main").unwrap().children[1].children[1].enabled);
         assert!(panel.activate_instance("main", &b[1].key).is_err());
-        panel
-            .apply(&patch("/form/selection", json!("confirmed")))
-            .unwrap();
+        panel.apply(&patch(field, json!("confirmed"))).unwrap();
         assert!(panel.activate_instance("main", &b[1].key).is_ok());
     }
 }
