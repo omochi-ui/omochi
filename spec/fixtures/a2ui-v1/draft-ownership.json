@@ -1,0 +1,128 @@
+{
+  "surface": {
+    "components": [
+      {
+        "id": "root",
+        "component": "List",
+        "children": {
+          "componentId": "inner",
+          "path": "/orders"
+        }
+      },
+      {
+        "id": "inner",
+        "component": "List",
+        "children": {
+          "componentId": "row",
+          "path": "/options"
+        }
+      },
+      {
+        "id": "row",
+        "component": "Column",
+        "children": [
+          "field",
+          "save"
+        ]
+      },
+      {
+        "id": "field",
+        "component": "TextField",
+        "label": "Selection",
+        "value": {
+          "@path": "/selection"
+        }
+      },
+      {
+        "id": "save",
+        "component": "Button",
+        "child": "label",
+        "action": {
+          "event": {
+            "name": "save",
+            "context": {
+              "order": {
+                "@path": "/orders/0/id"
+              },
+              "option": {
+                "@path": "id"
+              },
+              "input": {
+                "@path": "/selection"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "label",
+        "component": "Text",
+        "text": "Save"
+      }
+    ],
+    "dataModel": {
+      "orders": [
+        {
+          "id": "A"
+        }
+      ],
+      "options": [
+        {
+          "id": "Red"
+        }
+      ],
+      "selection": "original",
+      "progress": 0
+    }
+  },
+  "edit": {
+    "id": "field",
+    "index": 0,
+    "value": "for A"
+  },
+  "click": {
+    "id": "save",
+    "index": 0
+  },
+  "cases": [
+    {
+      "name": "sibling",
+      "server": {
+        "path": "/progress",
+        "value": 1
+      },
+      "display": "for A",
+      "context": {
+        "order": "A",
+        "option": "Red",
+        "input": "for A"
+      }
+    },
+    {
+      "name": "inner",
+      "server": {
+        "path": "/options/0/id",
+        "value": "Blue"
+      },
+      "display": "original",
+      "context": {
+        "order": "A",
+        "option": "Blue",
+        "input": "original"
+      }
+    },
+    {
+      "name": "outer",
+      "server": {
+        "path": "/orders/0/id",
+        "value": "B"
+      },
+      "display": "original",
+      "context": {
+        "order": "B",
+        "option": "Red",
+        "input": "original"
+      }
+    }
+  ]
+}

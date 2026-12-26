@@ -43,6 +43,16 @@ for (const { steps } of fixture('draft-state'))
         version: '1.0',
         updateDataModel: { surfaceId: 'main', ...server },
       });
+const ownership = fixture('draft-ownership');
+validateBasicMessage({
+  version: '1.0',
+  createSurface: { surfaceId: 'main', catalogId: catalog.$id, ...ownership.surface },
+});
+for (const { server } of ownership.cases)
+  validateBasicMessage({
+    version: '1.0',
+    updateDataModel: { surfaceId: 'main', ...server },
+  });
 const basic = fixture('basic');
 const snapshot = fixture('snapshot');
 for (const message of [
