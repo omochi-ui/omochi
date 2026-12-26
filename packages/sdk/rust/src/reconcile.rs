@@ -138,7 +138,7 @@ impl Reconciler {
                     &old.selections,
                     &BTreeMap::new(),
                 );
-                let gaps = referenced_gap_rows(&old.paths, &before, &current);
+                let gaps = referenced_gap_rows(&old.paths, &before, &after, &current);
                 if !gaps.is_empty() {
                     // Resolve the actual editor paths so submissions of a parent object
                     // or a selected child use the same rules as declared rows.
@@ -466,11 +466,12 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     (index <= 10000).then_some((collection, index))
 }
 
-// Sparse writes mount editable null rows. Only revisit indices that a
-// live field or action refers to, regardless of the size of the gap.
+// Sparse writes mount editable null rows. Only revisit rows that a
+// live field or action can read.
 fn referenced_gap_rows(
     old: &BTreeSet<String>,
     data: &Value,
+    after: &Value,
     current: &Bindings,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut gaps: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
@@ -490,6 +491,22 @@ fn referenced_gap_rows(
     let mut referenced: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if gaps.is_empty() {
         return referenced;
+    }
+    // A submission of the entire list has no index. Check newly declared
+    // rows and use the last gap row to represent any still-absent suffix.
+    for (collection, gap) in &gaps {
+        if !current.submitted.contains(collection)
+            && !collection
+                .match_indices('/')
+                .any(|(i, _)| current.submitted.contains(&collection[..i]))
+        {
+            continue;
+        }
+        let paths = referenced.entry(collection.clone()).or_default();
+        paths.insert(format!("{collection}/{}", gap.end - 1));
+        if let Some(rows) = after.pointer(collection).and_then(Value::as_array) {
+            paths.extend((gap.start..gap.end.min(rows.len())).map(|i| format!("{collection}/{i}")));
+        }
     }
     for field in current.paths.iter().chain(&current.submitted) {
         let ends = field

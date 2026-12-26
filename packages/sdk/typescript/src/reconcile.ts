@@ -223,11 +223,12 @@ function arrayRow(path: string) {
   return { collection: path.slice(0, last), index: Number(key) };
 }
 
-// Sparse writes mount editable null rows. Only revisit indices that a
-// live field or action refers to, regardless of the size of the gap.
+// Sparse writes mount editable null rows. Only revisit rows that a
+// live field or action can read.
 function referencedGapRows(
   old: Set<string>,
   data: JsonObject,
+  after: JsonObject,
   current: ReturnType<typeof inputPaths>,
 ) {
   const gaps = new Map<string, { start: number; end: number }>();
@@ -243,6 +244,22 @@ function referencedGapRows(
   }
   const referenced = new Map<string, Set<string>>();
   if (!gaps.size) return referenced;
+  // A submission of the entire list has no index. Check newly declared
+  // rows and use the last gap row to represent any still-absent suffix.
+  for (const [collection, { start, end }] of gaps) {
+    if (
+      !current.submitted.has('') &&
+      !current.submitted.has(collection) &&
+      !ancestorsOf(collection).some((p) => current.submitted.has(p))
+    )
+      continue;
+    const rows = new Set([collection + '/' + (end - 1)]);
+    const next = lookup(after, collection);
+    if (Array.isArray(next))
+      for (let i = start; i < Math.min(next.length, end); i++)
+        rows.add(collection + '/' + i);
+    referenced.set(collection, rows);
+  }
   for (const field of [...current.paths, ...current.submitted]) {
     for (const path of [...ancestorsOf(field), field]) {
       const row = arrayRow(path);
@@ -278,7 +295,7 @@ function draftParents(
       prior.delete(path);
   const current = inputPaths(components, scopes, data, prior);
   for (const path of current.selections) selections.add(path);
-  const gaps = referencedGapRows(old, previous.data, current);
+  const gaps = referencedGapRows(old, previous.data, data, current);
   if (gaps.size) {
     // Resolve the actual editor paths so submissions of a parent object
     // or a selected child use the same rules as declared rows.
