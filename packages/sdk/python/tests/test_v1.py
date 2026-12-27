@@ -2,13 +2,20 @@ import json
 import unittest
 from contextlib import ExitStack
 from copy import deepcopy
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, TypedDict
 
-from omochi_ui import BASIC_CATALOG, STANDARD_CATALOG, UI
+from omochi_ui import (
+    BASIC_CATALOG,
+    MERGE_OBJECTS_CAPABILITY,
+    STANDARD_CATALOG,
+    UI,
+    merge_objects,
+    schema,
+)
 from omochi_ui.catalog import Catalog
-from omochi_ui.errors import DeclarationError
+from omochi_ui.errors import CapabilityError, DeclarationError
 from omochi_ui.expression import Expr
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
@@ -53,22 +60,27 @@ class WireTests(unittest.TestCase):
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
         root = Node("root", "Column", {}, [Slot("/children", "list", children)])
         declaration = Declaration("main", "urn:test:catalog", root, {})
-        messages = Reconciler(version="1.0").render(
-            declaration,
-            (
-                ("Badge", "metadata", "literal"),
-                ("Badge", "targets.*", "child"),
-                ("Badge", "accessibility", "literal"),
-                ("Badge", "accessibility.label", "child"),
-                ("Badge", "checks", "literal"),
-                ("Badge", "panels.*.child", "child"),
-                ("Badge", "panels.*.title", "expression"),
-                ("Badge", "action.event.context", "fields"),
-                ("Badge", "children", "children"),
-                ("Badge", "dynamic", "expression"),
-                ("Badge", "catalogId", "literal"),
-            ),
+        r = Reconciler(version="1.0")
+        sites = (
+            ("Badge", "metadata", "literal"),
+            ("Badge", "targets.*", "child"),
+            ("Badge", "accessibility", "literal"),
+            ("Badge", "accessibility.label", "child"),
+            ("Badge", "checks", "literal"),
+            ("Badge", "panels.*.child", "child"),
+            ("Badge", "panels.*.title", "expression"),
+            ("Badge", "action.event.context", "fields"),
+            ("Badge", "children", "children"),
+            ("Badge", "dynamic", "expression"),
+            ("Badge", "catalogId", "literal"),
         )
+        messages = r.render(declaration, sites)
+        for props in custom["invalidProps"]:
+            children[1].props = props
+            with self.assertRaises(DeclarationError):
+                r.render(declaration, sites)
+        children[1].props = custom["props"]
+        self.assertEqual(r.render(declaration, sites), [])
         self.assertEqual(
             messages[1]["updateComponents"]["components"][1], custom["expected"]
         )
@@ -250,6 +262,23 @@ class WireTests(unittest.TestCase):
             checks[0]["condition"]["args"], {"value": {"@path": "/$local/name"}}
         )
         self.assertEqual(r.render(declaration), [])
+
+    def test_check_merges_require_capability_and_preserve_message(self) -> None:
+        class Copy(StrEnum):
+            MISSING = "Name required"
+
+        result = schema.object_({"valid": schema.boolean()})
+        merge = merge_objects(result, result.input({"valid": False}))
+        for condition in (merge, {"call": "required", "args": {"value": merge}}):
+            ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+            rule: Any = {"condition": condition, "message": Copy.MISSING}
+            ui.text_field("name", label="Name", checks=[rule])
+            declaration = ui.build()
+            with self.assertRaises(CapabilityError):
+                Reconciler(version="1.0").render(declaration)
+            r = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
+            field = r.render(declaration)[1]["updateComponents"]["components"][0]
+            self.assertEqual(field["@checks"][0]["message"], "Name required")
 
     def test_raw_check_arguments_are_validated_before_reconciliation(self) -> None:
         args: dict[str, Any] = {"value": object()}

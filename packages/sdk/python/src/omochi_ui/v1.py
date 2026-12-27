@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Container
 from copy import deepcopy
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
@@ -337,12 +338,18 @@ class IndexScope:
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
-    # An ordinary child ID can alias a template node. Follow all paths
-    # from root that never cross a template edge, visiting each ID once.
-    for scope in scopes.values():
-        for ref in (*scope.children, *scope.templates):
-            if ref not in scopes:
-                raise DeclarationError("undefined child reference " + ref)
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for key, scope in scopes.items():
+        graph.add(key, *scope.children, *scope.templates)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise DeclarationError("cyclic child reference") from exc
+    # References without definitions have no dependencies of their own.
+    for key in graph.get_ready():
+        if key not in scopes:
+            raise DeclarationError("undefined child reference " + key)
+    # Only ordinary child paths from root lack a template index.
     pending = ["root"]
     visited: set[str] = set()
     while pending:
@@ -362,10 +369,18 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
 
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
-        if value.get("@call") == "@index":
-            scope.uses_index = True
-        if "@call" in value and value.get("catalogId", catalog) != catalog:
-            raise DeclarationError("function catalog mismatch")
+        if "@call" in value:
+            if value.get("catalogId", catalog) != catalog:
+                raise DeclarationError("function catalog mismatch")
+            if value["@call"] == "@index" and "catalogId" not in value:
+                scope.uses_index = True
+            elif not IDENTIFIER.fullmatch(value["@call"]):
+                raise DeclarationError("invalid function name")
+            if any(
+                not isinstance(k, str) or not IDENTIFIER.fullmatch(k)
+                for k in value.get("args", {})
+            ):
+                raise DeclarationError("invalid argument name")
         if catalog == BASIC_V1 and value.get("@call") == "regex":
             args = value.get("args")
             if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
