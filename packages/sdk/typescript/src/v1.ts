@@ -141,6 +141,7 @@ const common = new Set([
 ]);
 export interface IndexScope {
   usesIndex: boolean;
+  rejectsRootCheck?: boolean;
   children: string[];
   templates: string[];
 }
@@ -164,6 +165,8 @@ export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
     visited.add(id);
     if (scope.usesIndex)
       throw new DeclarationError('@index outside a template');
+    if (scope.rejectsRootCheck)
+      throw new DeclarationError('invalid root check condition');
     for (const child of scope.children) pending.push(child);
   }
 }
@@ -193,13 +196,23 @@ function validateCalls(
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 
-function validateCheckCall(value: JsonValue, catalog: string): void {
+function validateCheckCall(
+  value: JsonValue,
+  catalog: string,
+  scope: IndexScope,
+): void {
   if (
     record(value) &&
     (value['@call'] === '@index' ||
       (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
   )
     throw new DeclarationError('invalid check condition return type');
+  if (
+    catalog === BASIC_V1 &&
+    record(value) &&
+    isNonConditionCall(value['@call'], value.args, true)
+  )
+    scope.rejectsRootCheck = true;
 }
 
 export function properties(
@@ -269,7 +282,7 @@ export function properties(
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'))
       )
-        validateCheckCall(result, catalog);
+        validateCheckCall(result, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
     }
@@ -411,8 +424,30 @@ export function basic(component: string, props: JsonObject): void {
       delete props.validationRegexp;
     }
   }
-  delete props.isValid;
-  delete props.validationErrors;
+  if ('isValid' in props || 'validationErrors' in props) {
+    const { validationErrors: errors = [] } = props;
+    if (props['@checks'] === undefined) props['@checks'] = [];
+    const checks = props['@checks'];
+    if (
+      !Array.isArray(errors) ||
+      Array.from(errors).some((error) => typeof error !== 'string') ||
+      !Array.isArray(checks)
+    )
+      throw new DeclarationError(
+        'invalid validationErrors, use checks instead',
+      );
+    const { isValid: valid = errors.length === 0 } = props;
+    if (typeof valid !== 'boolean' || (valid && errors.length))
+      throw new DeclarationError(
+        'invalid isValid/validationErrors, use checks instead',
+      );
+    const condition = { '@call': 'not', args: { value: !valid } };
+    if (errors.length)
+      for (const message of errors) checks.push({ condition, message });
+    else checks.push({ condition });
+    delete props.isValid;
+    delete props.validationErrors;
+  }
 
   if (
     '@checks' in props &&

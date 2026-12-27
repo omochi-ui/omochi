@@ -91,7 +91,18 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
   };
   const r = new Reconciler([], '1.0');
   assert.deepEqual(r.render(declaration), initialMessages);
-  for (const patch of fixture('invalid').declarations) {
+  const invalid = fixture('invalid');
+  const field = fixture('catalog').find(
+    (c: { patterns?: string[] }) => c.patterns,
+  ).root;
+  for (const patch of [
+    ...invalid.declarations,
+    ...invalid.patterns.map((validationRegexp: string) => ({
+      ...field,
+      slots: [],
+      props: { ...field.props, validationRegexp },
+    })),
+  ]) {
     const bad = structuredClone(declaration);
     Object.assign(patch.data || patch.locals ? bad : bad.root, patch);
     assert.throws(() => r.render(bad));
@@ -119,10 +130,15 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
 });
 
 test('1.0 Basic Catalog maps headings, template references and checks', () => {
-  for (const { root, expected } of [
-    ...fixture('catalog'),
-    fixture('basic').voidAction,
-  ]) {
+  const cases = fixture('catalog');
+  const field = cases.find((c: { patterns?: string[] }) => c.patterns);
+  for (const pattern of field.patterns) {
+    const copy = structuredClone(field);
+    copy.root.props.validationRegexp = pattern;
+    copy.expected[0]['@checks'][0].condition.args.pattern = pattern;
+    cases.push(copy);
+  }
+  for (const { root, expected } of [...cases, fixture('basic').voidAction]) {
     const { declaration } = fixture('basic');
     const messages = new Reconciler([], '1.0').render({ ...declaration, root });
     assert.deepEqual(messages[1]!.updateComponents, {
@@ -388,18 +404,33 @@ test('a missing slot index is rejected before a JSON round trip or diff commit',
     snapshot.apply(message);
   assert.deepEqual(render(0), []);
   const replay = snapshot.messages();
-  const children: string[] = [];
-  children[1] = 'x61';
-  assert.throws(() =>
-    snapshot.apply({
-      version: '1.0',
-      updateComponents: {
-        surfaceId: 'main',
-        components: [{ id: 'root', component: 'Column', children }],
-      },
-    }),
-  );
-  assert.deepEqual(snapshot.messages(), replay);
+  const choice = { component: 'ChoicePicker', value: [], options: [] };
+  const field = { component: 'TextField', label: 'Name', value: '' };
+  const sparse: Record<string, JsonValue>[] = [
+    { component: 'Column', children: Array(1) },
+    { component: 'Tabs', tabs: Array(1) },
+    { ...field, '@checks': Array(1) },
+    {
+      ...field,
+      '@checks': [
+        { condition: { '@call': 'and', args: { values: Array(2) } } },
+      ],
+    },
+    { ...choice, options: Array(1) },
+    { ...choice, value: Array(1) },
+  ];
+  for (const node of sparse) {
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'main',
+          components: [{ id: 'root', ...node }],
+        },
+      }),
+    );
+    assert.deepEqual(snapshot.messages(), replay);
+  }
 });
 
 test('a rejected Basic declaration leaves the pending data change for retry', () => {
@@ -853,11 +884,15 @@ test('reject combined path and value depth before committing siblings', () => {
   );
 });
 
-test('each common-field negative case admits its corrected control', () => {
+test('create and update admit a valid common-field control', () => {
+  const tested = new Set<string>();
   for (const message of fixture('invalid').state) {
     const body = message.createSurface ?? message.updateComponents;
     const node = body?.components?.[1];
     if (node?.component !== 'TextField' || node.id !== 'bad') continue;
+    const kind = message.createSurface ? 'create' : 'update';
+    if (tested.has(kind)) continue;
+    tested.add(kind);
     const snapshot = new A2uiSnapshot();
     snapshot.apply(fixture('snapshot').messages[0]);
     body.components[1] = {
@@ -870,4 +905,5 @@ test('each common-field negative case admits its corrected control', () => {
     };
     snapshot.apply(message);
   }
+  assert.deepEqual(tested, new Set(['create', 'update']));
 });

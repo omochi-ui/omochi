@@ -19,6 +19,56 @@ impl Expression {
     }
 }
 
+// Possible non-null JSON shapes. Nullability is tracked separately so it
+// cannot make two otherwise disjoint wire conversions overlap.
+pub(super) type Kinds = u8;
+const OBJECT: Kinds = 1;
+const ARRAY: Kinds = 2;
+const STRING: Kinds = 4;
+const NUMBER: Kinds = 8;
+const BOOLEAN: Kinds = 16;
+pub(super) const ALL: Kinds = OBJECT | ARRAY | STRING | NUMBER | BOOLEAN;
+
+fn layer_kinds(schema: &Value) -> Kinds {
+    if schema.get("if").is_some() || schema.get("then").is_some() {
+        return ALL;
+    }
+    let explicit = match schema["type"].as_str() {
+        Some("object") => OBJECT,
+        Some("array") => ARRAY,
+        Some("string") => STRING,
+        Some("integer" | "number") => NUMBER,
+        Some("boolean") => BOOLEAN,
+        Some("null") => 0,
+        _ => ALL,
+    };
+    let common = match schema["$ref"].as_str().and_then(common_name) {
+        Some("ComponentId" | "Child") => STRING,
+        Some("ChildList" | "DynamicStringList") => ARRAY | OBJECT,
+        Some(
+            "DataBinding" | "FunctionCall" | "AccessibilityAttributes" | "CheckRule" | "Action",
+        ) => OBJECT,
+        Some("DynamicString") => STRING | OBJECT,
+        Some("DynamicNumber") => NUMBER | OBJECT,
+        Some("DynamicBoolean") => BOOLEAN | OBJECT,
+        _ => ALL,
+    };
+    let values = schema["enum"].as_array().map_or(ALL, |values| {
+        values.iter().fold(0, |kinds, value| {
+            kinds
+                | match value {
+                    Value::Null => 0,
+                    Value::String(_) => STRING,
+                    Value::Number(_) => NUMBER,
+                    Value::Bool(_) => BOOLEAN,
+                    Value::Object(_) => OBJECT,
+                    Value::Array(_) => ARRAY,
+                }
+        })
+    });
+    explicit & common & values
+}
+
 fn admits_null(schema: &Value) -> bool {
     if schema.get("if").is_some() || schema.get("then").is_some() {
         return true;
@@ -91,35 +141,41 @@ impl<'a> Constraints<'a> {
         }
     }
 
-    fn kind(&self) -> Option<&'a str> {
-        self.layers.iter().find_map(|schema| known_type(schema))
-    }
-
-    // A type constraint on a value applies to every alternative at this
-    // position, including literals wrapped in nested applicators.
-    pub(super) fn applies_to(&self, kind: Option<&str>) -> bool {
-        if kind != Some("object") {
-            return true;
+    pub(super) fn kinds(&self) -> Kinds {
+        let mut kinds = self
+            .layers
+            .iter()
+            .fold(ALL, |mask, s| mask & layer_kinds(s));
+        for (_, branches) in &self.alternatives {
+            kinds &= branches.iter().fold(0, |mask, (_, b)| mask | b.kinds());
         }
-        self.kind().is_none_or(|kind| kind == "object")
-            && self.layers.iter().all(|layer| {
-                layer["enum"]
-                    .as_array()
-                    .is_none_or(|values| values.iter().any(Value::is_object))
-            })
-            && self
-                .alternatives
-                .iter()
-                .all(|(_, branches)| branches.iter().any(|(_, branch)| branch.applies_to(kind)))
+        kinds
     }
 
-    fn expression(&self, inherited: Option<&str>) -> Option<Expression> {
-        let kind = self.kind().or(inherited);
+    pub(super) fn binding(&self, kinds: Kinds) -> bool {
+        self.expression(kinds) == Some(Expression::Binding)
+    }
+
+    fn expression(&self, inherited: Kinds) -> Option<Expression> {
+        let kind = self.kinds() & inherited;
         self.layers
             .iter()
             .find_map(|s| match s["$ref"].as_str().and_then(common_name) {
                 Some("DataBinding") => Some(Expression::Binding),
                 Some("FunctionCall") => Some(Expression::Call),
+                Some(
+                    "DynamicString" | "DynamicNumber" | "DynamicBoolean" | "DynamicStringList",
+                ) if kind == OBJECT => Some(Expression::BindingOrCall),
+                Some("DynamicValue")
+                    if kind == OBJECT
+                        && self.layers.iter().any(|s| {
+                            s["required"].as_array().is_some_and(|keys| {
+                                keys.iter().any(|key| key == "@path" || key == "@call")
+                            })
+                        }) =>
+                {
+                    Some(Expression::BindingOrCall)
+                }
                 _ => None,
             })
             .or_else(|| {
@@ -129,7 +185,7 @@ impl<'a> Constraints<'a> {
                     // binding and call branches use distinct SDK keys.
                     let mut roles = branches
                         .iter()
-                        .filter(|(_, branch)| branch.applies_to(kind))
+                        .filter(|(_, branch)| branch.kinds() & kind != 0)
                         .map(|(_, branch)| branch.expression(kind));
                     let first = roles.next()??;
                     roles.try_fold(first, |role, next| {
@@ -151,10 +207,13 @@ impl<'a> Constraints<'a> {
         for (keyword, choices) in &self.alternatives {
             let projected: Rc<[_]> = choices
                 .iter()
-                .filter(|(_, branch)| match (position, branch.kind()) {
-                    (_, None) => true,
-                    (Position::Item, Some(kind)) => kind == "array",
-                    (_, Some(kind)) => kind == "object",
+                .filter(|(_, branch)| {
+                    let container = if matches!(position, Position::Item) {
+                        ARRAY
+                    } else {
+                        OBJECT
+                    };
+                    branch.kinds() & container != 0
                 })
                 .map(|(schema, branch)| (*schema, branch.child(position)))
                 .collect();
@@ -170,11 +229,11 @@ impl<'a> Constraints<'a> {
         &self,
         path: &str,
         mut layers: Vec<&'a Value>,
-        inherited: Option<&str>,
+        inherited: Kinds,
     ) -> Result<Vec<&'a Value>> {
         // Chosen wire sites can combine several shapes. Only the original
         // conjunction constrains other unions at the same position.
-        let kind = self.kind().or(inherited);
+        let kind = self.kinds() & inherited;
         layers.extend_from_slice(&self.layers);
         let mut unions: Vec<_> = self.alternatives.iter().collect();
         // Another union at the same position can disambiguate a role.
@@ -272,30 +331,37 @@ impl Type {
             .or_else(|| schema.get("oneOf"))
             .and_then(Value::as_array)
         {
-            return Ok(Self::Union(
-                union
-                    .iter()
-                    .map(|s| {
-                        if s["type"] == "null" {
-                            return Ok(Self::Enum(vec![Value::Null]));
-                        }
-                        let mut branch = Constraints::new(&[s]);
-                        branch.layers.extend_from_slice(&scope.layers);
-                        // Preserve constraints shared by the other union groups
-                        // without materializing combinations of alternatives.
-                        branch
-                            .alternatives
-                            .extend(scope.alternatives.iter().cloned());
-                        branch.nullable &= scope.nullable;
-                        Self::parse(s, &branch)
-                    })
-                    .collect::<Result<_>>()?,
-            ));
+            let kinds = scope.kinds();
+            let choices = union
+                .iter()
+                .filter(|s| {
+                    let branch = Constraints::new(&[s]);
+                    branch.kinds() & kinds != 0 || (scope.nullable && branch.nullable)
+                })
+                .map(|s| {
+                    if s["type"] == "null" {
+                        return Ok(Self::Enum(vec![Value::Null]));
+                    }
+                    let mut branch = Constraints::new(&[s]);
+                    branch.layers.extend_from_slice(&scope.layers);
+                    // Preserve constraints shared by the other union groups
+                    // without materializing combinations of alternatives.
+                    branch
+                        .alternatives
+                        .extend(scope.alternatives.iter().cloned());
+                    branch.nullable &= scope.nullable;
+                    Self::parse(s, &branch)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if choices.is_empty() {
+                bail!("no applicable union branches");
+            }
+            return Ok(Self::Union(choices));
         }
         if let Some(values) = schema["enum"].as_array() {
             return Ok(Self::Enum(values.clone()));
         }
-        let expression = scope.expression(None);
+        let expression = scope.expression(ALL);
         let explicit = schema["type"].as_str();
         let kind = explicit
             .or_else(|| expression.map(|_| "object"))
@@ -380,7 +446,7 @@ impl Property {
             sites.insert(path.clone(), "literal");
         }
         layer_sites(
-            &scope.conversions(&path, Vec::new(), None)?,
+            &scope.conversions(&path, Vec::new(), ALL)?,
             &path,
             &mut sites,
         )?;
