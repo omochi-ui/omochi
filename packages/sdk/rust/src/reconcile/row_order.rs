@@ -4,6 +4,8 @@ use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+const SEARCH_BUDGET: usize = 100_000;
+
 struct Operation {
     index: usize,
     keys: Vec<String>,
@@ -147,7 +149,9 @@ impl Plan<'_> {
     }
     fn schedule(&mut self, active: &[usize], before: &[Value]) -> Result<Vec<usize>> {
         let mut waiting = Waiting::default();
+        // Disjoint writes commute. Memoize the completed set, not its order.
         let mut done = vec![false; active.len()];
+        let mut failed = HashSet::new();
         let mut order: Vec<usize> = Vec::new();
         let (mut cursor, mut retry, mut searching) = (0, false, false);
         while order.len() != active.len() {
@@ -177,9 +181,14 @@ impl Plan<'_> {
                     waiting.defer(index, Some(value), pos);
                     continue;
                 }
+                done[pos] = true;
+                if failed.contains(&done) {
+                    done[pos] = false;
+                    retry = true;
+                    continue;
+                }
                 // Wake the earliest operation depending on this row or its old identity.
                 let old = self.replace(index, value);
-                done[pos] = true;
                 order.push(pos);
                 cursor = cursor
                     .min(waiting.by_row.remove(&index).unwrap_or(cursor))
@@ -194,6 +203,10 @@ impl Plan<'_> {
             // A deadlock depends only on blocked rows and the holders of their
             // targets. Jump back to the last such choice. If alternatives were
             // exhausted, resume at the preceding choice.
+            // Bound the cache in flags. A full cache only costs more probes.
+            if (failed.len() + 1) * done.len() <= SEARCH_BUDGET {
+                failed.insert(done.clone());
+            }
             let mut restore = HashSet::new();
             loop {
                 let Some(pos) = order.pop() else {
@@ -425,7 +438,7 @@ pub(super) fn order_rows(
         changes: &changes,
         ops,
         // Only speculative probes after deadlock spend this budget.
-        remaining: 100_000,
+        remaining: SEARCH_BUDGET,
     };
     // Reordering cannot solve a collision in the final state. Only
     // collisions involving a changed row matter.

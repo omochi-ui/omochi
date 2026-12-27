@@ -228,9 +228,12 @@ def order_rows(
     # either when its own row changes or when its destination is released.
     # Remember the earliest such write, never enqueue a second copy.
     result = list(enumerate(changes))
-    remaining = 100_000  # extra probes for backtracking, independent of group width
+    search_budget = 100_000  # extra probes for backtracking, independent of group width
+    remaining = search_budget
     for active in _collision_groups(rows, after, ops, fixed):
-        done: set[int] = set()
+        # Disjoint writes commute. Memoize the completed set, not its order.
+        done = bytearray(len(active))
+        failed: set[bytes] = set()
         order: list[int] = []
         waiting: dict[Any, int] = {}
         cursor = 0
@@ -239,7 +242,7 @@ def order_rows(
             if cursor < len(active):
                 pos = cursor
                 cursor += 1
-                if pos in done:
+                if done[pos]:
                     continue
                 if searching:
                     remaining -= 1
@@ -254,9 +257,13 @@ def order_rows(
                     if target is not None:
                         waiting[target] = min(pos, waiting.get(target, pos))
                     continue
+                done[pos] = 1
+                if failed and bytes(done) in failed:
+                    done[pos] = 0
+                    retry = True
+                    continue
                 old = _identity(rows[index])
                 replace(index, updated)
-                done.add(pos)
                 order.append(pos)
                 cursor = min(
                     cursor, waiting.pop(index, cursor), waiting.pop(old, cursor)
@@ -269,10 +276,13 @@ def order_rows(
             # No possible next write. Only a change to a blocked row or a
             # holder can break this deadlock. Skip an unrelated suffix. If
             # alternatives were exhausted, resume at the preceding choice.
+            # Bound the cache in flags. A full cache only costs more probes.
+            if (len(failed) + 1) * len(done) <= search_budget:
+                failed.add(bytes(done))
             restore = set()
             while order:
                 pos = order.pop()
-                done.remove(pos)
+                done[pos] = 0
                 index = ops[active[pos]][0]
                 restore.add(index)
                 if retry or index in waiting or _identity(rows[index]) in waiting:
