@@ -260,10 +260,14 @@ export function orderRows(
   const result = changes.map((change, rank) => ({ change, rank }));
   // The normal pass is independent of group width. Only speculative probes
   // after a deadlock spend the per-array backtracking budget.
-  let remaining = 100_000;
+  const searchBudget = 100_000;
+  let remaining = searchBudget;
   for (const active of collisionGroups(rows, after, ops, fixed)) {
     const order: number[] = [];
-    const done = new Set<number>();
+    // Disjoint writes commute. Two prefixes with the same completed
+    // writes have the same remaining choices, regardless of their order.
+    const done = new Uint8Array(active.length);
+    const failed = new Set<string>();
     const waiting = new Map<number | string, number>();
     function defer(key: number | string, pos: number) {
       waiting.set(key, Math.min(pos, waiting.get(key) ?? pos));
@@ -278,7 +282,7 @@ export function orderRows(
     while (order.length !== active.length) {
       if (cursor < active.length) {
         const pos = cursor++;
-        if (done.has(pos)) continue;
+        if (done[pos]) continue;
         if (searching && --remaining < 0)
           throw new DeclarationError('row ordering work limit exceeded');
         const i = active[pos]!;
@@ -292,10 +296,15 @@ export function orderRows(
           if (target !== undefined) defer(target, pos);
           continue;
         }
+        done[pos] = 1;
+        if (failed.size && failed.has(done.join(''))) {
+          done[pos] = 0;
+          retry = true;
+          continue;
+        }
         const old = identity(rows[index]!);
         remove(index);
         put(index, next);
-        done.add(pos);
         order.push(pos);
         wake(index);
         if (old !== undefined) wake(old);
@@ -309,12 +318,15 @@ export function orderRows(
       // A deadlock only depends on blocked rows and the holders of their
       // targets. Jump back to the last such choice. If its alternatives
       // were exhausted, continue at the preceding choice.
+      // Bound the cache in flags. A full cache only costs more probes.
+      if ((failed.size + 1) * done.length <= searchBudget)
+        failed.add(done.join(''));
       const restore = new Set<number>();
       for (;;) {
         const pos = order.pop();
         if (pos === undefined)
           throw new DeclarationError('ambiguous intermediate array rows');
-        done.delete(pos);
+        done[pos] = 0;
         const { index } = ops[active[pos]!]!;
         restore.add(index);
         const key = identity(rows[index]!);

@@ -737,7 +737,6 @@ fn invalid_condition(condition: &Value, at_root: bool, collections: &HashSet<Vec
     // Repeated paths must be empty, and a boolean cannot also be an operand.
     let mut paths = HashMap::new();
     let mut valid = None;
-    let mut reads = HashSet::new();
     let mut extension = false;
     while let Some(item) = pending.pop() {
         let Some(object) = item.as_object() else {
@@ -770,15 +769,10 @@ fn invalid_condition(condition: &Value, at_root: bool, collections: &HashSet<Vec
                     } else {
                         wire
                     };
-                    if let Some(path) = value["@path"].as_str() {
-                        let read = merge_path(path, at_root);
-                        if key == "valid" {
-                            if path.starts_with('/') && collections.contains(&read) {
-                                return true;
-                            }
-                            valid = Some(read.clone());
-                        }
-                        reads.insert(read);
+                    if key == "valid" {
+                        valid = value["@path"]
+                            .as_str()
+                            .map(|path| merge_path(path, at_root));
                     }
                     if !keys.insert(key) || (key == "valid" && !can_be_boolean(value)) {
                         return true;
@@ -793,11 +787,34 @@ fn invalid_condition(condition: &Value, at_root: bool, collections: &HashSet<Vec
     {
         return true;
     }
+    // Every operand is resolved recursively, including call arguments.
+    let mut reads = HashSet::new();
+    pending.push(condition);
+    while let Some(item) = pending.pop() {
+        match item {
+            Value::Object(object) => {
+                if let Some(path) = item["@path"].as_str() {
+                    reads.insert(merge_path(path, at_root));
+                } else {
+                    pending.extend(object.values());
+                }
+            }
+            Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
     let mut forced = HashMap::new();
     let lengths: HashSet<_> = paths.keys().map(Vec::len).collect();
-    for source in paths.keys().chain(&reads) {
+    for source in reads.iter().chain(collections) {
+        // Mounting a template requires a nonempty collection.
+        let collection = collections.contains(source);
+        if collection
+            && (valid.as_ref() == Some(source) || paths.get(source).is_some_and(|n| *n > 1))
+        {
+            return true;
+        }
         if valid
             .as_ref()
             .is_some_and(|p| source.len() > p.len() && source.starts_with(p))
@@ -812,13 +829,16 @@ fn invalid_condition(condition: &Value, at_root: bool, collections: &HashSet<Vec
             if let Some(count) = paths.get(parent) {
                 let key = source[i].as_str();
                 if *count > 1
-                    || (key == "valid" && (paths.contains_key(source) || source.len() > i + 1))
+                    || (key == "valid"
+                        && (collection || paths.contains_key(source) || source.len() > i + 1))
                     || keys.contains(key)
-                    || forced
-                        .insert(key, parent)
-                        .is_some_and(|seen| seen != parent)
+                    || forced.get(key).is_some_and(|seen| *seen != parent)
                 {
                     return true;
+                }
+                // A shared child can mount through different templates independently.
+                if reads.contains(source) {
+                    forced.insert(key, parent);
                 }
             }
         }
@@ -980,9 +1000,11 @@ pub(crate) fn validate_basic_tree<'a>(
             .get("@checks")
             .and_then(Value::as_array)
             .is_some_and(|checks| {
-                checks
-                    .iter()
-                    .any(|check| invalid_condition(&check["condition"], at_root, &collections))
+                checks.iter().any(|check| {
+                    (at_root && non_condition_call(&check["condition"], true))
+                        || (!collections.is_empty()
+                            && invalid_condition(&check["condition"], false, &collections))
+                })
             })
         {
             return Err("invalid check condition");

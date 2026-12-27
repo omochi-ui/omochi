@@ -40,8 +40,8 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
-// During live updates the server explicitly invalidates replaced or
-// ambiguous rows. Only a reconnect needs a complete row snapshot.
+// During live updates the server invalidates replaced or ambiguous
+// records. A reconnect also needs their complete contents.
 DraftBinding draftBinding(
   core.DataModel model,
   String base,
@@ -78,7 +78,11 @@ DraftBinding draftBinding(
       if (parent is! List && !template && key == null) {
         continue;
       }
-      final snapshot = (parent is List || template) && snapshots != null;
+      // A scalar is the entire row. Rolling back an edit from another
+      // list can replace it without a server write to this collection.
+      final snapshot =
+          (parent is List || template) &&
+          (snapshots != null || row is! Map && row is! List);
       if (size > 32768) continue;
       final shared = snapshot ? snapshots : null;
       final captured =

@@ -269,7 +269,9 @@ committing any declaration or history.
 For each array, reject final collisions involving changed rows before
 scheduling. Retry a blocked write when its own row changes or a conflicting
 identity is released. If all remaining writes are blocked, resume at the
-latest choice involving a blocked row or a holder of its target. Only
+latest choice involving a blocked row or a holder of its target. Writes
+to distinct leaves commute. Cache exhausted sets of completed writes so
+different permutations do not repeat the same failed search. Only
 speculative candidate checks after a deadlock count against the limit of
 100,000 per array. Group width, normal dependency chains and the retained
 prefix do not consume this budget. Report exhaustion separately from a

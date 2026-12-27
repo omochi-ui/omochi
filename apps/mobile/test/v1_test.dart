@@ -186,26 +186,21 @@ void main() {
           final errors = props['validationErrors'] as List;
           if (errors.isNotEmpty) expect(error, contains(errors.first));
         }
-      } else if ((root['@checks'] as List).length > 1) {
-        final checks = root['@checks'] as List;
-        expect(checks.map((c) => c['condition']['@call']), ['required', 'not']);
-        final input = find.byType(modern.TextField);
-        // required(formatString("false")) and not(false) both succeed
-        // independently of the editable field's own value.
-        for (final sample in ['', 'edited']) {
-          await tester.enterText(input, sample);
-          await tester.pumpAndSettle();
-          expect(
-            tester.widget<modern.TextField>(input).decoration?.errorText,
-            isNull,
-          );
-          expect(model.dataModel.get('/name'), sample);
-        }
       } else {
         final input = find.byType(modern.TextField);
         final path = root['value']['@path'] as String;
-        final pattern =
-            root['@checks'].single['condition']['args']['pattern'] as String;
+        // The other two checks in the combined case are constant successes.
+        // Verify their wire names, then exercise the live regex as usual.
+        final checks = root['@checks'] as List;
+        final declared = entry['root']['props']['checks'] as List?;
+        expect(
+          checks.map((c) => c['condition']['@call']),
+          declared?.map((c) => c['condition']['call']) ?? ['regex'],
+        );
+        final condition = checks.singleWhere(
+          (c) => c['condition']['@call'] == 'regex',
+        )['condition'];
+        final pattern = condition['args']['pattern'] as String;
         final regex = RegExp(pattern, unicode: true);
         // Exercise the mounted check against an independent ECMAScript
         // matcher. An optional unanchored group can match every input.

@@ -492,6 +492,14 @@ export function createV1Catalog(policy: ImagePolicy) {
           if (props.value !== '') cleared.current = undefined;
         }, [props.value]);
 
+        useLayoutEffect(() => {
+          fieldState.setEmptyRange(
+            !!props.enableTime &&
+              typeof props.value === 'string' &&
+              limitClock(props.value, props.min, props.max) === emptyRange,
+          );
+        }, [fieldState, props.enableTime, props.value, props.min, props.max]);
+
         function editClock(event: Event) {
           const field = event.target;
           if (
