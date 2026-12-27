@@ -1,5 +1,30 @@
 [
   {
+    "name": "a child cancels a parent edit without releasing another field",
+    "initial": { "rows": ["A"] },
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "Tea" },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["A"], "note": "Tea" },
+        "input": { "rows": ["A"], "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/rows", "value": ["B"] },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["B"], "note": "Tea" },
+        "input": { "rows": ["B"], "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/rows/0", "value": "A" },
+        "confirmed": { "rows": ["A"] },
+        "display": { "rows": ["A"], "note": "Tea" },
+        "input": { "rows": ["A"], "note": "Tea" },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
     "name": "replace the owner after patching a selection",
     "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
     "steps": [

@@ -246,7 +246,21 @@ type Field = Ownership & {
   path: string;
   revision: Signal<number>;
   incomplete: boolean;
+  emptyRange: boolean;
 };
+
+function inherited(edits: Map<string, Draft>, base: DataModel, path: string) {
+  for (let at = path; at;) {
+    at = parentPath(at);
+    const ancestor = edits.get(at);
+    if (ancestor) return lookup(ancestor.value, path.slice(at.length));
+  }
+  return base.get<unknown>(path);
+}
+
+function dropBranch(edits: Map<string, Draft>, key: string) {
+  for (const path of edits.keys()) if (covers(key, path)) edits.delete(path);
+}
 
 function remember(
   edits: Map<string, Draft>,
@@ -255,17 +269,7 @@ function remember(
   value: unknown,
   { owners, localIds }: Ownership,
 ) {
-  // A later child write is relative to its nearest edited ancestor. Keep
-  // the child's path and ownership so rollback leaves siblings untouched.
-  let original = base.get<unknown>(path);
-  for (let at = path; at;) {
-    at = parentPath(at);
-    const ancestor = edits.get(at);
-    if (ancestor) {
-      original = lookup(ancestor.value, path.slice(at.length));
-      break;
-    }
-  }
+  const original = inherited(edits, base, path);
   if (equal(original, value)) {
     edits.delete(path);
     return;
@@ -477,7 +481,10 @@ class SurfaceDrafts {
     return this.edits.size;
   }
   get ready() {
-    return !this.writing && ![...this.fields].some((field) => field.incomplete);
+    return (
+      !this.writing &&
+      ![...this.fields].some((field) => field.incomplete || field.emptyRange)
+    );
   }
 
   field(path: string, owners: Owners = []) {
@@ -487,6 +494,7 @@ class SurfaceDrafts {
       owners,
       revision: signal(0),
       incomplete: false,
+      emptyRange: false,
     };
     return {
       revision: field.revision,
@@ -499,12 +507,14 @@ class SurfaceDrafts {
       get isIncomplete() {
         return field.incomplete;
       },
+      setEmptyRange: (empty: boolean) => {
+        field.emptyRange = empty;
+      },
       incomplete: (value: boolean) => {
-        if (value !== field.incomplete)
-          field.localIds =
-            value && this.base
-              ? editedIds(this.base, field.path, owners, this.model)
-              : new Set();
+        field.localIds =
+          value && this.base
+            ? editedIds(this.base, field.path, owners, this.model)
+            : new Set();
         field.incomplete = value;
       },
     };
@@ -588,6 +598,17 @@ class SurfaceDrafts {
     const projection = restore
       ? this.projectRemaining(base.get('/'), edits, fields)
       : undefined;
+    if (nested) {
+      // A child may undo the entire branch while unrelated drafts remain.
+      for (let key = target; key;) {
+        key = parentPath(key);
+        if (
+          edits.has(key) &&
+          equal(lookup(projection, key), inherited(edits, base, key))
+        )
+          dropBranch(edits, key);
+      }
+    }
     if (restore && measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     this.publish(base, edits, () => {
@@ -697,9 +718,8 @@ class SurfaceDrafts {
       if (base) {
         for (const [key, edit] of edits) {
           if (typeof edit.value !== 'object' && !covers(key, update)) continue;
-          if (equal(lookup(root, key), base.get(key))) {
-            for (const path of edits.keys())
-              if (covers(key, path)) edits.delete(path);
+          if (equal(lookup(root, key), inherited(edits, base, key))) {
+            dropBranch(edits, key);
           } else remember(edits, base, key, edit.value, edit);
         }
       }

@@ -751,16 +751,17 @@ test('a combined clock defers clamping until the user finishes typing', async (t
   await view.submit('2026-12-18T14:20:00Z');
 });
 
-for (const rollback of [true, false]) {
-  test(`an incomplete date resets on ${rollback ? 'temporary ID rollback' : 'root replacement'}`, async (t) => {
+for (const change of ['before', 'during', 'root']) {
+  test(`an incomplete date resets on ID change (${change})`, async (t) => {
     const book = '2026-12-21T14:20:35Z';
     const view = clockView(book, {}, { id: 'A' });
-    if (rollback) view.model.set('/id', 'B');
+    if (change === 'before') view.model.set('/id', 'B');
     t.after(view.dispose);
     await view.settle();
     await view.change('time', '');
+    if (change === 'during') view.model.set('/id', 'B');
     await view.change('date', '2027-03-04');
-    if (rollback) view.update('/id', 'A');
+    if (change !== 'root') view.update('/id', 'A');
     else view.update('/', { id: 'B', $local: { book } });
     await view.settle();
     expect(view.field('date').value).toBe('2026-12-21');
@@ -1032,10 +1033,21 @@ test('only daily limits can wrap around midnight', async (t) => {
       { start: day + '12:00:00Z' },
     );
     t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '13:30');
+    const draft = '2026-12-21T13:30:00Z';
     view.update('/start', day + '16:00:00Z');
     await view.settle();
+    if (day) {
+      await view.submit(draft, true);
+      view.update('/start', day + '12:00:00Z');
+      await view.settle();
+      await view.submit(draft);
+      view.update('/start', day + '16:00:00Z');
+      await view.settle();
+    }
     await view.change('time', '18:00');
-    await view.submit(day ? initial : '2026-12-21T18:00:00Z', !!day);
+    await view.submit(day ? draft : '2026-12-21T18:00:00Z', !!day);
   }
 });
 
