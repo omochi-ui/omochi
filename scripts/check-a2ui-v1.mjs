@@ -192,7 +192,24 @@ function validateComponentCalls(node) {
     'max',
   ])
     validateCalls(node[field]);
-  for (const check of node['@checks'] ?? []) validateCalls(check.condition);
+  if (Object.hasOwn(node, '@checks')) {
+    assert(
+      catalog.components[node.component]?.allOf?.some(
+        (base) => base.$ref === 'common_types.json#/$defs/Checkable',
+      ),
+      'component does not support checks',
+    );
+    for (const { condition } of node['@checks']) {
+      validateCalls(condition);
+      if (Object.hasOwn(condition, '@call'))
+        assert(
+          ['boolean', 'validationResult'].includes(
+            catalog.functions[condition['@call']]?.returnType,
+          ),
+          'invalid check return type',
+        );
+    }
+  }
   for (const option of node.options ?? []) validateCalls(option.label);
   for (const tab of node.tabs ?? []) validateCalls(tab.title);
   validateCalls(node.action?.event?.userMessage);
@@ -243,15 +260,29 @@ for (const invalidCall of [
 validateComponentCalls(nestedCall({ ...call, catalogId: catalog.$id }));
 const legacy = { '@call': 'formatString', args: { value: { path: '/title' } } };
 assert.throws(() => validateComponentCalls({ text: legacy }));
-assert.throws(() =>
-  validateComponentCalls({ '@checks': [{ condition: legacy }] }),
-);
 validateComponentCalls({ '@metadata': legacy, value: { '@call': '@index' } });
-assert.throws(() =>
-  validateCalls({
-    '@call': 'formatString',
-    args: { value: { path: '/title' } },
-  }),
+function checkedMessage(node, condition) {
+  return {
+    version: '1.0',
+    updateComponents: {
+      surfaceId: 'main',
+      components: [{ id: 'root', ...node, '@checks': [{ condition }] }],
+    },
+  };
+}
+const enabled = { '@path': '/enabled' };
+const field = { component: 'TextField', label: 'Name', value: 'abc' };
+validateBasicMessage(checkedMessage(field, enabled));
+assert.throws(
+  () =>
+    validateBasicMessage(
+      checkedMessage({ component: 'Text', text: 'T' }, enabled),
+    ),
+  /does not support checks/,
+);
+assert.throws(
+  () => validateBasicMessage(checkedMessage(field, call)),
+  /invalid check return type/,
 );
 for (const { expected } of fixture('expressions')) {
   validateCalls(expected);

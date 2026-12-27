@@ -100,6 +100,7 @@
     ]
   } },
   "invalidRoots": [
+    {"key": "root", "component": "TextField", "props": {"label": "Name", "value": "", "checks": [{"condition": {"call": "omochiMergeObjects", "args": {"objects": [{"path": "r"}, {"path": "/r"}]}}}]}},
     { "key": "root", "component": "DateTimeInput", "props": { "value": "", "min": "yesterday" } },
     { "key": "root", "component": "TextField", "props": { "label": "Name", "value": "", "checks": [
       { "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "path": "/result/valid" } }, { "path": "/result" }] }, "returnType": "validationResult" } }
@@ -149,7 +150,7 @@
     "initial": [
       { "id": "root", "component": "Column", "children": ["list", "label"] },
       { "id": "list", "component": "List", "children": { "path": "/items", "componentId": "save" } },
-      { "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "input": { "@call": "@index" } } } } },
+      { "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}], "id": "save", "component": "Button", "child": "label", "action": { "event": { "name": "save", "context": { "input": { "@call": "@index" } } } } },
       { "id": "label", "component": "Text", "text": "Save", "@metadata": { "extensions": { "data": { "@call": "@index" } } } },
       { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } }
     ],
@@ -194,6 +195,7 @@
     }
   },
   "invalidComponents": [
+    {"id": "root", "component": "TextField", "label": "Name", "value": "", "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}]},
     { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "yesterday" },
     { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "2026-02-29" },
     { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "2026-04-31T12:00:00Z" },

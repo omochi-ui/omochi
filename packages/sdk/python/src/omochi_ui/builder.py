@@ -688,7 +688,13 @@ class UI:
             self._check_references(references(node.props))
             if uses_object_merge(node.props):
                 capabilities.add(MERGE_OBJECTS_CAPABILITY)
-            return replace(node, props=deepcopy(node.props), slots=[])
+            props = {
+                key: encode_input(value)
+                if key in ("checks", "@checks")
+                else deepcopy(value)
+                for key, value in node.props.items()
+            }
+            return replace(node, props=props, slots=[])
 
         root = copy_node(self._root)
         pending = [(self._root, root)]
