@@ -132,6 +132,9 @@ enum Command {
 #[derive(Subcommand)]
 enum GenerateCommand {
     /// Generate SDK bindings with the catalog's child references and dynamic fields.
+    ///
+    /// The generator skips union branches excluded by the field's type
+    /// constraints and reports an error if no branch applies.
     Catalog(catalog::Options),
 }
 #[derive(Subcommand)]
