@@ -662,7 +662,16 @@ impl Drafts {
                     reset.insert(owner.to_owned());
                     return false;
                 }
-                true
+                // The ID can itself be an absolute write owned by a row
+                // that just disappeared. Recheck the displayed ID on each
+                // pass without discarding edits made before it changed.
+                !edit.local_ids.iter().any(|path| {
+                    prior.changes_identity(
+                        confirmed,
+                        path,
+                        projected.pointer(path).unwrap_or(&Value::Null),
+                    )
+                })
             });
             if self.edits.len() == previous {
                 // Unbound controls can outlive the last bound draft.

@@ -548,6 +548,44 @@ fn only_the_owning_row_can_submit_a_shared_absolute_draft() {
 }
 
 #[test]
+fn rolling_back_an_id_from_another_list_discards_only_its_dependents() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"orders":[{"id":"1"}],"groups":[{"id":"A","name":"A"}],"note":"original"},
+        "components":[
+            {"id":"root","component":"Column","children":["orders","groups","save"]},
+            {"id":"orders","component":"List","children":{"componentId":"identity","path":"/orders"}},
+            {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/groups/0/id"}},
+            {"id":"groups","component":"List","children":{"componentId":"group","path":"/groups"}},
+            {"id":"group","component":"Column","children":["name","note"]},
+            {"id":"name","component":"TextField","label":"Name","value":{"@path":"name"}},
+            {"id":"note","component":"TextField","label":"Note","value":{"@path":"/note"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{
+                "name":"save","context":{"group":{"@path":"/groups/0"},"note":{"@path":"/note"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    let save =
+        |p: &Panel| p.activate("main", "save").unwrap().unwrap()["action"]["context"].clone();
+    panel.edit("main", "note", json!("for A")).unwrap();
+    panel.edit("main", "identity", json!("B")).unwrap();
+    panel.edit("main", "name", json!("for B")).unwrap();
+    panel.apply(&patch("/orders/0/progress", json!(1))).unwrap();
+    assert_eq!(
+        save(&panel),
+        json!({"group":{"id":"B","name":"for B"},"note":"for A"})
+    );
+    let held = panel.tree("main").unwrap().children[2].key.clone();
+    panel.apply(&patch("/orders/0/id", json!("2"))).unwrap();
+    assert!(panel.activate_instance("main", &held).is_err());
+    assert_eq!(
+        save(&panel),
+        json!({"group":{"id":"A","name":"A"},"note":"for A"})
+    );
+}
+
+#[test]
 fn a_save_all_button_in_any_row_can_submit_the_whole_edited_list() {
     let mut panel = Panel::default();
     panel.apply(&json!({"version":"1.0","createSurface":{
