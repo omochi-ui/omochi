@@ -383,6 +383,31 @@ def _protect_inputs(
                 raise DeclarationError("draft parent may already be an array")
             parents.add(parent)
     inputs.prune_owners(rebound)
+
+    # Hidden inputs do not forbid a record change. For surviving records,
+    # still split equal-length arrays so sibling writes leave edits intact.
+    def keep_rows(path: str) -> None:
+        for row in (*_ancestors(path), path):
+            collection = row.rpartition("/")[0]
+            old = _lookup(previous.data, collection)
+            if not isinstance(old, (list, tuple)):
+                continue
+            new = _lookup(data, collection)
+            if (
+                isinstance(new, (list, tuple))
+                and len(old) == len(new)
+                and _json_equal(
+                    row_id(_lookup(previous.data, row)), row_id(_lookup(data, row))
+                )
+            ):
+                parents.update((collection, row))
+
+    for path in inputs.paths - protected:
+        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+            keep_rows(path)
+            for chain in inputs.owners.get(path, ()):
+                for owner in chain:
+                    keep_rows(owner.row)
     return _InputProtection(parents, inputs)
 
 

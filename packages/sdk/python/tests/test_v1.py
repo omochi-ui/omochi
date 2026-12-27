@@ -816,7 +816,9 @@ class WireTests(unittest.TestCase):
                         else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
                     )
-                    r.render(previous)
+                    middle = patches(r.render(previous))
+                    if "loadingPatches" in c:
+                        self.assertEqual(middle, c["loadingPatches"])
                 if "sync" in c:
                     r.sync_data("main", c["sync"])
                     previous = replace(previous, data=c["sync"])

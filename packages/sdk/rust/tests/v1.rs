@@ -1,5 +1,5 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 #[test]
 fn catalog_sites() {
     use omochi_ui::{ComponentProps, JsonObject, Ui};
@@ -154,10 +154,12 @@ fn custom_template_call_positions() {
             reconciler.render_with_sites(bad, &sites).is_err(),
             "{props}"
         );
-        assert!(reconciler
-            .render_with_sites(declaration.clone(), &sites)
-            .unwrap()
-            .is_empty());
+        assert!(
+            reconciler
+                .render_with_sites(declaration.clone(), &sites)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
@@ -747,7 +749,10 @@ fn draft_delivery() {
             if let Some(data) = c["via"].as_object() {
                 previous.data = data.clone();
             }
-            r.render(previous.clone()).unwrap();
+            let middle = patches(r.render(previous.clone()).unwrap());
+            if let Some(expected) = c.get("loadingPatches") {
+                assert_eq!(json!(middle), *expected);
+            }
         }
         if let Some(data) = c["sync"].as_object() {
             r.sync_data("main", data.clone());

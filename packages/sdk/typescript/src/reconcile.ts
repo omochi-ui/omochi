@@ -413,6 +413,35 @@ function protectInputs(
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
   pruneOwners(inputs, rebound);
+  // Hidden inputs do not forbid a record change. For surviving records,
+  // still split equal-length arrays so sibling writes leave edits intact.
+  function keepRows(path: string) {
+    for (const row of [...ancestorsOf(path), path]) {
+      const collection = row.slice(0, row.lastIndexOf('/'));
+      const old = lookup(previous.data, collection);
+      if (!Array.isArray(old)) continue;
+      const next = lookup(data, collection);
+      if (
+        Array.isArray(next) &&
+        next.length === old.length &&
+        equal(rowId(lookup(previous.data, row)), rowId(lookup(data, row)))
+      ) {
+        parents.add(collection);
+        parents.add(row);
+      }
+    }
+  }
+  for (const path of inputs.paths) {
+    if (
+      readParents.has(path) ||
+      submitsPath(reads, path) ||
+      !equal(lookup(previous.data, path), lookup(data, path))
+    )
+      continue;
+    keepRows(path);
+    for (const chain of inputs.owners.get(path)?.values() ?? [])
+      for (const owner of chain) keepRows(owner.row);
+  }
   return { parents, inputs };
 }
 

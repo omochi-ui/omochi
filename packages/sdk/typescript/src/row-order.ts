@@ -224,7 +224,16 @@ export function orderRows(
     group.delete(index);
     if (!group.size) occupied.delete(key);
   }
-  function advance(i: number) {
+  type Waiting = Map<string | number, number[]>;
+  function advance(i: number, waiting?: Waiting) {
+    function defer(key: string | number) {
+      if (waiting) {
+        const queue = waiting.get(key) ?? [];
+        queue.push(i);
+        waiting.set(key, queue);
+      }
+      return false;
+    }
     const { index, keys } = ops[i]!;
     const next = apply(
       rows[index],
@@ -234,7 +243,7 @@ export function orderRows(
       path + '/' + index,
       protectedPaths,
     );
-    if (next === undefined) return false;
+    if (next === undefined) return defer(index);
     const key = identity(next);
     if (key !== undefined) {
       const group = occupied.get(key);
@@ -243,7 +252,7 @@ export function orderRows(
         !group.has(index) &&
         (protectedRow[index] || [...group].some((j) => protectedRow[j]))
       )
-        return false;
+        return defer(key);
     }
     remove(index);
     put(index, next);
@@ -251,8 +260,26 @@ export function orderRows(
     order.push(i);
     return true;
   }
-  // Memoize small multi-column conflicts. For a large list, defer blocked
-  // writes in bounded sweeps; a backwards sweep resolves a shift in one pass.
+  // Unblock writes on this row and those waiting for its old identity.
+  // Bound total work instead of limiting the length of a dependency chain.
+  function schedule(group: number[]) {
+    const waiting: Waiting = new Map();
+    const queue = group.filter((i) => !done.has(i));
+    function wake(key: number | string) {
+      for (const i of waiting.get(key) ?? []) queue.push(i);
+      waiting.delete(key);
+    }
+    for (let at = 0; at < queue.length && at < group.length * 32; at++) {
+      const i = queue[at]!;
+      const index = ops[i]!.index;
+      const old = identity(rows[index]!);
+      if (advance(i, waiting)) {
+        wake(index);
+        if (old !== undefined) wake(old);
+      }
+    }
+    return waiting;
+  }
   const failed = new Set<number>();
   function search(mask: number): boolean {
     if (order.length === active.length) return true;
@@ -272,16 +299,33 @@ export function orderRows(
     return false;
   }
   const result = changes.map((change, rank) => ({ change, rank }));
-  for (active of collisionGroups(rows, after, ops, fixed)) {
+  for (const group of collisionGroups(rows, after, ops, fixed)) {
+    active = group;
     failed.clear();
     order.length = 0;
     if (active.length <= 10) search(0);
     else {
-      let pending = active;
-      for (let pass = 0; pending.length && pass < 32; pass++) {
-        const blocked = pending.filter((i) => !advance(i));
-        if (blocked.length === pending.length) break;
-        pending = blocked.reverse();
+      const waiting = schedule(group);
+      if (order.length !== group.length) {
+        // Backtrack only over blocked rows and the rows holding their targets.
+        const conflict = new Set(
+          group.filter((i) => !done.has(i)).map((i) => ops[i]!.index),
+        );
+        active = group.filter((i) => {
+          const index = ops[i]!.index;
+          const key = identity(rows[index]!);
+          return conflict.has(index) || (key !== undefined && waiting.has(key));
+        });
+        if (active.length <= 10) {
+          for (const index of new Set(order.map((i) => ops[i]!.index))) {
+            remove(index);
+            put(index, before[index]!);
+          }
+          for (const i of order) done.delete(i);
+          order.length = 0;
+          if (search(0)) schedule(group);
+        }
+        active = group;
       }
     }
     if (order.length !== active.length)
