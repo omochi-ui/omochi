@@ -33,7 +33,7 @@ static void check_accessibility(omochi::Panel &panel, omochi::QtPanel &view) {
   QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   const auto tree = omochi::parse_json(panel.tree_json("main"));
   auto *status =
-      view.findChild<QWidget *>(omochi::qtext(tree["children"][0u], "key"));
+      view.findChild<QWidget *>(omochi::qtext(tree["children"][0u], "viewKey"));
   require(status && status->isVisible(), "hidden removed the visual content");
   auto *access = QAccessible::queryAccessibleInterface(status);
   require(access && access->state().invisible && access->childCount() == 0 &&
@@ -235,7 +235,7 @@ int main(int argc, char **argv) {
     require(!computed->isEnabled() && computed->text() == "fixed",
             "computed field accepted edits");
     auto *wrapper = view.findChild<QWidget *>(QString::fromStdString(
-        omochi::parse_json(panel.tree_json("main"))["children"][1u]["key"]
+        omochi::parse_json(panel.tree_json("main"))["children"][1u]["viewKey"]
             .asString()));
     bool formatted = false;
     for (auto *label : wrapper->findChildren<QLabel *>())
@@ -250,7 +250,8 @@ int main(int argc, char **argv) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"computed","component":"TextField","label":"Editable","value":{"@path":"/name"}}]}})");
     view.refresh();
-    require(computed->isEnabled(),
+    app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    require(control<QLineEdit>(view, "computed")->isEnabled(),
             "field did not become editable after rebinding");
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"formatted","variant":"primary","action":{"event":{"name":"submit"}}}]}})");

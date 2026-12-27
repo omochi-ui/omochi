@@ -22,6 +22,34 @@ static void check(bool condition, const char *message) {
     throw std::runtime_error(message);
 }
 
+static void check_scalar_editor() {
+  omochi::Panel panel;
+  panel.apply(
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","dataModel":{"items":["a"]},"components":[{"id":"root","component":"List","children":{"componentId":"field","path":"/items"}},{"id":"field","component":"TextField","label":"Edit","value":{"@path":"."}}]}})");
+  omochi::QtPanel view(panel, "main", [](std::string) {});
+  view.show();
+  auto field = [&] {
+    return omochi::parse_json(panel.tree_json("main"))["children"][0];
+  };
+  const auto before = field();
+  auto *editor = view.findChild<QLineEdit *>();
+  check(editor && editor->text() == "a", "missing scalar editor");
+  editor->setFocus();
+  editor->end(false);
+  QApplication::processEvents();
+  for (auto ch : {"b", "c"}) {
+    QKeyEvent event(QEvent::KeyPress, 0, Qt::NoModifier, ch);
+    QApplication::sendEvent(editor, &event);
+    QApplication::processEvents();
+    check(editor->hasFocus() && before["viewKey"].isString() &&
+              field()["viewKey"] == before["viewKey"],
+          "scalar edit remounted the active field");
+  }
+  check(field()["props"]["value"] == "abc", "second keystroke was lost");
+  check(!panel.edit_instance("main", before["key"].asString(), R"("stale")"),
+        "expired callback was accepted");
+}
+
 static void check_slider_steps() {
   omochi::Panel panel;
   panel.apply(
@@ -107,6 +135,7 @@ int main(int argc, char **argv) {
     return std::cin.get() == '\n' ? 0 : 1;
   }
   try {
+    check_scalar_editor();
     check_slider_steps();
     check_repeated_image_source();
     omochi::Panel panel;
@@ -159,7 +188,10 @@ int main(int argc, char **argv) {
     panel.apply(
         R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"run","component":"Button","child":"label","action":{"event":{"name":"run","context":{"input":{"@path":"/later"}}}}}]}})");
     surface.refresh();
-    check(!run->isEnabled() && !run->hasFocus(), "disabled Run kept focus");
+    // Changing the action retires the previous button and its held press.
+    app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    run = surface.findChild<QPushButton *>();
+    check(run && !run->isEnabled() && !run->hasFocus(), "disabled Run kept focus");
     panel.apply(
         R"({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
     surface.refresh();

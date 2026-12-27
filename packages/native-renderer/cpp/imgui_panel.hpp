@@ -273,7 +273,7 @@ class ImGuiTree {
         ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_Text));
     auto input = icon ? json_wire(p["name"]) : str(p, "url");
     auto &asset = mount.asset(
-        str(n, "key"),
+        view_key(n),
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
     if (!asset.decode_task && !input.empty()) {
@@ -302,7 +302,7 @@ class ImGuiTree {
     const auto &p = n["props"];
     bool video = n["kind"] == "Video";
     auto url = str(p, "url");
-    auto &asset = mount.asset(str(n, "key"),
+    auto &asset = mount.asset(view_key(n),
                               (video ? "video:" : "audio:") + url, textures);
     if (asset.seen < 0 && !url.empty())
       asset.player.reset(omochi_player_new({url.data(), url.size()}, video));
@@ -409,7 +409,7 @@ class ImGuiTree {
   }
   void choices(const Node &n, ImVec2 pos, float width) {
     const auto &p = n["props"];
-    auto &local = mount.state[str(n, "key")];
+    auto &local = mount.state[view_key(n)];
     local.seen = frame;
     if (flag(p, "filterable")) {
       ImGui::SetNextItemWidth(width);
@@ -530,7 +530,7 @@ class ImGuiTree {
     size.y = std::max(1.f, size.y);
     auto k = str(n, "kind");
     const auto &p = n["props"], &c = n["children"];
-    push_panel_id(str(n, "key"));
+    push_panel_id(view_key(n));
     ImGui::SetCursorScreenPos(pos);
     if (field_label(n)) {
       text(str(p, "label"));
@@ -559,7 +559,7 @@ class ImGuiTree {
     } else if (k == "Button" || k == "Modal") {
       button(n, pos, size, k == "Modal");
     } else if (k == "Tabs") {
-      auto &local = mount.state[str(n, "key")];
+      auto &local = mount.state[view_key(n)];
       local.seen = frame;
       local.tab = std::clamp(local.tab, 0, std::max(0, int(c.size()) - 1));
       for (Json::ArrayIndex i = 0; i < c.size(); i++) {

@@ -20,6 +20,8 @@ Each template occurrence resolves relative paths within its own array element. I
 
 The Rust host can advertise `Panel::capabilities()` in A2A metadata. `Panel::tree` returns the current hierarchy. Pass a node's instance key to `edit_instance` or `activate_instance` when writing a custom adapter. `items` is a compatibility projection of the last applied server message. A malformed update preserves the previous surface. Forward references resolve as definitions arrive.
 
+Use `Node::view_key()` or the FFI tree’s `viewKey` for widget identity. Always bind events to the current `key`, including after an edit to a scalar row.
+
 After a component update, a root replacement, or a change of row owner, read the new tree and bind callbacks to its current keys. Discard a rejected callback. Retrying by component ID can target a different row. When a shared handle edits an input, call `panel.refresh_items(surface)` to refresh the borrowed compatibility rows. The C interface refreshes them on each successful edit.
 
 Audio and video use Qt Multimedia in Qt Widgets. Install libmpv ABI 2 on the runtime library path for playback in egui, GPUI and Dear ImGui. The available codecs depend on the installed media backend. GPUI 0.2.2 and Dear ImGui expose accessibility labels and descriptions as tooltips. Qt Widgets and egui also set accessibility metadata on native controls.

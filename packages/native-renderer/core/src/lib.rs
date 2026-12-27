@@ -219,11 +219,18 @@ impl Panel {
         let (mut drafts, mut reset) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
-                let (candidate, reset) = s.drafts.server(
+                let (candidate, mut reset) = s.drafts.server(
                     s.snapshot.data_model(id).unwrap_or(&empty),
                     snapshot.data_model(id).unwrap_or(&empty),
                     body,
+                    s.mounted_rows(),
                 )?;
+                let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
+                if let Some((parent, _)) = path.rsplit_once('/')
+                    && s.is_collection(parent)
+                {
+                    reset.insert(path);
+                }
                 local.retain(|key, _| {
                     !s.input_affected(key, |scope| drafts::invalidated(&reset, scope))
                 });
@@ -239,6 +246,7 @@ impl Panel {
                 snapshot.data_model(id).unwrap_or(&json!({})),
                 &old.drafts,
                 &mut reset,
+                old.mounted_rows(),
             )?;
         }
         let generation = existing
@@ -446,7 +454,7 @@ impl PanelHandle {
             }
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if replaces_rows {
-                drafts.prune_scopes(confirmed, &s.drafts, &mut reset)?;
+                drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
                 local.retain(|key, _| {
                     !s.input_affected(key, |base| drafts::invalidated(&reset, base))
                 });

@@ -19,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 
 namespace omochi {
@@ -87,6 +88,9 @@ class QtPanel : public QWidget {
 
   struct Slot {
     QPointer<QWidget> wrapper, control;
+    // A recycled editor dispatches through its current callback. A widget
+    // awaiting deleteLater keeps its own expired key.
+    std::shared_ptr<std::string> callback = std::make_shared<std::string>();
     QLabel *label{}, *error{};
     QBoxLayout *body{};
     QDialog *dialog{};
@@ -145,7 +149,7 @@ class QtPanel : public QWidget {
   QWidget *render(const Json::Value &node, QWidget *parent) {
     if (node.isNull() || node["kind"] == "Missing")
       return nullptr;
-    const auto kind = str(node, "kind"), key = str(node, "key");
+    const auto kind = str(node, "kind"), key = view_key(node);
     const auto &p = node["props"], &children = node["children"];
     auto &slot = slots_[key];
     QString type = QString::fromStdString(kind);
@@ -156,6 +160,7 @@ class QtPanel : public QWidget {
       slot.wrapper->deleteLater();
       slot = {};
     }
+    *slot.callback = str(node, "key");
     live.insert(key);
     const bool fresh = !slot.wrapper;
     if (fresh) {
@@ -173,7 +178,7 @@ class QtPanel : public QWidget {
       slot.label = new QLabel(slot.wrapper);
       slot.label->setTextFormat(Qt::PlainText);
       outer->addWidget(slot.label);
-      slot.control = make_control(slot, kind, key);
+      slot.control = make_control(slot, kind);
       outer->addWidget(slot.control);
       slot.error = new QLabel(slot.wrapper);
       slot.error->setTextFormat(Qt::PlainText);
@@ -364,7 +369,7 @@ class QtPanel : public QWidget {
       slider->setValue(int(std::round(slider->maximum() * position)));
       focusable(slider);
     } else if (kind == "ChoicePicker") {
-      configure_choices(slot, p, key);
+      configure_choices(slot, p);
     } else if (kind == "DateTimeInput") {
       auto *date = static_cast<QDateTimeEdit *>(control);
       bool d = flag(p, "enableDate"), t = flag(p, "enableTime");
@@ -465,8 +470,8 @@ class QtPanel : public QWidget {
       layout->addStretch(1);
   }
 
-  QWidget *make_control(Slot &slot, const std::string &kind,
-                        const std::string &key) {
+  QWidget *make_control(Slot &slot, const std::string &kind) {
+    auto key = slot.callback;
     auto *parent = slot.wrapper.data();
     if (kind == "Text") {
       auto *label = new QLabel(parent);
@@ -523,7 +528,7 @@ class QtPanel : public QWidget {
                 [this] { schedule_refresh(); });
       } else
         connect(button, &QPushButton::clicked, this, [this, key] {
-          if (auto action = panel.activate_instance(surface, key))
+          if (auto action = panel.activate_instance(surface, *key))
             send(*action);
         });
       return button;
@@ -532,7 +537,7 @@ class QtPanel : public QWidget {
       if (slot.type.endsWith("/long")) {
         auto *edit = new QPlainTextEdit(parent);
         connect(edit, &QPlainTextEdit::textChanged, this, [this, key, edit] {
-          this->edit(key, edit->toPlainText().toStdString());
+          this->edit(*key, edit->toPlainText().toStdString());
         });
         return edit;
       }
@@ -540,13 +545,13 @@ class QtPanel : public QWidget {
       new QDoubleValidator(edit);
       connect(
           edit, &QLineEdit::textEdited, this,
-          [this, key](const QString &v) { this->edit(key, v.toStdString()); });
+          [this, key](const QString &v) { this->edit(*key, v.toStdString()); });
       return edit;
     }
     if (kind == "CheckBox") {
       auto *check = new QCheckBox(parent);
       connect(check, &QCheckBox::toggled, this,
-              [this, key](bool b) { edit(key, b); });
+              [this, key](bool b) { edit(*key, b); });
       return check;
     }
     if (kind == "Slider") {
@@ -556,7 +561,7 @@ class QtPanel : public QWidget {
              hi = slider->property("maximumValue").toDouble();
         const double fraction = double(x) / slider->maximum();
         if (hi >= lo)
-          edit(key, std::clamp(lo * (1. - fraction) + hi * fraction, lo, hi));
+          edit(*key, std::clamp(lo * (1. - fraction) + hi * fraction, lo, hi));
       });
       return slider;
     }
@@ -588,7 +593,7 @@ class QtPanel : public QWidget {
                 } else
                   values.append(
                       item->data(Qt::UserRole).toString().toStdString());
-                edit(key, values);
+                edit(*key, values);
               });
       connect(list, &QListWidget::itemClicked, list,
               [list](QListWidgetItem *item) {
@@ -608,15 +613,14 @@ class QtPanel : public QWidget {
                 auto value = d && t ? dt.toString(Qt::ISODate)
                              : d    ? dt.date().toString(Qt::ISODate)
                                     : dt.time().toString(Qt::ISODate);
-                edit(key, value.toStdString());
+                edit(*key, value.toStdString());
               });
       return picker;
     }
     return new QWidget(parent);
   }
 
-  void configure_choices(Slot &slot, const Json::Value &p,
-                         const std::string &) {
+  void configure_choices(Slot &slot, const Json::Value &p) {
     auto *list = slot.control->findChild<QListWidget *>();
     const QSignalBlocker block(list);
     bool chips = p["displayStyle"] == "chips",

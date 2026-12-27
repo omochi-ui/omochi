@@ -49,7 +49,7 @@ fn render_node(
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    w.with_id(SharedString::from(n.key.clone()), |w| {
+    w.with_id(SharedString::from(n.view_id()), |w| {
         let p = &n.props;
         let variant = string(p, "variant");
         let content = match n.kind.as_str() {
@@ -220,7 +220,7 @@ fn render_node(
             _ => div().into_any_element(),
         };
         let mut result = div()
-            .id(SharedString::from(n.key.clone()))
+            .id(SharedString::from(n.view_id()))
             .flex()
             .flex_col()
             .min_w_0()

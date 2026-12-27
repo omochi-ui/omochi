@@ -85,6 +85,12 @@ impl Node {
         (self.view_generation, path.trim_end_matches('#'))
     }
 
+    /// Stable widget identity for adapters that require string IDs.
+    pub fn view_id(&self) -> String {
+        let (generation, path) = self.view_key();
+        format!("@{generation}/{path}")
+    }
+
     // An edit to "." resets the row. Retain focus on the editor that
     // produced it, without transferring a press on any sibling button.
     pub(super) fn inherit_editor(&mut self, old: &Node, key: &str) {
@@ -163,6 +169,7 @@ enum Alias {
 // occurrences. Disabled buttons also need identities to prevent key reuse.
 #[derive(Default)]
 struct Mounts {
+    rows: HashMap<String, String>,
     actions: HashMap<String, Value>,
     widgets: HashMap<String, String>,
     targets: HashMap<String, Target>,
@@ -228,6 +235,7 @@ impl Surface {
                 self.snapshot.data_model(id).unwrap_or(&json!({})),
                 &previous.drafts,
                 &mut BTreeSet::new(),
+                previous.mounted_rows(),
             )?;
         }
         Ok(discarded || previous_local != self.local.len())
@@ -262,6 +270,14 @@ impl Surface {
             })
     }
 
+    pub fn is_collection(&self, path: &str) -> bool {
+        self.templates.values().any(|t| t.path == path)
+    }
+
+    pub fn mounted_rows(&self) -> impl Iterator<Item = &str> {
+        self.mounts.rows.values().map(String::as_str)
+    }
+
     pub fn input_templates(&self, key: &str) -> Vec<Template> {
         enclosing_templates(&self.templates, key).cloned().collect()
     }
@@ -282,12 +298,20 @@ impl Surface {
             prior: &Surface,
             reset: &BTreeSet<String>,
         ) {
-            if node.kind != old.kind || node.id != old.id {
+            if node.kind != old.kind
+                || node.id != old.id
+                || (node.kind == "Button" && node.key != old.key)
+            {
                 return;
             }
             let key = format!("/{}", node.view_key().1);
             let template = templates.get(&key);
-            if template != prior.templates.get(&key) {
+            if template != prior.templates.get(&key)
+                || mounts
+                    .rows
+                    .get(&key)
+                    .is_some_and(|scope| crate::drafts::invalidated(reset, scope))
+            {
                 return;
             }
             // Never transfer a held press to a different action. Input focus
@@ -311,12 +335,7 @@ impl Surface {
                 .iter()
                 .map(|child| (child.view_key().1, child))
                 .collect();
-            for (index, child) in node.children.iter_mut().enumerate() {
-                if let Some(list) = template
-                    && crate::drafts::invalidated(reset, &format!("{}/{index}", list.path))
-                {
-                    continue;
-                }
+            for child in &mut node.children {
                 if let Some(before) = siblings.get(child.view_key().1) {
                     visit(child, before, templates, mounts, prior, reset);
                 }
@@ -604,15 +623,24 @@ impl Builder<'_> {
         let mut add = |this: &mut Self,
                        child: &str,
                        scope: &str,
-                       index: Option<usize>|
+                       index: Option<usize>,
+                       row: Option<&str>|
          -> Result<(), String> {
             let count = occurrences.entry(child.to_owned()).or_insert(0usize);
             let escaped = child
                 .replace('~', "~0")
                 .replace('/', "~1")
                 .replace('#', "~2");
-            let key = format!("{key}/{escaped}#{}", *count);
+            let key = match row {
+                // Map rows follow their escaped member, independently of
+                // their current display index and numeric-looking names.
+                Some(member) => format!("{key}/{escaped}#m{}", member.replace('#', "~2")),
+                None => format!("{key}/{escaped}#{}", *count),
+            };
             *count += 1;
+            if wire["children"].is_object() {
+                this.mounts.rows.insert(key.clone(), scope.to_owned());
+            }
             node.children.push(this.visit(
                 child,
                 key,
@@ -627,7 +655,7 @@ impl Builder<'_> {
                 let children = &wire["children"];
                 if let Some(array) = children.as_array() {
                     for child in array {
-                        add(self, child.as_str().unwrap(), scope, index)?;
+                        add(self, child.as_str().unwrap(), scope, index, None)?;
                     }
                 } else {
                     let path = absolute(scope, children["path"].as_str().unwrap());
@@ -639,31 +667,40 @@ impl Builder<'_> {
                             path: path.clone(),
                         },
                     );
-                    let len = ctx
-                        .lookup(&path)
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len);
-                    for i in 0..len {
-                        add(
-                            self,
-                            children["componentId"].as_str().unwrap(),
-                            &format!("{path}/{i}"),
-                            Some(i),
-                        )?;
+                    let child = children["componentId"].as_str().unwrap();
+                    match ctx.lookup(&path) {
+                        Some(Value::Array(rows)) => {
+                            for i in 0..rows.len() {
+                                add(self, child, &format!("{path}/{i}"), Some(i), None)?;
+                            }
+                        }
+                        Some(Value::Object(rows)) => {
+                            for (i, name) in rows.keys().filter(|key| !key.is_empty()).enumerate() {
+                                let member = name.replace('~', "~0").replace('/', "~1");
+                                add(
+                                    self,
+                                    child,
+                                    &format!("{path}/{member}"),
+                                    Some(i),
+                                    Some(&member),
+                                )?;
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
             "Tabs" => {
                 for tab in wire["tabs"].as_array().unwrap() {
-                    add(self, tab["child"].as_str().unwrap(), scope, index)?;
+                    add(self, tab["child"].as_str().unwrap(), scope, index, None)?;
                 }
             }
             "Modal" => {
                 for field in ["trigger", "content"] {
-                    add(self, wire[field].as_str().unwrap(), scope, index)?;
+                    add(self, wire[field].as_str().unwrap(), scope, index, None)?;
                 }
             }
-            "Card" | "Button" => add(self, wire["child"].as_str().unwrap(), scope, index)?,
+            "Card" | "Button" => add(self, wire["child"].as_str().unwrap(), scope, index, None)?,
             _ => {}
         }
         node.enabled = true;

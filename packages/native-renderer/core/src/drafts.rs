@@ -35,6 +35,9 @@ struct Edit {
     // The editing list can disappear during confirmation and come back
     // bound to a different collection before it has any rows or inputs.
     templates: Vec<Template>,
+    // An edit made before a temporary ID change still belongs to the
+    // confirmed record. Only later edits depend on the temporary ID.
+    local_ids: BTreeSet<String>,
     value: Value,
 }
 
@@ -181,6 +184,7 @@ impl Drafts {
         for binding in mounted {
             rules.entry(binding).or_default();
         }
+        let mut map_indices = BTreeMap::new();
         for (binding, constraints) in &mut rules {
             let Binding {
                 path,
@@ -224,7 +228,23 @@ impl Drafts {
                 continue;
             };
             let ctx = crate::expressions::Context {
-                index: scope.rsplit_once('/').and_then(|(_, i)| i.parse().ok()),
+                index: scope.rsplit_once('/').and_then(|(parent, member)| {
+                    match model?.pointer(parent)? {
+                        Value::Array(_) => member.parse().ok(),
+                        Value::Object(rows) => {
+                            let indices = map_indices.entry(parent).or_insert_with(|| {
+                                rows.keys()
+                                    .filter(|k| !k.is_empty())
+                                    .enumerate()
+                                    .map(|(i, k)| (k.as_str(), i))
+                                    .collect::<BTreeMap<_, _>>()
+                            });
+                            let key = member.replace("~1", "/").replace("~0", "~");
+                            indices.get(key.as_str()).copied()
+                        }
+                        _ => None,
+                    }
+                }),
                 reads: None,
                 model,
                 scope,
@@ -433,25 +453,38 @@ impl Drafts {
         // A hidden editor only constrains drafts that predate the transition.
         self.rules
             .retain(|binding, _| !covers(&path, &binding.path) && !covers(&binding.path, &path));
-        self.remember(
-            confirmed,
-            target,
-            Edit {
-                value,
-                scope: scope.to_owned(),
-                templates,
-            },
-        );
+        let mut edit = Edit {
+            value,
+            scope: scope.to_owned(),
+            templates,
+            local_ids: BTreeSet::new(),
+        };
+        let mut local_ids = BTreeSet::new();
+        for owner in edit.scopes().chain([target.as_str()]) {
+            for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
+                let key = format!("{}/id", &owner[..end]);
+                if key != "/$local/id"
+                    && key != target
+                    && self.edits.contains_key(&key)
+                    && !optional_equal(id(confirmed.pointer(&key)), id(visible.pointer(&key)))
+                {
+                    local_ids.insert(key);
+                }
+            }
+        }
+        edit.local_ids = local_ids;
+        self.remember(confirmed, target, edit);
         self.check_size()?;
         Ok(self)
     }
 
     /// Return the candidate and the scopes whose mounted callbacks expire.
-    pub fn server(
+    pub fn server<'a>(
         &self,
         before: &Value,
         after: &Value,
         body: &Value,
+        mounted: impl Iterator<Item = &'a str>,
     ) -> Result<(Self, BTreeSet<String>), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
         if path.is_empty() {
@@ -468,9 +501,10 @@ impl Drafts {
         {
             let new = id(after.pointer(&path));
             if !optional_equal(new, id(before.pointer(&path)))
-                || live
-                    .as_ref()
-                    .is_some_and(|model| !optional_equal(new, id(model.pointer(&path))))
+                || (new.is_none()
+                    && live
+                        .as_ref()
+                        .is_some_and(|model| id(model.pointer(&path)).is_some()))
             {
                 reset.insert(record.into());
             }
@@ -484,6 +518,10 @@ impl Drafts {
                 .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
+            || self
+                .edits
+                .values()
+                .any(|edit| edit.scopes().any(|owner| owner == path))
         {
             reset.insert(path.clone());
         }
@@ -509,6 +547,7 @@ impl Drafts {
         let mut next = Self::default();
         for (key, edit) in &self.edits {
             if covers(&path, key)
+                || edit.local_ids.contains(&path)
                 || invalidated(&reset, key)
                 || edit.scopes().any(|owner| invalidated(&reset, owner))
             {
@@ -522,6 +561,7 @@ impl Drafts {
                     value,
                     scope: edit.scope.clone(),
                     templates: edit.templates.clone(),
+                    local_ids: edit.local_ids.clone(),
                 },
             );
         }
@@ -539,7 +579,7 @@ impl Drafts {
             }
         }
         if next.edits.len() < self.edits.len() {
-            next.prune_scopes(after, self, &mut reset)?;
+            next.prune_scopes(after, self, &mut reset, mounted)?;
         }
         for (binding, rule) in &self.rules {
             if next.touches(&binding.path) && !invalidated(&reset, &binding.scope) {
@@ -552,13 +592,14 @@ impl Drafts {
 
     // A row-scoped write may itself create another list. Every iteration
     // removes at least one unreachable owner, including collapsed null rows.
-    pub fn prune_scopes(
+    pub fn prune_scopes<'a>(
         &mut self,
         confirmed: &Value,
         prior: &Self,
         reset: &mut BTreeSet<String>,
+        mounted: impl Iterator<Item = &'a str>,
     ) -> Result<(), String> {
-        while self.edits.values().any(|e| !e.scope.is_empty()) {
+        loop {
             let projected = self.compose(confirmed.clone())?;
             let previous = self.edits.len();
             // If an edited collection disappears, the server row at
@@ -569,26 +610,29 @@ impl Drafts {
                 .filter(|(key, _)| !self.edits.contains_key(*key))
                 .map(|(key, edit)| (key.as_str(), &edit.value))
                 .collect();
-            self.edits.retain(|_, edit| {
-                if let Some(owner) = edit.scopes().find(|owner| {
-                    let current = projected.pointer(owner);
-                    current.is_none()
-                        || owner
-                            .match_indices('/')
-                            .map(|(end, _)| end)
-                            .chain([owner.len()])
-                            .any(|end| {
-                                removed.get(&owner[..end]).is_some_and(|value| {
-                                    !optional_equal(value.pointer(&owner[end..]), current)
-                                })
+            let replaced = |owner: &str| {
+                let current = projected.pointer(owner);
+                current.is_none()
+                    || owner
+                        .match_indices('/')
+                        .map(|(end, _)| end)
+                        .chain([owner.len()])
+                        .any(|end| {
+                            removed.get(&owner[..end]).is_some_and(|value| {
+                                !optional_equal(value.pointer(&owner[end..]), current)
                             })
-                }) {
+                        })
+            };
+            self.edits.retain(|_, edit| {
+                if let Some(owner) = edit.scopes().find(|owner| replaced(owner)) {
                     reset.insert(owner.to_owned());
                     return false;
                 }
                 true
             });
             if self.edits.len() == previous {
+                // Unbound controls can outlive the last bound draft.
+                reset.extend(mounted.filter(|row| replaced(row)).map(str::to_owned));
                 break;
             }
         }
@@ -610,7 +654,12 @@ mod tests {
             .unwrap();
         let after = json!({"id":1.0,"note":"initial"});
         let (next, reset) = drafts
-            .server(&before, &after, &json!({"path":"/id","value":1.0}))
+            .server(
+                &before,
+                &after,
+                &json!({"path":"/id","value":1.0}),
+                std::iter::empty(),
+            )
             .unwrap();
         assert!(reset.is_empty());
         assert_eq!(next.compose(after).unwrap()["note"], "draft");
@@ -634,6 +683,7 @@ mod tests {
                 &before,
                 &before,
                 &json!({"path":"/items/1/id","value":null}),
+                std::iter::empty(),
             )
             .unwrap();
         assert_eq!(
@@ -653,7 +703,12 @@ mod tests {
             .edit(&before, "/selection", "/b/0", vec![], &json!("edited"))
             .unwrap();
         let (next, _) = drafts
-            .server(&before, &before, &json!({"path":"/a/0/name","value":null}))
+            .server(
+                &before,
+                &before,
+                &json!({"path":"/a/0/name","value":null}),
+                std::iter::empty(),
+            )
             .unwrap();
         assert!(next.is_empty());
     }
@@ -675,7 +730,12 @@ mod tests {
         let mut after = before.clone();
         after["groups"][0]["id"] = json!("B");
         let (next, _) = edits
-            .server(&before, &after, &json!({"path":"/groups/0/id","value":"B"}))
+            .server(
+                &before,
+                &after,
+                &json!({"path":"/groups/0/id","value":"B"}),
+                std::iter::empty(),
+            )
             .unwrap();
         assert!(next.is_empty());
     }

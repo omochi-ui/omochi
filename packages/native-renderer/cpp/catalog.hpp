@@ -26,6 +26,11 @@ inline std::string str(const Json::Value &value, const char *key,
   return value[key].isString() ? value[key].asString() : fallback;
 }
 
+// Theme nodes are synthesized by the host and have only a static key.
+inline std::string view_key(const Json::Value &node) {
+  return str(node, node.isMember("viewKey") ? "viewKey" : "key");
+}
+
 inline std::string visible_text(const Json::Value &node) {
   if (!node.isMember("textRuns"))
     return str(node["props"], "text");

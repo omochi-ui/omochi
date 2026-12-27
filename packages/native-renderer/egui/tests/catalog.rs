@@ -360,25 +360,36 @@ fn set_empty_time_clamps_to_minute_precision_minimum() {
 #[test]
 fn a_press_cannot_activate_a_replacement_button() {
     use serde_json::json;
-    let mut s = Screen::new();
     let button = |name: &str| {
         json!({"version":"1.0","updateComponents":{
             "surfaceId":"main","components":[
-                {"id":"root","component":"Button","child":"caption","action":{"event":{"name":name}}},
+                {"id":"root","component":"Button","child":"caption","action":{"event":{"name":name,"context":{"input":{"@path":"/items/0"}}}}},
                 {"id":"caption","component":"Text","text":name}
             ]
         }})
     };
-    s.panel.apply(&button("Save")).unwrap();
-    s.frame(vec![]);
-    s.frame(vec![]);
-    let pos = s.position("Save");
-    s.pointer(pos, true);
-    s.panel.apply(&button("Archive")).unwrap();
-    s.frame(vec![]);
-    s.pointer(pos, false);
-    assert!(s.actions.is_empty());
-    s.click("Archive");
-    assert_eq!(s.actions.len(), 1);
-    assert_eq!(s.actions[0]["action"]["name"], "Archive");
+    for replace_action in [true, false] {
+        let mut s = Screen::new();
+        let update = |path: &str, value: serde_json::Value| json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":value}});
+        s.panel
+            .apply(&update("/items", json!([{"id":"A"}])))
+            .unwrap();
+        s.panel.apply(&button("Save")).unwrap();
+        s.frame(vec![]);
+        s.frame(vec![]);
+        let pos = s.position("Save");
+        s.pointer(pos, true);
+        let (change, label) = if replace_action {
+            (button("Archive"), "Archive")
+        } else {
+            (update("/items/0/id", json!("B")), "Save")
+        };
+        s.panel.apply(&change).unwrap();
+        s.frame(vec![]);
+        s.pointer(pos, false);
+        assert!(s.actions.is_empty());
+        s.click(label);
+        assert_eq!(s.actions.len(), 1);
+        assert_eq!(s.actions[0]["action"]["name"], label);
+    }
 }

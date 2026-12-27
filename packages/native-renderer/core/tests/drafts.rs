@@ -594,17 +594,22 @@ fn occurrence<'a>(root: &'a Node, target: &Value) -> &'a Node {
     panic!("absent occurrence: {target}");
 }
 
-#[test]
-fn nested_absolute_edits_belong_to_every_enclosing_row() {
+fn ownership_fixture() -> (Value, Value) {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
     ))
     .unwrap();
+    let mut surface = fixture["surface"].clone();
+    surface["catalogId"] = json!(BASIC_CATALOG);
+    surface["surfaceId"] = json!("main");
+    (fixture, surface)
+}
+
+#[test]
+fn nested_absolute_edits_belong_to_every_enclosing_row() {
+    let (fixture, surface) = ownership_fixture();
     for case in fixture["cases"].as_array().unwrap() {
         let mut panel = Panel::default();
-        let mut surface = fixture["surface"].clone();
-        surface["catalogId"] = json!(BASIC_CATALOG);
-        surface["surfaceId"] = json!("main");
         panel
             .apply(&json!({"version":"1.0","createSurface":surface}))
             .unwrap();
@@ -702,13 +707,7 @@ fn standalone_edits_can_replace_the_same_binding_and_local_keys_are_independent(
 
 #[test]
 fn a_second_order_cannot_submit_a_draft_owned_by_the_first_order() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
-    ))
-    .unwrap();
-    let mut surface = fixture["surface"].clone();
-    surface["catalogId"] = json!(BASIC_CATALOG);
-    surface["surfaceId"] = json!("main");
+    let (_, mut surface) = ownership_fixture();
     surface["dataModel"]["orders"] = json!([{"id":"A"},{"id":"B"}]);
     let mut panel = Panel::default();
     panel
@@ -775,13 +774,7 @@ fn sdk_delivery_preserves_input_after_every_patch() {
 
 #[test]
 fn a_hidden_template_redirect_discards_its_edit_before_confirmation() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
-    ))
-    .unwrap();
-    let mut surface = fixture["surface"].clone();
-    surface["catalogId"] = json!(BASIC_CATALOG);
-    surface["surfaceId"] = json!("main");
+    let (_, surface) = ownership_fixture();
     let mut panel = Panel::default();
     panel
         .apply(&json!({"version":"1.0","createSurface":surface}))
@@ -868,15 +861,15 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
 
 #[test]
 fn an_unbound_field_keeps_the_entire_template_chain() {
-    let mut surface = serde_json::from_str::<Value>(include_str!(
-        "../../../../spec/fixtures/a2ui-v1/draft-ownership.json"
-    ))
-    .unwrap()["surface"]
-        .clone();
-    surface["catalogId"] = json!(BASIC_CATALOG);
-    surface["surfaceId"] = json!("main");
+    let (_, mut surface) = ownership_fixture();
     surface["dataModel"]["others"] = json!([{"id":"B"}]);
-    surface["components"][3]["value"] = json!("original");
+    let field = surface["components"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["id"] == "field")
+        .unwrap();
+    field["value"] = json!("original");
     let mut panel = Panel::default();
     panel
         .apply(&json!({"version":"1.0","createSurface":surface}))
@@ -923,4 +916,83 @@ fn hiding_one_of_two_editors_preserves_only_the_original_ownership() {
         "for A"
     );
     assert!(panel.activate("main", "save").is_err());
+}
+
+#[test]
+fn map_rows_use_the_escaped_key_for_edits_and_the_display_index_for_actions() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":{"a/b~c":"A","9":"B"}},
+        "components":[
+            {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"row","component":"Column","children":["field","save"]},
+            {"id":"field","component":"TextField","label":"Name","value":{"@path":"."}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"index":{"@call":"@index"},"input":{"@path":"."}}}}},
+            {"id":"label","component":"Text","text":"Save"}]
+    }})).unwrap();
+    let rows = panel.tree("main").unwrap().children;
+    assert_eq!(rows.len(), 2);
+    for (index, row) in rows.iter().enumerate() {
+        let context = &panel
+            .activate_instance("main", &row.children[1].key)
+            .unwrap()
+            .unwrap()["action"]["context"];
+        assert_eq!(context["index"], index);
+        assert_eq!(context["input"], row.children[0].props["value"]);
+    }
+    let row = rows
+        .iter()
+        .find(|r| r.children[0].props["value"] == "A")
+        .unwrap();
+    panel
+        .edit_instance("main", &row.children[0].key, json!("draft"))
+        .unwrap();
+    panel.apply(&patch("/items/9", json!(null))).unwrap();
+    let rows = panel.tree("main").unwrap().children;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].children[0].props["value"], "draft");
+    assert_eq!(rows[0].children[0].view_key(), row.children[0].view_key());
+    panel
+        .apply(&patch("/items/a~1b~0c", json!("server")))
+        .unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().children[0].children[0].props["value"],
+        "server"
+    );
+}
+
+#[test]
+fn rolling_back_the_last_bound_edit_resets_only_replaced_local_rows() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"groups":[{"id":"A"}],"choices":["Red","Green"]},
+        "components":[
+            {"id":"root","component":"Column","children":["groups","list"]},
+            {"id":"groups","component":"List","children":{"componentId":"pick","path":"/groups"}},
+            {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/choices"},"variant":"multipleSelection",
+             "options":[{"label":"Red","value":"Red"},{"label":"Blue","value":"Blue"},{"label":"Green","value":"Green"}]},
+            {"id":"list","component":"List","children":{"componentId":"row","path":"/choices"}},
+            {"id":"row","component":"Column","children":["label","note"]},
+            {"id":"label","component":"Text","text":{"@path":"."}},
+            {"id":"note","component":"TextField","label":"Note","value":""}]
+    }})).unwrap();
+    panel
+        .edit("main", "pick", json!(["Blue", "Green"]))
+        .unwrap();
+    let rows = panel.tree("main").unwrap().children.remove(1).children;
+    for row in &rows {
+        panel
+            .edit_instance(
+                "main",
+                &row.children[1].key,
+                row.children[0].props["text"].clone(),
+            )
+            .unwrap();
+    }
+    panel.apply(&patch("/groups/0/id", json!("B"))).unwrap();
+    let rows = panel.tree("main").unwrap().children.remove(1).children;
+    assert_eq!(rows[0].children[0].props["text"], "Red");
+    assert_eq!(rows[0].children[1].props["value"], "");
+    assert_eq!(rows[1].children[1].props["value"], "Green");
 }

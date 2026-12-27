@@ -258,9 +258,14 @@ fn shared_web_regex_checks_agree_in_field_and_button() {
     ] {
         let mut field = catalog
             .iter()
-            .find(|case| case["root"]["props"]["validationRegexp"] == pattern)
+            .find(|case| {
+                case["patterns"]
+                    .as_array()
+                    .is_some_and(|patterns| patterns.contains(&json!(pattern)))
+            })
             .unwrap()["expected"][0]
             .clone();
+        field["@checks"][0]["condition"]["args"]["pattern"] = json!(pattern);
         field["id"] = json!("field");
         let mut panel = Panel::default();
         panel
