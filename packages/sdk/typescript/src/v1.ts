@@ -1,4 +1,8 @@
-import { isNonConditionCall, validCheckPattern } from '@omochi-ui/core/browser';
+import {
+  a2uiIdentifier,
+  isNonConditionCall,
+  validCheckPattern,
+} from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
@@ -149,10 +153,28 @@ export interface IndexScope {
 // A node in a template slot can also be referenced by an ordinary child ID.
 // Only paths from root that never cross a template edge lack an index.
 export function validateIndexScopes(scopes: Map<string, IndexScope>): void {
-  for (const scope of scopes.values()) {
-    for (const id of [...scope.children, ...scope.templates]) {
-      if (!scopes.has(id))
-        throw new DeclarationError('undefined child reference ' + id);
+  // Finish a node only after both ordinary and template descendants.
+  // Shared children can be revisited once their traversal is complete.
+  const active = new Set<string>();
+  const done = new Set<string>();
+  for (const start of scopes.keys()) {
+    const stack: [string, boolean][] = [[start, false]];
+    while (stack.length) {
+      const [id, exit] = stack.pop()!;
+      if (done.has(id)) continue;
+      if (exit) {
+        active.delete(id);
+        done.add(id);
+        continue;
+      }
+      const scope = scopes.get(id);
+      if (!scope) throw new DeclarationError('undefined child reference ' + id);
+      if (active.has(id))
+        throw new DeclarationError('cyclic child reference ' + id);
+      active.add(id);
+      stack.push([id, true]);
+      for (const child of scope.children) stack.push([child, false]);
+      for (const child of scope.templates) stack.push([child, false]);
     }
   }
   const pending = ['root'];
@@ -177,13 +199,16 @@ function validateCalls(
   scope: IndexScope,
 ): void {
   if (!value || typeof value !== 'object') return;
-  if (
-    !Array.isArray(value) &&
-    typeof value['@call'] === 'string' &&
-    'catalogId' in value &&
-    value.catalogId !== catalog
-  )
-    throw new DeclarationError('function catalog mismatch');
+  if (!Array.isArray(value) && typeof value['@call'] === 'string') {
+    if ('catalogId' in value && value.catalogId !== catalog)
+      throw new DeclarationError('function catalog mismatch');
+    if (value['@call'] === '@index' && !('catalogId' in value))
+      scope.usesIndex = true;
+    else if (!a2uiIdentifier.test(value['@call']))
+      throw new DeclarationError('invalid function name');
+    if (Object.keys(value.args ?? {}).some((key) => !a2uiIdentifier.test(key)))
+      throw new DeclarationError('invalid argument name');
+  }
   if (
     catalog === BASIC_V1 &&
     !Array.isArray(value) &&
@@ -191,8 +216,6 @@ function validateCalls(
     (!record(value.args) || !validCheckPattern(value.args.pattern))
   )
     throw new DeclarationError('invalid regex check');
-  if (!Array.isArray(value) && value['@call'] === '@index')
-    scope.usesIndex = true;
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 

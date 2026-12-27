@@ -348,6 +348,12 @@
     }
   ],
   "custom": {
+    "invalidProps": [
+      { "dynamic": { "call": "bad:name", "args": {} } },
+      { "dynamic": { "call": "valid", "args": { "bad:name": true } } },
+      { "children": ["b"] },
+      { "children": { "componentId": "b", "path": "/rows" } }
+    ],
     "props": {
       "label": "Badge",
       "dynamic": {
