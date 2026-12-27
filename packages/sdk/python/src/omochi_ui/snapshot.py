@@ -764,8 +764,10 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             raise ValueError("@index outside a template")
         collections = owners.pop(key)
         if any(
-            _non_condition_call(
-                c["condition"], at_root=at_root, collections=collections
+            (at_root and _non_condition_call(c["condition"], at_root=True))
+            or (
+                collections
+                and _non_condition_call(c["condition"], collections=collections)
             )
             for c in node.get("@checks", ())
         ):
@@ -788,7 +790,7 @@ def _components(
 ) -> dict[str, dict[str, Any]]:
     if not isinstance(nodes, list) or (modern and not nodes):
         raise ValueError("invalid components")
-    components = {}
+    components: dict[str, dict[str, Any]] = {}
     for node in nodes:
         key = node.get("id") if isinstance(node, dict) else None
         if not isinstance(key, str) or (modern and key in components):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Container
+from collections.abc import Collection, Container
 from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
@@ -443,17 +443,16 @@ def _non_condition_call(
     condition: dict[str, Any],
     *,
     at_root: bool = False,
-    collections: Container[tuple[str, ...]] = (),
+    collections: Collection[tuple[str, ...]] = (),
 ) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
 
     # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-    pending = [condition]
+    pending: list[Any] = [condition]
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
     paths: Counter[tuple[str, ...]] = Counter()
-    reads: set[tuple[str, ...]] = set()
     valid = None
     extension = False
     while pending:
@@ -481,23 +480,36 @@ def _non_condition_call(
                 key = wire[1:] if wire.startswith("@@") else wire
                 if key in keys or (key == "valid" and not _can_be_boolean(value)):
                     return True
-                if isinstance(value, dict) and isinstance(
-                    path := value.get("@path"), str
+                if (
+                    key == "valid"
+                    and isinstance(value, dict)
+                    and isinstance(path := value.get("@path"), str)
                 ):
-                    read = _merge_path(path, at_root)
-                    reads.add(read)
-                    if key == "valid":
-                        if path.startswith("/") and read in collections:
-                            return True
-                        valid = read
+                    valid = _merge_path(path, at_root)
                 keys.add(key)
     if valid == ("/",) or valid in paths:
         return True
+    # Every operand is resolved recursively, including call arguments.
+    reads: set[tuple[str, ...]] = set()
+    pending.append(condition)
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if isinstance(path := item.get("@path"), str):
+                reads.add(_merge_path(path, at_root))
+            else:
+                pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}
     lengths = {len(path) for path in paths}
-    for source in paths.keys() | reads:
+    for source in (*reads, *collections):
+        # Mounting a template requires a nonempty collection.
+        collection = source in collections
+        if collection and (source == valid or paths[source] > 1):
+            return True
         if (
             valid is not None
             and len(source) > len(valid)
@@ -513,11 +525,17 @@ def _non_condition_call(
             key = source[i]
             if (
                 paths[parent] > 1
-                or (key == "valid" and (source in paths or len(source) > i + 1))
+                or (
+                    key == "valid"
+                    and (collection or source in paths or len(source) > i + 1)
+                )
                 or key in keys
-                or forced.setdefault(key, parent) != parent
+                or forced.get(key, parent) != parent
             ):
                 return True
+            # A shared child can mount through different templates independently.
+            if source in reads:
+                forced[key] = parent
     return not extension and "valid" not in keys and 1 not in paths.values()
 
 

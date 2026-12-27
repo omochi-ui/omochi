@@ -173,7 +173,6 @@ function canMergeValidationResult(
   // A repeated binding must be empty to avoid duplicate keys. A binding
   // used for valid must be boolean and cannot also be an object operand.
   const paths = new Map<string, number>();
-  const reads = new Set<string>();
   let validPath: string | undefined;
   let extension = false;
   while (pending.length) {
@@ -197,26 +196,37 @@ function canMergeValidationResult(
         const key = wire.startsWith('@@') ? wire.slice(1) : wire;
         if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
           return false;
-        if (record(value) && typeof value['@path'] === 'string') {
-          const path = mergePath(value['@path'], atRoot);
-          reads.add(path);
-          if (key === 'valid') {
-            if (value['@path'].startsWith('/') && collections?.has(path))
-              return false;
-            validPath = path;
-          }
-        }
+        if (
+          key === 'valid' &&
+          record(value) &&
+          typeof value['@path'] === 'string'
+        )
+          validPath = mergePath(value['@path'], atRoot);
         keys.add(key);
       }
     }
   }
   if (validPath === '' || (validPath !== undefined && paths.has(validPath)))
     return false;
+  // Every operand is resolved recursively, including call arguments.
+  const reads = new Set<string>();
+  pending.push(args.objects);
+  while (pending.length) {
+    const value = pending.pop();
+    if (record(value) && typeof value['@path'] === 'string')
+      reads.add(mergePath(value['@path'], atRoot));
+    else if (value && typeof value === 'object')
+      for (const item of Object.values(value)) pending.push(item);
+  }
   // Every descendant read forces an ancestor operand to contribute its
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
   const lengths = new Set(Array.from(paths.keys(), (path) => path.length));
-  for (const source of [...paths.keys(), ...reads]) {
+  for (const source of [...reads, ...(collections ?? [])]) {
+    // Mounting a template requires a nonempty collection.
+    const collection = collections?.has(source);
+    if (collection && (source === validPath || (paths.get(source) ?? 0) > 1))
+      return false;
     if (validPath !== undefined && source.startsWith(validPath + '/'))
       return false;
     for (
@@ -235,12 +245,13 @@ function canMergeValidationResult(
         .replaceAll('~0', '~');
       if (
         count > 1 ||
-        (key === 'valid' && (paths.has(source) || end !== -1)) ||
+        (key === 'valid' && (collection || paths.has(source) || end !== -1)) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
       )
         return false;
-      forced.set(key, parent);
+      // A shared child can mount through different templates independently.
+      if (reads.has(source)) forced.set(key, parent);
     }
   }
   return extension || keys.has('valid') || [...paths.values()].includes(1);
@@ -776,12 +787,15 @@ export function validateBasicTree(
     if (Array.isArray(node['@checks']))
       for (const { condition } of node['@checks'])
         if (
-          isNonConditionCall(
-            condition['@call'],
-            condition.args,
-            atRoot,
-            collections,
-          )
+          (atRoot &&
+            isNonConditionCall(condition['@call'], condition.args, true)) ||
+          (collections.size > 0 &&
+            isNonConditionCall(
+              condition['@call'],
+              condition.args,
+              false,
+              collections,
+            ))
         )
           throw new Error('invalid check condition');
     basicChildren(node, (child, path) => {
