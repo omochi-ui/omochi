@@ -187,5 +187,5 @@ def flatten(
             try:
                 _validate_basic_tree(result)
             except ValueError as error:
-                raise DeclarationError("cyclic Basic child reference") from error
+                raise DeclarationError(str(error)) from error
     return result

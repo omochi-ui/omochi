@@ -7,7 +7,13 @@ from graphlib import TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
-from .v1 import BASIC_V1, _non_condition_call, _valid_pattern, valid_metadata
+from .v1 import (
+    BASIC_V1,
+    _merge_path,
+    _non_condition_call,
+    _valid_pattern,
+    valid_metadata,
+)
 
 
 def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
@@ -23,7 +29,11 @@ def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
     if isinstance(value, (list, tuple)):
         return [_clone(v, depth + 1, finite=finite) for v in value]
     if isinstance(value, dict):
+        if finite and any(not isinstance(k, str) for k in value):
+            raise ValueError("replay object keys must be strings")
         return {k: _clone(v, depth + 1, finite=finite) for k, v in value.items()}
+    if finite and value is not None and not isinstance(value, (str, int, float)):
+        raise ValueError("unsupported replay value")
     return value
 
 
@@ -728,8 +738,7 @@ def _uses_index(node: dict[str, Any]) -> bool:
 
 
 def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
-    # Cycles include template edges and unmounted definitions. Only ordinary
-    # edges propagate a child's need for an index back to its parent.
+    # Include template edges and unmounted definitions in cycle detection.
     graph: TopologicalSorter[str] = TopologicalSorter()
     ordinary: dict[str, list[str]] = {}
     for key, node in nodes.items():
@@ -742,26 +751,36 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             direct.extend(children)
         ordinary[key] = direct
         graph.add(key, *direct)
-    needs_index: set[str] = set()
-    invalid_root: set[str] = set()
-    for key in graph.static_order():
-        if key in nodes and (
-            _uses_index(nodes[key])
-            or any(child in needs_index for child in ordinary[key])
-        ):
-            needs_index.add(key)
-        if key in nodes and (
-            any(
-                _non_condition_call(c["condition"], at_root=True)
-                for c in nodes[key].get("@checks", ())
+    # Parents precede shared children. A template contributes an absolute
+    # collection path even when an inner template reads a different list.
+    roots = {"root"}
+    owners: dict[str, set[tuple[str, ...]]] = {"root": set()}
+    for key in reversed(list(graph.static_order())):
+        if key not in nodes or key not in owners:
+            continue
+        node = nodes[key]
+        at_root = key in roots
+        if at_root and _uses_index(node):
+            raise ValueError("@index outside a template")
+        collections = owners.pop(key)
+        if any(
+            _non_condition_call(
+                c["condition"], at_root=at_root, collections=collections
             )
-            or any(child in invalid_root for child in ordinary[key])
+            for c in node.get("@checks", ())
         ):
-            invalid_root.add(key)
-    if "root" in invalid_root:
-        raise ValueError("invalid root check condition")
-    if "root" in needs_index:
-        raise ValueError("@index outside a template")
+            raise ValueError("invalid check condition")
+        for child in ordinary[key]:
+            if at_root:
+                roots.add(child)
+            owners.setdefault(child, set()).update(collections)
+        children = node.get("children")
+        if isinstance(children, dict):
+            paths = owners.setdefault(children["componentId"], set())
+            paths.update(collections)
+            path = children["path"]
+            if at_root or path.startswith("/"):
+                paths.add(_merge_path(path, True))
 
 
 def _components(

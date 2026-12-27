@@ -171,6 +171,7 @@
           {
             "id": "bad",
             "component": "Text",
+            "text": "ok",
             "@accessibility": {
               "live": "urgent"
             }
@@ -191,6 +192,7 @@
           {
             "id": "bad",
             "component": "Text",
+            "text": "ok",
             "@catalogId": "wrong"
           }
         ]
@@ -211,6 +213,7 @@
             "component": "Text",
             "text": {
               "@call": "formatString",
+              "args": { "value": "ok" },
               "catalogId": "wrong"
             }
           }

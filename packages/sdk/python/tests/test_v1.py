@@ -2,6 +2,7 @@ import json
 import unittest
 from contextlib import ExitStack
 from copy import deepcopy
+from decimal import Decimal
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, TypedDict
@@ -723,6 +724,40 @@ class WireTests(unittest.TestCase):
             reconciler.render(declaration)
             declaration.data = case["after"]
             self.assertEqual(reconciler.render(declaration), case["messages"])
+
+    def test_non_json_data_never_becomes_a_replay_or_diff_baseline(self) -> None:
+        r = Reconciler(version="1.0")
+        d = Declaration("main", "urn:test", Node("root", "Panel"), {"price": 1})
+        snapshot = A2uiSnapshot()
+        for message in r.render(d):
+            snapshot.apply(message)
+        replay = snapshot.messages()
+        for value in ({1: "tea"}, Decimal("1.25"), Decimal("1.0")):
+            d.data["price"] = value
+            with self.assertRaises(DeclarationError):
+                r.render(d)
+            for kind, update in (
+                (
+                    "createSurface",
+                    {"surfaceId": "new", "catalogId": "urn:test", "dataModel": d.data},
+                ),
+                (
+                    "updateDataModel",
+                    {"surfaceId": "main", "path": "/price", "value": value},
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    snapshot.apply({"version": "1.0", kind: update})
+                self.assertEqual(snapshot.messages(), replay)
+        d.data["price"] = 1.25
+        [message] = r.render(d)
+        snapshot.apply(message)
+        self.assertEqual(
+            json.loads(json.dumps(snapshot.messages()))[-1]["updateDataModel"]["value"][
+                "price"
+            ],
+            1.25,
+        )
 
     def test_independent_model_rows(self) -> None:
         row = {"n": 1}

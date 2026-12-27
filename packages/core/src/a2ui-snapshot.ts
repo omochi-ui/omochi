@@ -162,13 +162,18 @@ function mergePath(path: string, atRoot: boolean): string {
 
 // A shallow merge must be able to supply one boolean valid property.
 // Paths and extension functions have unknown keys until evaluation.
-function canMergeValidationResult(args: unknown, atRoot: boolean): boolean {
+function canMergeValidationResult(
+  args: unknown,
+  atRoot: boolean,
+  collections?: ReadonlySet<string>,
+): boolean {
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
   // A repeated binding must be empty to avoid duplicate keys. A binding
   // used for valid must be boolean and cannot also be an object operand.
   const paths = new Map<string, number>();
+  const reads = new Set<string>();
   let validPath: string | undefined;
   let extension = false;
   while (pending.length) {
@@ -192,12 +197,15 @@ function canMergeValidationResult(args: unknown, atRoot: boolean): boolean {
         const key = wire.startsWith('@@') ? wire.slice(1) : wire;
         if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
           return false;
-        if (
-          key === 'valid' &&
-          record(value) &&
-          typeof value['@path'] === 'string'
-        )
-          validPath = mergePath(value['@path'], atRoot);
+        if (record(value) && typeof value['@path'] === 'string') {
+          const path = mergePath(value['@path'], atRoot);
+          reads.add(path);
+          if (key === 'valid') {
+            if (value['@path'].startsWith('/') && collections?.has(path))
+              return false;
+            validPath = path;
+          }
+        }
         keys.add(key);
       }
     }
@@ -208,9 +216,7 @@ function canMergeValidationResult(args: unknown, atRoot: boolean): boolean {
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
   const lengths = new Set(Array.from(paths.keys(), (path) => path.length));
-  const sources = [...paths.keys()];
-  if (validPath !== undefined) sources.push(validPath);
-  for (const source of sources) {
+  for (const source of [...paths.keys(), ...reads]) {
     if (validPath !== undefined && source.startsWith(validPath + '/'))
       return false;
     for (
@@ -229,7 +235,7 @@ function canMergeValidationResult(args: unknown, atRoot: boolean): boolean {
         .replaceAll('~0', '~');
       if (
         count > 1 ||
-        key === 'valid' ||
+        (key === 'valid' && (paths.has(source) || end !== -1)) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
       )
@@ -244,12 +250,13 @@ export function isNonConditionCall(
   name: unknown,
   args?: unknown,
   atRoot = false,
+  collections?: ReadonlySet<string>,
 ): boolean {
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
       (name === 'omochiMergeObjects' &&
-        !canMergeValidationResult(args, atRoot)))
+        !canMergeValidationResult(args, atRoot, collections)))
   );
 }
 
@@ -697,18 +704,18 @@ export function validateCatalog(
 }
 function basicChildren(
   node: Record<string, unknown>,
-  includeTemplates: boolean,
-  visit: (id: string) => void,
+  visit: (id: string, templatePath?: string) => void,
 ) {
   for (const child of [node.child, node.trigger, node.content])
     if (typeof child === 'string') visit(child);
-  if (Array.isArray(node.children)) node.children.forEach(visit);
-  else if (
-    includeTemplates &&
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) visit(child);
+  } else if (
     record(node.children) &&
-    typeof node.children.componentId === 'string'
+    typeof node.children.componentId === 'string' &&
+    typeof node.children.path === 'string'
   )
-    visit(node.children.componentId);
+    visit(node.children.componentId, node.children.path);
   if (Array.isArray(node.tabs)) for (const tab of node.tabs) visit(tab.child);
 }
 
@@ -751,22 +758,41 @@ export function validateBasicTree(
       if (active.has(id)) throw new Error('cyclic Basic child reference');
       active.add(id);
       pending.push([id, true]);
-      basicChildren(node, true, (child) => pending.push([child, false]));
+      basicChildren(node, (child) => pending.push([child, false]));
     }
   }
 
-  // A shared node cannot use an index if any path from root reaches it
-  // without introducing a template. Ignore unmounted definitions.
+  // Process parents before shared children, retaining every enclosing
+  // collection that has a statically determined absolute path.
   const ordinary = new Set(['root']);
-  for (const id of ordinary) {
-    const node = nodes.get(id);
-    if (!node) continue;
-    if (usesIndex(node)) throw new Error('@index outside a template');
+  const owners = new Map([['root', new Set<string>()]]);
+  for (const id of [...done].reverse()) {
+    const collections = owners.get(id);
+    if (!collections) continue;
+    owners.delete(id);
+    const node = nodes.get(id)!;
+    const atRoot = ordinary.has(id);
+    if (atRoot && usesIndex(node)) throw new Error('@index outside a template');
     if (Array.isArray(node['@checks']))
       for (const { condition } of node['@checks'])
-        if (isNonConditionCall(condition['@call'], condition.args, true))
-          throw new Error('invalid root check condition');
-    basicChildren(node, false, (child) => ordinary.add(child));
+        if (
+          isNonConditionCall(
+            condition['@call'],
+            condition.args,
+            atRoot,
+            collections,
+          )
+        )
+          throw new Error('invalid check condition');
+    basicChildren(node, (child, path) => {
+      const paths = owners.get(child) ?? new Set<string>();
+      for (const parent of collections) paths.add(parent);
+      if (path === undefined) {
+        if (atRoot) ordinary.add(child);
+      } else if (atRoot || path.startsWith('/'))
+        paths.add(mergePath(path, true));
+      owners.set(child, paths);
+    });
   }
 }
 

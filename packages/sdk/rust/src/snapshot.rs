@@ -696,6 +696,10 @@ fn merge_path(path: &str, at_root: bool) -> Vec<String> {
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
 pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
+    invalid_condition(condition, at_root, &HashSet::new())
+}
+
+fn invalid_condition(condition: &Value, at_root: bool, collections: &HashSet<Vec<String>>) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
         return condition["@call"]
             .as_str()
@@ -705,7 +709,8 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
     let mut keys = HashSet::new();
     // Repeated paths must be empty, and a boolean cannot also be an operand.
     let mut paths = HashMap::new();
-    let mut valid_path = None;
+    let mut valid = None;
+    let mut reads = HashSet::new();
     let mut extension = false;
     while let Some(item) = pending.pop() {
         let Some(object) = item.as_object() else {
@@ -738,8 +743,15 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
                     } else {
                         wire
                     };
-                    if key == "valid" {
-                        valid_path = value["@path"].as_str();
+                    if let Some(path) = value["@path"].as_str() {
+                        let read = merge_path(path, at_root);
+                        if key == "valid" {
+                            if path.starts_with('/') && collections.contains(&read) {
+                                return true;
+                            }
+                            valid = Some(read.clone());
+                        }
+                        reads.insert(read);
                     }
                     if !keys.insert(key) || (key == "valid" && !can_be_boolean(value)) {
                         return true;
@@ -748,7 +760,6 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
             }
         }
     }
-    let valid = valid_path.map(|p| merge_path(p, at_root));
     if valid
         .as_ref()
         .is_some_and(|p| p == &["/"] || paths.contains_key(p))
@@ -759,7 +770,7 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
     // read. Repeated reads through one operand still supply that key once.
     let mut forced = HashMap::new();
     let lengths: HashSet<_> = paths.keys().map(Vec::len).collect();
-    for source in paths.keys().chain(&valid) {
+    for source in paths.keys().chain(&reads) {
         if valid
             .as_ref()
             .is_some_and(|p| source.len() > p.len() && source.starts_with(p))
@@ -774,7 +785,7 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
             if let Some(count) = paths.get(parent) {
                 let key = source[i].as_str();
                 if *count > 1
-                    || key == "valid"
+                    || (key == "valid" && (paths.contains_key(source) || source.len() > i + 1))
                     || keys.contains(key)
                     || forced
                         .insert(key, parent)
@@ -901,6 +912,7 @@ pub(crate) fn validate_basic_tree<'a>(
         .collect();
     let mut active = HashSet::new();
     let mut done = HashSet::new();
+    let mut order = Vec::new();
     let mut pending = Vec::new();
     for &root in nodes.keys() {
         pending.push((root, false));
@@ -908,6 +920,7 @@ pub(crate) fn validate_basic_tree<'a>(
             if leaving {
                 active.remove(id);
                 done.insert(id);
+                order.push(id);
                 continue;
             }
             let Some(node) = nodes.get(id) else { continue };
@@ -924,16 +937,16 @@ pub(crate) fn validate_basic_tree<'a>(
             }
         }
     }
-    // A node can have both a template parent and an ordinary parent.
-    // Check every definition reachable from root without crossing a template.
-    let mut ordinary = vec!["root"];
-    done.clear();
-    while let Some(id) = ordinary.pop() {
-        let Some(node) = nodes.get(id) else { continue };
-        if !done.insert(id) {
+    // Parent-first order combines every path to a shared definition.
+    let mut ordinary = HashSet::from(["root"]);
+    let mut owners: HashMap<&str, HashSet<Vec<String>>> = HashMap::from([("root", HashSet::new())]);
+    for id in order.into_iter().rev() {
+        let Some(collections) = owners.remove(id) else {
             continue;
-        }
-        if uses_index(node) {
+        };
+        let node = nodes[id];
+        let at_root = ordinary.contains(id);
+        if at_root && uses_index(node) {
             return Err("@index outside a template");
         }
         if node
@@ -942,12 +955,29 @@ pub(crate) fn validate_basic_tree<'a>(
             .is_some_and(|checks| {
                 checks
                     .iter()
-                    .any(|check| non_condition_call(&check["condition"], true))
+                    .any(|check| invalid_condition(&check["condition"], at_root, &collections))
             })
         {
-            return Err("invalid root check condition");
+            return Err("invalid check condition");
         }
-        ordinary.extend(ordinary_children(node));
+        for child in ordinary_children(node) {
+            if at_root {
+                ordinary.insert(child);
+            }
+            owners
+                .entry(child)
+                .or_default()
+                .extend(collections.iter().cloned());
+        }
+        if let Some(children) = node.get("children").and_then(Value::as_object) {
+            let child = children["componentId"].as_str().unwrap();
+            let paths = owners.entry(child).or_default();
+            paths.extend(collections);
+            let path = children["path"].as_str().unwrap();
+            if at_root || path.starts_with('/') {
+                paths.insert(merge_path(path, true));
+            }
+        }
     }
     Ok(())
 }

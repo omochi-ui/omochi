@@ -439,7 +439,12 @@ def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
     return (".",) if path == "." else (".", *parts)
 
 
-def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> bool:
+def _non_condition_call(
+    condition: dict[str, Any],
+    *,
+    at_root: bool = False,
+    collections: Container[tuple[str, ...]] = (),
+) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
 
@@ -448,7 +453,8 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
     paths: Counter[tuple[str, ...]] = Counter()
-    valid_path = None
+    reads: set[tuple[str, ...]] = set()
+    valid = None
     extension = False
     while pending:
         item = pending.pop()
@@ -475,20 +481,23 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
                 key = wire[1:] if wire.startswith("@@") else wire
                 if key in keys or (key == "valid" and not _can_be_boolean(value)):
                     return True
-                if key == "valid" and isinstance(value, dict):
-                    valid_path = value.get("@path")
+                if isinstance(value, dict) and isinstance(
+                    path := value.get("@path"), str
+                ):
+                    read = _merge_path(path, at_root)
+                    reads.add(read)
+                    if key == "valid":
+                        if path.startswith("/") and read in collections:
+                            return True
+                        valid = read
                 keys.add(key)
-    valid = _merge_path(valid_path, at_root) if isinstance(valid_path, str) else None
     if valid == ("/",) or valid in paths:
         return True
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}
     lengths = {len(path) for path in paths}
-    sources = list(paths)
-    if valid is not None:
-        sources.append(valid)
-    for source in sources:
+    for source in paths.keys() | reads:
         if (
             valid is not None
             and len(source) > len(valid)
@@ -504,7 +513,7 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
             key = source[i]
             if (
                 paths[parent] > 1
-                or key == "valid"
+                or (key == "valid" and (source in paths or len(source) > i + 1))
                 or key in keys
                 or forced.setdefault(key, parent) != parent
             ):
