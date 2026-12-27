@@ -90,7 +90,18 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
   };
   const r = new Reconciler([], '1.0');
   assert.deepEqual(r.render(declaration), initialMessages);
-  for (const patch of fixture('invalid').declarations) {
+  const invalid = fixture('invalid');
+  const field = fixture('catalog').find(
+    (c: { patterns?: string[] }) => c.patterns,
+  ).root;
+  for (const patch of [
+    ...invalid.declarations,
+    ...invalid.patterns.map((validationRegexp: string) => ({
+      ...field,
+      slots: [],
+      props: { ...field.props, validationRegexp },
+    })),
+  ]) {
     const bad = structuredClone(declaration);
     Object.assign(patch.data || patch.locals ? bad : bad.root, patch);
     assert.throws(() => r.render(bad));
@@ -118,10 +129,15 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
 });
 
 test('1.0 Basic Catalog maps headings, template references and checks', () => {
-  for (const { root, expected } of [
-    ...fixture('catalog'),
-    fixture('basic').voidAction,
-  ]) {
+  const cases = fixture('catalog');
+  const field = cases.find((c: { patterns?: string[] }) => c.patterns);
+  for (const pattern of field.patterns) {
+    const copy = structuredClone(field);
+    copy.root.props.validationRegexp = pattern;
+    copy.expected[0]['@checks'][0].condition.args.pattern = pattern;
+    cases.push(copy);
+  }
+  for (const { root, expected } of [...cases, fixture('basic').voidAction]) {
     const { declaration } = fixture('basic');
     const messages = new Reconciler([], '1.0').render({ ...declaration, root });
     assert.deepEqual(messages[1]!.updateComponents, {

@@ -27,7 +27,7 @@ assert get_type_hints(RefProps) == {
     "arrayType": Any,
     "objectType": dict[str, Any],
     "typed": Any,
-    "union": Any,
+    "union": str,
     "combined": Any,
     "requiredInAllOf": dict[str, Any],
 }

@@ -479,8 +479,30 @@ export function basic(component: string, props: JsonObject): void {
       delete props.validationRegexp;
     }
   }
-  delete props.isValid;
-  delete props.validationErrors;
+  if ('isValid' in props || 'validationErrors' in props) {
+    const { validationErrors: errors = [] } = props;
+    if (props['@checks'] === undefined) props['@checks'] = [];
+    const checks = props['@checks'];
+    if (
+      !Array.isArray(errors) ||
+      Array.from(errors).some((error) => typeof error !== 'string') ||
+      !Array.isArray(checks)
+    )
+      throw new DeclarationError(
+        'invalid validationErrors, use checks instead',
+      );
+    const { isValid: valid = errors.length === 0 } = props;
+    if (typeof valid !== 'boolean' || (valid && errors.length))
+      throw new DeclarationError(
+        'invalid isValid/validationErrors, use checks instead',
+      );
+    const condition = { '@call': 'not', args: { value: !valid } };
+    if (errors.length)
+      for (const message of errors) checks.push({ condition, message });
+    else checks.push({ condition });
+    delete props.isValid;
+    delete props.validationErrors;
+  }
 
   if (
     '@checks' in props &&

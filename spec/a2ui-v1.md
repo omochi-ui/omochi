@@ -95,6 +95,11 @@ A Basic check condition must return a boolean or a validation result.
 Reject a top-level omochiMergeObjects when its operands cannot supply a
 single boolean valid property. A binding may supply that property at
 runtime. Empty merges remain valid in action inputs and function arguments.
+For Basic components, translate a static `isValid` result into a constant
+boolean check (`not` of the inverted result). Append one failing check per
+`validationErrors` message. Without `isValid`, an empty error list means
+valid. Reject errors paired with an explicit true result. Use `checks` for
+validation that must change as the user edits a field.
 
 ### State
 

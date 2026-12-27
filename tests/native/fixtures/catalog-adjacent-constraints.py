@@ -16,7 +16,7 @@ assert get_type_hints(AdjacentProps) == {
     "choice": Any,
     "details": dict[str, Any],
     "typed": Any,
-    "both": Any,
+    "both": str,
     "items": list[Any],
     "objects": list[dict[str, Any]],
     "array": Any,

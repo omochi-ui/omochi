@@ -151,6 +151,8 @@ def _valid_pattern(pattern: Any) -> bool:
             )
         ):
             return False
+    # Keep consecutive tildes literal even with set operations in character classes.
+    pattern = pattern.replace("~", r"\x7e") if "~~" in pattern else pattern
     try:
         re.compile(pattern)
     except (re.error, OverflowError):
@@ -735,8 +737,27 @@ def basic(component: str, props: dict[str, Any]) -> None:
                     }
                 }
             )
-    props.pop("isValid", None)
-    props.pop("validationErrors", None)
+    if "isValid" in props or "validationErrors" in props:
+        errors = props.pop("validationErrors", [])
+        checks = props.setdefault("@checks", [])
+        valid = props.pop("isValid", not errors)
+        if (
+            not isinstance(valid, bool)
+            or not isinstance(errors, list)
+            or not all(isinstance(error, str) for error in errors)
+            or (valid and errors)
+            or not isinstance(checks, list)
+        ):
+            raise DeclarationError(
+                "invalid isValid/validationErrors, use checks instead"
+            )
+        condition = {"@call": "not", "args": {"value": not valid}}
+        if errors:
+            checks.extend(
+                {"condition": condition, "message": error} for error in errors
+            )
+        else:
+            checks.append({"condition": condition})
 
     if "@checks" in props and component not in {
         "Button",

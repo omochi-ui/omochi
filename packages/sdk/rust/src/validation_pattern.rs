@@ -3,13 +3,14 @@
 fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
     use regex::Regex;
     use std::sync::LazyLock;
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]").unwrap());
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]|~").unwrap());
     let mut in_class = false;
     ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
         "[" | "]" => {
             in_class = &m[0] == "[";
             m[0].to_owned()
         }
+        "~" if in_class => r"\x7e".to_owned(),
         r"\b" if in_class => r"\x08".to_owned(),
         escape if !expand_classes => escape.to_owned(),
         r"\w" => "[A-Za-z0-9_]".to_owned(),

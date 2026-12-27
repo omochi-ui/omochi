@@ -6,6 +6,10 @@ import {
 } from './catalog.js';
 
 type Options = PanelProps['options'];
+const dynamic: Options['dynamic'] = { path: '/name' };
+// @ts-expect-error DynamicString still enforces the narrowed binding path.
+const otherDynamic: Options['dynamic'] = { path: '/bad' };
+void [dynamic, otherDynamic];
 const validCall: Options['expression'] = {
   call: 'getName',
   args: {},
