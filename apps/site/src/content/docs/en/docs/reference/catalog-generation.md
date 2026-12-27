@@ -34,7 +34,8 @@ it does not fetch schemas over the network. Reuse the same invocation with
 ## Names and properties
 
 Component names are used unchanged in generated type names and on the wire. They
-must match `[A-Za-z_][A-Za-z0-9_]*`; TypeScript also permits `$` at any position.
+must match `[A-Za-z_][A-Za-z0-9_]*` in every target language. A2UI 1.0 reserves
+`Surface` and excludes `$` from identifiers, including TypeScript bindings.
 Python component names must not start with `__`, because class references would
 be name-mangled. Rust rejects `Component`, whose generated `ComponentProps` would
 conflict with the SDK trait. Keyword names such as `class` are supported because

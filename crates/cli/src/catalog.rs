@@ -12,7 +12,7 @@ use std::{
 
 #[derive(Args)]
 pub struct Options {
-    /// Local catalog JSON; component names must be supported ASCII identifiers.
+    /// Local catalog JSON. Use ASCII component identifiers. A2UI 1.0 reserves Surface.
     /// Relative references use the enclosing local schema resource URI, including nested $id values.
     /// Component-level anyOf and oneOf are unsupported.
     /// Use uniform items or named properties for child IDs and expressions.
@@ -66,20 +66,14 @@ fn validate_component_name(name: &str, lang: Language) -> Result<()> {
         Language::Py => "Python",
         Language::Rs => "Rust",
     };
-    let identifier_start =
-        |c: char| c.is_ascii_alphabetic() || c == '_' || (lang == Language::Ts && c == '$');
-    if !name.starts_with(identifier_start)
-        || !name
-            .chars()
-            .all(|c| identifier_start(c) || c.is_ascii_digit())
+    if name == "Surface" {
+        bail!("component {name:?} is reserved by A2UI 1.0");
+    }
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         bail!(
-            "component {name:?}: unsupported {language} component name; use an ASCII letter or underscore followed by ASCII letters, digits or underscores{}",
-            if lang == Language::Ts {
-                " (TypeScript also allows $)"
-            } else {
-                ""
-            }
+            "component {name:?}: unsupported {language} component name. Use an ASCII letter or underscore followed by ASCII letters, digits or underscores"
         );
     }
     // Props is appended to every declaration, so keyword component names are
@@ -2250,10 +2244,11 @@ mod tests {
             "__Private",
             "Component",
             "$Card",
+            "Surface",
         ] {
             std::fs::write(
                 &input,
-                json!({"components": {name: {"properties": {"label": {"type": "string"}}}}})
+                json!({"protocolVersion":"1.0","components": {name: {"properties": {"label": {"type": "string"}}}}})
                     .to_string(),
             )
             .unwrap();
@@ -2289,11 +2284,13 @@ mod tests {
             ("Card2", [true, true, true]),
             ("__Private", [true, false, true]),
             ("Component", [true, true, false]),
-            ("$Card", [true, false, false]),
+            ("$Card", [false, false, false]),
+            ("Card$", [false, false, false]),
+            ("Surface", [false, false, false]),
             ("custom-card", [false, false, false]),
         ] {
             let model = model(
-                json!({"components": {name: {"properties": {"label": {"type": "string"}}}}}),
+                json!({"protocolVersion":"1.0","components": {name: {"properties": {"label": {"type": "string"}}}}}),
                 None,
                 "".into(),
             )
