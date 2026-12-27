@@ -683,6 +683,12 @@ class UI:
         # independent of how many slots surround its component.
         capabilities: set[str] = set()
 
+        custom_checks = {
+            component
+            for component, field, _ in self.catalog.wire_sites
+            if field == "checks"
+        }
+
         def copy_node(node: Node) -> Node:
             # Validate before deepcopy turns bindings into plain paths.
             self._check_references(references(node.props))
@@ -690,7 +696,8 @@ class UI:
                 capabilities.add(MERGE_OBJECTS_CAPABILITY)
             props = {
                 key: encode_input(value)
-                if key in ("checks", "@checks")
+                if key == "@checks"
+                or (key == "checks" and node.component not in custom_checks)
                 else deepcopy(value)
                 for key, value in node.props.items()
             }

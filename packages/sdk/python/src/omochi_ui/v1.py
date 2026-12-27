@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import DeclarationError, ProtocolError
+from .expression import encode_input
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
@@ -433,6 +434,8 @@ def properties(
             if path == "@checks.*.condition" or (
                 path == "checks.*.condition" and "checks" not in custom
             ):
+                # Direct declarations can bypass UI.build().
+                value = encode_input(value)
                 _validate_check_call(value, catalog)
             # Generated Action sites pair functionCall with an event context.
             action = (

@@ -1,5 +1,5 @@
 use crate::{CatalogSites, Error, JsonObject, Node, Result};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
