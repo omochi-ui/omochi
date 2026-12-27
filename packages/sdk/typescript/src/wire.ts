@@ -150,6 +150,7 @@ export function flatten(
           throw new Error(
             `template slot ${slot.path} requires one node and dataPath`,
           );
+        if (modern) scope.templates.push(ids[0]!);
         setPointer(value, slot.path, {
           componentId: ids[0]!,
           path: slot.dataPath,

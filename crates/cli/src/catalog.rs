@@ -1102,19 +1102,6 @@ fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
     Ok(sites)
 }
 
-// JSON scalar enums do not need an explicit type. Only their string values
-// could also be child IDs.
-fn scalar_allows_string(schema: &Value) -> Option<bool> {
-    match schema["type"].as_str() {
-        Some("string") => Some(true),
-        Some("boolean" | "integer" | "number") => Some(false),
-        _ => schema["enum"]
-            .as_array()
-            .filter(|values| values.iter().all(|v| !v.is_object() && !v.is_array()))
-            .map(|values| values.iter().any(Value::is_string)),
-    }
-}
-
 // Expression conversion recursively visits the values of plain objects.
 // A required field distinct from a binding or call discriminates this form
 // (e.g. Basic Icon.name.svgPath). Never promote arbitrary literal fields.
@@ -1156,31 +1143,32 @@ fn select_conversions<'a>(
     for (branch, scope) in alternatives {
         let candidate = scope.conversions(path, layers.to_vec(), kind)?;
         let sites = conversion_sites(&candidate, path)?;
-        if sites.is_empty()
-            && let Some(allows_string) = scalar_allows_string(branch)
-        {
-            literal_string |= allows_string;
+        let shapes = scope.kinds() & kind;
+        if sites.is_empty() && shapes & (analysis::OBJECT | analysis::ARRAY) == 0 {
+            literal_string |= shapes & analysis::STRING != 0;
             continue;
         }
         if binding && expression_fields(branch, &sites, path) {
             continue;
         }
-        candidates.push((known_type(branch), candidate, sites));
+        candidates.push((shapes, candidate, sites));
     }
 
     // Ignore conversion-free scalars before dispatching by shape. Array
     // items and object fields occupy disjoint paths in all three SDKs.
     let containers = candidates
         .iter()
-        .all(|(kind, _, _)| matches!(kind, Some("array" | "object")))
-        && candidates.iter().any(|(kind, _, _)| *kind == Some("array"))
+        .all(|(kind, _, _)| matches!(*kind, analysis::ARRAY | analysis::OBJECT))
         && candidates
             .iter()
-            .any(|(kind, _, _)| *kind == Some("object"));
+            .any(|(kind, _, _)| *kind == analysis::ARRAY)
+        && candidates
+            .iter()
+            .any(|(kind, _, _)| *kind == analysis::OBJECT);
     let mut selected = BTreeMap::new();
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
-        let array = containers && kind == Some("array");
+        let array = containers && kind == analysis::ARRAY;
         if let Some(common) = selected.get(&array) {
             if common != &sites {
                 bail!("{path}: ambiguous {keyword} wire roles");
@@ -1278,6 +1266,9 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
         if let Some(item) = schema.get("items") {
             items.push(item);
         }
+    }
+    if out.get(path) == Some(&"child") && layers.iter().any(|s| s.get("enum").is_some()) {
+        bail!("{path}: a child ID enum constrains wire IDs, not SDK keys");
     }
     if !items.is_empty() {
         path_sites(&items, &format!("{path}.*"), out)?;
@@ -1598,7 +1589,6 @@ pub fn generate(options: Options) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
 fn common_ref(name: &str) -> Value {
     json!({"$ref":format!("{COMMON_1}#/$defs/{name}")})
 }
@@ -1869,6 +1859,41 @@ mod tests {
     }
 
     #[test]
+    fn generated_sites_must_be_reachable_and_constraints_use_wire_names() {
+        let analyze = |schema| Property::analyze("item".into(), schema, false, false);
+        for (schema, reason) in [
+            (
+                json!({"allOf":[common_ref("DynamicValue"),{"type":"array","items":common_ref("Child")}]}),
+                "shadowed",
+            ),
+            (
+                json!({"allOf":[common_ref("ComponentId"),{"enum":["x61"]}]}),
+                "wire IDs",
+            ),
+        ] {
+            assert!(analyze(schema).err().unwrap().to_string().contains(reason));
+        }
+        let binding = common_ref("DataBinding");
+        for (schema, expected) in [
+            (
+                json!({"allOf":[binding,{"type":"object","additionalProperties":{"type":"boolean"},"properties":{"@path":{"anyOf":[{"enum":["/a"]},{"enum":["/b"]}]}}}]}),
+                r#""path"?: "/a" | "/b""#,
+            ),
+            (
+                json!({"allOf":[common_ref("Action"),{"type":"object","properties":{"functionCall":{"type":"object","required":["@call"]}}}]}),
+                r#""call": unknown"#,
+            ),
+            (
+                json!({"anyOf":[binding,{"allOf":[{"type":"string"}]}],"properties":{"@path":{"enum":["/a"]}},"required":["@path"]}),
+                r#"{ "path": "/a" } | string"#,
+            ),
+        ] {
+            let output = analyze(schema).unwrap().kind.render(Language::Ts);
+            assert!(output.contains(expected), "{output}");
+        }
+    }
+
+    #[test]
     fn only_string_literals_overlap_child_ids() {
         let child = common_ref("ComponentId");
         for keyword in ["anyOf", "oneOf"] {
@@ -1876,6 +1901,7 @@ mod tests {
                 json!({"type":"boolean"}),
                 json!({"type":"integer"}),
                 json!({"type":"number"}),
+                json!({"allOf":[{"type":"number"}]}),
                 json!({"enum":[false,1,null]}),
             ] {
                 for pair in [json!([literal, child]), json!([child, literal])] {

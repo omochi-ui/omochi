@@ -151,6 +151,8 @@ def flatten(
                     raise ValueError(
                         f"template slot {slot.path} requires one node and data_path"
                     )
+                if modern:
+                    scope.templates.append(ids[0])
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids
