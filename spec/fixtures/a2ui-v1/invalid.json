@@ -10,7 +10,8 @@
     {
       "version": "1.0",
       "createSurface": {
-        "surfaceId": "main",
+        "surfaceId": "array",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
         "dataModel": []
       }
     },
