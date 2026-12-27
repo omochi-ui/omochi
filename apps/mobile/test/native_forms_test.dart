@@ -2792,37 +2792,115 @@ void _ownershipTests() {
     });
   }
 
-  testWidgets('deleting the last edited child releases its row drafts', (
+  for (final delete in [true, false]) {
+    testWidgets(
+      'local-only row edits follow the projected row (delete=$delete)',
+      (tester) async {
+        data['orders'] = [];
+        component('root')['id'] = 'orders';
+        component('orders')['children']['componentId'] = 'field';
+        component('save')['action']['event']['context'] = {
+          'input': {'@path': '/selection'},
+        };
+        components.addAll([
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['name', 'orders', 'save'],
+          },
+          {
+            'id': 'name',
+            'component': 'TextField',
+            'label': 'Name',
+            'value': {'@path': '/orders/0/name'},
+          },
+        ]);
+        await mount(tester);
+        await edit(tester, value: 'A');
+        await edit(tester, index: 1);
+        if (delete) {
+          update('/orders/0/name', null);
+        } else {
+          update('/orders/0/score', 1);
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(modern.TextField), findsNWidgets(delete ? 1 : 2));
+        await save(tester);
+        expect(saved()['input'], delete ? 'original' : 'for A');
+      },
+    );
+  }
+
+  testWidgets('an equivalent tilde path permanently confirms an edit', (
     tester,
   ) async {
-    data['orders'] = [];
-    component('root')['id'] = 'orders';
-    component('orders')['children']['componentId'] = 'field';
-    component('save')['action']['event']['context'] = {
-      'input': {'@path': '/selection'},
-    };
-    components.addAll([
-      {
-        'id': 'root',
+    data.addAll({'a~': 'old', 'b': 'other'});
+    component('root')
+      ..remove('children')
+      ..addAll({
         'component': 'Column',
-        'children': ['name', 'orders', 'save'],
-      },
-      {
-        'id': 'name',
-        'component': 'TextField',
-        'label': 'Name',
-        'value': {'@path': '/orders/0/name'},
-      },
-    ]);
+        'children': ['field', 'other', 'save'],
+      });
+    component('field')['value'] = {'@path': '/a~0'};
+    components.add({
+      ...component('field'),
+      'id': 'other',
+      'value': {'@path': '/b'},
+    });
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/a~0'},
+    };
     await mount(tester);
-    await edit(tester, value: 'A');
-    await edit(tester, index: 1);
-    update('/orders/0/name', null);
+    await edit(tester);
+    await edit(tester, index: 1, value: 'second');
+    update('/a~', 'server');
     await tester.pumpAndSettle();
-    expect(find.byType(modern.TextField), findsOneWidget);
+    update('/b', 'confirmed');
+    await tester.pumpAndSettle();
     await save(tester);
-    expect(saved()['input'], 'original');
+    expect(saved()['input'], 'server');
   });
+
+  for (final confirm in [true, false]) {
+    testWidgets('a picker watches the confirmed root ID (confirm=$confirm)', (
+      tester,
+    ) async {
+      data.addAll({'selection': '11:00:45Z', 'id': 'A'});
+      component('root').addAll({
+        'component': 'Column',
+        'children': ['identity', 'field', 'save'],
+      });
+      components.add({
+        'id': 'identity',
+        'component': 'TextField',
+        'label': 'ID',
+        'value': {'@path': '/id'},
+      });
+      component('field').addAll({
+        'component': 'DateTimeInput',
+        'enableDate': false,
+        'enableTime': true,
+      });
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '/selection'},
+        'id': {'@path': '/id'},
+      };
+      await mount(tester);
+      await edit(tester, value: 'B');
+      await tester.tap(find.byIcon(modern.Icons.access_time));
+      await tester.pumpAndSettle();
+      final picker = find.byType(modern.TimePickerDialog);
+      expect(picker, findsOneWidget);
+      update(confirm ? '/id' : '/other', 'B');
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(picker))
+          .pop(const modern.TimeOfDay(hour: 12, minute: 5));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['id'], 'B');
+      expect(saved()['input'], confirm ? '11:00:45Z' : '12:05:45Z');
+    });
+  }
 
   testWidgets('redirecting a list clears edits on the reattached model', (
     tester,

@@ -27,8 +27,7 @@ typedef DraftPlan = ({
   Set<String> ambiguous,
 });
 
-String draftPath(String path) =>
-    path.split('/').where((s) => s.isNotEmpty).map((s) => '/$s').join();
+String draftPath(String path) => canonicalPointer(path);
 
 bool _covers(String parent, String target) =>
     target == parent || target.startsWith('$parent/');
@@ -62,7 +61,9 @@ String _affected(
       path != r'/$local/id' &&
       path.endsWith('/id') &&
       (_id(before.get(path)) != _id(after.get(path)) ||
-          _id(live.get(path)) != _id(after.get(path)));
+          // A server deletion can also remove a local-only row. Reverting
+          // an edit to a confirmed ID leaves that record's siblings intact.
+          _id(after.get(path)) == null && _id(live.get(path)) != null);
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
@@ -141,8 +142,26 @@ class DraftState {
 
   // A picker can supply a template's rows. An edit made under a new or
   // replaced row must not survive the rollback of that picker.
-  Set<String> _requirements(core.DataModel live, List<DraftOwner> owners) {
+  Set<String> _requirements(
+    core.DataModel live,
+    List<DraftOwner> owners,
+    String target,
+  ) {
     final result = <String>{};
+    // Only edits made after the local ID changed depend on that ID.
+    for (var record in {target, for (final owner in owners) owner.row}) {
+      while (true) {
+        final id = '$record/id';
+        if (id != target &&
+            id != r'/$local/id' &&
+            changes.containsKey(id) &&
+            _id(confirmed.get(id)) != _id(live.get(id))) {
+          result.add(id);
+        }
+        if (record.isEmpty) break;
+        record = record.substring(0, record.lastIndexOf('/'));
+      }
+    }
     for (final owner in owners) {
       var path = owner.row;
       while (path.isNotEmpty) {
@@ -367,7 +386,7 @@ class DraftState {
           : next,
       binding,
       owners,
-      _requirements(live, owners),
+      _requirements(live, owners, target),
     );
     return _plan(confirmed, edits, rebuild ? null : data);
   }
@@ -436,7 +455,8 @@ class DraftState {
             (owner) =>
                 invalidated.any((row) => _covers(row, owner.row)) ||
                 _covers(owner.row, path) &&
-                    confirmed.hasPath(owner.row) != server.hasPath(owner.row),
+                    confirmed.hasPath(owner.row) &&
+                    !server.hasPath(owner.row),
           ) ||
           ambiguous.any((row) => _covers(row, key) || _covers(row, base)) ||
           _covers(affected, key) ||
@@ -462,6 +482,9 @@ class DraftState {
         rebuild = true;
       }
     }
+    // The picker may have opened on a locally edited ID. Confirming it
+    // changes the owner even if the displayed model appears unchanged.
+    if (affected != path) ambiguous.add(affected.isEmpty ? '/' : affected);
     return _plan(server, edits, rebuild ? null : data, ambiguous: ambiguous);
   }
 }
