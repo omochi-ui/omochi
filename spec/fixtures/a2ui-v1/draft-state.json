@@ -157,104 +157,49 @@
   },
   {
     "name": "restoring the confirmed ID discards edits made under the local ID",
-    "initial": {
-      "items": [
-        {
-          "id": "A",
-          "name": "A"
-        }
-      ]
-    },
+    "initial": { "items": [{ "id": "A", "name": "A" }] },
     "steps": [
       {
-        "edit": {
-          "path": "/items/0/id",
-          "value": "A2"
-        },
-        "confirmed": {
-          "items": [
-            {
-              "id": "A",
-              "name": "A"
-            }
-          ]
-        },
-        "display": {
-          "items": [
-            {
-              "id": "A2",
-              "name": "A"
-            }
-          ]
-        },
-        "input": {
-          "items": [
-            {
-              "id": "A2",
-              "name": "A"
-            }
-          ]
-        }
+        "edit": { "path": "/items/0/id", "value": "A2" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A" }] },
+        "input": { "items": [{ "id": "A2", "name": "A" }] }
       },
       {
-        "edit": {
-          "path": "/items/0/name",
-          "value": "A1"
-        },
-        "confirmed": {
-          "items": [
-            {
-              "id": "A",
-              "name": "A"
-            }
-          ]
-        },
-        "display": {
-          "items": [
-            {
-              "id": "A2",
-              "name": "A1"
-            }
-          ]
-        },
-        "input": {
-          "items": [
-            {
-              "id": "A2",
-              "name": "A1"
-            }
-          ]
-        }
+        "edit": { "path": "/items/0/name", "value": "A1" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A1" }] },
+        "input": { "items": [{ "id": "A2", "name": "A1" }] }
       },
       {
-        "server": {
-          "path": "/items/0/id",
-          "value": "A"
-        },
-        "confirmed": {
-          "items": [
-            {
-              "id": "A",
-              "name": "A"
-            }
-          ]
-        },
-        "display": {
-          "items": [
-            {
-              "id": "A",
-              "name": "A"
-            }
-          ]
-        },
-        "input": {
-          "items": [
-            {
-              "id": "A",
-              "name": "A"
-            }
-          ]
-        }
+        "server": { "path": "/items/0/id", "value": "A" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A" }] },
+        "input": { "items": [{ "id": "A", "name": "A" }] }
+      }
+    ]
+  },
+  {
+    "name": "boolean id fields do not define a record",
+    "initial": { "id": false, "name": "initial" },
+    "steps": [
+      {
+        "edit": { "path": "/id", "value": true },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": true, "name": "initial" },
+        "input": { "id": true, "name": "initial" }
+      },
+      {
+        "edit": { "path": "/name", "value": "edited" },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": true, "name": "edited" },
+        "input": { "id": true, "name": "edited" }
+      },
+      {
+        "server": { "path": "/id", "value": false },
+        "confirmed": { "id": false, "name": "initial" },
+        "display": { "id": false, "name": "edited" },
+        "input": { "id": false, "name": "edited" }
       }
     ]
   },

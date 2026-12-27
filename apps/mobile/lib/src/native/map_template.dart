@@ -20,7 +20,7 @@ List<DraftOwner> draftOwners(core.DataContext context) {
     final parent = context.parent!;
     final template = _templateIds[parent];
     if (template != null) {
-      final row = draftPath(context.path);
+      final row = canonicalPointer(context.path);
       owners.add((
         template: template,
         collection: row.substring(0, row.lastIndexOf('/')),

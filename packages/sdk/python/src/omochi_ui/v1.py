@@ -11,6 +11,7 @@ from typing import Any
 
 from ._xid import IDENTIFIER
 from .errors import DeclarationError, ProtocolError
+from .expression import encode_input
 
 BASIC_V1 = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
@@ -566,6 +567,12 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
+            if path == "@checks.*.condition" or (
+                path == "checks.*.condition" and "checks" not in custom
+            ):
+                # Direct declarations can bypass UI.build().
+                value = encode_input(value)
+
             # Only generated Action sites pair these names with a context.
             def in_action(suffix: str) -> bool:
                 if catalog == BASIC_V1:
