@@ -2656,8 +2656,11 @@ void _ownershipTests() {
     File('../../spec/fixtures/a2ui-v1/draft-delivery.json').readAsStringSync(),
   ) as Json;
   for (final (index, example)
-      in (delivery['rows'] as List).cast<Json>().take(3).indexed) {
-    testWidgets('save the edited row after each SDK score update $index', (
+      in (delivery['rows'] as List)
+          .cast<Json>()
+          .where((c) => c['saveEachStep'] == true)
+          .indexed) {
+    testWidgets('save the edited row after each SDK row update $index', (
       tester,
     ) async {
       data = {'rows': example['before']};
@@ -2679,7 +2682,13 @@ void _ownershipTests() {
           in (example['patches'] as List).cast<List>().indexed) {
         final path = patch[0] as String;
         update(path, patch[1]);
-        expected[int.parse(path.split('/')[2])]['score'] = patch[1];
+        final parts = path.split('/');
+        final row = expected[int.parse(parts[2])] as Json;
+        if (patch[1] == null) {
+          row.remove(parts[3]);
+        } else {
+          row[parts[3]] = patch[1];
+        }
         await tester.pumpAndSettle();
         expect(displayed(tester), 'Tea');
         await save(tester);

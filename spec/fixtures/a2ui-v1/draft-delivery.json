@@ -591,19 +591,7 @@
   ],
   "rows": [
     {
-      "before": [{ "a": 0, "b": 0 }, { "a": 1, "b": 1 }, { "a": 0, "b": 1 }],
-      "after": [
-        { "a": 1, "b": 1 },
-        { "a": 1, "b": 0 },
-        { "a": 0, "b": 1, "x0": 1, "x1": 1, "x2": 1, "x3": 1, "x4": 1, "x5": 1, "x6": 1, "x7": 1 }
-      ],
-      "patches": [
-        ["/rows/2/x0", 1], ["/rows/2/x1", 1], ["/rows/2/x2", 1], ["/rows/2/x3", 1],
-        ["/rows/2/x4", 1], ["/rows/2/x5", 1], ["/rows/2/x6", 1], ["/rows/2/x7", 1],
-        ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1]
-      ]
-    },
-    {
+      "saveEachStep": true,
       "before": [
         {
           "score": 1
@@ -626,6 +614,7 @@
       ]
     },
     {
+      "saveEachStep": true,
       "before": [
         {
           "score": 2
@@ -648,6 +637,7 @@
       ]
     },
     {
+      "saveEachStep": true,
       "before": [
         {
           "score": 1
@@ -929,6 +919,7 @@
       "patches": null
     },
     {
+      "saveEachStep": true,
       "before": [
         { "a": 0, "b": 0 },
         { "a": 1, "b": 1 },
@@ -939,6 +930,20 @@
         ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1],
         ["/rows/2/x0", null], ["/rows/2/x1", null], ["/rows/2/x2", null], ["/rows/2/x3", null],
         ["/rows/2/x4", null], ["/rows/2/x5", null], ["/rows/2/x6", null], ["/rows/2/x7", null]
+      ]
+    },
+    {
+      "saveEachStep": true,
+      "before": [{ "a": 0, "b": 0 }, { "a": 1, "b": 1 }, { "a": 0, "b": 1 }],
+      "after": [
+        { "a": 1, "b": 1 },
+        { "a": 1, "b": 0 },
+        { "a": 0, "b": 1, "x0": 1, "x1": 1, "x2": 1, "x3": 1, "x4": 1, "x5": 1, "x6": 1, "x7": 1 }
+      ],
+      "patches": [
+        ["/rows/2/x0", 1], ["/rows/2/x1", 1], ["/rows/2/x2", 1], ["/rows/2/x3", 1],
+        ["/rows/2/x4", 1], ["/rows/2/x5", 1], ["/rows/2/x6", 1], ["/rows/2/x7", 1],
+        ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1]
       ]
     },
     {
