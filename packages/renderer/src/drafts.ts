@@ -510,7 +510,10 @@ class SurfaceDrafts {
       setEmptyRange: (empty: boolean) => {
         field.emptyRange = empty;
       },
-      incomplete: (value: boolean) => {
+      incomplete: (value: boolean, edited = true) => {
+        // Blur can reveal a partial value for the first time, but merely
+        // revisiting an unfinished field must not change its owner.
+        if (value && field.incomplete && !edited) return;
         field.localIds =
           value && this.base
             ? editedIds(this.base, field.path, owners, this.model)
