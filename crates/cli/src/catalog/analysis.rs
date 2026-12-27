@@ -334,15 +334,14 @@ impl Type {
             let kinds = scope.kinds();
             let choices = union
                 .iter()
-                .filter(|s| {
-                    let branch = Constraints::new(&[s]);
+                .map(|s| (s, Constraints::new(&[s])))
+                .filter(|(_, branch)| {
                     branch.kinds() & kinds != 0 || (scope.nullable && branch.nullable)
                 })
-                .map(|s| {
+                .map(|(s, mut branch)| {
                     if s["type"] == "null" {
                         return Ok(Self::Enum(vec![Value::Null]));
                     }
-                    let mut branch = Constraints::new(&[s]);
                     branch.layers.extend_from_slice(&scope.layers);
                     // Preserve constraints shared by the other union groups
                     // without materializing combinations of alternatives.
