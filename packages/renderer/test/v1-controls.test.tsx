@@ -236,6 +236,21 @@ for (const [message, expected] of [
   });
 }
 
+test('a nested format string cannot submit another row’s edit', async (t) => {
+  const view = editableRows(
+    { items: [{ name: 'A' }, { name: 'B' }] },
+    {
+      path: 'name',
+      userMessage: "Row: ${formatString(value:'${/items/0/name}')}",
+    },
+  );
+  t.after(view.dispose);
+  await view.save(1, 'B', 'Row: A');
+  await view.edit(0, 'edited');
+  await view.save(1);
+  await view.save(0, 'edited', 'Row: edited');
+});
+
 test('equivalent list paths keep an incomplete time from submitting', async (t) => {
   const view = editableRows(
     { items: [{ when: '2026-12-20T17:20:35Z' }] },
