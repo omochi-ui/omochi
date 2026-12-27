@@ -113,16 +113,11 @@ class DraftState {
   static const maxFields = 10000;
   static const maxSize = 4 * 1024 * 1024;
 
-  static void _put(
+  static (Object?, bool) _inherited(
     Map<String, DraftChange> changes,
     core.DataModel server,
     String path,
-    Object? value,
-    DraftSource source,
-    List<DraftOwner> owners,
-    Map<String, String> dependencies, {
-    bool incomplete = false,
-  }) {
+  ) {
     // A child write overrides its nearest edited ancestor. Keep its own
     // binding and dependencies so it can be rolled back independently.
     var original = server.get(path);
@@ -137,6 +132,20 @@ class DraftState {
       present = parent.hasPath(relative);
       parent.dispose();
     }
+    return (original, present);
+  }
+
+  static void _put(
+    Map<String, DraftChange> changes,
+    core.DataModel server,
+    String path,
+    Object? value,
+    DraftSource source,
+    List<DraftOwner> owners,
+    Map<String, String> dependencies, {
+    bool incomplete = false,
+  }) {
+    final (original, present) = _inherited(changes, server, path);
     if (sameValue(original, value) && present == (value != null)) {
       changes.remove(path);
       return;
@@ -294,6 +303,7 @@ class DraftState {
     core.DataModel server,
     Map<String, DraftChange> edits,
     Json? data, {
+    String changedPath = '',
     Set<String> invalidated = const {},
   }) {
     final rebuild = data == null;
@@ -322,6 +332,19 @@ class DraftState {
     }
     // A parent edit and a later child override can cancel each other.
     if (edits.length > 1 && sameValue(data, server.get('/'))) edits.clear();
+    // A nested write can undo just one branch of a larger form.
+    core.DataModel? projection;
+    for (var key = changedPath; key.isNotEmpty;) {
+      key = _parent(key);
+      if (!edits.containsKey(key)) continue;
+      final model = projection ??= core.DataModel(data);
+      final (original, present) = _inherited(edits, server, key);
+      if (model.hasPath(key) == present &&
+          sameValue(model.get(key), original)) {
+        edits.removeWhere((target, _) => _covers(key, target));
+      }
+    }
+    projection?.dispose();
     return (
       data: data,
       state: DraftState._(server, edits),
@@ -416,7 +439,12 @@ class DraftState {
       incomplete: incomplete,
     );
     final reverted = prior != null && !edits.containsKey(path);
-    return _plan(confirmed, edits, rebuild || reverted ? null : data);
+    return _plan(
+      confirmed,
+      edits,
+      rebuild || reverted ? null : data,
+      changedPath: path,
+    );
   }
 
   // A different instance must not submit a shared field as its own. An
@@ -513,6 +541,7 @@ class DraftState {
       server,
       edits,
       rebuild ? null : data,
+      changedPath: path,
       invalidated: invalidated,
     );
   }

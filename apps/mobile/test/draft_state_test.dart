@@ -169,6 +169,9 @@ void main() {
         final path = example['inputPath'] as String? ?? '/';
         expect(live.hasPath(path), !step.containsKey('blocked'));
         if (step.containsKey('input')) expect(live.get(path), step['input']);
+        if (step.containsKey('draftCount')) {
+          expect(state.changes, hasLength(step['draftCount'] as int));
+        }
         if (sameValue(step['display'], replay)) expect(state.changes, isEmpty);
       }
     });
