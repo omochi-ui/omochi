@@ -1,6 +1,25 @@
 {
   "transitions": [
     {
+      "source": "confirm profile", "loading": 1,
+      "before": {}, "via": { "profile": { "status": "ready" } },
+      "loadingPatches": [["/profile/status", "ready"]],
+      "retry": { "profile": { "status": "ready" } }, "patches": []
+    },
+    {
+      "source": "confirm profile", "loading": 1,
+      "before": { "profile": null }, "via": { "profile": { "status": "ready" } },
+      "loadingPatches": [["/profile/status", "ready"]],
+      "retry": { "profile": { "status": "ready" } }, "patches": []
+    },
+    {
+      "source": "nestedGap", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "unsafe": { "profile": { "rows": [], "optional": null } },
+      "retry": { "profile": { "rows": [], "optional": "ready" } },
+      "patches": [["/profile/optional", "ready"]]
+    },
+    {
       "source": "edit a sibling column",
       "loading": 1,
       "before": { "rows": [{ "name": "Amy", "score": 1 }] },
@@ -1142,6 +1161,35 @@
     }
   ],
   "views": {
+    "nestedGap": {
+      "root": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "sku", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/3/sku" } } },
+          { "key": "outer", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
+              { "key": "row", "component": "Column", "props": {},
+                "slots": [{ "kind": "list", "path": "/children", "nodes": [
+                  { "key": "item", "component": "TextField", "props": { "label": "Item", "value": { "path": "items/0/sku" } } },
+                  { "key": "inner", "component": "List", "props": {},
+                    "slots": [{ "kind": "template", "path": "/children", "dataPath": "items", "nodes": [
+                      { "key": "name", "component": "TextField", "props": { "label": "Name", "value": { "path": "name" } } }
+                    ] }]
+                  }
+                ] }]
+              }
+            ] }]
+          }
+        ] }]
+      },
+      "afterRoot": {
+        "key": "root", "component": "Button",
+        "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/items/0/name" } } } } },
+        "slots": [{ "kind": "single", "path": "/child", "nodes": [
+          { "key": "ok", "component": "Text", "props": { "text": "Save" } }
+        ] }]
+      }
+    },
     "absolute": {
       "root": {
         "key": "root",
