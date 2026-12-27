@@ -2,7 +2,9 @@
 mod drafts;
 mod expressions;
 mod inputs;
-pub use inputs::{parse_input_datetime, parse_zoned_datetime, slider_position, slider_value};
+pub use inputs::{
+    current_choices, parse_input_datetime, parse_zoned_datetime, slider_position, slider_value,
+};
 mod intl;
 mod schema;
 mod text;
@@ -216,25 +218,27 @@ impl Panel {
                     .any(|wire| wire["id"].as_str() == Some(component))
             });
         }
-        let (mut drafts, mut reset) = match existing {
+        let (mut drafts, mut reset, changed_identity) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
+                let confirmed = s.snapshot.data_model(id).unwrap_or(&empty);
                 let (candidate, mut reset) = s.drafts.server(
-                    s.snapshot.data_model(id).unwrap_or(&empty),
+                    confirmed,
                     snapshot.data_model(id).unwrap_or(&empty),
                     body,
                     s.mounted_rows(),
                 )?;
                 let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
+                let changed = s.drafts.changes_identity(confirmed, &path, &body["value"]);
                 if let Some((parent, _)) = path.rsplit_once('/')
                     && s.is_collection(parent)
                 {
                     reset.insert(path);
                 }
-                (candidate, reset)
+                (candidate, reset, changed)
             }
-            Some(s) => (s.drafts.clone(), BTreeSet::new()),
-            None => (drafts::Drafts::default(), BTreeSet::new()),
+            Some(s) => (s.drafts.clone(), BTreeSet::new(), false),
+            None => (drafts::Drafts::default(), BTreeSet::new(), false),
         };
         let rebound = body["components"]
             .as_array()
@@ -256,8 +260,10 @@ impl Panel {
                 !old.input_affected(key, |scope| drafts::invalidated(&reset, scope))
             });
         }
+        // A callback is bound to the displayed owner. Rolling back a
+        // temporary ID can change it without changing the confirmed row.
         let generation = existing
-            .filter(|s| !rebound && !s.revokes_callbacks(&reset))
+            .filter(|s| !rebound && !changed_identity && !s.revokes_callbacks(&reset))
             .map_or(state.next_generation, |s| s.generation);
         let mut surface = Surface::compile(
             Arc::new(snapshot),
@@ -411,10 +417,20 @@ impl PanelHandle {
         self.0.read().unwrap().surfaces.keys().cloned().collect()
     }
     pub fn edit(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
-        self.edit_target(surface, key, value, false)
+        self.edit_target(surface, key, value, false).map(|_| ())
     }
     /// Edit the mounted occurrence identified by Node::key. A stale key cannot resolve as a producer ID.
     pub fn edit_instance(&self, surface: &str, key: &str, value: Value) -> Result<(), String> {
+        self.edit_target(surface, key, value, true).map(|_| ())
+    }
+    /// After a successful edit, return the current key only if the same
+    /// editor remains mounted. Hosts can receive more input before redraw.
+    pub fn edit_and_rebind(
+        &self,
+        surface: &str,
+        key: &str,
+        value: Value,
+    ) -> Result<Option<String>, String> {
         self.edit_target(surface, key, value, true)
     }
     fn edit_target(
@@ -423,7 +439,7 @@ impl PanelHandle {
         key: &str,
         value: Value,
         instance_only: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let mut state = self.0.write().unwrap();
         let s = state.surfaces.get(surface).ok_or("unknown surface")?;
         let (key, binding) = s
@@ -449,7 +465,8 @@ impl PanelHandle {
             data_path::validate(&message).map_err(|e| e.to_string())?;
             let empty = json!({});
             let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
-            let revoke = s.revokes_row_callbacks(path, scope);
+            let revoke = s.revokes_row_callbacks(path, scope)
+                || drafts.changes_identity(confirmed, path, &value);
             // Editing the current scalar row replaces its other drafts
             // and callbacks only when the value actually changes.
             let replaces_rows = revoke || path == scope;
@@ -477,17 +494,12 @@ impl PanelHandle {
             &state.settings,
         )?;
         updated.inherit_views(s, &reset);
-        if path.as_ref() == Some(scope)
-            && !reset.is_empty()
-            && let (Some(node), Some(old)) = (&mut updated.root, &s.root)
-        {
-            node.inherit_editor(old, key);
-        }
+        let callback = updated.retain_editor(s, key);
         if generation != s.generation {
             state.next_generation += 1;
         }
         state.surfaces.insert(surface.into(), updated);
-        Ok(())
+        Ok(callback)
     }
     pub fn can_activate(&self, surface: &str, key: &str) -> bool {
         let state = self.0.read().unwrap();

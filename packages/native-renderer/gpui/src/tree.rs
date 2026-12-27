@@ -172,17 +172,14 @@ fn render_node(
                     }
                 }
                 let surf = s.clone();
-                let key = n.key.clone();
+                let key = n.view_id();
                 button
                     .on_click(move |_, w, cx| {
                         let surf = surf.clone();
                         let key = key.clone();
                         w.open_dialog(cx, move |dialog, w, cx| {
                             let root = surf.panel.tree(&surf.id);
-                            let content = root
-                                .as_ref()
-                                .and_then(|v| find_node(v, &key))
-                                .and_then(|v| v.children.get(1));
+                            let content = root.as_ref().and_then(|v| modal_content(v, &key));
                             dialog.children(content.map(|v| render_node(v, &surf, color, w, cx)))
                         });
                     })
@@ -283,10 +280,10 @@ fn primary(button: Button, color: Option<u32>, cx: &App) -> Button {
     }
 }
 
-fn find_node<'a>(n: &'a Node, key: &str) -> Option<&'a Node> {
-    if n.key == key {
-        Some(n)
+pub(super) fn modal_content<'a>(n: &'a Node, key: &str) -> Option<&'a Node> {
+    if n.kind == "Modal" && n.view_id() == key {
+        n.children.get(1)
     } else {
-        n.children.iter().find_map(|v| find_node(v, key))
+        n.children.iter().find_map(|v| modal_content(v, key))
     }
 }

@@ -221,6 +221,7 @@ pub struct Player {
     source: Box<Source>,
     playback_ready: std::cell::Cell<bool>,
     last_size: (u32, u32),
+    started: bool,
 }
 // libmpv's client API is thread-safe, its software render context requires
 // serialization (provided by &mut self). It has no graphics-context affinity.
@@ -265,6 +266,7 @@ impl Player {
             }),
             playback_ready: Default::default(),
             last_size: (0, 0),
+            started: false,
         };
         for (key, val) in [
             (c"config", c"no"),
@@ -353,6 +355,11 @@ impl Player {
     pub fn playback_ready(&self) -> bool {
         self.playback_ready.get()
     }
+    /// A paused decoder may prefetch a frame before the first play or
+    /// seek. Keep a supplied poster visible until playback is requested.
+    pub fn started(&self) -> bool {
+        self.started
+    }
     pub fn paused(&self) -> bool {
         self.flag(c"pause")
     }
@@ -379,7 +386,9 @@ impl Player {
                 3,
                 ptr::from_mut(&mut value).cast(),
             )
-        })
+        })?;
+        self.started |= !paused;
+        Ok(())
     }
     pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() || seconds < 0. {
@@ -393,7 +402,9 @@ impl Player {
             ptr::null(),
         ];
         self.api
-            .check(unsafe { (self.api.command)(self.ctx, 0, args.as_ptr()) })
+            .check(unsafe { (self.api.command)(self.ctx, 0, args.as_ptr()) })?;
+        self.started |= seconds > 0.;
+        Ok(())
     }
     /// Return a new RGBA8 frame when available (or repaint after resizing).
     pub fn frame(&mut self, width: u32, height: u32) -> Option<Vec<u8>> {

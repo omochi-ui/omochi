@@ -84,6 +84,10 @@ pub extern "C" fn omochi_player_failed(player: &Player) -> bool {
     player.error().is_some()
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn omochi_player_started(player: &Player) -> bool {
+    player.started()
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn omochi_player_paused(player: &Player) -> bool {
     player.paused()
 }

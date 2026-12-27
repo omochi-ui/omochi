@@ -110,6 +110,28 @@ pub fn slider_value(min: f64, max: f64, fraction: f64) -> f64 {
     }
 }
 
+fn choice_options(props: &Value) -> HashSet<&str> {
+    props["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|opt| opt["value"].as_str())
+        .collect()
+}
+
+/// A stale choice still blocks submission. On the next user selection
+/// carry forward only options in the full catalog, including filtered ones.
+pub fn current_choices(props: &Value) -> Vec<Value> {
+    let allowed = choice_options(props);
+    props["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v.as_str().is_some_and(|s| allowed.contains(s)))
+        .cloned()
+        .collect()
+}
+
 pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, String> {
     let invalid = || format!("value is outside the allowed {kind} input");
     let valid = match kind {
@@ -118,12 +140,7 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
         "Slider" => return slider_edit(props, value).ok_or_else(invalid),
         "ChoicePicker" => value.as_array().is_some_and(|selected| {
             (props["variant"] == "multipleSelection" || selected.len() <= 1) && {
-                let options: HashSet<_> = props["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|opt| opt["value"].as_str())
-                    .collect();
+                let options = choice_options(props);
                 let mut seen = HashSet::new();
                 selected.iter().all(|v| {
                     v.as_str()

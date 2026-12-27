@@ -91,29 +91,29 @@ impl Node {
         format!("@{generation}/{path}")
     }
 
-    // An edit to "." resets the row. Retain focus on the editor that
-    // produced it, without transferring a press on any sibling button.
-    pub(super) fn inherit_editor(&mut self, old: &Node, key: &str) {
+    // Reuse only the edited control and its layout chain. GPUI and ImGui
+    // scope child IDs by their ancestors. Buttons never inherit a held press.
+    fn inherit_editor(&mut self, old: &Node, key: &str) -> Option<String> {
         let path = self.view_key().1;
-        if old.view_key().1 != path || self.kind != old.kind || self.id != old.id {
-            return;
-        }
-        if key.strip_prefix('/') == Some(path) {
-            self.view_generation = old.view_generation;
-        } else if key
-            .strip_prefix('/')
-            .and_then(|k| k.strip_prefix(path))
-            .is_some_and(|tail| tail.starts_with('/'))
+        if old.view_key().1 != path
+            || self.kind != old.kind
+            || self.id != old.id
+            || self.kind == "Button"
         {
-            // GPUI and ImGui scope child IDs by the entire layout chain.
-            // Keep only the ancestors of the active field, never a button.
-            if self.kind != "Button" {
-                self.view_generation = old.view_generation;
-            }
-            for (child, before) in self.children.iter_mut().zip(&old.children) {
-                child.inherit_editor(before, key);
-            }
+            return None;
         }
+        let suffix = key.strip_prefix(path)?;
+        let callback = if suffix.is_empty() {
+            self.key.clone()
+        } else {
+            suffix.strip_prefix('/')?;
+            self.children
+                .iter_mut()
+                .zip(&old.children)
+                .find_map(|(child, before)| child.inherit_editor(before, key))?
+        };
+        self.view_generation = old.view_generation;
+        Some(callback)
     }
 
     /// Marker for a visible, zero-based list item.
@@ -300,6 +300,18 @@ impl Surface {
             || enclosing_templates(&self.templates, key).any(|t| affected(&t.scope))
     }
 
+    pub fn retain_editor(&mut self, old: &Self, key: &str) -> Option<String> {
+        if self.mounts.targets.get(key)? != old.mounts.targets.get(key)?
+            || !enclosing_templates(&self.templates, key)
+                .eq(enclosing_templates(&old.templates, key))
+        {
+            return None;
+        }
+        self.root
+            .as_mut()?
+            .inherit_editor(old.root.as_ref()?, key.strip_prefix('/')?)
+    }
+
     // A reset may revoke callbacks in one branch. Preserve view state on
     // other branches, matching siblings by occurrence even after reordering.
     pub fn inherit_views(&mut self, previous: &Surface, reset: &BTreeSet<String>) {
@@ -339,8 +351,12 @@ impl Surface {
                 {
                     return;
                 }
-            } else if node.children.is_empty() && !matches!(node.kind.as_str(), "Tabs" | "Modal") {
-                return;
+            } else if node.children.is_empty() {
+                match node.kind.as_str() {
+                    "Tabs" | "Modal" => {}
+                    "Video" | "AudioPlayer" | "Image" if node.props["url"] == old.props["url"] => {}
+                    _ => return,
+                }
             }
             node.view_generation = old.view_generation;
             let siblings: HashMap<_, _> = old

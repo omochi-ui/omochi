@@ -40,6 +40,8 @@ mod v1;
 mod validation_pattern;
 #[cfg(feature = "embedded")]
 pub use v1::BASIC_V1;
+#[doc(hidden)]
+pub use validation_pattern::web_pattern;
 #[cfg(feature = "embedded")]
 mod wire;
 

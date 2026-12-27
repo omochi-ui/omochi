@@ -209,6 +209,19 @@ fn edit_a_template_row_then_switch_tabs_and_open_modal() {
     );
     assert_eq!(action["action"]["context"]["contact"]["subscribed"], true);
     assert!(action.get("metadata").is_none());
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"choices","component":"ChoicePicker","label":"Channels","variant":"multipleSelection",
+         "displayStyle":"chips","filterable":true,"value":{"@path":"channels"},"options":[{"label":"Phone","value":"phone"}]}
+    ]}})).unwrap();
+    s.frame(vec![]);
+    s.click("Save");
+    assert!(s.actions.is_empty());
+    s.click("Phone");
+    s.click("Save");
+    assert_eq!(
+        s.actions.pop().unwrap()["action"]["context"]["contact"]["channels"],
+        serde_json::json!(["phone"])
+    );
     s.click("Media");
     assert!(!s.has("Name: Miki!"));
     let previous = s.panel.tree("main").unwrap();
@@ -363,18 +376,23 @@ fn a_press_cannot_activate_a_replacement_button() {
     let button = |name: &str| {
         json!({"version":"1.0","updateComponents":{
             "surfaceId":"main","components":[
-                {"id":"root","component":"Button","child":"caption","action":{"event":{"name":name,"context":{"input":{"@path":"/items/0"}}}}},
+                {"id":"root","component":"Column","children":["identity","save"]},
+                {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/items/0/id"}},
+                {"id":"save","component":"Button","child":"caption","action":{"event":{"name":name,"context":{"input":{"@path":"/items/0"}}}}},
                 {"id":"caption","component":"Text","text":name}
             ]
         }})
     };
-    for replace_action in [true, false] {
+    for (replace_action, temporary_id) in [(true, false), (false, false), (false, true)] {
         let mut s = Screen::new();
         let update = |path: &str, value: serde_json::Value| json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":path,"value":value}});
         s.panel
             .apply(&update("/items", json!([{"id":"A"}])))
             .unwrap();
         s.panel.apply(&button("Save")).unwrap();
+        if temporary_id {
+            s.panel.edit("main", "identity", json!("B")).unwrap();
+        }
         s.frame(vec![]);
         s.frame(vec![]);
         let pos = s.position("Save");
@@ -382,10 +400,16 @@ fn a_press_cannot_activate_a_replacement_button() {
         let (change, label) = if replace_action {
             (button("Archive"), "Archive")
         } else {
-            (update("/items/0/id", json!("B")), "Save")
+            (
+                update("/items/0/id", json!(if temporary_id { "A" } else { "B" })),
+                "Save",
+            )
         };
         s.panel.apply(&change).unwrap();
         s.frame(vec![]);
+        if !replace_action {
+            assert_eq!(s.position("Save"), pos);
+        }
         s.pointer(pos, false);
         assert!(s.actions.is_empty());
         s.click(label);

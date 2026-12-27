@@ -67,7 +67,7 @@ fn texture(ui: &Ui, id: Id, image: RgbaImage) -> TextureHandle {
 }
 
 pub(super) fn show(ui: &mut Ui, node: &Node, id: Id) -> Option<Response> {
-    show_with_queue(ui, node, id, images)
+    show_with_queue(ui, node, id, images, None)
 }
 
 fn show_with_queue<'a>(
@@ -75,9 +75,13 @@ fn show_with_queue<'a>(
     node: &Node,
     id: Id,
     queue: impl FnOnce() -> &'a mpsc::SyncSender<Task>,
+    poster_size: Option<Vec2>,
 ) -> Option<Response> {
-    let url = string(node, "url");
-    let kind = node.kind.as_str();
+    let (kind, url) = if poster_size.is_some() {
+        ("Image", string(node, "posterUrl"))
+    } else {
+        (node.kind.as_str(), string(node, "url"))
+    };
     if kind != "Icon" && url.is_empty() {
         return None;
     }
@@ -139,7 +143,9 @@ fn show_with_queue<'a>(
         Resource::Error(e) => ui.colored_label(ui.visuals().error_fg_color, e.as_str()),
         Resource::Picture(t) => {
             let w = ui.available_width().clamp(1., 4096.);
-            let size = if kind == "Icon" {
+            let size = if let Some(size) = poster_size {
+                size
+            } else if kind == "Icon" {
                 Vec2::splat(24.)
             } else {
                 match string(node, "variant") {
@@ -154,7 +160,12 @@ fn show_with_queue<'a>(
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
             let intrinsic = t.size_vec2();
             let ratios = size / intrinsic;
-            let scaled = match string(node, "fit") {
+            let fit = if poster_size.is_some() {
+                "contain"
+            } else {
+                string(node, "fit")
+            };
+            let scaled = match fit {
                 "contain" => intrinsic * ratios.min_elem(),
                 "cover" => intrinsic * ratios.max_elem(),
                 "scaleDown" => intrinsic * ratios.min_elem().min(1.),
@@ -192,11 +203,17 @@ fn show_with_queue<'a>(
                     ui.label(string(node, "description"));
                 }
                 if kind == "Video" {
-                    let (width, height) = player.dimensions().unwrap_or((16, 9));
+                    let dimensions = player.dimensions();
+                    let (width, height) = dimensions.unwrap_or((16, 9));
                     let w = ui.available_width().clamp(1., 1920.);
                     let size = vec2(w, (w * height as f32 / width as f32).clamp(1., 1080.));
                     let (pw, ph) = (size.x.ceil() as u32, size.y.ceil() as u32);
-                    if let Some(pixels) = player.frame(pw, ph) {
+                    let poster = !string(node, "posterUrl").is_empty();
+                    let show_video = !poster || player.started();
+                    if show_video
+                        && dimensions.is_some()
+                        && let Some(pixels) = player.frame(pw, ph)
+                    {
                         let img = egui::ColorImage::from_rgba_unmultiplied(
                             [pw as usize, ph as usize],
                             &pixels,
@@ -211,16 +228,20 @@ fn show_with_queue<'a>(
                             ));
                         }
                     }
-                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    if let Some(t) = frame {
-                        ui.painter().image(
-                            t.id(),
-                            rect,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
-                            Color32::WHITE,
-                        );
+                    if poster && (!show_video || frame.is_none()) {
+                        show_with_queue(ui, node, id.with("poster"), images, Some(size));
                     } else {
-                        ui.painter().rect_filled(rect, 0, Color32::BLACK);
+                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                        if let Some(t) = frame {
+                            ui.painter().image(
+                                t.id(),
+                                rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_filled(rect, 0, Color32::BLACK);
+                        }
                     }
                 }
                 if let Some(err) = player.error() {
@@ -290,7 +311,7 @@ mod tests {
         let id = Id::unique("photo");
         let frame = || {
             let mut output = ctx.run_ui(Default::default(), |ui| {
-                show_with_queue(ui, &node, id, || &queue);
+                show_with_queue(ui, &node, id, || &queue, None);
             });
             output.textures_delta.clear();
         };

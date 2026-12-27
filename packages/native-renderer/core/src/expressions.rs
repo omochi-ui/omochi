@@ -79,8 +79,8 @@ fn matches_pattern(pattern: &str, value: &str) -> Result<bool, &'static str> {
     if value.chars().nth(MAX_CODE_POINTS).is_some() {
         return Err("Value exceeds the maximum length for pattern matching.");
     }
-    // As in the SDK's web_pattern, keep Unicode literals and ranges but use
-    // Web character classes. Match every escape so \\d stays a literal.
+    // Normalize character classes with the same rules as the SDK. Only
+    // the matcher needs word-boundary lookarounds and bounded repetitions.
     static TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\.|\[\^?--|\[|\]|\.|\{[0-9]+,[0-9]+\}").unwrap());
     let mut in_class = false;
@@ -112,22 +112,17 @@ fn matches_pattern(pattern: &str, value: &str) -> Result<bool, &'static str> {
                 "]"
             }
             "." if !in_class => r"[^\r\n\u2028\u2029]",
-            r"\b" if in_class => r"\x08",
-            r"\b" => r"(?:(?<=[a-zA-Z0-9_])(?![a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?=[a-zA-Z0-9_]))",
+            r"\b" if !in_class => {
+                r"(?:(?<=[a-zA-Z0-9_])(?![a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?=[a-zA-Z0-9_]))"
+            }
             r"\B" if !in_class => {
                 r"(?:(?<=[a-zA-Z0-9_])(?=[a-zA-Z0-9_])|(?<![a-zA-Z0-9_])(?![a-zA-Z0-9_]))"
             }
-            r"\w" => "[A-Za-z0-9_]",
-            r"\W" => "[^A-Za-z0-9_]",
-            r"\d" => "[0-9]",
-            r"\D" => "[^0-9]",
-            r"\s" => r"[\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]",
-            r"\S" => r"[^\x09-\x0d \xa0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff]",
             escape => escape,
         }
         .to_owned()
     });
-    Regex::new(&pattern)
+    Regex::new(&omochi_ui::web_pattern(&pattern, true))
         .map_err(|_| "Invalid validation pattern.")?
         .is_match(value)
         .map_err(|_| "Validation pattern evaluation failed.")
@@ -143,6 +138,10 @@ fn web_regex_shorthands_preserve_literals_and_escaped_backslashes() {
         matches_pattern("(", "ABC日本"),
         Err("Invalid validation pattern.")
     );
+    for pattern in ["^[a~b]$", "^[a~~b]$"] {
+        assert!(matches_pattern(pattern, "~").unwrap());
+        assert!(!matches_pattern(pattern, "x").unwrap());
+    }
     for pattern in [r"^[.]$", r"^\.$"] {
         assert!(matches_pattern(pattern, ".").unwrap());
         assert!(!matches_pattern(pattern, "x").unwrap());

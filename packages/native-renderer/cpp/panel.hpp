@@ -98,6 +98,14 @@ public:
                      std::string_view value) {
     return edit_with(omochi_panel_edit_instance, surface, key, value);
   }
+  // A successful instance edit returns only the continuing editor's key.
+  bool edit_and_rebind(std::string_view surface, std::string &key,
+                       std::string_view value) {
+    if (!edit_instance(surface, key, value))
+      return false;
+    key = copy(omochi_panel_result(handle));
+    return true;
+  }
   std::optional<std::string> activate(std::string_view surface,
                                       std::string_view key) {
     return activate_with(omochi_panel_activate, surface, key);

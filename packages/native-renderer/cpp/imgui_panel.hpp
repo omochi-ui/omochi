@@ -266,14 +266,15 @@ class ImGuiTree {
       offset += main + between;
     }
   }
-  void visual(const Node &n, ImVec2 pos, ImVec2 size) {
+  void visual(const Node &n, ImVec2 pos, ImVec2 size, bool poster = false) {
     auto &p = n["props"];
     bool icon = n["kind"] == "Icon";
     auto rgba =
         ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    auto input = icon ? json_wire(p["name"]) : str(p, "url");
+    auto input =
+        icon ? json_wire(p["name"]) : str(p, poster ? "posterUrl" : "url");
     auto &asset = mount.asset(
-        view_key(n),
+        view_key(n) + (poster ? "#poster" : ""),
         (icon ? "icon:" + std::to_string(rgba) + ":" : "image:") + input,
         textures);
     if (!asset.decode_task && !input.empty()) {
@@ -293,8 +294,9 @@ class ImGuiTree {
         asset.update(*pixels);
     asset.paint(
         pos, size,
-        icon ? "contain"
-             : str(p, "fit", p["variant"] == "header" ? "cover" : "fill"),
+        icon || poster
+            ? "contain"
+            : str(p, "fit", p["variant"] == "header" ? "cover" : "fill"),
         p["variant"] == "avatar");
     ImGui::Dummy(size);
   }
@@ -316,15 +318,21 @@ class ImGuiTree {
       ImVec2 screen = {size.x, std::max(1.f, size.y - line - gap)};
       float scale = std::min({1.f, 1280.f / screen.x, 720.f / screen.y});
       uint32_t w = 0, h = 0;
-      if (omochi_player_dimensions(player, &w, &h) && w && h) {
+      bool poster = !str(p, "posterUrl").empty();
+      bool show_video = !poster || omochi_player_started(player);
+      if (show_video && omochi_player_dimensions(player, &w, &h) && w && h) {
         scale = std::min({scale * screen.x / w, scale * screen.y / h, 1.f});
         if (auto next = own(
                 omochi_player_frame(player, std::max(1u, uint32_t(w * scale)),
                                     std::max(1u, uint32_t(h * scale)))))
           asset.update(*next);
       }
-      asset.paint(pos, screen, "contain");
-      ImGui::Dummy(screen);
+      if (poster && (!show_video || !asset.texture)) {
+        visual(n, pos, screen, true);
+      } else {
+        asset.paint(pos, screen, "contain");
+        ImGui::Dummy(screen);
+      }
     }
     if (!player) {
       if (!url.empty())
@@ -453,7 +461,7 @@ class ImGuiTree {
         clicked = clicked || ImGui::IsItemClicked();
       }
       if (clicked)
-        edit(n, choose(p["value"], value, multiple));
+        edit(n, choose(p, value, multiple));
       ImGui::PopID();
       first = false;
     }
@@ -601,15 +609,25 @@ class ImGuiTree {
     } else if (k == "TextField") {
       auto v = str(p, "value");
       ImGui::SetNextItemWidth(size.x);
+      auto hint = str(p, "placeholder");
       bool changed =
           p["variant"] == "longText"
               ? ImGui::InputTextMultiline("##value", &v, size)
-              : ImGui::InputText("##value", &v,
-                                 p["variant"] == "obscured"
-                                     ? ImGuiInputTextFlags_Password
-                                 : p["variant"] == "number"
-                                     ? ImGuiInputTextFlags_CharsScientific
-                                     : 0);
+              : ImGui::InputTextWithHint(
+                    "##value", hint.c_str(), &v,
+                    p["variant"] == "obscured" ? ImGuiInputTextFlags_Password
+                    : p["variant"] == "number"
+                        ? ImGuiInputTextFlags_CharsScientific
+                        : 0);
+      // ImGui has no multiline InputTextWithHint overload.
+      if (p["variant"] == "longText" && v.empty() && !hint.empty()) {
+        const auto padding = ImGui::GetStyle().FramePadding;
+        auto *draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(pos, shifted(pos, size.x, size.y), true);
+        draw->AddText(shifted(pos, padding.x, padding.y),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled), hint.c_str());
+        draw->PopClipRect();
+      }
       if (changed)
         edit(n, v);
     } else if (k == "CheckBox") {

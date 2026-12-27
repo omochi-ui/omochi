@@ -125,8 +125,7 @@ fn mount(
 mod tests {
     use super::*;
     use gpui::Element;
-    #[test]
-    fn button_references_preserve_unique_ids_and_resolve_each_repeated_action() {
+    fn catalog() -> Panel {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../spec/fixtures/native-renderer-1.0.json"
         ))
@@ -135,6 +134,28 @@ mod tests {
         for message in fixture["initial"].as_array().unwrap() {
             panel.apply(message).unwrap();
         }
+        panel
+    }
+
+    #[test]
+    fn modal_content_uses_the_current_callback_generation() {
+        let mut panel = catalog();
+        let before = panel.tree("main").unwrap();
+        let modal = before.children.iter().find(|n| n.kind == "Modal").unwrap();
+        panel
+            .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"main","path":"/users/0/id","value":"A"
+            }}))
+            .unwrap();
+        let after = panel.tree("main").unwrap();
+        let content = tree::modal_content(&after, &modal.view_id()).unwrap();
+        assert_eq!(content.id, modal.children[1].id);
+        assert_ne!(content.key, modal.children[1].key);
+    }
+
+    #[test]
+    fn button_references_preserve_unique_ids_and_resolve_each_repeated_action() {
+        let panel = catalog();
         let tree = panel.tree("main").unwrap();
         let mut nodes = vec![&tree];
         let mut contacts = Vec::new();

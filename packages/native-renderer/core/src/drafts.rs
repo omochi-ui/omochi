@@ -1,5 +1,5 @@
-//! Bound input edits are disjoint. A child write updates an edited parent
-//! in place, and a parent replacement supersedes all earlier child writes.
+//! Apply bound edits in pointer order. A child retains its own edit-time
+//! owner, and a parent replacement supersedes all earlier child writes.
 use crate::expressions::absolute;
 use omochi_ui::data_path::{json_equal, optional_equal, overlay_model};
 use serde_json::Value;
@@ -277,9 +277,33 @@ impl Drafts {
         .map_err(|e| e.to_string())
     }
 
+    // BTreeMap orders a parent before its descendants. Each write is a
+    // difference from the nearest earlier ancestor, not from a child that
+    // may belong to a temporary record.
+    fn inherited<'a>(&'a self, confirmed: &'a Value, path: &str) -> Option<&'a Value> {
+        for (end, _) in path.rmatch_indices('/') {
+            if let Some(parent) = self.edits.get(&path[..end]) {
+                return parent.value.pointer(&path[end..]);
+            }
+        }
+        confirmed.pointer(path)
+    }
+
+    pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
+        if path == "/$local/id" || !path.ends_with("/id") {
+            return false;
+        }
+        let old = self
+            .edits
+            .get(path)
+            .map(|e| &e.value)
+            .or_else(|| self.inherited(confirmed, path));
+        !optional_equal(id(old), id(Some(value)))
+    }
+
     fn remember(&mut self, confirmed: &Value, path: String, edit: Edit) {
         if optional_equal(
-            confirmed.pointer(&path),
+            self.inherited(confirmed, &path),
             (!edit.value.is_null()).then_some(&edit.value),
         ) {
             self.edits.remove(&path);
@@ -430,40 +454,36 @@ impl Drafts {
         value: &Value,
     ) -> Result<Self, String> {
         let path = absolute("", path);
-        let mut target = path.clone();
         for (key, entry) in &self.edits {
-            if covers(&path, key) || covers(key, &path) {
-                // Explicitly writing the same field gives it a new owner.
-                // Never merge nested values from different rows.
-                if key != &path && (entry.scope != scope || entry.templates != templates) {
-                    return Err("conflicting row for nested input".into());
-                }
-                if covers(key, &path) {
-                    target.clone_from(key);
-                }
+            if key != &path
+                && (covers(&path, key) || covers(key, &path))
+                && (entry.scope != scope || entry.templates != templates)
+            {
+                return Err("conflicting row for nested input".into());
             }
         }
+        let changed = self.changes_identity(confirmed, &path, value);
+        self.edits.retain(|key, edit| {
+            !covers(&path, key) && !(changed && edit.local_ids.contains(&path))
+        });
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
-        let value = visible.pointer(&target).cloned().unwrap_or_default();
-        self.edits.retain(|key, _| !covers(&path, key));
         // A fresh edit uses the constraints of the currently mounted fields.
         // A hidden editor only constrains drafts that predate the transition.
         self.rules
             .retain(|binding, _| !covers(&path, &binding.path) && !covers(&binding.path, &path));
         let mut edit = Edit {
-            value,
+            value: value.clone(),
             scope: scope.to_owned(),
             templates,
             local_ids: BTreeSet::new(),
         };
         let mut local_ids = BTreeSet::new();
-        for owner in edit.scopes().chain([target.as_str()]) {
+        for owner in edit.scopes().chain([path.as_str()]) {
             for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
                 let key = format!("{}/id", &owner[..end]);
                 if key != "/$local/id"
-                    && key != target
-                    && self.edits.contains_key(&key)
+                    && key != path
                     && !optional_equal(id(confirmed.pointer(&key)), id(visible.pointer(&key)))
                 {
                     local_ids.insert(key);
@@ -471,9 +491,23 @@ impl Drafts {
             }
         }
         edit.local_ids = local_ids;
-        self.remember(confirmed, target, edit);
+        self.remember(confirmed, path.clone(), edit);
+        self.drop_redundant_branch(confirmed, &visible, &path);
         self.check_size()?;
         Ok(self)
+    }
+
+    // A child can undo the last difference in a larger local write.
+    fn drop_redundant_branch(&mut self, confirmed: &Value, visible: &Value, path: &str) {
+        for (end, _) in path.match_indices('/') {
+            let branch = &path[..end];
+            if self.edits.contains_key(branch)
+                && optional_equal(self.inherited(confirmed, branch), visible.pointer(branch))
+            {
+                self.edits.retain(|key, _| !covers(branch, key));
+                break;
+            }
+        }
     }
 
     /// Return the candidate and the scopes whose mounted callbacks expire.
@@ -497,12 +531,11 @@ impl Drafts {
         if path != "/$local/id"
             && let Some(record) = path.strip_suffix("/id")
         {
-            let new = id(after.pointer(&path));
-            if !optional_equal(new, id(before.pointer(&path)))
-                || (new.is_none()
-                    && live
-                        .as_ref()
-                        .is_some_and(|model| id(model.pointer(&path)).is_some()))
+            // A confirmed anonymous record survives cancellation of its
+            // temporary ID. A record created entirely by local edits does not.
+            if !optional_equal(id(after.pointer(&path)), id(before.pointer(&path)))
+                || (!before.pointer(record).is_some_and(Value::is_object)
+                    && self.changes_identity(before, &path, &body["value"]))
             {
                 reset.insert(record.into());
             }
@@ -527,21 +560,8 @@ impl Drafts {
             return Ok((Self::default(), reset));
         };
         // The original server path must be valid on both models.
-        let mut visible =
+        let visible =
             overlay_model(live, [(path.as_str(), &body["value"])]).map_err(|e| e.to_string())?;
-        // Replace whole records even when a larger edited list owns the row.
-        for row in &reset {
-            if row == &path {
-                continue;
-            }
-            if let Some(value) = after.pointer(row) {
-                if let Some(slot) = visible.pointer_mut(row) {
-                    slot.clone_from(value);
-                }
-            } else {
-                discard_local_row(&mut visible, row);
-            }
-        }
         let mut next = Self::default();
         for (key, edit) in &self.edits {
             if covers(&path, key)
@@ -551,28 +571,44 @@ impl Drafts {
             {
                 continue;
             }
-            let value = visible.pointer(key).cloned().unwrap_or_default();
-            next.remember(
-                after,
-                key.clone(),
-                Edit {
-                    value,
-                    scope: edit.scope.clone(),
-                    templates: edit.templates.clone(),
-                    local_ids: edit.local_ids.clone(),
-                },
-            );
+            let mut edit = edit.clone();
+            // Apply the patch to each edited ancestor separately. Copying
+            // from the displayed model here would also confirm child drafts.
+            if covers(key, &path) {
+                edit.value = overlay_model(edit.value, [(&path[key.len()..], &body["value"])])
+                    .map_err(|e| e.to_string())?;
+            }
+            for row in &reset {
+                if row != &path && covers(key, row) {
+                    let suffix = &row[key.len()..];
+                    if let Some(value) = after.pointer(row) {
+                        if let Some(slot) = edit.value.pointer_mut(suffix) {
+                            slot.clone_from(value);
+                        }
+                    } else {
+                        discard_local_row(&mut edit.value, suffix);
+                    }
+                }
+            }
+            next.remember(after, key.clone(), edit);
         }
-        if body["value"].is_null() {
+        if body["value"].is_null()
+            || path
+                .match_indices('/')
+                .any(|(end, _)| next.edits.contains_key(&path[..end]))
+        {
             let projected = next.compose(after.clone())?;
-            for (end, _) in path.match_indices('/').skip(1) {
-                let parent = &path[..end];
-                if visible.pointer(parent).is_some_and(container)
-                    && !projected.pointer(parent).is_some_and(container)
-                {
-                    reset.insert(parent.to_owned());
-                    next.discard_scopes(parent);
-                    break;
+            next.drop_redundant_branch(after, &projected, &path);
+            if body["value"].is_null() {
+                for (end, _) in path.match_indices('/').skip(1) {
+                    let parent = &path[..end];
+                    if visible.pointer(parent).is_some_and(container)
+                        && !projected.pointer(parent).is_some_and(container)
+                    {
+                        reset.insert(parent.to_owned());
+                        next.discard_scopes(parent);
+                        break;
+                    }
                 }
             }
         }

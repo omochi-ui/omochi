@@ -25,6 +25,11 @@ int main(int argc, char **argv) {
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
     omochi::Panel panel;
     load_catalog(panel, argv[1]);
+    auto props = omochi::parse_json(
+        R"({"value":["gone","hidden"],"options":[{"value":"hidden"},{"value":"new"}]})");
+    require(omochi::choose(props, "new", true) ==
+                omochi::parse_json(R"(["hidden","new"])"),
+            "multiple selection retained an unavailable value");
     ImVec2 pos, center;
     bool popup = false;
     int actions = 0;
@@ -108,6 +113,8 @@ int main(int argc, char **argv) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     require(received_image, "tab failed to display decoded SVG pixels");
+    auto poster = omochi::parse_json(panel.tree_json(
+        "main"))["children"][1u]["children"][0u]["props"]["url"];
     root(
         R"({"id":"root","component":"CheckBox","label":"Subscribe","value":{"@path":"/users/1/subscribed"}})");
     frame();
@@ -134,13 +141,24 @@ int main(int argc, char **argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
       require(received_video, "video did not produce a decoded frame");
-      auto &asset =
-          panel.imgui_mounts->views.begin()->second.assets.begin()->second;
+      video["posterUrl"] = poster;
+      received_image = false;
+      root(omochi::json_wire(video).c_str());
+      for (int i = 0; i < 150 && !received_image; ++i) {
+        frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      require(received_image, "video did not display the resolved poster");
+      auto &assets = panel.imgui_mounts->views.begin()->second.assets;
+      auto &asset = assets.begin()->second;
       require(omochi::omochi_player_paused(asset.player.get()),
               "video autoplayed");
       click({pos.x + 10, pos.y + 360 + ImGui::GetStyle().ItemSpacing.y + 10});
       require(!omochi::omochi_player_paused(asset.player.get()),
               "video Play control did not start playback");
+      frame();
+      require(assets.size() == 1 && asset.texture,
+              "poster remained after playback started");
     }
     root(
         R"({"id":"root","component":"Modal","trigger":"details","content":"title"})");

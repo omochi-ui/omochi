@@ -52,12 +52,16 @@ inline bool selected(const Json::Value &values, const std::string &value) {
   return std::find(values.begin(), values.end(), Json::Value(value)) !=
          values.end();
 }
-inline Json::Value choose(const Json::Value &old, std::string value,
+inline Json::Value choose(const Json::Value &props, std::string value,
                           bool multiple) {
+  const auto &old = props["value"], &options = props["options"];
   Json::Value next(Json::arrayValue);
   if (multiple)
     for (const auto &item : old)
-      if (item != value)
+      if (item != value &&
+          std::any_of(options.begin(), options.end(), [&](const auto &option) {
+            return option["value"] == item;
+          }))
         next.append(item);
   if (!multiple || !selected(old, value))
     next.append(value);

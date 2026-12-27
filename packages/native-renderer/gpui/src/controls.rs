@@ -282,7 +282,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             };
             let chips = string(p, "displayStyle") == "chips";
             let multiple = variant == "multipleSelection";
-            let value = p["value"].as_array().cloned().unwrap_or_default();
+            let value = omochi_renderer_core::current_choices(p);
             let mut choices = if chips {
                 div().flex().flex_wrap().gap_1()
             } else {

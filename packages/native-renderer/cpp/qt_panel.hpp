@@ -112,8 +112,8 @@ class QtPanel : public QWidget {
     if (widget && (widget->focusPolicy() & Qt::TabFocus))
       order.push_back(widget);
   }
-  void edit(const std::string &key, const Json::Value &value) {
-    if (panel.edit_instance(surface, key, json_wire(value)))
+  void edit(std::string &key, const Json::Value &value) {
+    if (panel.edit_and_rebind(surface, key, json_wire(value)))
       schedule_refresh();
   }
   void schedule_refresh() {
@@ -241,7 +241,7 @@ class QtPanel : public QWidget {
     } else if (kind == "Icon" || kind == "Image") {
       static_cast<QtImage *>(control)->configure(p, kind == "Icon");
     } else if (kind == "AudioPlayer" || kind == "Video") {
-      static_cast<QtPlayer *>(control)->configure(qtext(p, "url"));
+      static_cast<QtPlayer *>(control)->configure(p);
     } else if (kind == "Row" || kind == "Column" || kind == "Card" ||
                kind == "List") {
       const bool horizontal =
@@ -332,6 +332,7 @@ class QtPanel : public QWidget {
     } else if (kind == "TextField") {
       if (auto *field = qobject_cast<QLineEdit *>(control)) {
         auto variant = str(p, "variant");
+        field->setPlaceholderText(qtext(p, "placeholder"));
         field->setEchoMode(variant == "obscured" ? QLineEdit::Password
                                                  : QLineEdit::Normal);
         field->setInputMethodHints(
@@ -343,6 +344,7 @@ class QtPanel : public QWidget {
           field->setText(qtext(p, "value"));
       } else {
         auto *multiline = static_cast<QPlainTextEdit *>(control);
+        multiline->setPlaceholderText(qtext(p, "placeholder"));
         if (multiline->toPlainText() != qtext(p, "value"))
           multiline->setPlainText(qtext(p, "value"));
       }

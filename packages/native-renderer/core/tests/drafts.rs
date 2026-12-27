@@ -824,7 +824,10 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
     panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"items":["A"],"selection":"original"},
         "components":[
-            {"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},
+            {"id":"root","component":"Column","children":["list","outside","video"]},
+            {"id":"outside","component":"TextField","label":"First","value":{"@path":"/items/0"}},
+            {"id":"video","component":"Video","url":"https://example.test/static.webm"},
+            {"id":"list","component":"List","children":{"componentId":"row","path":"/items"}},
             {"id":"row","component":"Column","children":["name","field","save"]},
             {"id":"name","component":"TextField","label":"Name","value":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Value","value":{"@path":"/selection"}},
@@ -837,20 +840,24 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
     panel.apply(&patch("/other/0", json!("changed"))).unwrap();
     for (name, input) in [("A", "for A"), ("B", "original"), ("BC", "original")] {
         let before = panel.tree("main").unwrap();
-        let previous = &before.children[0].children;
+        let previous = &before.children[0].children[0].children;
         panel
             .edit_instance("main", &previous[0].key, json!(name))
             .unwrap();
         let after = panel.tree("main").unwrap();
-        let current = &after.children[0].children;
-        assert_eq!(after.children[0].view_key(), start.children[0].view_key());
+        let current = &after.children[0].children[0].children;
+        assert_eq!(
+            after.children[0].children[0].view_key(),
+            start.children[0].children[0].view_key()
+        );
+        assert_eq!(after.children[2].view_key(), start.children[2].view_key());
         assert_eq!(
             panel.activate_instance("main", &previous[2].key).is_ok(),
             name == "A"
         );
         assert_eq!(
             current[0].view_key(),
-            start.children[0].children[0].view_key()
+            start.children[0].children[0].children[0].view_key()
         );
         assert_eq!(current[2].view_key() == previous[2].view_key(), name == "A");
         assert_eq!(
@@ -858,6 +865,11 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
             json!({"id":name,"input":input})
         );
     }
+    let before = panel.tree("main").unwrap();
+    panel.edit("main", "outside", json!("BCD")).unwrap();
+    let after = panel.tree("main").unwrap();
+    assert_eq!(after.children[1].view_key(), before.children[1].view_key());
+    assert_eq!(after.children[1].props["value"], "BCD");
 }
 
 #[test]

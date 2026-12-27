@@ -236,13 +236,14 @@ unsafe fn edit_target(
     let value = (|| {
         let (surface, key, json) = unsafe { (surface.text()?, key.text()?, json.text()?) };
         let value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if instance_only {
-            handle.panel.edit_instance(surface, key, value)
+        let callback = if instance_only {
+            handle.panel.edit_and_rebind(surface, key, value)?
         } else {
-            handle.panel.edit(surface, key, value)
-        }?;
+            handle.panel.edit(surface, key, value)?;
+            None
+        };
         handle.panel.refresh_items(surface);
-        Ok(String::new())
+        Ok(callback.unwrap_or_default())
     })();
     handle.save(value)
 }

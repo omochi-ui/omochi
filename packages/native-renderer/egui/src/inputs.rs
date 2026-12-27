@@ -108,7 +108,7 @@ impl View<'_> {
                 let filter = filter.to_lowercase();
                 let multi = string(node, "variant") == "multipleSelection";
                 let chips = string(node, "displayStyle") == "chips";
-                let mut list = value.as_array().cloned().unwrap_or_default();
+                let mut list = omochi_renderer_core::current_choices(&node.props);
                 let render = |ui: &mut Ui| {
                     for option in node.props["options"].as_array().into_iter().flatten() {
                         let name = option["label"].as_str().unwrap_or_default();

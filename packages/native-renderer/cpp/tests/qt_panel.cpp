@@ -25,7 +25,7 @@ static void check(bool condition, const char *message) {
 static void check_scalar_editor() {
   omochi::Panel panel;
   panel.apply(
-      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","dataModel":{"items":["a"]},"components":[{"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},{"id":"row","component":"Column","children":["field"]},{"id":"field","component":"TextField","label":"Edit","value":{"@path":"."}}]}})");
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","dataModel":{"items":["a"]},"components":[{"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},{"id":"row","component":"Column","children":["field"]},{"id":"field","component":"TextField","label":"Edit","placeholder":"Example","value":{"@path":"."}}]}})");
   omochi::QtPanel view(panel, "main", [](std::string) {});
   view.show();
   auto field = [&] {
@@ -35,20 +35,28 @@ static void check_scalar_editor() {
   const auto before = field();
   auto *editor = view.findChild<QLineEdit *>();
   check(editor && editor->text() == "a", "missing scalar editor");
+  check(editor->placeholderText() == "Example", "missing placeholder");
   editor->setFocus();
   editor->end(false);
   QApplication::processEvents();
   for (auto ch : {"b", "c"}) {
     QKeyEvent event(QEvent::KeyPress, 0, Qt::NoModifier, ch);
     QApplication::sendEvent(editor, &event);
-    QApplication::processEvents();
     check(editor->hasFocus() && before["viewKey"].isString() &&
               field()["viewKey"] == before["viewKey"],
           "scalar edit remounted the active field");
   }
-  check(field()["props"]["value"] == "abc", "second keystroke was lost");
+  QApplication::processEvents();
+  check(editor->hasFocus() && field()["props"]["value"] == "abc",
+        "second keystroke was lost");
   check(!panel.edit_instance("main", before["key"].asString(), R"("stale")"),
         "expired callback was accepted");
+  panel.apply(
+      R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"field","component":"TextField","variant":"longText","label":"Edit","placeholder":{"@path":"."},"value":""}]}})");
+  view.refresh();
+  auto *multiline = view.findChild<QPlainTextEdit *>();
+  check(multiline && multiline->placeholderText() == "abc",
+        "missing resolved multiline placeholder");
 }
 
 static void check_slider_steps() {
