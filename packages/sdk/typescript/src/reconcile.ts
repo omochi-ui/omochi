@@ -629,11 +629,7 @@ function dataDiff(
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;
-    if (
-      path &&
-      requiresReplacement(left, right) &&
-      !protectedParents.has(path)
-    )
+    if (path && requiresReplacement(left, right) && !protectedParents.has(path))
       return [{ path, value: clone(right) }];
     const keys = [
       ...new Set([...Object.keys(left), ...Object.keys(right)]),
