@@ -354,7 +354,9 @@ try {
     (c) => c.name === 'edit a sibling column',
   );
   const delivery = await fixture('draft-delivery');
-  for (const [index, c] of delivery.rows.slice(0, 3).entries()) {
+  for (const [index, c] of delivery.rows
+    .filter((c) => c.saveEachStep)
+    .entries()) {
     const rec = new Reconciler([], '1.0');
     const renderRows = (rows) =>
       rec.render({ ...declaration, root: editor.root, data: { rows } });
@@ -392,7 +394,9 @@ try {
     );
     for (const [step, message] of updates.entries()) {
       const { path, value } = message.updateDataModel;
-      expected[Number(path.split('/')[2])].score = value;
+      const [, , row, field] = path.split('/');
+      if (value === null) delete expected[row][field];
+      else expected[row][field] = value;
       send(message);
       assert.deepEqual(
         (await clickSave(`Order ${index} step ${step}`)).input,
