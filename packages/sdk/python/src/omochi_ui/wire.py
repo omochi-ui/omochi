@@ -160,6 +160,8 @@ def flatten(
                     raise ValueError(
                         f"template slot {slot.path} requires one node and data_path"
                     )
+                if modern:
+                    scope.templates.append(ids[0])
                 slot_value = {"componentId": ids[0], "path": slot.data_path}
             else:
                 slot_value = ids
@@ -185,5 +187,5 @@ def flatten(
             try:
                 _validate_basic_tree(result)
             except ValueError as error:
-                raise DeclarationError("cyclic Basic child reference") from error
+                raise DeclarationError(str(error)) from error
     return result

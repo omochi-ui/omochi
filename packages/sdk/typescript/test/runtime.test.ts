@@ -301,20 +301,21 @@ test('start sends a full snapshot even after pre-render and exposes lifecycle', 
   await runtime.waitClosed();
 });
 
-test('1.0 App preserves version across startup, rejects cross-version actions and dispatches typed input', async () => {
-  const read = (file: string) =>
-    JSON.parse(
-      readFileSync(
-        new URL(
-          '../../../../spec/fixtures/a2ui-v1/' + file + '.json',
-          import.meta.url,
-        ),
-        'utf8',
+const readV1 = (file: string) =>
+  JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../../spec/fixtures/a2ui-v1/' + file + '.json',
+        import.meta.url,
       ),
-    );
+      'utf8',
+    ),
+  );
+
+test('1.0 App preserves version across startup, rejects cross-version actions and dispatches typed input', async () => {
   const { runtime, state } = makeRuntime('1.0');
-  const basic = read('basic');
-  const [action] = read('actions');
+  const basic = readV1('basic');
+  const [action] = readV1('actions');
   const invalid = {
     ...action,
     action: { ...action.action, sourceComponentId: 'missing' },
@@ -367,33 +368,22 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
 });
 
 test('a queued click on a removed button is stale only in the receive loop', async () => {
-  const state = { calls: 0 };
+  const state = { calls: [] as string[] };
   const app = new App(state, undefined, undefined, '1.0');
-  const hit = app.action('hit', schema.literal(null), async (_, context) => {
+  const hit = app.action('hit', schema.string(), async (input, context) => {
     await context.update((state) => {
-      state.calls++;
+      state.calls.push(input);
     });
   });
   for (const id of ['main', 'sibling'])
     app.surface(id, (ui, state) => {
       ui.text('Ready', { key: 'title' });
-      if (id === 'sibling' || !state.calls)
-        ui.button('Hit', hit.call(null), { key: 'go' });
+      if (id === 'sibling' || !state.calls.length)
+        ui.button('Hit', hit.call(id), { key: 'go' });
     });
-  const click = (surfaceId: string) => ({
-    version: '1.0',
-    action: {
-      surfaceId,
-      name: 'hit',
-      sourceComponentId: 'x676f',
-      timestamp: '2026-12-17T00:00:00Z',
-      context: {},
-    },
-  });
+  const [main, sibling] = readV1('basic').queuedClicks;
   const runtime = app.build();
-  await runtime.start(
-    messagesTransport([click('main'), click('main'), click('sibling')]),
-  );
-  assert.equal(state.calls, 2);
-  await assert.rejects(runtime.handle(click('main')), ProtocolError);
+  await runtime.start(messagesTransport([main, main, sibling]));
+  assert.deepEqual(state.calls, ['main', 'sibling']);
+  await assert.rejects(runtime.handle(main), ProtocolError);
 });

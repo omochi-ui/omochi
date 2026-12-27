@@ -6,6 +6,7 @@ from typing import Any
 
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
+from .snapshot import _clone
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -80,6 +81,15 @@ class Reconciler:
 
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
+        # Validate before equality comparisons: Decimal("1") == 1 in Python.
+        try:
+            data = (
+                _clone(declaration.data, 3, finite=True)
+                if self._version == "1.0"
+                else deepcopy(declaration.data)
+            )
+        except ValueError as exc:
+            raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
         components = flatten(
             self._version, declaration.root, declaration.catalog_id, sites
@@ -92,7 +102,7 @@ class Reconciler:
             previous = None
 
         if previous is None:
-            initial_data = deepcopy(declaration.data)
+            initial_data = deepcopy(data)
             initial_data["$local"] = {
                 key: deepcopy(value["initial"])
                 for key, value in declaration.locals.items()
@@ -116,7 +126,7 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            for path, has_value, value in _data_diff(previous.data, declaration.data):
+            for path, has_value, value in _data_diff(previous.data, data):
                 messages.append(wire.data(path, has_value, value))
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)
@@ -134,7 +144,7 @@ class Reconciler:
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
             components=components,
-            data=deepcopy(declaration.data),
+            data=data,
             locals=deepcopy(declaration.locals),
         )
         return messages
