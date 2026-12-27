@@ -105,6 +105,11 @@ impl Node {
             .and_then(|k| k.strip_prefix(path))
             .is_some_and(|tail| tail.starts_with('/'))
         {
+            // GPUI and ImGui scope child IDs by the entire layout chain.
+            // Keep only the ancestors of the active field, never a button.
+            if self.kind != "Button" {
+                self.view_generation = old.view_generation;
+            }
             for (child, before) in self.children.iter_mut().zip(&old.children) {
                 child.inherit_editor(before, key);
             }

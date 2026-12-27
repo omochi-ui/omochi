@@ -843,6 +843,7 @@ fn only_a_changed_scalar_row_releases_its_other_edits() {
             .unwrap();
         let after = panel.tree("main").unwrap();
         let current = &after.children[0].children;
+        assert_eq!(after.children[0].view_key(), start.children[0].view_key());
         assert_eq!(
             panel.activate_instance("main", &previous[2].key).is_ok(),
             name == "A"

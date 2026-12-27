@@ -25,11 +25,12 @@ static void check(bool condition, const char *message) {
 static void check_scalar_editor() {
   omochi::Panel panel;
   panel.apply(
-      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","dataModel":{"items":["a"]},"components":[{"id":"root","component":"List","children":{"componentId":"field","path":"/items"}},{"id":"field","component":"TextField","label":"Edit","value":{"@path":"."}}]}})");
+      R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","dataModel":{"items":["a"]},"components":[{"id":"root","component":"List","children":{"componentId":"row","path":"/items"}},{"id":"row","component":"Column","children":["field"]},{"id":"field","component":"TextField","label":"Edit","value":{"@path":"."}}]}})");
   omochi::QtPanel view(panel, "main", [](std::string) {});
   view.show();
   auto field = [&] {
-    return omochi::parse_json(panel.tree_json("main"))["children"][0];
+    return omochi::parse_json(
+        panel.tree_json("main"))["children"][0]["children"][0];
   };
   const auto before = field();
   auto *editor = view.findChild<QLineEdit *>();
