@@ -200,9 +200,8 @@ export function orderRows(
     group.add(index);
     occupied.set(key, group);
   }
-  rows.forEach((row, index) => put(index, row));
   // Stable identified rows cannot collide here. Keep their validated
-  // inner order without counting them towards the search budget.
+  // inner order.
   const fixed = before.map((row) => rowId(row) !== undefined);
   const ops = changes.map((change) => {
     const fields = change.path.slice(path.length + 1).split('/');
@@ -214,9 +213,6 @@ export function orderRows(
       fixed[index] = false;
     return { index, keys };
   });
-  let active: number[] = [];
-  const done = new Set<number>();
-  const order: number[] = [];
   function remove(index: number) {
     const key = identity(rows[index]!);
     if (key === undefined) return;
@@ -224,18 +220,35 @@ export function orderRows(
     group.delete(index);
     if (!group.size) occupied.delete(key);
   }
-  type Waiting = Map<string | number, number[]>;
-  function advance(i: number, waiting?: Waiting) {
-    function defer(key: string | number) {
-      if (waiting) {
-        const queue = waiting.get(key) ?? [];
-        queue.push(i);
-        waiting.set(key, queue);
-      }
-      return false;
-    }
+  function collides(index: number, key: string | undefined) {
+    if (key === undefined) return false;
+    const group = occupied.get(key);
+    return (
+      group &&
+      !group.has(index) &&
+      (protectedRow[index] || [...group].some((j) => protectedRow[j]))
+    );
+  }
+
+  // A collision in the final state cannot be solved by reordering. Ignore
+  // duplicates among untouched rows, which receive no new writes.
+  const changed = new Set(ops.map((op) => op.index));
+  rows.forEach((row, i) => {
+    if (!changed.has(i)) put(i, row);
+  });
+  for (const i of changed) {
+    if (collides(i, identity(after[i]!)))
+      throw new DeclarationError('ambiguous intermediate array rows');
+    put(i, after[i]!);
+  }
+  for (const i of changed) {
+    remove(i);
+    put(i, before[i]!);
+  }
+
+  function candidate(i: number) {
     const { index, keys } = ops[i]!;
-    const next = apply(
+    return apply(
       rows[index],
       keys,
       0,
@@ -243,105 +256,100 @@ export function orderRows(
       path + '/' + index,
       protectedPaths,
     );
-    if (next === undefined) return defer(index);
-    const key = identity(next);
-    if (key !== undefined) {
-      const group = occupied.get(key);
-      if (
-        group?.size &&
-        !group.has(index) &&
-        (protectedRow[index] || [...group].some((j) => protectedRow[j]))
-      )
-        return defer(key);
-    }
-    remove(index);
-    put(index, next);
-    done.add(i);
-    order.push(i);
-    return true;
-  }
-  // Unblock writes on this row and those waiting for its old identity.
-  // Bound total work instead of limiting the length of a dependency chain.
-  function schedule(group: number[]) {
-    const waiting: Waiting = new Map();
-    const queue = group.filter((i) => !done.has(i));
-    function wake(key: number | string) {
-      for (const i of waiting.get(key) ?? []) queue.push(i);
-      waiting.delete(key);
-    }
-    for (let at = 0; at < queue.length && at < group.length * 32; at++) {
-      const i = queue[at]!;
-      const index = ops[i]!.index;
-      const old = identity(rows[index]!);
-      if (advance(i, waiting)) {
-        wake(index);
-        if (old !== undefined) wake(old);
-      }
-    }
-    return waiting;
-  }
-  const failed = new Set<number>();
-  function search(mask: number): boolean {
-    if (mask === (1 << active.length) - 1) return true;
-    if (failed.has(mask)) return false;
-    for (const [bit, i] of active.entries()) {
-      if (done.has(i)) continue;
-      const { index } = ops[i]!;
-      const old = rows[index]!;
-      if (!advance(i)) continue;
-      if (search(mask | (1 << bit))) return true;
-      order.pop();
-      done.delete(i);
-      remove(index);
-      put(index, old);
-    }
-    failed.add(mask);
-    return false;
   }
   const result = changes.map((change, rank) => ({ change, rank }));
-  for (const group of collisionGroups(rows, after, ops, fixed)) {
-    active = group;
-    failed.clear();
-    order.length = 0;
-    if (active.length <= 10) search(0);
-    else {
-      const waiting = schedule(group);
-      if (order.length !== group.length) {
-        // Backtrack only over blocked rows and the rows holding their targets.
-        const conflict = new Set(
-          group.filter((i) => !done.has(i)).map((i) => ops[i]!.index),
-        );
-        active = group.filter((i) => {
-          const index = ops[i]!.index;
-          const key = identity(rows[index]!);
-          return conflict.has(index) || (key !== undefined && waiting.has(key));
-        });
-        if (active.length <= 10) {
-          for (const index of new Set(order.map((i) => ops[i]!.index))) {
-            remove(index);
-            put(index, before[index]!);
-          }
-          for (const i of order) done.delete(i);
-          order.length = 0;
-          if (!search(0)) {
-            // A non-conflicting row can release an identity needed by
-            // the search. Try those writes first as well.
-            schedule(group.filter((i) => !active.includes(i)));
-            failed.clear();
-            search(0);
-          }
-          if (active.every((i) => done.has(i))) schedule(group);
+  // The normal pass is independent of group width. Only speculative probes
+  // after a deadlock spend the per-array backtracking budget.
+  let remaining = 100_000;
+  for (const active of collisionGroups(rows, after, ops, fixed)) {
+    const order: number[] = [];
+    const done = new Set<number>();
+    const waiting = new Map<number | string, number>();
+    function defer(key: number | string, pos: number) {
+      waiting.set(key, Math.min(pos, waiting.get(key) ?? pos));
+    }
+    let cursor = 0,
+      retry = false,
+      searching = false;
+    function wake(key: number | string) {
+      cursor = Math.min(cursor, waiting.get(key) ?? cursor);
+      waiting.delete(key);
+    }
+    while (order.length !== active.length) {
+      if (cursor < active.length) {
+        const pos = cursor++;
+        if (done.has(pos)) continue;
+        if (searching && --remaining < 0)
+          throw new DeclarationError('row ordering work limit exceeded');
+        const i = active[pos]!;
+        const { index } = ops[i]!;
+        const next = candidate(i);
+        const target = next === undefined ? undefined : identity(next);
+        // Either a sibling write or a released identity can unblock this
+        // operation. Keep just the earliest cursor for each dependency.
+        if (next === undefined || collides(index, target)) {
+          defer(index, pos);
+          if (target !== undefined) defer(target, pos);
+          continue;
         }
-        active = group;
+        const old = identity(rows[index]!);
+        remove(index);
+        put(index, next);
+        done.add(pos);
+        order.push(pos);
+        wake(index);
+        if (old !== undefined) wake(old);
+        if (retry) {
+          cursor = 0;
+          retry = false;
+        }
+        continue;
+      }
+
+      // A deadlock only depends on blocked rows and the holders of their
+      // targets. Jump back to the last such choice. If its alternatives
+      // were exhausted, continue at the preceding choice.
+      const restore = new Set<number>();
+      for (;;) {
+        const pos = order.pop();
+        if (pos === undefined)
+          throw new DeclarationError('ambiguous intermediate array rows');
+        done.delete(pos);
+        const { index } = ops[active[pos]!]!;
+        restore.add(index);
+        const key = identity(rows[index]!);
+        if (
+          retry ||
+          waiting.has(index) ||
+          (key !== undefined && waiting.has(key))
+        ) {
+          cursor = pos + 1;
+          break;
+        }
+      }
+      retry = searching = true;
+      waiting.clear();
+      // Keep the prefix. Reconstruct touched rows only, without holding a
+      // copy of the entire row for every single-column write.
+      for (const index of restore) {
+        remove(index);
+        put(index, before[index]!);
+      }
+      for (const pos of order) {
+        const i = active[pos]!;
+        const { index } = ops[i]!;
+        if (restore.has(index)) {
+          const next = candidate(i)!;
+          remove(index);
+          put(index, next);
+        }
       }
     }
-    if (order.length !== active.length)
-      throw new DeclarationError('ambiguous intermediate array rows');
     // A write waits only for earlier writes in its group. Stable sorting
     // by their greatest original index merges all available heads in order.
     let rank = 0;
     active.forEach((slot, i) => {
-      const op = order[i]!;
+      const op = active[order[i]!]!;
       rank = Math.max(rank, op);
       result[slot] = { change: changes[op]!, rank };
     });

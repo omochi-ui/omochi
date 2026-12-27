@@ -189,6 +189,15 @@ Prefer the usual order, defer independent changes that would temporarily
 collapse distinct anonymous rows, and reject unsafe transitions before
 committing any declaration or history.
 
+For each array, reject final collisions involving changed rows before
+scheduling. Retry a blocked write when its own row changes or a conflicting
+identity is released. If all remaining writes are blocked, resume at the
+latest choice involving a blocked row or a holder of its target. Only
+speculative candidate checks after a deadlock count against the limit of
+100,000 per array. Group width, normal dependency chains and the retained
+prefix do not consume this budget. Report exhaustion separately from a
+proven collision and leave the previous declaration and history intact.
+
 In fixtures/a2ui-v1/draft-ownership.json start a fresh surface per case.
 Edit and click use zero-based occurrences of component IDs. Apply server
 between edit and click, assert the displayed field and the Action context.

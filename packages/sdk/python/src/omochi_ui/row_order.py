@@ -182,8 +182,6 @@ def order_rows(
             if not occupied[key]:
                 del occupied[key]
 
-    for index, row in enumerate(rows):
-        put(index, row)
     # A stable identified row cannot collide at this level. Preserve its
     # already-validated inner order without charging it to the search budget.
     fixed = {i for i, row in enumerate(rows) if row_id(row) is not ...}
@@ -195,110 +193,108 @@ def order_rows(
         if not keys or keys == ["id"]:
             fixed.discard(index)
         ops.append((index, keys))
-    active: list[int] = []
-    done: set[int] = set()
-    order: list[int] = []
 
-    def advance(i: int, waiting: dict[Any, list[int]] | None = None) -> bool:
-        index, keys = ops[i]
-        updated = _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protected)
-        if updated is ...:
-            if waiting is not None:
-                waiting.setdefault(index, []).append(i)
-            return False
-        target = _identity(updated)
+    def collides(index: int, target: Any) -> bool:
         group = occupied.get(target)
-        if (
+        return bool(
             group
             and index not in group
             and (index in protected_rows or not protected_rows.isdisjoint(group))
-        ):
-            if waiting is not None:
-                waiting.setdefault(target, []).append(i)
-            return False
-        remove(index)
-        put(index, updated)
-        done.add(i)
-        order.append(i)
-        return True
+        )
 
-    # Disjoint leaves make the state depend only on the completed subset.
-    failed: set[int] = set()
-
-    def search(mask: int) -> bool:
-        if mask.bit_count() == len(active):
-            return True
-        if mask in failed:
-            return False
-        for bit, i in enumerate(active):
-            index = ops[i][0]
-            old = rows[index]
-            if i in done or not advance(i):
-                continue
-            if search(mask | (1 << bit)):
-                return True
-            order.pop()
-            done.remove(i)
-            remove(index)
-            put(index, old)
-        failed.add(mask)
-        return False
-
-    def schedule(group: list[int]) -> dict[Any, list[int]]:
-        # A write can unblock operations on its own row, or those waiting
-        # for the identity it released. Bound total work, not chain length.
-        pending = [i for i in group if i not in done]
-        waiting: dict[Any, list[int]] = {}
-        for at, i in enumerate(pending):
-            if at >= 32 * len(group):
-                break
-            index = ops[i][0]
-            old = _identity(rows[index])
-            if advance(i, waiting):
-                pending.extend(waiting.pop(index, ()))
-                if old is not None:
-                    pending.extend(waiting.pop(old, ()))
-        return waiting
-
-    result = list(enumerate(changes))
-    for group in _collision_groups(rows, after, ops, fixed):
-        active = group
-        order.clear()
-        failed.clear()
-        if len(active) <= 10:
-            search(0)
-        else:
-            waiting = schedule(group)
-            if len(order) != len(group):
-                # Retry only the blocked rows and the rows occupying their
-                # targets. Replay the rest after the bounded search.
-                conflict = {ops[i][0] for i in group if i not in done}
-                active = [
-                    i
-                    for i in group
-                    if ops[i][0] in conflict or _identity(rows[ops[i][0]]) in waiting
-                ]
-                if len(active) <= 10:
-                    for index in {ops[i][0] for i in order}:
-                        remove(index)
-                        put(index, before[index])
-                    done.difference_update(order)
-                    order.clear()
-                    if not search(0):
-                        # A non-conflicting row can release an identity needed
-                        # by the search. Try those writes first as well.
-                        schedule([i for i in group if i not in active])
-                        failed.clear()
-                        search(0)
-                    if all(i in done for i in active):
-                        schedule(group)
-                active = group
-        if len(order) != len(active):
+    # Reordering cannot solve a collision in the final state. Duplicates
+    # among untouched rows are harmless because they receive no new writes.
+    changed = {index for index, _ in ops}
+    for index, row in enumerate(rows):
+        if index not in changed:
+            put(index, row)
+    for index in changed:
+        if collides(index, _identity(after[index])):
             raise DeclarationError("ambiguous intermediate array rows")
+        put(index, after[index])
+    for index in changed:
+        remove(index)
+        put(index, before[index])
+
+    def candidate(i: int) -> Any:
+        index, keys = ops[i]
+        return _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protected)
+
+    def replace(index: int, row: Any) -> None:
+        remove(index)
+        put(index, row)
+
+    # Always try declaration order first. A blocked write can become viable
+    # either when its own row changes or when its destination is released.
+    # Remember the earliest such write, never enqueue a second copy.
+    result = list(enumerate(changes))
+    remaining = 100_000  # extra probes for backtracking, independent of group width
+    for active in _collision_groups(rows, after, ops, fixed):
+        done: set[int] = set()
+        order: list[int] = []
+        waiting: dict[Any, int] = {}
+        cursor = 0
+        retry = searching = False
+        while len(order) != len(active):
+            if cursor < len(active):
+                pos = cursor
+                cursor += 1
+                if pos in done:
+                    continue
+                if searching:
+                    remaining -= 1
+                    if remaining < 0:
+                        raise DeclarationError("row ordering work limit exceeded")
+                i = active[pos]
+                index = ops[i][0]
+                updated = candidate(i)
+                target = _identity(updated)
+                if updated is ... or collides(index, target):
+                    waiting[index] = min(pos, waiting.get(index, pos))
+                    if target is not None:
+                        waiting[target] = min(pos, waiting.get(target, pos))
+                    continue
+                old = _identity(rows[index])
+                replace(index, updated)
+                done.add(pos)
+                order.append(pos)
+                cursor = min(
+                    cursor, waiting.pop(index, cursor), waiting.pop(old, cursor)
+                )
+                if retry:
+                    cursor = 0
+                    retry = False
+                continue
+
+            # No possible next write. Only a change to a blocked row or a
+            # holder can break this deadlock. Skip an unrelated suffix. If
+            # alternatives were exhausted, resume at the preceding choice.
+            restore = set()
+            while order:
+                pos = order.pop()
+                done.remove(pos)
+                index = ops[active[pos]][0]
+                restore.add(index)
+                if retry or index in waiting or _identity(rows[index]) in waiting:
+                    break
+            else:
+                raise DeclarationError("ambiguous intermediate array rows")
+            cursor = pos + 1
+            retry = searching = True
+            waiting.clear()
+            # Recreate only affected rows, without retaining a full copy for
+            # every single-column write to a wide row.
+            for index in restore:
+                replace(index, before[index])
+            for prior in order:
+                i = active[prior]
+                if ops[i][0] in restore:
+                    replace(ops[i][0], candidate(i))
         # Merge available group heads by original index. Stable sorting
         # keeps each dependent write behind its last prerequisite.
         rank = 0
-        for slot, op in zip(active, order, strict=True):
+        for slot, pos in zip(active, order, strict=True):
+            op = active[pos]
             rank = max(rank, op)
             result[slot] = (rank, changes[op])
     return [change for _, change in sorted(result, key=lambda entry: entry[0])]
