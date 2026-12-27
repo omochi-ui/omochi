@@ -17,6 +17,18 @@ dynamic fixture(String name) => jsonDecode(
   File('../../spec/fixtures/a2ui-v1/$name.json').readAsStringSync(),
 );
 
+Iterable<dynamic> catalogCases() sync* {
+  for (final entry in fixture('catalog') as List) {
+    yield entry;
+    for (final pattern in entry['patterns'] ?? const []) {
+      final variant = jsonDecode(jsonEncode(entry));
+      final check = variant['expected'].single['@checks'].single;
+      check['condition']['args']['pattern'] = pattern;
+      yield variant;
+    }
+  }
+}
+
 void main() {
   final basic = fixture('basic');
   testWidgets(
@@ -95,8 +107,7 @@ void main() {
       hub.dispose();
     },
   );
-  final catalog = fixture('catalog') as List;
-  for (final (i, entry) in catalog.indexed) {
+  for (final (i, entry) in catalogCases().indexed) {
     testWidgets('shared catalog case $i renders metadata and checks', (
       tester,
     ) async {
@@ -152,6 +163,22 @@ void main() {
           find.byType(modern.TextField),
         );
         expect(input.controller?.text, 'OK');
+      } else if (entry['root']['props']['isValid'] is bool) {
+        final props = entry['root']['props'];
+        final input = find.byType(modern.TextField);
+        await tester.enterText(input, 'edited');
+        await tester.pumpAndSettle();
+        final error = tester
+            .widget<modern.TextField>(input)
+            .decoration
+            ?.errorText;
+        if (props['isValid'] as bool) {
+          expect(error, isNull);
+        } else {
+          expect(error, isNotNull);
+          final errors = props['validationErrors'] as List;
+          if (errors.isNotEmpty) expect(error, contains(errors.first));
+        }
       } else if ((root['@checks'] as List).length > 1) {
         final checks = root['@checks'] as List;
         expect(checks.map((c) => c['condition']['@call']), ['required', 'not']);
@@ -185,6 +212,7 @@ void main() {
           'かな',
           'カタカナ',
           '123abc',
+          'a~~',
           '１２３abc',
           'cat',
           'かなX',
