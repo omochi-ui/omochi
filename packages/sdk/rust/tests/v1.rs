@@ -70,7 +70,24 @@ fn reconcile_v1() {
         "../../../../spec/fixtures/a2ui-v1/invalid.json"
     ))
     .unwrap();
-    for patch in cases["declarations"].as_array().unwrap() {
+    let catalog: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    let field = &catalog.iter().find(|c| c["patterns"].is_array()).unwrap()["root"];
+    let patterns = cases["patterns"].as_array().unwrap().iter().map(|pattern| {
+        let mut patch = field.clone();
+        patch["slots"] = json!([]);
+        patch["props"]["validationRegexp"] = pattern.clone();
+        patch
+    });
+    for patch in cases["declarations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .chain(patterns)
+    {
         let mut bad = basic["declaration"].clone();
         for (k, v) in patch.as_object().unwrap() {
             if matches!(k.as_str(), "data" | "locals") {
@@ -177,7 +194,19 @@ fn v1_catalog() {
         "../../../../spec/fixtures/a2ui-v1/catalog.json"
     ))
     .unwrap();
-    for case in cases.iter().chain([&basic["voidAction"]]) {
+    let field = cases.iter().find(|c| c["patterns"].is_array()).unwrap();
+    let patterns = field["patterns"].as_array().unwrap().iter().map(|pattern| {
+        let mut case = field.clone();
+        case["root"]["props"]["validationRegexp"] = pattern.clone();
+        case["expected"][0]["@checks"][0]["condition"]["args"]["pattern"] = pattern.clone();
+        case
+    });
+    for case in cases
+        .iter()
+        .chain([&basic["voidAction"]])
+        .cloned()
+        .chain(patterns)
+    {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         declaration.root = serde_json::from_value(case["root"].clone()).unwrap();
@@ -721,7 +750,10 @@ fn draft_delivery() {
             if let Some(data) = c["via"].as_object() {
                 previous.data = data.clone();
             }
-            r.render(previous.clone()).unwrap();
+            let middle = patches(r.render(previous.clone()).unwrap());
+            if let Some(expected) = c.get("loadingPatches") {
+                assert_eq!(json!(middle), *expected);
+            }
         }
         if let Some(data) = c["sync"].as_object() {
             r.sync_data("main", data.clone());

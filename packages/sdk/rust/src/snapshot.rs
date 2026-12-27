@@ -704,8 +704,12 @@ fn can_be_boolean(value: &Value) -> bool {
 }
 
 // Keep scope separate and split before decoding so escaped slashes stay in keys.
-fn merge_path(path: &str) -> Vec<String> {
-    let scope = if path.starts_with('/') { "/" } else { "." };
+fn merge_path(path: &str, at_root: bool) -> Vec<String> {
+    let scope = if at_root || path.starts_with('/') {
+        "/"
+    } else {
+        "."
+    };
     let mut parts = vec![scope.to_owned()];
     if path != "." {
         parts.extend(
@@ -718,7 +722,7 @@ fn merge_path(path: &str) -> Vec<String> {
 }
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-pub(crate) fn non_condition_call(condition: &Value) -> bool {
+pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
         return condition["@call"]
             .as_str()
@@ -752,7 +756,7 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             Some(_) => extension = true,
             None => {
                 if let Some(path) = item["@path"].as_str() {
-                    *paths.entry(merge_path(path)).or_insert(0usize) += 1;
+                    *paths.entry(merge_path(path, at_root)).or_insert(0usize) += 1;
                     continue;
                 }
                 for (wire, value) in object {
@@ -771,7 +775,7 @@ pub(crate) fn non_condition_call(condition: &Value) -> bool {
             }
         }
     }
-    let valid = valid_path.map(merge_path);
+    let valid = valid_path.map(|p| merge_path(p, at_root));
     if valid
         .as_ref()
         .is_some_and(|p| p == &["/"] || paths.contains_key(p))
@@ -836,7 +840,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
                 items.iter().all(|c| {
                     expression(&c["condition"])
                         && c["condition"]["@call"] != "@index"
-                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"]))
+                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"], false))
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()
@@ -958,6 +962,17 @@ pub(crate) fn validate_basic_tree<'a>(
         }
         if uses_index(node) {
             return Err("@index outside a template");
+        }
+        if node
+            .get("@checks")
+            .and_then(Value::as_array)
+            .is_some_and(|checks| {
+                checks
+                    .iter()
+                    .any(|check| non_condition_call(&check["condition"], true))
+            })
+        {
+            return Err("invalid root check condition");
         }
         ordinary.extend(ordinary_children(node));
     }

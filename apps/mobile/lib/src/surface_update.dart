@@ -158,6 +158,14 @@ class ExpansionExceeded extends FormatException {
   const ExpansionExceeded() : super('Surface expansion limit exceeded');
 }
 
+Iterable<String> _pathKeys(String path) => path
+    .split('/')
+    .where((s) => s.isNotEmpty)
+    .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'));
+
+String canonicalPointer(String path) =>
+    _pathKeys(path).map((key) => '/${_segment(key)}').join();
+
 String _segment(String key) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 // Map keys have a display order independent of their spelling. Core trims
@@ -283,11 +291,7 @@ Json patchedModel(Object? current, Json body, {bool preserveNull = false}) {
       utf8.encode(path).length > 8192) {
     _invalid();
   }
-  final parts = path
-      .split('/')
-      .where((s) => s.isNotEmpty)
-      .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
-      .toList();
+  final parts = _pathKeys(path).toList();
   if (parts.length > 127 ||
       parts.any(
         (s) =>

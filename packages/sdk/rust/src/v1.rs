@@ -124,6 +124,7 @@ pub(crate) struct IndexScope {
     pub(crate) submitted: Vec<String>,
     pub(crate) children: Vec<String>,
     pub(crate) templates: Vec<(String, String)>,
+    rejects_root_check: bool,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -177,7 +178,7 @@ fn segment(key: &str) -> String {
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     if value["@call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value)
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, false)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -286,6 +287,8 @@ fn encode(
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
             validate_check_call(value, catalog)?;
+            scope.rejects_root_check |=
+                catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, true);
         }
         return validate_calls(value, catalog, scope);
     }
@@ -468,8 +471,38 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
             );
         }
     }
-    props.remove("isValid");
-    props.remove("validationErrors");
+    if props.contains_key("isValid") || props.contains_key("validationErrors") {
+        let invalid =
+            || Error::Declaration("invalid isValid/validationErrors, use checks instead".into());
+        let errors = props
+            .remove("validationErrors")
+            .unwrap_or_else(|| json!([]));
+        let errors = errors
+            .as_array()
+            .filter(|v| v.iter().all(Value::is_string))
+            .ok_or_else(invalid)?;
+        let valid = props
+            .remove("isValid")
+            .unwrap_or(Value::Bool(errors.is_empty()))
+            .as_bool()
+            .filter(|v| !v || errors.is_empty())
+            .ok_or_else(invalid)?;
+        let checks = props
+            .entry("@checks")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(invalid)?;
+        let condition = json!({"@call":"not","args":{"value":!valid}});
+        if errors.is_empty() {
+            checks.push(json!({"condition":condition}));
+        } else {
+            checks.extend(
+                errors
+                    .iter()
+                    .map(|message| json!({"condition":condition,"message":message})),
+            );
+        }
+    }
 
     if props.contains_key("@checks")
         && !matches!(
@@ -552,6 +585,9 @@ pub(crate) fn encode_tree(
                 return Err(Error::Declaration("@index outside a template".into()));
             }
             pending.extend(scope.children.iter().cloned());
+            if scope.rejects_root_check {
+                return Err(Error::Declaration("invalid root check condition".into()));
+            }
         }
     }
     Ok(scopes)

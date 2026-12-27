@@ -523,6 +523,50 @@ fn protect_inputs(
         }
     }
     inputs.prune_owners(rebound);
+    // Hidden inputs do not forbid a record change. For surviving records,
+    // still split equal-length arrays so sibling writes leave edits intact.
+    let mut keep_rows = |path: &str| {
+        for end in path
+            .match_indices('/')
+            .skip(1)
+            .map(|(i, _)| i)
+            .chain([path.len()])
+        {
+            let row = &path[..end];
+            let Some((collection, _)) = row.rsplit_once('/') else {
+                continue;
+            };
+            let Some(old) = before.pointer(collection).and_then(Value::as_array) else {
+                continue;
+            };
+            if after
+                .pointer(collection)
+                .and_then(Value::as_array)
+                .is_some_and(|new| new.len() == old.len())
+                && optional_equal(
+                    before.pointer(row).and_then(row_id),
+                    after.pointer(row).and_then(row_id),
+                )
+            {
+                parents.insert(collection.to_owned());
+                parents.insert(row.to_owned());
+            }
+        }
+    };
+    for path in &inputs.paths {
+        if read_parents.contains(path.as_str())
+            || submits_path(&reads, path)
+            || !optional_equal(before.pointer(path), after.pointer(path))
+        {
+            continue;
+        }
+        keep_rows(path);
+        for chain in inputs.owners.get(path).into_iter().flatten() {
+            for owner in chain {
+                keep_rows(&owner.row);
+            }
+        }
+    }
     Ok(InputProtection { parents, inputs })
 }
 

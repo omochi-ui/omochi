@@ -145,19 +145,21 @@ function canBeBoolean(value: unknown): boolean {
 
 // Keep relative paths distinct until a template provides their row scope.
 // Split before decoding so an escaped slash remains part of a key.
-function mergePath(path: string): string {
+function mergePath(path: string, atRoot: boolean): string {
   // Bare tildes and ~0 name the same key. Preserve valid ~0 and ~1 escapes.
   const parts = path
     .replace(/~(?![01])/g, '~0')
     .split('/')
     .filter(Boolean);
-  if (path.startsWith('/')) return parts.length ? '/' + parts.join('/') : '';
+  if (atRoot && path === '.') return '';
+  if (atRoot || path.startsWith('/'))
+    return parts.length ? '/' + parts.join('/') : '';
   return parts.length && path !== '.' ? './' + parts.join('/') : '.';
 }
 
 // A shallow merge must be able to supply one boolean valid property.
 // Paths and extension functions have unknown keys until evaluation.
-function canMergeValidationResult(args: unknown): boolean {
+function canMergeValidationResult(args: unknown, atRoot: boolean): boolean {
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
@@ -180,7 +182,7 @@ function canMergeValidationResult(args: unknown): boolean {
       if (nonConditionCalls.has(call) || booleanCalls.has(call)) return false;
       extension = true;
     } else if (typeof item['@path'] === 'string') {
-      const path = mergePath(item['@path']);
+      const path = mergePath(item['@path'], atRoot);
       paths.set(path, (paths.get(path) ?? 0) + 1);
     } else {
       for (const [wire, value] of Object.entries(item)) {
@@ -192,7 +194,7 @@ function canMergeValidationResult(args: unknown): boolean {
           record(value) &&
           typeof value['@path'] === 'string'
         )
-          validPath = mergePath(value['@path']);
+          validPath = mergePath(value['@path'], atRoot);
         keys.add(key);
       }
     }
@@ -235,11 +237,16 @@ function canMergeValidationResult(args: unknown): boolean {
   return extension || keys.has('valid') || [...paths.values()].includes(1);
 }
 
-export function isNonConditionCall(name: unknown, args?: unknown): boolean {
+export function isNonConditionCall(
+  name: unknown,
+  args?: unknown,
+  atRoot = false,
+): boolean {
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
-      (name === 'omochiMergeObjects' && !canMergeValidationResult(args)))
+      (name === 'omochiMergeObjects' &&
+        !canMergeValidationResult(args, atRoot)))
   );
 }
 
@@ -270,7 +277,8 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
         }))) &&
     (!('@checks' in node) ||
       (Array.isArray(checks) &&
-        checks.every(
+        everyItem(
+          checks,
           (check) =>
             record(check) &&
             expression(check.condition) &&
@@ -413,7 +421,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
         only('values') &&
         Array.isArray(args.values) &&
         args.values.length >= 2 &&
-        args.values.every(booleanValue)
+        everyItem(args.values, booleanValue)
       );
     case 'not':
       return only('value') && booleanValue(v);
@@ -439,12 +447,15 @@ volumeOff volumeUp warning
 function childId(value: unknown) {
   return typeof value === 'string' && identifier.test(value);
 }
+// A hole in a typed array becomes an invalid null after JSON serialization.
+function everyItem<T>(values: T[], valid: (v: T) => boolean) {
+  for (let i = 0; i < values.length; i++)
+    if (!Object.hasOwn(values, i) || !valid(values[i]!)) return false;
+  return true;
+}
+
 function validChildren(value: unknown) {
-  if (Array.isArray(value)) {
-    // for..of visits holes, which JSON would serialize as invalid null IDs.
-    for (const child of value) if (!childId(child)) return false;
-    return true;
-  }
+  if (Array.isArray(value)) return everyItem(value, childId);
   return (
     record(value) &&
     Object.keys(value).length === 2 &&
@@ -569,7 +580,8 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
       return (
         Array.isArray(node.tabs) &&
         node.tabs.length > 0 &&
-        node.tabs.every(
+        everyItem(
+          node.tabs,
           (tab) =>
             record(tab) &&
             Object.keys(tab).length === 2 &&
@@ -580,12 +592,13 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
     case 'ChoicePicker':
       return (
         (expression(v) ||
-          (Array.isArray(v) && v.every((x) => typeof x === 'string'))) &&
+          (Array.isArray(v) && everyItem(v, (x) => typeof x === 'string'))) &&
         optional('variant', 'multipleSelection', 'mutuallyExclusive') &&
         optional('displayStyle', 'checkbox', 'chips') &&
         (!('filterable' in node) || typeof node.filterable === 'boolean') &&
         Array.isArray(node.options) &&
-        node.options.every(
+        everyItem(
+          node.options,
           (o) =>
             record(o) &&
             Object.keys(o).length === 2 &&
@@ -746,6 +759,10 @@ export function validateBasicTree(
     const node = nodes.get(id);
     if (!node) continue;
     if (usesIndex(node)) throw new Error('@index outside a template');
+    if (Array.isArray(node['@checks']))
+      for (const { condition } of node['@checks'])
+        if (isNonConditionCall(condition['@call'], condition.args, true))
+          throw new Error('invalid root check condition');
     basicChildren(node, false, (child) => ordinary.add(child));
   }
 }

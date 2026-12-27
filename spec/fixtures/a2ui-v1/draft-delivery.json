@@ -1,6 +1,15 @@
 {
   "transitions": [
     {
+      "source": "edit a sibling column",
+      "loading": 1,
+      "before": { "rows": [{ "name": "Amy", "score": 1 }] },
+      "via": { "rows": [{ "name": "Amy", "score": 2 }] },
+      "loadingPatches": [["/rows/0/score", 2]],
+      "retry": { "rows": [{ "name": "Amy", "score": 2 }] },
+      "patches": []
+    },
+    {
       "source": "confirm the parent of an edited gap field after closing a sparse list",
       "loading": 1,
       "before": { "profile": { "rows": [{ "sku": "Coffee" }] } },
@@ -909,36 +918,48 @@
       "before": [
         { "a": 0, "b": 0 },
         { "a": 1, "b": 1 },
-        { "id": 0, "s": 0 },
-        { "id": 1, "s": 0 },
-        { "id": 2, "s": 0 },
-        { "id": 3, "s": 0 },
-        { "id": 4, "s": 0 },
-        { "id": 5, "s": 0 },
-        { "id": 6, "s": 0 }
+        { "a": 0, "b": 0, "x0": 1, "x1": 1, "x2": 1, "x3": 1, "x4": 1, "x5": 1, "x6": 1, "x7": 1 }
+      ],
+      "after": [{ "a": 1, "b": 1 }, { "a": 1, "b": 0 }, { "a": 0, "b": 0 }],
+      "patches": [
+        ["/rows/0/b", 1], ["/rows/1/b", 0], ["/rows/0/a", 1],
+        ["/rows/2/x0", null], ["/rows/2/x1", null], ["/rows/2/x2", null], ["/rows/2/x3", null],
+        ["/rows/2/x4", null], ["/rows/2/x5", null], ["/rows/2/x6", null], ["/rows/2/x7", null]
+      ]
+    },
+    {
+      "before": [
+        { "score": 0 }, { "score": 1 }, { "score": 2 }, { "score": 3 },
+        { "score": 4 }, { "score": 5 }, { "score": 6 }, { "score": 7 },
+        { "score": 8 }, { "score": 9 }, { "score": 10 }, { "score": 11 },
+        { "score": 12 }, { "score": 13 }, { "score": 14 }, { "score": 15 },
+        { "score": 16 }, { "score": 17 }, { "score": 18 }, { "score": 19 },
+        { "score": 20 }, { "score": 21 }, { "score": 22 }, { "score": 23 },
+        { "score": 24 }, { "score": 25 }, { "score": 26 }, { "score": 27 },
+        { "score": 28 }, { "score": 29 }, { "score": 30 }, { "score": 31 },
+        { "score": 32 }
       ],
       "after": [
-        { "a": 1, "b": 1 },
-        { "a": 1, "b": 0 },
-        { "id": 0, "s": 1 },
-        { "id": 1, "s": 1 },
-        { "id": 2, "s": 1 },
-        { "id": 3, "s": 1 },
-        { "id": 4, "s": 1 },
-        { "id": 5, "s": 1 },
-        { "id": 6, "s": 1 }
+        { "score": 32 }, { "score": 31 }, { "score": 30 }, { "score": 29 },
+        { "score": 28 }, { "score": 27 }, { "score": 26 }, { "score": 25 },
+        { "score": 24 }, { "score": 23 }, { "score": 22 }, { "score": 21 },
+        { "score": 20 }, { "score": 19 }, { "score": 18 }, { "score": 17 },
+        { "score": 15 }, { "score": 14 }, { "score": 13 }, { "score": 12 },
+        { "score": 11 }, { "score": 10 }, { "score": 9 }, { "score": 8 },
+        { "score": 7 }, { "score": 6 }, { "score": 5 }, { "score": 4 },
+        { "score": 3 }, { "score": 2 }, { "score": 1 }, { "score": 0 },
+        { "score": 33 }
       ],
       "patches": [
-        ["/rows/0/b", 1],
-        ["/rows/1/b", 0],
-        ["/rows/0/a", 1],
-        ["/rows/2/s", 1],
-        ["/rows/3/s", 1],
-        ["/rows/4/s", 1],
-        ["/rows/5/s", 1],
-        ["/rows/6/s", 1],
-        ["/rows/7/s", 1],
-        ["/rows/8/s", 1]
+        ["/rows/32/score", 33], ["/rows/0/score", 32], ["/rows/31/score", 0], ["/rows/1/score", 31],
+        ["/rows/30/score", 1], ["/rows/2/score", 30], ["/rows/29/score", 2], ["/rows/3/score", 29],
+        ["/rows/28/score", 3], ["/rows/4/score", 28], ["/rows/27/score", 4], ["/rows/5/score", 27],
+        ["/rows/26/score", 5], ["/rows/6/score", 26], ["/rows/25/score", 6], ["/rows/7/score", 25],
+        ["/rows/24/score", 7], ["/rows/8/score", 24], ["/rows/23/score", 8], ["/rows/9/score", 23],
+        ["/rows/22/score", 9], ["/rows/10/score", 22], ["/rows/21/score", 10], ["/rows/11/score", 21],
+        ["/rows/20/score", 11], ["/rows/12/score", 20], ["/rows/19/score", 12], ["/rows/13/score", 19],
+        ["/rows/18/score", 13], ["/rows/14/score", 18], ["/rows/17/score", 14], ["/rows/15/score", 17],
+        ["/rows/16/score", 15]
       ]
     },
     {

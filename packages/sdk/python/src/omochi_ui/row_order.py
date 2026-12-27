@@ -199,17 +199,22 @@ def order_rows(
     done: set[int] = set()
     order: list[int] = []
 
-    def advance(i: int) -> bool:
+    def advance(i: int, waiting: dict[Any, list[int]] | None = None) -> bool:
         index, keys = ops[i]
         updated = _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protected)
         if updated is ...:
+            if waiting is not None:
+                waiting.setdefault(index, []).append(i)
             return False
-        group = occupied.get(_identity(updated))
+        target = _identity(updated)
+        group = occupied.get(target)
         if (
             group
             and index not in group
             and (index in protected_rows or not protected_rows.isdisjoint(group))
         ):
+            if waiting is not None:
+                waiting.setdefault(target, []).append(i)
             return False
         remove(index)
         put(index, updated)
@@ -239,20 +244,49 @@ def order_rows(
         failed.add(mask)
         return False
 
+    def schedule(group: list[int]) -> dict[Any, list[int]]:
+        # A write can unblock operations on its own row, or those waiting
+        # for the identity it released. Bound total work, not chain length.
+        pending = [i for i in group if i not in done]
+        waiting: dict[Any, list[int]] = {}
+        for at, i in enumerate(pending):
+            if at >= 32 * len(group):
+                break
+            index = ops[i][0]
+            old = _identity(rows[index])
+            if advance(i, waiting):
+                pending.extend(waiting.pop(index, ()))
+                if old is not None:
+                    pending.extend(waiting.pop(old, ()))
+        return waiting
+
     result = list(enumerate(changes))
-    for active in _collision_groups(rows, after, ops, fixed):
+    for group in _collision_groups(rows, after, ops, fixed):
+        active = group
         order.clear()
         failed.clear()
         if len(active) <= 10:
             search(0)
         else:
-            # Bound retry work on long lists. One reverse pass handles a shift.
-            pending = active
-            for _ in range(32):
-                blocked = [i for i in pending if not advance(i)]
-                if not blocked or len(blocked) == len(pending):
-                    break
-                pending = blocked[::-1]
+            waiting = schedule(group)
+            if len(order) != len(group):
+                # Retry only the blocked rows and the rows occupying their
+                # targets. Replay the rest after the bounded search.
+                conflict = {ops[i][0] for i in group if i not in done}
+                active = [
+                    i
+                    for i in group
+                    if ops[i][0] in conflict or _identity(rows[ops[i][0]]) in waiting
+                ]
+                if len(active) <= 10:
+                    for index in {ops[i][0] for i in order}:
+                        remove(index)
+                        put(index, before[index])
+                    done.difference_update(order)
+                    order.clear()
+                    if search(0):
+                        schedule(group)
+                active = group
         if len(order) != len(active):
             raise DeclarationError("ambiguous intermediate array rows")
         # Merge available group heads by original index. Stable sorting

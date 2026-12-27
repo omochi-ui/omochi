@@ -1,3 +1,4 @@
+import { ExpressionParser } from '@a2ui/web_core';
 import { basicCatalog as synchronousBasic } from '@a2ui/web_core/catalogs/basic/v1';
 import { templateIndex } from './templates.js';
 import { draftsFor } from './drafts.js';
@@ -96,13 +97,19 @@ function interpolationReads(value: unknown, reads: Set<string | null>) {
     reads.add(null);
     return;
   }
-  for (const part of value.replaceAll('\\${', '').split('${').slice(1)) {
-    const end = part.indexOf('}');
-    const path = part.slice(0, end).trim();
-    // The current row index depends only on its scope.
-    if (end >= 0 && /^@index\(\s*\)$/.test(path)) continue;
-    // Other embedded calls may read several paths.
-    reads.add(end < 0 || !path || path.includes('(') ? null : path);
+  // Parse the same expression grammar as Web Core, including nested calls
+  // and quoted arguments. Only bindings actually read from the row model.
+  function visit(part: unknown) {
+    if (!part || typeof part !== 'object') return;
+    if ('path' in part && typeof part.path === 'string') reads.add(part.path);
+    else if ('args' in part && part.args && typeof part.args === 'object')
+      Object.values(part.args).forEach(visit);
+    else reads.add(null);
+  }
+  try {
+    new ExpressionParser().parse(value).forEach(visit);
+  } catch {
+    reads.add(null);
   }
 }
 

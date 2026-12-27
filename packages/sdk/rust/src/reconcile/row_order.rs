@@ -101,6 +101,12 @@ struct Plan<'a> {
     order: Vec<usize>,
 }
 
+#[derive(Default)]
+struct Waiting {
+    by_identity: HashMap<Value, Vec<usize>>,
+    by_row: HashMap<usize, Vec<usize>>,
+}
+
 impl Plan<'_> {
     fn register(&mut self, index: usize) {
         let row = &self.rows[index];
@@ -123,29 +129,96 @@ impl Plan<'_> {
         self.register(index);
         prior
     }
-    fn advance(&mut self, i: usize) -> Option<Value> {
+    fn advance(&mut self, i: usize, waiting: Option<&mut Waiting>) -> Option<Value> {
         let op = &self.ops[i];
         let index = op.index;
-        let value = apply(&self.rows[index], op, &self.changes[i])?;
-        if op
-            .nested
-            .iter()
-            .any(|array| array.collision(&self.rows[index], &value, self.paths))
-        {
+        let Some(value) = apply(&self.rows[index], op, &self.changes[i]).filter(|value| {
+            !op.nested
+                .iter()
+                .any(|array| array.collision(&self.rows[index], value, self.paths))
+        }) else {
+            if let Some(queue) = waiting {
+                queue.by_row.entry(index).or_default().push(i);
+            }
             return None;
-        }
+        };
         if value != self.rows[index]
             && self
                 .occupied
                 .get(&value)
                 .is_some_and(|(_, kept)| self.protected[index] || *kept > 0)
         {
+            if let Some(queue) = waiting {
+                queue.by_identity.entry(value).or_default().push(i);
+            }
             return None;
         }
         self.done[i] = true;
         self.order.push(i);
         Some(self.replace(index, value))
     }
+    // Retry writes on the same row and those waiting for its old identity.
+    // Limit total work rather than the length of a dependency chain.
+    fn schedule(&mut self) -> Waiting {
+        let mut waiting = Waiting::default();
+        let mut queue: std::collections::VecDeque<_> = self
+            .active
+            .iter()
+            .copied()
+            .filter(|&i| !self.done[i])
+            .collect();
+        for _ in 0..self.active.len() * 32 {
+            let Some(i) = queue.pop_front() else { break };
+            if let Some(old) = self.advance(i, Some(&mut waiting)) {
+                if let Some(ready) = waiting.by_row.remove(&self.ops[i].index) {
+                    queue.extend(ready);
+                }
+                if let Some(ready) = waiting.by_identity.remove(&old) {
+                    queue.extend(ready);
+                }
+            }
+        }
+        waiting
+    }
+
+    fn retry_conflicts(&mut self, waiting: Waiting, before: &[Value]) {
+        // Backtrack only over blocked rows and the rows holding their targets.
+        let blocked: HashSet<_> = self
+            .active
+            .iter()
+            .filter(|&&i| !self.done[i])
+            .map(|&i| self.ops[i].index)
+            .collect();
+        let conflict: Vec<_> = self
+            .active
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let index = self.ops[i].index;
+                blocked.contains(&index) || waiting.by_identity.contains_key(&self.rows[index])
+            })
+            .collect();
+        if conflict.len() > 10 {
+            return;
+        }
+        let mut restored = HashSet::new();
+        for i in std::mem::take(&mut self.order) {
+            self.done[i] = false;
+            let index = self.ops[i].index;
+            if restored.insert(index) {
+                let mut row = before[index].clone();
+                normalize(&mut row);
+                self.replace(index, row);
+            }
+        }
+        let group = std::mem::replace(&mut self.active, conflict);
+        let found = self.search(0, &mut HashSet::new());
+        self.active = group;
+        if found {
+            self.schedule();
+        }
+    }
+
     // Disjoint leaves make the model depend only on the completed subset.
     fn search(&mut self, mask: u16, failed: &mut HashSet<u16>) -> bool {
         if self.order.len() == self.active.len() {
@@ -159,7 +232,7 @@ impl Plan<'_> {
             if self.done[i] {
                 continue;
             }
-            if let Some(old) = self.advance(i) {
+            if let Some(old) = self.advance(i, None) {
                 if self.search(mask | (1 << bit), failed) {
                     return true;
                 }
@@ -376,15 +449,9 @@ pub(super) fn order_rows(
         if plan.active.len() <= 10 {
             plan.search(0, &mut HashSet::new());
         } else {
-            // Bound retries on long lists. A reverse sweep handles a shift.
-            let mut pending = plan.active.clone();
-            for _ in 0..32 {
-                let len = pending.len();
-                pending.retain(|&i| plan.advance(i).is_none());
-                if pending.is_empty() || pending.len() == len {
-                    break;
-                }
-                pending.reverse();
+            let waiting = plan.schedule();
+            if plan.order.len() != plan.active.len() {
+                plan.retry_conflicts(waiting, before);
             }
         }
         if plan.order.len() != plan.active.len() {
