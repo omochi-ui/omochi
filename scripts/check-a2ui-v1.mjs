@@ -55,6 +55,21 @@ validateBasicMessage({
 });
 for (const { server } of ownership.cases) validateDraftUpdate(server);
 const delivery = fixture('draft-delivery');
+const models = fixture('data-model');
+const views = fixture('draft-views');
+const used = new Set();
+for (const sample of [
+  ...models,
+  ...delivery.transitions,
+  ...Object.values(delivery.views),
+])
+  for (const key of ['root', 'viaRoot', 'afterRoot', 'unsafeRoot'])
+    if (typeof sample[key] === 'string') used.add(sample[key]);
+assert.deepEqual(
+  used,
+  new Set(Object.keys(views)),
+  'missing or unused draft view',
+);
 for (const { patches, loadingPatches } of [
   ...delivery.transitions,
   ...delivery.rows,
@@ -74,7 +89,7 @@ for (const message of [
   snapshot.contextMap,
   ...snapshot.generations.messages,
   ...snapshot.generations.replay,
-  ...fixture('data-model').flatMap((test) => [
+  ...models.flatMap((test) => [
     ...(test.initialMessages ?? []),
     ...test.messages,
   ]),

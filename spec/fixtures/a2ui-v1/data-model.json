@@ -549,30 +549,7 @@
     ]
   },
   {
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/rows/",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "rowNames",
     "beforeSync": {
       "rows": []
     },
@@ -810,30 +787,7 @@
     ]
   },
   {
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/items",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "itemNames",
     "beforeSync": {
       "items": {}
     },
@@ -891,30 +845,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/items",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "itemNames",
     "beforeSync": {
       "items": {}
     },
@@ -972,59 +903,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "picker",
-              "component": "ChoicePicker",
-              "props": {
-                "variant": "multipleSelection",
-                "options": [
-                  {
-                    "label": "A",
-                    "value": "a"
-                  }
-                ],
-                "value": {
-                  "path": "/picks"
-                }
-              }
-            },
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/picks",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "/profile/name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "root": "pickerAndRows",
     "before": {
       "picks": [],
       "profile": {
@@ -1089,30 +968,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/picks",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "/profile/name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "pickEditors",
     "before": {
       "picks": [],
       "profile": {
@@ -1365,63 +1221,7 @@
         }
       ]
     },
-    "afterRoot": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "name",
-              "component": "Text",
-              "props": {
-                "text": {
-                  "path": "/profile/name"
-                }
-              }
-            },
-            {
-              "key": "submit",
-              "component": "Button",
-              "props": {
-                "action": {
-                  "event": {
-                    "name": "save",
-                    "context": {
-                      "input": {
-                        "contact": [
-                          {
-                            "path": "/profile"
-                          }
-                        ]
-                      }
-                    }
-                  }
-                }
-              },
-              "slots": [
-                {
-                  "path": "/child",
-                  "kind": "single",
-                  "nodes": [
-                    {
-                      "key": "label",
-                      "component": "Text",
-                      "props": {
-                        "text": "Save"
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "afterRoot": "profileSummary",
     "before": {
       "profile": {
         "name": "Initial"
@@ -1479,63 +1279,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "name",
-              "component": "Text",
-              "props": {
-                "text": {
-                  "path": "/profile/name"
-                }
-              }
-            },
-            {
-              "key": "submit",
-              "component": "Button",
-              "props": {
-                "action": {
-                  "event": {
-                    "name": "save",
-                    "context": {
-                      "input": {
-                        "contact": [
-                          {
-                            "path": "/profile"
-                          }
-                        ]
-                      }
-                    }
-                  }
-                }
-              },
-              "slots": [
-                {
-                  "path": "/child",
-                  "kind": "single",
-                  "nodes": [
-                    {
-                      "key": "label",
-                      "component": "Text",
-                      "props": {
-                        "text": "Save"
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "root": "profileSummary",
     "before": {
       "profile": {
         "name": "Initial"
@@ -1563,26 +1307,7 @@
   },
   {
     "name": "confirm selected item",
-    "root": {
-      "key": "root",
-      "component": "ChoicePicker",
-      "props": {
-        "variant": "multipleSelection",
-        "options": [
-          {
-            "label": "A",
-            "value": "a"
-          },
-          {
-            "label": "B",
-            "value": "b"
-          }
-        ],
-        "value": {
-          "path": "/profile/choice"
-        }
-      }
-    },
+    "root": "profileChoice",
     "afterRoot": {
       "key": "root",
       "component": "Button",
@@ -1794,30 +1519,7 @@
   },
   {
     "name": "edit a sibling column",
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/rows/",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "rowNames",
     "before": {
       "rows": [
         {
@@ -2313,26 +2015,7 @@
   },
   {
     "name": "confirm picked row after closing picker",
-    "root": {
-      "key": "root",
-      "component": "ChoicePicker",
-      "props": {
-        "variant": "multipleSelection",
-        "options": [
-          {
-            "label": "A",
-            "value": "a"
-          },
-          {
-            "label": "B",
-            "value": "b"
-          }
-        ],
-        "value": {
-          "path": "/profile/choice"
-        }
-      }
-    },
+    "root": "profileChoice",
     "viaRoot": {
       "key": "root",
       "component": "Button",
@@ -2491,59 +2174,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "picker",
-              "component": "ChoicePicker",
-              "props": {
-                "variant": "multipleSelection",
-                "options": [
-                  {
-                    "label": "A",
-                    "value": "a"
-                  }
-                ],
-                "value": {
-                  "path": "/picks"
-                }
-              }
-            },
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/picks",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "/profile/name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "root": "pickerAndRows",
     "before": {
       "picks": [],
       "profile": {
@@ -3116,30 +2747,7 @@
   },
   {
     "name": "keep edits on the same row id",
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/rows/",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "rowNames",
     "before": {
       "rows": [
         {
@@ -3513,30 +3121,7 @@
     }
   },
   {
-    "root": {
-      "key": "root",
-      "component": "List",
-      "props": {},
-      "slots": [
-        {
-          "kind": "template",
-          "path": "/children",
-          "dataPath": "/picks",
-          "nodes": [
-            {
-              "key": "editor",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "/profile/name"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "pickEditors",
     "before": {
       "picks": {},
       "profile": {
@@ -3567,53 +3152,7 @@
   },
   {
     "name": "retain relative row edits after closing the input that created the row",
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "input",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "/profile/rows/0/name"
-                }
-              }
-            },
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "root": "newRowName",
     "before": {
       "profile": {
         "rows": []
@@ -3684,93 +3223,11 @@
       ],
       "optional": "Added"
     },
-    "afterRoot": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
+    "afterRoot": "existingRowNames"
   },
   {
     "name": "releasing the list and input allows the parent replacement",
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "input",
-              "component": "TextField",
-              "props": {
-                "label": "Name",
-                "value": {
-                  "path": "/profile/rows/0/name"
-                }
-              }
-            },
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "root": "newRowName",
     "afterRoot": {
       "key": "root",
       "component": "Text",
@@ -3983,53 +3440,7 @@
   },
   {
     "name": "confirm a new map row after closing both its editor and list",
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "key": "input",
-              "component": "TextField",
-              "props": {
-                "label": "SKU",
-                "value": {
-                  "path": "/profile/rows/tea/sku"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "newMapItem",
     "before": {
       "profile": {
         "rows": {}
@@ -4112,35 +3523,7 @@
       },
       "optional": "Added"
     },
-    "afterRoot": {
-      "key": "root",
-      "component": "Button",
-      "props": {
-        "action": {
-          "event": {
-            "name": "save",
-            "userMessage": {
-              "path": "/profile/rows/tea/name"
-            }
-          }
-        }
-      },
-      "slots": [
-        {
-          "kind": "single",
-          "path": "/child",
-          "nodes": [
-            {
-              "key": "ok",
-              "component": "Text",
-              "props": {
-                "text": "Save"
-              }
-            }
-          ]
-        }
-      ]
-    }
+    "afterRoot": "mapItemSummary"
   },
   {
     "name": "confirm a second array row after closing both its editor and list",
@@ -4325,93 +3708,11 @@
         }
       ]
     },
-    "viaRoot": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
+    "viaRoot": "existingRowNames"
   },
   {
     "name": "confirm a second map row after closing both its editor and list",
-    "root": {
-      "key": "root",
-      "component": "Column",
-      "props": {},
-      "slots": [
-        {
-          "kind": "list",
-          "path": "/children",
-          "nodes": [
-            {
-              "key": "list",
-              "component": "List",
-              "props": {},
-              "slots": [
-                {
-                  "kind": "template",
-                  "path": "/children",
-                  "dataPath": "/profile/rows",
-                  "nodes": [
-                    {
-                      "key": "editor",
-                      "component": "TextField",
-                      "props": {
-                        "label": "Name",
-                        "value": {
-                          "path": "name"
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "key": "input",
-              "component": "TextField",
-              "props": {
-                "label": "SKU",
-                "value": {
-                  "path": "/profile/rows/tea/sku"
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
+    "root": "newMapItem",
     "before": {
       "profile": {
         "rows": {
@@ -4521,35 +3822,7 @@
       },
       "optional": "Added"
     },
-    "afterRoot": {
-      "key": "root",
-      "component": "Button",
-      "props": {
-        "action": {
-          "event": {
-            "name": "save",
-            "userMessage": {
-              "path": "/profile/rows/tea/name"
-            }
-          }
-        }
-      },
-      "slots": [
-        {
-          "kind": "single",
-          "path": "/child",
-          "nodes": [
-            {
-              "key": "ok",
-              "component": "Text",
-              "props": {
-                "text": "Save"
-              }
-            }
-          ]
-        }
-      ]
-    }
+    "afterRoot": "mapItemSummary"
   },
   {
     "name": "confirm the parent of an edited gap field after closing a sparse list",

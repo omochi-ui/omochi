@@ -26,7 +26,9 @@ def fixture(name: str) -> Any:
     )
 
 
-def node(value: dict[str, Any]) -> Node:
+def node(value: dict[str, Any] | str) -> Node:
+    if isinstance(value, str):
+        return node(fixture("draft-views")[value])
     return Node(
         value["key"],
         value["component"],

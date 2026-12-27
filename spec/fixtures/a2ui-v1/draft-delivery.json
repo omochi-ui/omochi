@@ -1,13 +1,13 @@
 {
   "transitions": [
     {
-      "source": "confirm profile", "loading": 1,
+      "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": {}, "via": { "profile": { "status": "ready" } },
       "loadingPatches": [["/profile/status", "ready"]],
       "retry": { "profile": { "status": "ready" } }, "patches": []
     },
     {
-      "source": "confirm profile", "loading": 1,
+      "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": { "profile": null }, "via": { "profile": { "status": "ready" } },
       "loadingPatches": [["/profile/status", "ready"]],
       "retry": { "profile": { "status": "ready" } }, "patches": []
@@ -33,24 +33,7 @@
       "loading": 1,
       "before": { "profile": { "rows": [{ "sku": "Coffee" }] } },
       "unsafe": { "profile": { "rows": [{ "sku": "Coffee" }] } },
-      "unsafeRoot": {
-        "key": "root", "component": "Column", "props": {},
-        "slots": [{ "kind": "list", "path": "/children", "nodes": [
-          {
-            "key": "list", "component": "List", "props": {},
-            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/other", "nodes": [
-              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
-            ] }]
-          },
-          {
-            "key": "save", "component": "Button",
-            "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/detail" } } } } },
-            "slots": [{ "kind": "single", "path": "/child", "nodes": [
-              { "key": "ok", "component": "Text", "props": { "text": "Save" } }
-            ] }]
-          }
-        ] }]
-      },
+      "unsafeRoot": "reboundGap",
       "retry": { "profile": { "rows": [{ "sku": "Coffee" }], "optional": "ready" } },
       "patches": [["/profile/optional", "ready"]]
     },
@@ -71,24 +54,7 @@
         ] }]
       },
       "unsafe": { "profile": { "rows": [{ "sku": "Coffee" }] } },
-      "unsafeRoot": {
-        "key": "root", "component": "Column", "props": {},
-        "slots": [{ "kind": "list", "path": "/children", "nodes": [
-          {
-            "key": "list", "component": "List", "props": {},
-            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/other", "nodes": [
-              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
-            ] }]
-          },
-          {
-            "key": "save", "component": "Button",
-            "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/detail" } } } } },
-            "slots": [{ "kind": "single", "path": "/child", "nodes": [
-              { "key": "ok", "component": "Text", "props": { "text": "Save" } }
-            ] }]
-          }
-        ] }]
-      },
+      "unsafeRoot": "reboundGap",
       "retry": { "profile": { "rows": [{ "sku": "Coffee" }], "optional": "ready" } },
       "patches": [["/profile/optional", "ready"]]
     },
@@ -1309,52 +1275,10 @@
       }
     },
     "owned": {
-      "root": {
-        "key": "root",
-        "component": "List",
-        "props": {},
-        "slots": [
-          {
-            "kind": "template",
-            "path": "/children",
-            "dataPath": "/rows",
-            "nodes": [
-              {
-                "key": "editor",
-                "component": "TextField",
-                "props": {
-                  "label": "Name",
-                  "value": { "path": "/profile/selection" }
-                }
-              }
-            ]
-          }
-        ]
-      }
+      "root": "rowSelection"
     },
     "rebound": {
-      "root": {
-        "key": "root",
-        "component": "List",
-        "props": {},
-        "slots": [
-          {
-            "kind": "template",
-            "path": "/children",
-            "dataPath": "/rows",
-            "nodes": [
-              {
-                "key": "editor",
-                "component": "TextField",
-                "props": {
-                  "label": "Name",
-                  "value": { "path": "/profile/selection" }
-                }
-              }
-            ]
-          }
-        ]
-      },
+      "root": "rowSelection",
       "afterRoot": {
         "key": "root",
         "component": "List",

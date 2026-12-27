@@ -473,6 +473,17 @@ fn protected_array_index_limit_preserves_pending_edits() {
     client.apply(&changes[0]).unwrap();
 }
 
+fn draft_view(value: &Value) -> omochi_ui::Node {
+    static VIEWS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/a2ui-v1/draft-views.json"
+        ))
+        .unwrap()
+    });
+    let root = value.as_str().map_or(value, |name| &VIEWS[name]);
+    serde_json::from_value(root.clone()).unwrap()
+}
+
 #[test]
 fn v1_data() {
     let basic: Value =
@@ -495,7 +506,7 @@ fn v1_data() {
             declaration.locals = serde_json::from_value(locals.clone()).unwrap();
         }
         if let Some(root) = case.get("root") {
-            declaration.root = serde_json::from_value(root.clone()).unwrap();
+            declaration.root = draft_view(root);
         }
         declaration.data = case["before"].as_object().unwrap().clone();
         let initial = r.render(declaration.clone()).unwrap();
@@ -516,7 +527,7 @@ fn v1_data() {
             let mut bad = declaration.clone();
             bad.data = case["rejected"].as_object().unwrap().clone();
             if let Some(root) = case.get("afterRoot") {
-                bad.root = serde_json::from_value(root.clone()).unwrap();
+                bad.root = draft_view(root);
             }
             if let Some(empty) = case.get("beforeSync") {
                 let mut synced = Reconciler::with_version([], WireVersion::V1);
@@ -530,7 +541,7 @@ fn v1_data() {
             assert!(r.render(declaration.clone()).unwrap().is_empty());
             if let Some(root) = case.get("viaRoot") {
                 let mut intermediate = declaration.clone();
-                intermediate.root = serde_json::from_value(root.clone()).unwrap();
+                intermediate.root = draft_view(root);
                 for message in r.render(intermediate.clone()).unwrap() {
                     client.apply(&message).unwrap();
                 }
@@ -539,7 +550,7 @@ fn v1_data() {
             }
         }
         if let Some(root) = case.get("afterRoot") {
-            declaration.root = serde_json::from_value(root.clone()).unwrap();
+            declaration.root = draft_view(root);
         }
         declaration.data = case["after"].as_object().unwrap().clone();
         let changes = r.render(declaration.clone()).unwrap();
@@ -738,14 +749,13 @@ fn draft_delivery() {
         let view = cases["views"].get(name).unwrap_or_else(|| source(name));
         let mut previous: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
-        previous.root = serde_json::from_value(view["root"].clone()).unwrap();
+        previous.root = draft_view(&view["root"]);
         previous.data = c["before"].as_object().unwrap().clone();
         r.render(previous.clone()).unwrap();
         for i in 0..c["loading"].as_u64().unwrap() {
-            previous.root = serde_json::from_value(c.get("viaRoot").cloned().unwrap_or_else(
+            previous.root = draft_view(&c.get("viaRoot").cloned().unwrap_or_else(
                 || json!({"key":"root","component":"Text","props":{"text":format!("Loading {i}")}}),
-            ))
-            .unwrap();
+            ));
             if let Some(data) = c["via"].as_object() {
                 previous.data = data.clone();
             }
@@ -760,11 +770,11 @@ fn draft_delivery() {
         }
         let mut confirm = previous.clone();
         let root = view.get("afterRoot").unwrap_or(&view["root"]);
-        confirm.root = serde_json::from_value(root.clone()).unwrap();
+        confirm.root = draft_view(root);
         if let Some(bad) = c["unsafe"].as_object() {
             let mut rejected = confirm.clone();
             if let Some(root) = c.get("unsafeRoot") {
-                rejected.root = serde_json::from_value(root.clone()).unwrap();
+                rejected.root = draft_view(root);
             }
             rejected.data = bad.clone();
             let error = r.render(rejected).unwrap_err();
@@ -788,8 +798,7 @@ fn draft_delivery() {
     for c in cases["rows"].as_array().unwrap() {
         let mut r = Reconciler::with_version([], WireVersion::V1);
         let mut edits: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
-        edits.root =
-            serde_json::from_value(source("edit a sibling column")["root"].clone()).unwrap();
+        edits.root = draft_view(&source("edit a sibling column")["root"]);
         edits.data = json!({"rows":c["before"]}).as_object().unwrap().clone();
         r.render(edits.clone()).unwrap();
         let mut update = edits.clone();

@@ -16,7 +16,7 @@ import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonValue } from '../src/types.js';
 
-function fixture(name: string) {
+function readFixture(name: string) {
   return JSON.parse(
     readFileSync(
       new URL(
@@ -26,6 +26,22 @@ function fixture(name: string) {
       'utf8',
     ),
   );
+}
+
+function fixture(name: string) {
+  const value = readFixture(name);
+  if (name === 'data-model' || name === 'draft-delivery') {
+    const views = readFixture('draft-views');
+    const cases =
+      name === 'data-model'
+        ? value
+        : [...value.transitions, ...Object.values(value.views)];
+    for (const sample of cases)
+      for (const key of ['root', 'afterRoot', 'viaRoot', 'unsafeRoot'])
+        if (typeof sample[key] === 'string')
+          sample[key] = structuredClone(views[sample[key]]);
+  }
+  return value;
 }
 
 test('1.0 identities and dynamic values', () => {
@@ -1037,8 +1053,9 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  const data = fixture('data-model');
   const source = (name: string) =>
-    fixture('data-model').find((item: { name: string }) => item.name === name);
+    data.find((item: { name: string }) => item.name === name);
   const patches = (messages: ReturnType<Reconciler['render']>) =>
     messages.flatMap((m) => {
       const p = m.updateDataModel as
