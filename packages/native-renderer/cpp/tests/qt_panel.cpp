@@ -191,7 +191,8 @@ int main(int argc, char **argv) {
     // Changing the action retires the previous button and its held press.
     app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
     run = surface.findChild<QPushButton *>();
-    check(run && !run->isEnabled() && !run->hasFocus(), "disabled Run kept focus");
+    check(run && !run->isEnabled() && !run->hasFocus(),
+          "disabled Run kept focus");
     panel.apply(
         R"({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/later","value":"ready"}})");
     surface.refresh();

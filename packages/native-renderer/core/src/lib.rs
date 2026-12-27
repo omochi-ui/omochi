@@ -231,16 +231,16 @@ impl Panel {
                 {
                     reset.insert(path);
                 }
-                local.retain(|key, _| {
-                    !s.input_affected(key, |scope| drafts::invalidated(&reset, scope))
-                });
                 (candidate, reset)
             }
             Some(s) => (s.drafts.clone(), BTreeSet::new()),
             None => (drafts::Drafts::default(), BTreeSet::new()),
         };
-        if let (Some(old), Some(batch)) = (existing, body["components"].as_array())
-            && drafts.discard_rebound_templates(batch, &mut reset)
+        let rebound = body["components"]
+            .as_array()
+            .is_some_and(|batch| drafts.discard_rebound_templates(batch, &mut reset));
+        if let Some(old) = existing
+            && rebound
         {
             drafts.prune_scopes(
                 snapshot.data_model(id).unwrap_or(&json!({})),
@@ -249,8 +249,15 @@ impl Panel {
                 old.mounted_rows(),
             )?;
         }
+        if let Some(old) = existing
+            && !reset.is_empty()
+        {
+            local.retain(|key, _| {
+                !old.input_affected(key, |scope| drafts::invalidated(&reset, scope))
+            });
+        }
         let generation = existing
-            .filter(|s| !s.revokes_callbacks(&reset))
+            .filter(|s| !rebound && !s.revokes_callbacks(&reset))
             .map_or(state.next_generation, |s| s.generation);
         let mut surface = Surface::compile(
             Arc::new(snapshot),
@@ -265,7 +272,7 @@ impl Panel {
             // list. Reconcile it before publishing its tree and callbacks.
             let changed = (remount
                 || (!surface.drafts.is_empty() && !old.preserves_mounts(&surface)))
-                && surface.discard_replaced_scopes(old, id)?;
+                && surface.discard_replaced_scopes(old, id, &mut reset)?;
             if remount || changed {
                 surface = Surface::compile(
                     surface.snapshot,

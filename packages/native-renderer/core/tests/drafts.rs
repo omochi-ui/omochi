@@ -963,8 +963,14 @@ fn map_rows_use_the_escaped_key_for_edits_and_the_display_index_for_actions() {
 
 #[test]
 fn rolling_back_the_last_bound_edit_resets_only_replaced_local_rows() {
-    let mut panel = Panel::default();
-    panel.apply(&json!({"version":"1.0","createSurface":{
+    for update in [
+        patch("/groups/0/id", json!("B")),
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+            {"id":"groups","component":"List","children":{"componentId":"pick","path":"/others"}}
+        ]}}),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"groups":[{"id":"A"}],"choices":["Red","Green"]},
         "components":[
@@ -977,22 +983,44 @@ fn rolling_back_the_last_bound_edit_resets_only_replaced_local_rows() {
             {"id":"label","component":"Text","text":{"@path":"."}},
             {"id":"note","component":"TextField","label":"Note","value":""}]
     }})).unwrap();
-    panel
-        .edit("main", "pick", json!(["Blue", "Green"]))
-        .unwrap();
-    let rows = panel.tree("main").unwrap().children.remove(1).children;
-    for row in &rows {
         panel
-            .edit_instance(
-                "main",
-                &row.children[1].key,
-                row.children[0].props["text"].clone(),
-            )
+            .edit("main", "pick", json!(["Blue", "Green"]))
             .unwrap();
+        let rows = panel.tree("main").unwrap().children.remove(1).children;
+        for row in &rows {
+            panel
+                .edit_instance(
+                    "main",
+                    &row.children[1].key,
+                    row.children[0].props["text"].clone(),
+                )
+                .unwrap();
+        }
+        panel.apply(&update).unwrap();
+        let rows = panel.tree("main").unwrap().children.remove(1).children;
+        assert_eq!(rows[0].children[0].props["text"], "Red");
+        assert_eq!(rows[0].children[1].props["value"], "");
+        assert_eq!(rows[1].children[1].props["value"], "Green");
     }
-    panel.apply(&patch("/groups/0/id", json!("B"))).unwrap();
-    let rows = panel.tree("main").unwrap().children.remove(1).children;
-    assert_eq!(rows[0].children[0].props["text"], "Red");
-    assert_eq!(rows[0].children[1].props["value"], "");
-    assert_eq!(rows[1].children[1].props["value"], "Green");
+}
+
+#[test]
+fn replacing_a_map_row_revokes_absolute_edits_for_both_pointer_spellings() {
+    for path in ["/items/a~", "/items/a~0"] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"items":{"a~":"A"},"selection":"original"},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"field","path":"/items"}},
+                {"id":"field","component":"TextField","label":"Name","value":{"@path":"/selection"}}]
+        }})).unwrap();
+        panel.edit("main", "field", json!("for A")).unwrap();
+        panel.apply(&patch(path, json!("B"))).unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].props["value"],
+            "original",
+            "{path}"
+        );
+    }
 }

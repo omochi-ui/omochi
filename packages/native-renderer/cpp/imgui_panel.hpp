@@ -302,8 +302,8 @@ class ImGuiTree {
     const auto &p = n["props"];
     bool video = n["kind"] == "Video";
     auto url = str(p, "url");
-    auto &asset = mount.asset(view_key(n),
-                              (video ? "video:" : "audio:") + url, textures);
+    auto &asset =
+        mount.asset(view_key(n), (video ? "video:" : "audio:") + url, textures);
     if (asset.seen < 0 && !url.empty())
       asset.player.reset(omochi_player_new({url.data(), url.size()}, video));
     asset.seen = frame;

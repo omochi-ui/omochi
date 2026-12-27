@@ -215,7 +215,12 @@ impl Surface {
 
     // Hiding a form for confirmation keeps its edits. Redirecting a
     // mounted template to another collection replaces its row owners.
-    pub fn discard_replaced_scopes(&mut self, previous: &Self, id: &str) -> Result<bool, String> {
+    pub fn discard_replaced_scopes(
+        &mut self,
+        previous: &Self,
+        id: &str,
+        reset: &mut BTreeSet<String>,
+    ) -> Result<bool, String> {
         let previous_local = self.local.len();
         self.local.retain(|key, _| {
             previous.mounts.targets.get(key) == self.mounts.targets.get(key)
@@ -234,9 +239,12 @@ impl Surface {
             self.drafts.prune_scopes(
                 self.snapshot.data_model(id).unwrap_or(&json!({})),
                 &previous.drafts,
-                &mut BTreeSet::new(),
+                reset,
                 previous.mounted_rows(),
             )?;
+            self.local.retain(|key, _| {
+                !previous.input_affected(key, |scope| crate::drafts::invalidated(reset, scope))
+            });
         }
         Ok(discarded || previous_local != self.local.len())
     }
@@ -675,8 +683,7 @@ impl Builder<'_> {
                             }
                         }
                         Some(Value::Object(rows)) => {
-                            for (i, name) in rows.keys().filter(|key| !key.is_empty()).enumerate() {
-                                let member = name.replace('~', "~0").replace('/', "~1");
+                            for (i, member) in crate::expressions::map_rows(rows) {
                                 add(
                                     self,
                                     child,

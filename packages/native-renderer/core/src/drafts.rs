@@ -233,14 +233,11 @@ impl Drafts {
                         Value::Array(_) => member.parse().ok(),
                         Value::Object(rows) => {
                             let indices = map_indices.entry(parent).or_insert_with(|| {
-                                rows.keys()
-                                    .filter(|k| !k.is_empty())
-                                    .enumerate()
-                                    .map(|(i, k)| (k.as_str(), i))
+                                crate::expressions::map_rows(rows)
+                                    .map(|(i, key)| (key, i))
                                     .collect::<BTreeMap<_, _>>()
                             });
-                            let key = member.replace("~1", "/").replace("~0", "~");
-                            indices.get(key.as_str()).copied()
+                            indices.get(member).copied()
                         }
                         _ => None,
                     }
@@ -325,7 +322,8 @@ impl Drafts {
                     .get(owner.component.as_str())
                     .is_some_and(|path| absolute(&owner.scope, path) != owner.path)
             });
-            if rebound {
+            // Collection rollback is compared row by row in prune_scopes.
+            if rebound && !edit.value.is_array() && !edit.value.is_object() {
                 reset.insert(path.clone());
             }
             !rebound

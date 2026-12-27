@@ -90,7 +90,7 @@ class QtPanel : public QWidget {
     QPointer<QWidget> wrapper, control;
     // A recycled editor dispatches through its current callback. A widget
     // awaiting deleteLater keeps its own expired key.
-    std::shared_ptr<std::string> callback = std::make_shared<std::string>();
+    std::shared_ptr<std::string> callback_key = std::make_shared<std::string>();
     QLabel *label{}, *error{};
     QBoxLayout *body{};
     QDialog *dialog{};
@@ -160,7 +160,7 @@ class QtPanel : public QWidget {
       slot.wrapper->deleteLater();
       slot = {};
     }
-    *slot.callback = str(node, "key");
+    *slot.callback_key = str(node, "key");
     live.insert(key);
     const bool fresh = !slot.wrapper;
     if (fresh) {
@@ -471,7 +471,7 @@ class QtPanel : public QWidget {
   }
 
   QWidget *make_control(Slot &slot, const std::string &kind) {
-    auto key = slot.callback;
+    auto key = slot.callback_key;
     auto *parent = slot.wrapper.data();
     if (kind == "Text") {
       auto *label = new QLabel(parent);

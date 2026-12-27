@@ -219,8 +219,10 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                 if state.read(cx).value().start() != position {
                     state.update(cx, |slider, cx| slider.set_value(position, w, cx));
                 }
+                // The control retains focus across edits to ".", while the
+                // subscription must follow the current interaction key.
                 w.use_keyed_state(
-                    SharedString::from(format!("listen/{min}/{max}/{divisions}")),
+                    SharedString::from(format!("listen/{min}/{max}/{divisions}/{}", n.key)),
                     cx,
                     |w, cx| {
                         cx.subscribe_in(&state, w, move |_, _, event, w, cx| {
@@ -461,7 +463,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
         let surf = s.clone();
         let key = n.key.clone();
         w.use_keyed_state(
-            SharedString::from(format!("listen-date/{min:?}/{max:?}/{time}")),
+            SharedString::from(format!("listen-date/{min:?}/{max:?}/{time}/{}", n.key)),
             cx,
             |w, cx| {
                 cx.subscribe_in(&selected, w, move |_, _, event, w, cx| {

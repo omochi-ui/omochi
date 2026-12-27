@@ -12,6 +12,13 @@ fn literal_key(key: &str) -> String {
     }
 }
 
+pub(super) fn map_rows(rows: &Map<String, Value>) -> impl Iterator<Item = (usize, String)> + '_ {
+    rows.keys()
+        .filter(|key| !key.is_empty())
+        .enumerate()
+        .map(|(i, key)| (i, key.replace('~', "~0").replace('/', "~1")))
+}
+
 pub(super) fn absolute(scope: &str, path: &str) -> String {
     // Only a bare dot means the current scope. "./" names its "." child.
     if matches!(path, "" | ".") {
@@ -26,7 +33,13 @@ pub(super) fn absolute(scope: &str, path: &str) -> String {
     };
     for segment in path.split('/').filter(|s| !s.is_empty()) {
         result.push('/');
-        result.push_str(segment);
+        if segment.contains('~') {
+            // A bare tilde is a literal, just like its encoded spelling.
+            let decoded = segment.replace("~1", "/").replace("~0", "~");
+            result.push_str(&decoded.replace('~', "~0").replace('/', "~1"));
+        } else {
+            result.push_str(segment);
+        }
     }
     result
 }
