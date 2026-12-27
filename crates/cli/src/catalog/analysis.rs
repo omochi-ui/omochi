@@ -29,6 +29,102 @@ const NUMBER: Kinds = 8;
 const BOOLEAN: Kinds = 16;
 pub(super) const ALL: Kinds = OBJECT | ARRAY | STRING | NUMBER | BOOLEAN;
 
+// One description drives both the SDK key names and the encoder's traversal.
+// A whole-value converter (children, fields or expression) owns its descendants.
+#[derive(Clone, Copy)]
+pub(super) enum WireType {
+    Child,
+    Children,
+    Binding,
+    Call,
+    Dynamic(Kinds),
+    DynamicValue,
+    Fields,
+    Record(&'static [(&'static str, WireType)]),
+}
+
+impl WireType {
+    pub(super) fn of(schema: &Value) -> Option<Self> {
+        use WireType::*;
+        Some(match common_name(schema["$ref"].as_str()?)? {
+            "ComponentId" | "Child" => Child,
+            "ChildList" => Children,
+            "DataBinding" => Binding,
+            "FunctionCall" => Call,
+            "DynamicString" => Dynamic(STRING),
+            "DynamicNumber" => Dynamic(NUMBER),
+            "DynamicBoolean" => Dynamic(BOOLEAN),
+            "DynamicStringList" => Dynamic(ARRAY),
+            "DynamicValue" => DynamicValue,
+            "Action" => Record(&[
+                ("functionCall", Call),
+                (
+                    "event",
+                    Record(&[("userMessage", Dynamic(STRING)), ("context", Fields)]),
+                ),
+            ]),
+            // A check condition accepts a binding or call, with no literal alternative.
+            "CheckRule" => Record(&[("condition", Dynamic(0))]),
+            "AccessibilityAttributes" => Record(&[
+                ("label", Dynamic(STRING)),
+                ("description", Dynamic(STRING)),
+                ("hidden", Dynamic(BOOLEAN)),
+            ]),
+            _ => return None,
+        })
+    }
+
+    fn kinds(self) -> Kinds {
+        match self {
+            Self::Child => STRING,
+            Self::Children => ARRAY | OBJECT,
+            Self::Dynamic(literal) => literal | OBJECT,
+            Self::DynamicValue => ALL,
+            _ => OBJECT,
+        }
+    }
+
+    fn child(self, position: Position<'_>) -> Option<Self> {
+        use Position::*;
+        match (self, position) {
+            (Self::Children, Item | Property("componentId")) => Some(Self::Child),
+            (Self::Children, Extra(named)) if named.get("componentId").is_none() => {
+                Some(Self::Child)
+            }
+            (Self::Record(members), Property(key)) => members
+                .iter()
+                .find_map(|(name, member)| (*name == key).then_some(*member)),
+            (Self::Call | Self::Dynamic(_) | Self::DynamicValue, Property("args")) => {
+                Some(Self::Fields)
+            }
+            (Self::Fields, Property(_) | Extra(_)) | (Self::DynamicValue, _) => {
+                Some(Self::DynamicValue)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn sites(self, path: &str, out: &mut Sites) -> Result<()> {
+        let role = match self {
+            Self::Child => "child",
+            Self::Children => "children",
+            Self::Fields => "fields",
+            Self::Record(members) => {
+                for (key, member) in members {
+                    let field = format!("{path}.{key}");
+                    if matches!(member, Self::Record(_)) {
+                        add_site(out, field.clone(), "literal")?;
+                    }
+                    member.sites(&field, out)?;
+                }
+                return Ok(());
+            }
+            _ => "expression",
+        };
+        add_site(out, path.to_owned(), role)
+    }
+}
+
 fn layer_kinds(schema: &Value) -> Kinds {
     if schema.get("if").is_some() || schema.get("then").is_some() {
         return ALL;
@@ -42,17 +138,7 @@ fn layer_kinds(schema: &Value) -> Kinds {
         Some("null") => 0,
         _ => ALL,
     };
-    let common = match schema["$ref"].as_str().and_then(common_name) {
-        Some("ComponentId" | "Child") => STRING,
-        Some("ChildList" | "DynamicStringList") => ARRAY | OBJECT,
-        Some(
-            "DataBinding" | "FunctionCall" | "AccessibilityAttributes" | "CheckRule" | "Action",
-        ) => OBJECT,
-        Some("DynamicString") => STRING | OBJECT,
-        Some("DynamicNumber") => NUMBER | OBJECT,
-        Some("DynamicBoolean") => BOOLEAN | OBJECT,
-        _ => ALL,
-    };
+    let common = WireType::of(schema).map_or(ALL, WireType::kinds);
     let values = schema["enum"].as_array().map_or(ALL, |values| {
         values.iter().fold(0, |kinds, value| {
             kinds
@@ -96,10 +182,11 @@ pub(super) type Branch<'a> = (&'a Value, Constraints<'a>);
 pub(super) enum Position<'a> {
     Item,
     Property(&'a str),
-    Extra,
+    Extra(&'a Value),
 }
 
 pub(super) struct Constraints<'a> {
+    inherited: Option<WireType>,
     layers: Vec<&'a Value>,
     alternatives: Vec<(&'static str, Rc<[Branch<'a>]>)>,
     nullable: bool,
@@ -135,21 +222,41 @@ impl<'a> Constraints<'a> {
             }
         }
         Self {
+            inherited: None,
             layers,
             alternatives,
             nullable: schemas.iter().all(|s| admits_null(s)),
         }
     }
 
+    fn wire_types(&self) -> impl Iterator<Item = WireType> {
+        self.layers
+            .iter()
+            .filter_map(|s| WireType::of(s))
+            .chain(self.inherited)
+    }
+
     pub(super) fn kinds(&self) -> Kinds {
         let mut kinds = self
             .layers
             .iter()
-            .fold(ALL, |mask, s| mask & layer_kinds(s));
+            .fold(self.inherited.map_or(ALL, WireType::kinds), |mask, s| {
+                mask & layer_kinds(s)
+            });
         for (_, branches) in &self.alternatives {
             kinds &= branches.iter().fold(0, |mask, (_, b)| mask | b.kinds());
         }
         kinds
+    }
+
+    fn child_id(&self) -> bool {
+        self.wire_types()
+            .any(|wire| matches!(wire, WireType::Child))
+            || self.alternatives.iter().any(|(_, branches)| {
+                branches
+                    .iter()
+                    .any(|(_, branch)| branch.kinds() & STRING != 0 && branch.child_id())
+            })
     }
 
     pub(super) fn binding(&self, kinds: Kinds) -> bool {
@@ -158,15 +265,12 @@ impl<'a> Constraints<'a> {
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
         let kind = self.kinds() & inherited;
-        self.layers
-            .iter()
-            .find_map(|s| match s["$ref"].as_str().and_then(common_name) {
-                Some("DataBinding") => Some(Expression::Binding),
-                Some("FunctionCall") => Some(Expression::Call),
-                Some(
-                    "DynamicString" | "DynamicNumber" | "DynamicBoolean" | "DynamicStringList",
-                ) if kind == OBJECT => Some(Expression::BindingOrCall),
-                Some("DynamicValue")
+        self.wire_types()
+            .find_map(|wire| match wire {
+                WireType::Binding => Some(Expression::Binding),
+                WireType::Call => Some(Expression::Call),
+                WireType::Dynamic(_) if kind == OBJECT => Some(Expression::BindingOrCall),
+                WireType::DynamicValue
                     if kind == OBJECT
                         && self.layers.iter().any(|s| {
                             s["required"].as_array().is_some_and(|keys| {
@@ -201,17 +305,9 @@ impl<'a> Constraints<'a> {
 
     fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
-        if let Position::Property(name) = position {
-            for layer in &self.layers {
-                if let Some(common) = layer["$ref"].as_str().and_then(common_name)
-                    && let Some(schema) = common_property(common, name)
-                {
-                    let member = Self::new(&[schema]);
-                    child.layers.extend(member.layers);
-                    child.alternatives.extend(member.alternatives);
-                    child.nullable &= member.nullable;
-                }
-            }
+        child.inherited = self.wire_types().find_map(|wire| wire.child(position));
+        if !matches!(child.inherited, None | Some(WireType::DynamicValue)) {
+            child.nullable = false;
         }
         // A constraint on a named field can be outside the union of the
         // objects defining it. Inspect the projected layers at this position,
@@ -275,21 +371,6 @@ impl<'a> Constraints<'a> {
     }
 }
 
-// Project common object members just as if their schemas were inline.
-fn common_property(common: &str, name: &str) -> Option<&'static Value> {
-    use std::sync::LazyLock;
-    static MEMBERS: LazyLock<Value> = LazyLock::new(|| {
-        json!({
-            "Action":{"functionCall": common_ref("FunctionCall"),
-                "event":{"properties":{"userMessage":common_ref("DynamicString")}}},
-            "CheckRule":{"condition":{"type":"object","anyOf":[common_ref("DataBinding"),common_ref("FunctionCall")]}},
-            "AccessibilityAttributes":{"label":common_ref("DynamicString"),
-                "description":common_ref("DynamicString"),"hidden":common_ref("DynamicBoolean")}
-        })
-    });
-    MEMBERS.get(common)?.get(name)
-}
-
 pub(super) fn child_constraints<'a>(
     layers: &[&'a Value],
     position: Position<'_>,
@@ -301,7 +382,7 @@ pub(super) fn child_constraints<'a>(
                 .get(name)
                 .or_else(|| s.get("additionalProperties").filter(|v| v.is_object())),
             Position::Item => s.get("items"),
-            Position::Extra => s.get("additionalProperties").filter(|v| v.is_object()),
+            Position::Extra(_) => s.get("additionalProperties").filter(|v| v.is_object()),
         })
         .collect()
 }
@@ -369,6 +450,7 @@ impl Type {
                     if s["type"] == "null" {
                         return Ok(Self::Enum(vec![Value::Null]));
                     }
+                    branch.inherited = scope.inherited;
                     branch.layers.extend_from_slice(&scope.layers);
                     // Preserve constraints shared by the other union groups
                     // without materializing combinations of alternatives.
@@ -385,6 +467,10 @@ impl Type {
             return Ok(Self::Union(choices));
         }
         if let Some(values) = schema["enum"].as_array() {
+            // A nullable child may still have a separate enum: [null] branch.
+            if values.iter().any(Value::is_string) && scope.child_id() {
+                bail!("a child ID enum constrains wire IDs, not SDK keys");
+            }
             return Ok(Self::Enum(values.clone()));
         }
         // Object keywords constrain only the object alternatives. A literal
@@ -396,7 +482,8 @@ impl Type {
         let expression = scope.expression(if object_keywords { OBJECT } else { ALL });
         let kind = explicit
             .or_else(|| expression.map(|_| "object"))
-            .or_else(|| scope.layers.iter().find_map(|s| known_type(s)));
+            .or_else(|| scope.layers.iter().find_map(|s| known_type(s)))
+            .or_else(|| (object_keywords && scope.kinds() == OBJECT).then_some("object"));
         match kind {
             Some("string") => Ok(Self::Named(["string", "str", "String"])),
             Some("number" | "integer") => Ok(Self::Named(["number", "float", "f64"])),
@@ -421,21 +508,20 @@ impl Type {
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
+                let declared = |name: &str| {
+                    required.contains(name) || schema["properties"].get(name).is_some()
+                };
+                for &(wire, sdk) in keys {
+                    if declared(wire) && declared(sdk) {
+                        bail!("ambiguous SDK key {sdk}");
+                    }
+                }
                 let mut fields = Vec::new();
                 for (name, value) in schema["properties"].as_object().into_iter().flatten() {
                     let kind = Self::analyze(value, &scope.child(Position::Property(name)))?;
-                    let sdk = sdk_key(name);
-                    if sdk != *name
-                        && (schema["properties"].get(&sdk).is_some()
-                            || schema["required"]
-                                .as_array()
-                                .is_some_and(|keys| keys.iter().any(|key| key == &sdk)))
-                    {
-                        bail!("ambiguous SDK key {sdk}");
-                    }
                     fields.push(Field {
                         required: required.remove(name.as_str()),
-                        name: sdk,
+                        name: sdk_key(name),
                         kind: Some(kind),
                     });
                 }
@@ -449,7 +535,10 @@ impl Type {
                 let extra = schema
                     .get("additionalProperties")
                     .filter(|v| v.is_object())
-                    .map(|v| Self::analyze(v, &scope.child(Position::Extra)).map(Box::new))
+                    .map(|v| {
+                        Self::analyze(v, &scope.child(Position::Extra(&schema["properties"])))
+                            .map(Box::new)
+                    })
                     .transpose()?;
                 let record = Self::Object(fields, extra);
                 if explicit.is_some() || expression.is_none() {

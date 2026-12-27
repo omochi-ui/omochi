@@ -1029,18 +1029,6 @@ fn typescript_type_symbols(kind: &str) -> BTreeSet<String> {
     }
     symbols
 }
-// Only symbolic references assign a wire role. Annotations and arbitrary JSON are opaque.
-fn wire_role(schema: &Value) -> Option<&'static str> {
-    match schema["$ref"].as_str().and_then(common_name) {
-        Some("ChildList") => Some("children"),
-        Some("ComponentId" | "Child") => Some("child"),
-        Some(
-            "DynamicValue" | "DynamicString" | "DynamicNumber" | "DynamicBoolean"
-            | "DynamicStringList" | "FunctionCall" | "DataBinding",
-        ) => Some("expression"),
-        _ => None,
-    }
-}
 
 // A name supplied only by ComponentCommon or Checkable is an envelope
 // attribute. Preserve names declared by the component itself as data.
@@ -1239,23 +1227,8 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     let mut extras = Vec::new();
     for schema in layers {
         validate_wire_positions(schema, path)?;
-        if let Some(role) = wire_role(schema) {
-            add_site(out, path.into(), role)?;
-        }
-        match schema["$ref"].as_str().and_then(common_name) {
-            Some("Action") => {
-                add_site(out, format!("{path}.functionCall"), "expression")?;
-                add_site(out, format!("{path}.event"), "literal")?;
-                add_site(out, format!("{path}.event.userMessage"), "expression")?;
-                add_site(out, format!("{path}.event.context"), "fields")?;
-            }
-            Some("CheckRule") => add_site(out, format!("{path}.condition"), "expression")?,
-            Some("AccessibilityAttributes") => {
-                for field in ["label", "description", "hidden"] {
-                    add_site(out, format!("{path}.{field}"), "expression")?;
-                }
-            }
-            _ => {}
+        if let Some(wire) = analysis::WireType::of(schema) {
+            wire.sites(path, out)?;
         }
         if let Some(extra) = schema.get("additionalProperties").filter(|v| v.is_object()) {
             extras.push(extra);
@@ -1266,9 +1239,6 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
         if let Some(item) = schema.get("items") {
             items.push(item);
         }
-    }
-    if out.get(path) == Some(&"child") && layers.iter().any(|s| s.get("enum").is_some()) {
-        bail!("{path}: a child ID enum constrains wire IDs, not SDK keys");
     }
     if !items.is_empty() {
         path_sites(&items, &format!("{path}.*"), out)?;
@@ -1589,6 +1559,7 @@ pub fn generate(options: Options) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn common_ref(name: &str) -> Value {
     json!({"$ref":format!("{COMMON_1}#/$defs/{name}")})
 }
@@ -1870,6 +1841,22 @@ mod tests {
                 json!({"allOf":[common_ref("ComponentId"),{"enum":["x61"]}]}),
                 "wire IDs",
             ),
+            (
+                json!({"allOf":[common_ref("ChildList"),{"type":"array","items":{"enum":["x61"]}}]}),
+                "wire IDs",
+            ),
+            (
+                json!({"allOf":[common_ref("ChildList"),{"type":"object","properties":{"componentId":{"enum":["x61"]}}}]}),
+                "wire IDs",
+            ),
+            (
+                json!({"allOf":[common_ref("ChildList"),{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":{"enum":["x61"]}}]}),
+                "wire IDs",
+            ),
+            (
+                json!({"allOf":[common_ref("DataBinding"),{"required":["path","@path"]}]}),
+                "ambiguous SDK key",
+            ),
         ] {
             assert!(analyze(schema).err().unwrap().to_string().contains(reason));
         }
@@ -1878,6 +1865,10 @@ mod tests {
             (
                 json!({"allOf":[binding,{"type":"object","additionalProperties":{"type":"boolean"},"properties":{"@path":{"anyOf":[{"enum":["/a"]},{"enum":["/b"]}]}}}]}),
                 r#""path"?: "/a" | "/b""#,
+            ),
+            (
+                json!({"allOf":[common_ref("ChildList"),{"type":"object","properties":{"componentId":{"type":"string"},"path":{"enum":["/rows"]}}}]}),
+                r#""path"?: "/rows""#,
             ),
             (
                 json!({"allOf":[common_ref("Action"),{"type":"object","properties":{"functionCall":{"type":"object","required":["@call"]}}}]}),
@@ -1890,6 +1881,29 @@ mod tests {
         ] {
             let output = analyze(schema).unwrap().kind.render(Language::Ts);
             assert!(output.contains(expected), "{output}");
+        }
+    }
+
+    #[test]
+    fn nested_expression_constraints_follow_the_encoder() {
+        let binding =
+            json!({"type":"object","required":["@path"],"properties":{"@path":{"enum":["/x"]}}});
+        let fields = json!({"type":"object","properties":{
+            "input": binding,
+            "summary": {"type":"object","required":["@call"],"properties":{"@call":{"enum":["summarize"]}}}
+        }});
+        for (common, props) in [
+            ("Action", json!({"event":{"properties":{"context":fields}}})),
+            ("FunctionCall", json!({"args":fields})),
+        ] {
+            let schema = json!({"allOf":[common_ref(common),{"type":"object","properties":props}]});
+            let property = Property::analyze("item".into(), schema, false, false).unwrap();
+            let output = property.kind.render(Language::Ts);
+            assert!(output.contains(r#""input"?: { "path": "/x" }"#), "{output}");
+            assert!(
+                output.contains(r#""summary"?: { "call": "summarize" }"#),
+                "{output}"
+            );
         }
     }
 
