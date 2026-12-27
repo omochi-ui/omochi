@@ -1145,14 +1145,12 @@ fn select_conversions<'a>(
     keyword: &str,
     path: &str,
     layers: &[&'a Value],
-    kind: Option<&str>,
+    kind: analysis::Kinds,
 ) -> Result<Option<Vec<&'a Value>>> {
     let alternatives = alternatives
         .iter()
-        .filter(|(_, scope)| scope.applies_to(kind));
-    let binding = alternatives
-        .clone()
-        .any(|(branch, _)| branch["$ref"].as_str().and_then(common_name) == Some("DataBinding"));
+        .filter(|(_, scope)| scope.kinds() & kind != 0);
+    let binding = alternatives.clone().any(|(_, scope)| scope.binding(kind));
     let mut literal_string = false;
     let mut candidates = Vec::new();
     for (branch, scope) in alternatives {
@@ -1214,7 +1212,7 @@ fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
 }
 
 fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
-    let layers = Constraints::new(schemas).conversions(path, Vec::new(), None)?;
+    let layers = Constraints::new(schemas).conversions(path, Vec::new(), analysis::ALL)?;
     layer_sites(&layers, path, out)
 }
 
@@ -1729,18 +1727,15 @@ mod tests {
                 json!([object, {"type":"boolean"}, array]),
                 json!([{"enum":[true, false]}, array, object]),
             ] {
-                let m = model(
-                    json!({"components":{"Card":{"properties":{"value":{keyword:branches}}}}}),
-                    None,
-                    String::new(),
-                )
-                .unwrap();
-                for lang in [Language::Ts, Language::Py, Language::Rs] {
-                    let code = render(&m, lang).unwrap();
-                    assert!(code.contains(r#""value.*", "child""#), "{code}");
-                    assert!(code.contains(r#""value.componentId", "child""#), "{code}");
-                    assert!(!code.contains(r#""value.path", "child""#), "{code}");
-                }
+                let mut sites = Sites::new();
+                wire_sites(&json!({keyword:branches}), "value", &mut sites).unwrap();
+                assert_eq!(
+                    sites,
+                    Sites::from([
+                        ("value.*".into(), "child"),
+                        ("value.componentId".into(), "child")
+                    ])
+                );
             }
             let ambiguous =
                 json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
@@ -1751,11 +1746,32 @@ mod tests {
     }
 
     #[test]
+    fn disjoint_branches_do_not_affect_types_or_conversions() {
+        let child = common_ref("ComponentId");
+        let array = json!({"type":"array","items":child});
+        for other in [
+            json!({"type":"string","allOf":[child]}),
+            child,
+            json!({"enum":["a"]}),
+        ] {
+            let schema = json!({"type":"array","anyOf":[array,other]});
+            let mut sites = Sites::new();
+            wire_sites(&schema, "value", &mut sites).unwrap();
+            assert_eq!(sites, Sites::from([("value.*".into(), "child")]));
+            assert!(!ty(&schema, Language::Ts).unwrap().contains('|'));
+        }
+    }
+
+    #[test]
     fn binding_unions_can_share_conversion_only_with_expression_records() {
         let value = common_ref("DynamicString");
         let binding = common_ref("DataBinding");
         let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":false});
-        for pair in [json!([binding, record]), json!([record, binding])] {
+        for pair in [
+            json!([binding, record]),
+            json!([record, binding]),
+            json!([record, {"allOf":[binding]}]),
+        ] {
             let mut sites = Sites::new();
             wire_sites(&json!({"oneOf":pair}), "name", &mut sites).unwrap();
             assert_eq!(sites, Sites::from([("name".into(), "expression")]));
@@ -2420,7 +2436,7 @@ mod tests {
                 Language::Ts
             )
             .unwrap(),
-            r#"(string | number) & "allowed""#
+            r#"string & "allowed""#
         );
         assert_eq!(
             ty(
