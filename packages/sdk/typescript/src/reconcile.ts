@@ -18,12 +18,13 @@ import type {
 
 // Keep possible writes, never the user's values. A sparse write to index n
 // mounts rows [length, n) with the same relative template fields.
-type Owner = { template: string; base: string; row: string };
+type Owner = { template: string; base: string; row: string; relative: boolean };
 type Template = {
   target: string;
   owners: Owner[];
   template: string;
   base: string;
+  relative: boolean;
 };
 
 interface InputHistory {
@@ -150,8 +151,11 @@ function inputPaths(
   const pending: [string, string, Owner[]][] = [['root', '', []]];
   let occurrences = 0;
 
-  function mount({ target, owners, template, base }: Template, row: string) {
-    pending.push([target, row, [...owners, { template, base, row }]]);
+  function mount(
+    { target, owners, template, base, relative }: Template,
+    row: string,
+  ) {
+    pending.push([target, row, [...owners, { template, base, row, relative }]]);
   }
   function visitRow(edge: Template, row: string) {
     paths.add(row);
@@ -203,23 +207,29 @@ function inputPaths(
         history.owners.set(bound, chains);
       }
       if (history && !scope.binding.startsWith('/')) {
-        const row = arrayRow(base);
-        if (row) {
-          const rows = lookup(data, row.collection);
-          const start = Array.isArray(rows)
-            ? rows.length
-            : rows == null
-              ? 0
-              : row.index;
-          if (row.index > start) {
-            const suffix = bound.slice(base.length);
-            const fields =
-              history.ranges.get(row.collection) ??
-              new Map<string, Set<number>>();
-            const ends = fields.get(suffix) ?? new Set<number>();
-            fields.set(suffix, ends.add(row.index));
-            history.ranges.set(row.collection, fields);
+        // A relative nested binding also exists at every enclosing gap.
+        // An absolute collection starts a new path, but retains its owners.
+        for (let i = owners.length - 1; i >= 0; i--) {
+          const owner = owners[i]!;
+          const row = arrayRow(owner.row);
+          if (row) {
+            const rows = lookup(data, row.collection);
+            const start = Array.isArray(rows)
+              ? rows.length
+              : rows == null
+                ? 0
+                : row.index;
+            if (row.index > start) {
+              const suffix = bound.slice(owner.row.length);
+              const fields =
+                history.ranges.get(row.collection) ??
+                new Map<string, Set<number>>();
+              const ends = fields.get(suffix) ?? new Set<number>();
+              fields.set(suffix, ends.add(row.index));
+              history.ranges.set(row.collection, fields);
+            }
           }
+          if (!owner.relative) break;
         }
       }
       // A picker can populate an empty collection. Visit one representative.
@@ -241,7 +251,13 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
-      const edge = { target, owners, template: id, base };
+      const edge = {
+        target,
+        owners,
+        template: id,
+        base,
+        relative: !path.startsWith('/'),
+      };
       // Local rows are client-owned. A single representative preserves
       // absolute bindings without guessing their current count.
       if (prefix === '/$local' || prefix.startsWith('/$local/')) {
@@ -344,11 +360,15 @@ function protectInputs(
   const parents = new Set<string>();
   function protectOwners(path: string, source?: string) {
     for (const chain of inputs.owners.get(path)?.values() ?? []) {
-      if (source !== undefined && chain.at(-1)?.row !== source) continue;
+      const endpoint =
+        source === undefined
+          ? chain.length
+          : chain.findIndex((owner) => owner.row === source);
+      if (endpoint < 0) continue;
       if (chain.some(rebound))
         throw new DeclarationError('replacement would rebind an input');
       // The addressed gap replaces the endpoint row. Keep outer owners.
-      for (const { row } of source === undefined ? chain : chain.slice(0, -1)) {
+      for (const { row } of chain.slice(0, endpoint)) {
         parents.add(row);
         for (const parent of ancestorsOf(row)) parents.add(parent);
       }
@@ -414,13 +434,22 @@ function protectInputs(
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
   pruneOwners(inputs, rebound);
   // Hidden inputs do not forbid a record change. For surviving records,
-  // still split equal-length arrays so sibling writes leave edits intact.
-  function keepRows(path: string) {
+  // prefer sibling writes wherever the new container can be built from leaves.
+  function keepContainers(path: string) {
     for (const row of [...ancestorsOf(path), path]) {
       const collection = row.slice(0, row.lastIndexOf('/'));
       const old = lookup(previous.data, collection);
-      if (!Array.isArray(old)) continue;
       const next = lookup(data, collection);
+      if (
+        old == null &&
+        object(next) &&
+        rowId(next) === undefined &&
+        !indexedBelow(row, collection) &&
+        !requiresReplacement({}, next) &&
+        Object.keys(next).some((key) => !isArrayIndex(key))
+      )
+        parents.add(collection);
+      if (!Array.isArray(old)) continue;
       if (
         Array.isArray(next) &&
         next.length === old.length &&
@@ -438,9 +467,9 @@ function protectInputs(
       !equal(lookup(previous.data, path), lookup(data, path))
     )
       continue;
-    keepRows(path);
+    keepContainers(path);
     for (const chain of inputs.owners.get(path)?.values() ?? [])
-      for (const owner of chain) keepRows(owner.row);
+      for (const owner of chain) keepContainers(owner.row);
   }
   return { parents, inputs };
 }
@@ -502,6 +531,14 @@ function finishInputs(
       for (let i = 0; i < ends.size; i++) charge(suffix);
 }
 
+// A null patch deletes a field. Empty keys cannot be addressed by a pointer.
+function requiresReplacement(left: JsonObject, right: JsonObject) {
+  return (
+    !equal(left[''], right['']) ||
+    Object.keys(right).some((key) => right[key] === null && left[key] !== null)
+  );
+}
+
 function dataDiff(
   before: JsonValue | undefined,
   after: JsonValue,
@@ -539,16 +576,9 @@ function dataDiff(
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
     const right = after;
-    // A null patch deletes a field. Keep nullable fields by replacing only
-    // their server-owned parent, never the root containing client drafts.
     if (
       path &&
-      // Unchanged input declarations can have different live values. Keep
-      // leaf patches here so the wire codec rejects unrepresentable edits.
-      (!equal(left[''], right['']) ||
-        Object.keys(right).some(
-          (key) => right[key] === null && left[key] !== null,
-        )) &&
+      requiresReplacement(left, right) &&
       !protectedParents.has(path)
     )
       return [{ path, value: clone(right) }];

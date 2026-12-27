@@ -207,6 +207,11 @@ row. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
 because the protocol has no per-edit acknowledgement.
 
+In data-model.json and draft-delivery.json, a string in `root`, `viaRoot`,
+`afterRoot` or `unsafeRoot` names a reusable SDK declaration in
+[draft-views.json](fixtures/a2ui-v1/draft-views.json). Wire messages and
+expected values stay explicit in each case.
+
 In fixtures/a2ui-v1/draft-state.json, initial and confirmed are server-only
 models, edit is local, server is an update body without surfaceId, display
 is the visible model and input is the expected Save payload for @path "/"
@@ -260,6 +265,15 @@ local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily
 collapse distinct anonymous rows, and reject unsafe transitions before
 committing any declaration or history.
+
+For each array, reject final collisions involving changed rows before
+scheduling. Retry a blocked write when its own row changes or a conflicting
+identity is released. If all remaining writes are blocked, resume at the
+latest choice involving a blocked row or a holder of its target. Only
+speculative candidate checks after a deadlock count against the limit of
+100,000 per array. Group width, normal dependency chains and the retained
+prefix do not consume this budget. Report exhaustion separately from a
+proven collision and leave the previous declaration and history intact.
 
 In fixtures/a2ui-v1/draft-ownership.json start a fresh surface per case.
 Edit and click use zero-based occurrences of component IDs. Apply server

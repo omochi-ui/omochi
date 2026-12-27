@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
-from .snapshot import _is_array_index
+from .snapshot import _clone, _is_array_index
 from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
@@ -25,6 +25,7 @@ class _Owner(NamedTuple):
     template: str
     base: str
     row: str
+    relative: bool
 
 
 _Chain = tuple[_Owner, ...]
@@ -35,12 +36,13 @@ class _Template(NamedTuple):
     owners: _Chain
     template: str
     base: str
+    relative: bool
 
     def occurrence(self, row: str) -> tuple[str, str, _Chain]:
         return (
             self.target,
             row,
-            self.owners + (_Owner(self.template, self.base, row),),
+            self.owners + (_Owner(self.template, self.base, row, self.relative),),
         )
 
 
@@ -185,24 +187,26 @@ def _bindings(
             paths.add(binding)
             if history is not None:
                 history.owners.setdefault(binding, set()).add(owners)
-            if (
-                history is not None
-                and not scope.binding.startswith("/")
-                and (position := _array_row(base))
-            ):
-                collection, index = position
-                rows = _lookup(data, collection)
-                start = (
-                    len(rows)
-                    if isinstance(rows, (list, tuple))
-                    else 0
-                    if rows in (..., None)
-                    else index
-                )
-                if index > start:
-                    suffix = binding[len(base) :]
-                    fields = history.ranges.setdefault(collection, {})
-                    fields.setdefault(suffix, set()).add(index)
+                # Relative descendants mount in every enclosing gap, up to
+                # the first absolutely bound collection.
+                if not scope.binding.startswith("/"):
+                    for owner in reversed(owners):
+                        if position := _array_row(owner.row):
+                            collection, index = position
+                            rows = _lookup(data, collection)
+                            start = (
+                                len(rows)
+                                if isinstance(rows, (list, tuple))
+                                else 0
+                                if rows in (..., None)
+                                else index
+                            )
+                            if index > start:
+                                suffix = binding[len(owner.row) :]
+                                fields = history.ranges.setdefault(collection, {})
+                                fields.setdefault(suffix, set()).add(index)
+                        if not owner.relative:
+                            break
             if component["component"] == "ChoicePicker":
                 # A picker can populate an empty collection. Visit one representative.
                 mark_row(binding, binding + "/0")
@@ -224,7 +228,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            edge = _Template(target, owners, key, base)
+            edge = _Template(target, owners, key, base, not path.startswith("/"))
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
@@ -358,12 +362,18 @@ def _protect_inputs(
 
     def protect_owners(path: str, source: str | None = None) -> None:
         for chain in inputs.owners.get(path, ()):
-            if source is not None and (not chain or chain[-1].row != source):
-                continue
+            outer = chain
+            if source is not None:
+                endpoint = next(
+                    (i for i, owner in enumerate(chain) if owner.row == source), None
+                )
+                if endpoint is None:
+                    continue
+                outer = chain[:endpoint]
             if any(map(rebound, chain)):
                 raise DeclarationError("replacement would rebind an input")
             # The addressed gap replaces the endpoint row. Keep outer owners.
-            for owner in chain if source is None else chain[:-1]:
+            for owner in outer:
                 parents.add(owner.row)
                 parents.update(_ancestors(owner.row))
 
@@ -385,14 +395,23 @@ def _protect_inputs(
     inputs.prune_owners(rebound)
 
     # Hidden inputs do not forbid a record change. For surviving records,
-    # still split equal-length arrays so sibling writes leave edits intact.
-    def keep_rows(path: str) -> None:
+    # prefer sibling writes wherever the new container can be built from leaves.
+    def keep_containers(path: str) -> None:
         for row in (*_ancestors(path), path):
             collection = row.rpartition("/")[0]
             old = _lookup(previous.data, collection)
+            new = _lookup(data, collection)
+            if (
+                old in (..., None)
+                and isinstance(new, dict)
+                and row_id(new) is ...
+                and not _indexed_below(row, collection)
+                and not _requires_replacement({}, new)
+                and any(not _is_array_index(key) for key in new)
+            ):
+                parents.add(collection)
             if not isinstance(old, (list, tuple)):
                 continue
-            new = _lookup(data, collection)
             if (
                 isinstance(new, (list, tuple))
                 and len(old) == len(new)
@@ -404,10 +423,10 @@ def _protect_inputs(
 
     for path in inputs.paths - protected:
         if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
-            keep_rows(path)
+            keep_containers(path)
             for chain in inputs.owners.get(path, ()):
                 for owner in chain:
-                    keep_rows(owner.row)
+                    keep_containers(owner.row)
     return _InputProtection(parents, inputs)
 
 
@@ -441,13 +460,24 @@ def _finish_inputs(
         for chain in chains:
             for owner in chain:
                 count += 3
-                size += sum(len(part.encode()) for part in owner)
+                size += sum(
+                    len(part.encode())
+                    for part in (owner.template, owner.base, owner.row)
+                )
     for fields in inputs.ranges.values():
         for suffix, ends in fields.items():
             count += len(ends)
             size += len(suffix.encode()) * len(ends)
     if count > 100000 or size > 4 * 1024 * 1024:
         raise DeclarationError("draft history limit exceeded")
+
+
+def _requires_replacement(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    # Null deletes a field. Empty keys cannot be addressed by a pointer.
+    return not _json_equal(before.get("", ...), after.get("", ...)) or any(
+        value is None and before.get(key, ...) is not None
+        for key, value in after.items()
+    )
 
 
 def _data_diff(
@@ -478,19 +508,7 @@ def _data_diff(
     if creating:
         before = {}
     if isinstance(before, dict) and isinstance(after, dict):
-        if (
-            path
-            # Replacing unchanged inputs would overwrite client-side edits.
-            # Fall through to leaf patches and reject unrepresentable values.
-            and (
-                not _json_equal(before.get("", ...), after.get("", ...))
-                or any(
-                    value is None and (key not in before or before[key] is not None)
-                    for key, value in after.items()
-                )
-            )
-            and path not in protected
-        ):
+        if path and _requires_replacement(before, after) and path not in protected:
             return [(path, True, deepcopy(after))]
         changes: list[tuple[str, bool, Any]] = []
         keys = sorted(before.keys() | after.keys())
@@ -535,6 +553,11 @@ class Reconciler:
 
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
+        # Validate before equality comparisons: Decimal("1") == 1 in Python.
+        try:
+            data = _clone(declaration.data, 3, finite=True)
+        except ValueError as exc:
+            raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
         components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
         previous = self._surfaces.get(surface_id)
@@ -546,7 +569,7 @@ class Reconciler:
             previous = None
 
         if previous is None:
-            initial_data = deepcopy(declaration.data)
+            initial_data = deepcopy(data)
             initial_data["$local"] = {
                 key: deepcopy(value["initial"])
                 for key, value in declaration.locals.items()
@@ -559,9 +582,7 @@ class Reconciler:
                 ]
             )
         else:
-            if self._version == "1.0" and not _json_equal(
-                previous.data.get("", ...), declaration.data.get("", ...)
-            ):
+            if not _json_equal(previous.data.get("", ...), data.get("", ...)):
                 raise DeclarationError("cannot patch the empty root key")
             changed = [
                 value
@@ -570,9 +591,9 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            protection = _protect_inputs(previous, components, scopes, declaration.data)
+            protection = _protect_inputs(previous, components, scopes, data)
             protected = protection.parents
-            changes = _data_diff(previous.data, declaration.data, protected)
+            changes = _data_diff(previous.data, data, protected)
             _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
@@ -604,7 +625,7 @@ class Reconciler:
             components=components,
             scopes=scopes,
             inputs=protection.inputs,
-            data=deepcopy(declaration.data),
+            data=data,
             locals=deepcopy(declaration.locals),
         )
         return messages

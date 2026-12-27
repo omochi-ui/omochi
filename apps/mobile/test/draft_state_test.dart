@@ -128,7 +128,8 @@ void main() {
               row: row,
             ),
         ],
-        requires: {?requires},
+        dependencies: requires == null ? {} : {requires: requires},
+        incomplete: false,
         size: 1,
       );
       final plan = state.restore({

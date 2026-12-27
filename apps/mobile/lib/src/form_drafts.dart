@@ -12,7 +12,7 @@ typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 
 typedef FormUpdate = ({
   Json data,
-  Set<String> ambiguous,
+  Set<String> invalidated,
   void Function() commit,
 });
 typedef DraftRow = ({bool snapshot, String identity});
@@ -40,28 +40,20 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
-// A live picker can follow a stable ID at the same position. Keep the
-// full row for duplicate IDs and whenever a connection is interrupted.
-bool _uniqueId(Object? parent, Object? key) {
-  if (key is! num && key is! String) return false;
-  if (parent is! List) return true;
-  return parent.where((row) => row is Map && row['id'] == key).take(2).length ==
-      1;
-}
-
+// During live updates the server explicitly invalidates replaced or
+// ambiguous rows. Only a reconnect needs a complete row snapshot.
 DraftBinding draftBinding(
   core.DataModel model,
   String base,
   String path, {
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
-  DraftBinding? opened,
 }) {
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   var size = 0;
-  final id = model.get('/id');
-  if (id is num || id is String) {
+  final id = recordId(model.get('/id'));
+  if (id != null) {
     final identity = jsonEncode([false, id]);
     size += identity.length;
     if (size <= 32768) rows['/'] = (snapshot: false, identity: identity);
@@ -76,19 +68,17 @@ DraftBinding draftBinding(
       prefix = '$prefix/$segment';
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      final key = row is Map && prefix != r'/$local' ? row['id'] : null;
+      final key = row is Map && prefix != r'/$local'
+          ? recordId(row['id'])
+          : null;
       final template = owned.contains(prefix);
       if (template && !model.hasPath(prefix)) {
         return (rows: null, present: present);
       }
-      if (parent is! List && !template && key is! num && key is! String) {
+      if (parent is! List && !template && key == null) {
         continue;
       }
-      final snapshot =
-          (parent is List || template) &&
-          (snapshots != null ||
-              opened?.rows?[prefix]?.snapshot == true ||
-              !_uniqueId(parent, key));
+      final snapshot = (parent is List || template) && snapshots != null;
       if (size > 32768) continue;
       final shared = snapshot ? snapshots : null;
       final captured =
@@ -170,14 +160,26 @@ class FormDrafts {
         _active[id] ?? _LiveForm(_form(surface), DraftState(model.get('/')));
     final picker = component.type == 'ChoicePicker';
     final options = picker ? _options(component) : null;
-    final plan = active.state.edit(model, path, value, (
-      base: base,
-      component: component.id,
-      options: options,
-      eligible:
-          (!picker || options != null) &&
-          _matches(component.properties['value'], base, path),
-    ), owners: owners);
+    final plan = active.state.edit(
+      model,
+      path,
+      value,
+      (
+        base: base,
+        component: component.id,
+        options: options,
+        eligible:
+            (!picker || options != null) &&
+            _matches(component.properties['value'], base, path),
+      ),
+      owners: owners,
+      incomplete:
+          component.type == 'TextField' &&
+          component.properties['variant'] == 'number' &&
+          value is String &&
+          value.isNotEmpty &&
+          !_number.hasMatch(value),
+    );
     // Check the final projection, including any removed owners, before
     // either the live data or the set of edits becomes observable.
     validateExpansion(surface, data: plan.data);
@@ -192,6 +194,10 @@ class FormDrafts {
     });
   }
 
+  // Flutter accepts prefixes like '-' and '1.' while editing a number.
+  static final _number = RegExp(r'^-?(?:\d+|\d*\.\d+)$');
+  bool canSubmit(String id) => _active[id]?.state.complete ?? true;
+
   bool canRead(String id, List<DraftOwner> readers, String path) =>
       _active[id]?.state.canRead(readers, path) ?? true;
 
@@ -205,7 +211,7 @@ class FormDrafts {
     if (active == null || plan == null) return null;
     return (
       data: plan.data,
-      ambiguous: plan.ambiguous,
+      invalidated: plan.invalidated,
       commit: () {
         // A transient cycle in the batch can detach and replace the model.
         currentModel().set('/', plan.data);
@@ -227,7 +233,7 @@ class FormDrafts {
     if (active == null && !hasDraftWatchers(model)) {
       return (
         data: patchedModel(model.get('/'), body),
-        ambiguous: const <String>{},
+        invalidated: const <String>{},
         commit: () {},
       );
     }
@@ -236,7 +242,7 @@ class FormDrafts {
     final plan = state.server(model, body);
     return (
       data: plan.data,
-      ambiguous: plan.ambiguous,
+      invalidated: plan.invalidated,
       commit: () {
         if (active != null) _accept(id, active, plan.state);
       },
@@ -251,7 +257,7 @@ class FormDrafts {
   }
 
   // Build reconnect candidates only at detach, from the final confirmed
-  // record and the disjoint changes still visible to the user.
+  // record and the changes still visible to the user.
   void retract(
     String id,
     core.SurfaceModel surface, {
@@ -377,7 +383,8 @@ class FormDrafts {
     while (result.isNotEmpty) {
       final rejected = <String>{
         for (final entry in result.entries)
-          if (!entry.value.requires.every(result.containsKey)) entry.key,
+          if (!entry.value.dependencies.values.every(result.containsKey))
+            entry.key,
       };
       if (rejected.isEmpty && clocks.isNotEmpty) {
         final candidate = core.DataModel(model);

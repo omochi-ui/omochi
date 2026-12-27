@@ -14,6 +14,7 @@ class _OtherRow implements Exception {}
 ComponentWidgetBuilder nativeButton(
   CatalogImplementation catalog,
   FormRead canRead,
+  bool Function(LayoutNode) canSubmit,
 ) => (context, node, props, buildChild) {
   final owner = node.context!;
   final action = owner.componentModel.properties['action'] as Map?;
@@ -75,7 +76,7 @@ ComponentWidgetBuilder nativeButton(
     }
   }
 
-  final onPressed = props.isValid ? submit : null;
+  final onPressed = props.isValid && canSubmit(node) ? submit : null;
   return switch (props.string('variant')) {
     'primary' => FilledButton(onPressed: onPressed, child: label),
     'borderless' => TextButton(onPressed: onPressed, child: label),

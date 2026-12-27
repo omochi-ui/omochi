@@ -7,6 +7,7 @@ from collections.abc import Container
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 from ._xid import IDENTIFIER
@@ -359,12 +360,18 @@ class IndexScope:
 
 
 def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
-    # An ordinary child ID can alias a template node. Follow all paths
-    # from root that never cross a template edge, visiting each ID once.
-    for scope in scopes.values():
-        for ref in (*scope.children, *(key for key, _ in scope.templates)):
-            if ref not in scopes:
-                raise DeclarationError("undefined child reference " + ref)
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for key, scope in scopes.items():
+        graph.add(key, *scope.children, *(child for child, _ in scope.templates))
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise DeclarationError("cyclic child reference") from exc
+    # References without definitions have no dependencies of their own.
+    for key in graph.get_ready():
+        if key not in scopes:
+            raise DeclarationError("undefined child reference " + key)
+    # Only ordinary child paths from root lack a template index.
     pending = ["root"]
     visited: set[str] = set()
     while pending:
@@ -384,10 +391,18 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
 
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
-        if value.get("@call") == "@index":
-            scope.uses_index = True
-        if "@call" in value and value.get("catalogId", catalog) != catalog:
-            raise DeclarationError("function catalog mismatch")
+        if "@call" in value:
+            if value.get("catalogId", catalog) != catalog:
+                raise DeclarationError("function catalog mismatch")
+            if value["@call"] == "@index" and "catalogId" not in value:
+                scope.uses_index = True
+            elif not IDENTIFIER.fullmatch(value["@call"]):
+                raise DeclarationError("invalid function name")
+            if any(
+                not isinstance(k, str) or not IDENTIFIER.fullmatch(k)
+                for k in value.get("args", {})
+            ):
+                raise DeclarationError("invalid argument name")
         if catalog == BASIC_V1 and value.get("@call") == "regex":
             args = value.get("args")
             if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
@@ -446,7 +461,12 @@ def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
     return (".",) if path == "." else (".", *parts)
 
 
-def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> bool:
+def _non_condition_call(
+    condition: dict[str, Any],
+    *,
+    at_root: bool = False,
+    collections: Container[tuple[str, ...]] = (),
+) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
 
@@ -455,7 +475,8 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
     paths: Counter[tuple[str, ...]] = Counter()
-    valid_path = None
+    reads: set[tuple[str, ...]] = set()
+    valid = None
     extension = False
     while pending:
         item = pending.pop()
@@ -482,20 +503,23 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
                 key = wire[1:] if wire.startswith("@@") else wire
                 if key in keys or (key == "valid" and not _can_be_boolean(value)):
                     return True
-                if key == "valid" and isinstance(value, dict):
-                    valid_path = value.get("@path")
+                if isinstance(value, dict) and isinstance(
+                    path := value.get("@path"), str
+                ):
+                    read = _merge_path(path, at_root)
+                    reads.add(read)
+                    if key == "valid":
+                        if path.startswith("/") and read in collections:
+                            return True
+                        valid = read
                 keys.add(key)
-    valid = _merge_path(valid_path, at_root) if isinstance(valid_path, str) else None
     if valid == ("/",) or valid in paths:
         return True
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}
     lengths = {len(path) for path in paths}
-    sources = list(paths)
-    if valid is not None:
-        sources.append(valid)
-    for source in sources:
+    for source in paths.keys() | reads:
         if (
             valid is not None
             and len(source) > len(valid)
@@ -511,7 +535,7 @@ def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> 
             key = source[i]
             if (
                 paths[parent] > 1
-                or key == "valid"
+                or (key == "valid" and (source in paths or len(source) > i + 1))
                 or key in keys
                 or forced.setdefault(key, parent) != parent
             ):

@@ -93,18 +93,29 @@ struct Plan<'a> {
     rows: Vec<Value>,
     protected: Vec<bool>,
     paths: &'a BTreeSet<String>,
-    active: Vec<usize>,
     occupied: HashMap<Value, (usize, usize)>,
     changes: &'a [Change],
     ops: Vec<Operation>,
-    done: Vec<bool>,
-    order: Vec<usize>,
+    remaining: usize,
 }
 
 #[derive(Default)]
 struct Waiting {
-    by_identity: HashMap<Value, Vec<usize>>,
-    by_row: HashMap<usize, Vec<usize>>,
+    by_identity: HashMap<Value, usize>,
+    by_row: HashMap<usize, usize>,
+}
+
+impl Waiting {
+    fn defer(&mut self, index: usize, target: Option<Value>, pos: usize) {
+        let earliest = |p: &mut usize| *p = pos.min(*p);
+        self.by_row.entry(index).and_modify(earliest).or_insert(pos);
+        if let Some(key) = target {
+            self.by_identity
+                .entry(key)
+                .and_modify(earliest)
+                .or_insert(pos);
+        }
+    }
 }
 
 impl Plan<'_> {
@@ -129,132 +140,98 @@ impl Plan<'_> {
         self.register(index);
         prior
     }
-    fn advance(&mut self, i: usize, waiting: Option<&mut Waiting>) -> Option<Value> {
-        let op = &self.ops[i];
-        let index = op.index;
-        let Some(value) = apply(&self.rows[index], op, &self.changes[i]).filter(|value| {
-            !op.nested
-                .iter()
-                .any(|array| array.collision(&self.rows[index], value, self.paths))
-        }) else {
-            if let Some(queue) = waiting {
-                queue.by_row.entry(index).or_default().push(i);
-            }
-            return None;
-        };
-        if value != self.rows[index]
-            && self
-                .occupied
-                .get(&value)
-                .is_some_and(|(_, kept)| self.protected[index] || *kept > 0)
-        {
-            if let Some(queue) = waiting {
-                queue.by_identity.entry(value).or_default().push(i);
-            }
-            return None;
-        }
-        self.done[i] = true;
-        self.order.push(i);
-        Some(self.replace(index, value))
+    fn collides(&self, index: usize, value: &Value) -> bool {
+        self.occupied
+            .get(value)
+            .is_some_and(|(_, kept)| self.protected[index] || *kept > 0)
     }
-    // Retry writes on the same row and those waiting for its old identity.
-    // Limit total work rather than the length of a dependency chain.
-    fn schedule(&mut self) -> Waiting {
+    fn schedule(&mut self, active: &[usize], before: &[Value]) -> Result<Vec<usize>> {
         let mut waiting = Waiting::default();
-        let mut queue: std::collections::VecDeque<_> = self
-            .active
-            .iter()
-            .copied()
-            .filter(|&i| !self.done[i])
-            .collect();
-        for _ in 0..self.active.len() * 32 {
-            let Some(i) = queue.pop_front() else { break };
-            if let Some(old) = self.advance(i, Some(&mut waiting)) {
-                if let Some(ready) = waiting.by_row.remove(&self.ops[i].index) {
-                    queue.extend(ready);
+        let mut done = vec![false; active.len()];
+        let mut order: Vec<usize> = Vec::new();
+        let (mut cursor, mut retry, mut searching) = (0, false, false);
+        while order.len() != active.len() {
+            if cursor < active.len() {
+                let pos = cursor;
+                cursor += 1;
+                if done[pos] {
+                    continue;
                 }
-                if let Some(ready) = waiting.by_identity.remove(&old) {
-                    queue.extend(ready);
+                if searching {
+                    self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
+                        Error::Declaration("row ordering work limit exceeded".into())
+                    })?;
+                }
+                let i = active[pos];
+                let op = &self.ops[i];
+                let index = op.index;
+                let Some(value) = apply(&self.rows[index], op, &self.changes[i]).filter(|value| {
+                    !op.nested
+                        .iter()
+                        .any(|array| array.collision(&self.rows[index], value, self.paths))
+                }) else {
+                    waiting.defer(index, None, pos);
+                    continue;
+                };
+                if value != self.rows[index] && self.collides(index, &value) {
+                    waiting.defer(index, Some(value), pos);
+                    continue;
+                }
+                // Wake the earliest operation depending on this row or its old identity.
+                let old = self.replace(index, value);
+                done[pos] = true;
+                order.push(pos);
+                cursor = cursor
+                    .min(waiting.by_row.remove(&index).unwrap_or(cursor))
+                    .min(waiting.by_identity.remove(&old).unwrap_or(cursor));
+                if retry {
+                    cursor = 0;
+                    retry = false;
+                }
+                continue;
+            }
+
+            // A deadlock depends only on blocked rows and the holders of their
+            // targets. Jump back to the last such choice. If alternatives were
+            // exhausted, resume at the preceding choice.
+            let mut restore = HashSet::new();
+            loop {
+                let Some(pos) = order.pop() else {
+                    return Err(Error::Declaration(
+                        "ambiguous intermediate array rows".into(),
+                    ));
+                };
+                done[pos] = false;
+                let index = self.ops[active[pos]].index;
+                restore.insert(index);
+                if retry
+                    || waiting.by_row.contains_key(&index)
+                    || waiting.by_identity.contains_key(&self.rows[index])
+                {
+                    cursor = pos + 1;
+                    break;
                 }
             }
-        }
-        waiting
-    }
-
-    fn retry_conflicts(&mut self, waiting: Waiting, before: &[Value]) {
-        // Backtrack only over blocked rows and the rows holding their targets.
-        let blocked: HashSet<_> = self
-            .active
-            .iter()
-            .filter(|&&i| !self.done[i])
-            .map(|&i| self.ops[i].index)
-            .collect();
-        let conflict: Vec<_> = self
-            .active
-            .iter()
-            .copied()
-            .filter(|&i| {
-                let index = self.ops[i].index;
-                blocked.contains(&index) || waiting.by_identity.contains_key(&self.rows[index])
-            })
-            .collect();
-        if conflict.len() > 10 {
-            return;
-        }
-        let mut restored = HashSet::new();
-        for i in std::mem::take(&mut self.order) {
-            self.done[i] = false;
-            let index = self.ops[i].index;
-            if restored.insert(index) {
+            retry = true;
+            searching = true;
+            waiting = Waiting::default();
+            // Keep the prefix without retaining an entire row per column write.
+            for &index in &restore {
                 let mut row = before[index].clone();
                 normalize(&mut row);
                 self.replace(index, row);
             }
-        }
-        let group = std::mem::replace(&mut self.active, conflict);
-        let found = self.search(0, &mut HashSet::new()) || {
-            // A non-conflicting row can release an identity needed by
-            // the search. Try those writes first as well.
-            let others = group
-                .iter()
-                .copied()
-                .filter(|i| !self.active.contains(i))
-                .collect();
-            let conflict = std::mem::replace(&mut self.active, others);
-            self.schedule();
-            self.active = conflict;
-            self.search(0, &mut HashSet::new())
-        };
-        self.active = group;
-        if found {
-            self.schedule();
-        }
-    }
-
-    // Disjoint leaves make the model depend only on the completed subset.
-    fn search(&mut self, mask: u16, failed: &mut HashSet<u16>) -> bool {
-        if mask.count_ones() as usize == self.active.len() {
-            return true;
-        }
-        if failed.contains(&mask) {
-            return false;
-        }
-        for bit in 0..self.active.len() {
-            let i = self.active[bit];
-            if self.done[i] {
-                continue;
-            }
-            if let Some(old) = self.advance(i, None) {
-                if self.search(mask | (1 << bit), failed) {
-                    return true;
+            for &pos in &order {
+                let i = active[pos];
+                let op = &self.ops[i];
+                if restore.contains(&op.index) {
+                    let value = apply(&self.rows[op.index], op, &self.changes[i])
+                        .expect("validated prefix");
+                    self.replace(op.index, value);
                 }
-                self.done[i] = false;
-                self.order.pop();
-                self.replace(self.ops[i].index, old);
             }
         }
-        failed.insert(mask);
-        false
+        Ok(order.into_iter().map(|pos| active[pos]).collect())
     }
 }
 
@@ -441,40 +418,46 @@ pub(super) fn order_rows(
     let mut plan = Plan {
         rows,
         paths: protected,
-        active: Vec::new(),
         protected: (0..before.len())
             .map(|i| protected.contains(&format!("{path}/{i}")))
             .collect(),
         occupied: HashMap::new(),
         changes: &changes,
         ops,
-        done: vec![false; changes.len()],
-        order: Vec::new(),
+        // Only speculative probes after deadlock spend this budget.
+        remaining: 100_000,
     };
+    // Reordering cannot solve a collision in the final state. Only
+    // collisions involving a changed row matter.
+    let changed: BTreeSet<_> = plan.ops.iter().map(|op| op.index).collect();
     for i in 0..before.len() {
-        plan.register(i);
-    }
-    let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
-    for group in groups {
-        plan.order.clear();
-        plan.active = group;
-        if plan.active.len() <= 10 {
-            plan.search(0, &mut HashSet::new());
-        } else {
-            let waiting = plan.schedule();
-            if plan.order.len() != plan.active.len() {
-                plan.retry_conflicts(waiting, before);
-            }
+        if !changed.contains(&i) {
+            plan.register(i);
         }
-        if plan.order.len() != plan.active.len() {
+    }
+    for &i in &changed {
+        let mut row = after[i].clone();
+        normalize(&mut row);
+        if plan.collides(i, &row) {
             return Err(Error::Declaration(
                 "ambiguous intermediate array rows".into(),
             ));
         }
+        plan.rows[i] = row;
+        plan.register(i);
+    }
+    for i in changed {
+        let mut row = before[i].clone();
+        normalize(&mut row);
+        plan.replace(i, row);
+    }
+    let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
+    for group in groups {
+        let scheduled = plan.schedule(&group, before)?;
         // A stable sort by the greatest prerequisite index merges the
         // available group heads in declaration order.
         let mut rank = 0;
-        for (&slot, &op) in plan.active.iter().zip(&plan.order) {
+        for (&slot, &op) in group.iter().zip(&scheduled) {
             rank = rank.max(op);
             order[slot] = (rank, op);
         }

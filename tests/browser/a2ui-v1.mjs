@@ -348,18 +348,40 @@ try {
     assert.equal(await tab.evaluate(valueAt(edit.index)), display);
   }
 
+  const views = await fixture('draft-views');
+  const delivery = await fixture('draft-delivery');
+  const profile = (await fixture('data-model')).find(
+    (c) => c.name === 'confirm profile',
+  );
+  for (const c of delivery.transitions.filter((c) => c.saveProfile)) {
+    remove();
+    const rec = new Reconciler([], '1.0');
+    const show = (root, data) =>
+      rec.render({ ...declaration, root, data }).forEach(send);
+    show(profile.root, c.before);
+    await waitFor("document.querySelector('input')?.value === ''");
+    await enter(0, 'Edited');
+    show({ key: 'root', component: 'Text', props: { text: 'Loading' } }, c.via);
+    await waitFor("document.body.innerText.includes('Loading')");
+    show(views[profile.afterRoot], c.retry);
+    await waitFor("document.querySelector('button')?.innerText === 'Save'");
+    const first = sent.length;
+    await tab.evaluate("document.querySelector('button').click()");
+    const saved = () => sent.slice(first).find((m) => m.action?.name === 'save');
+    for (let i = 0; i < 100 && !saved(); i++) await Bun.sleep(20);
+    assert.deepEqual(saved()?.action.context.input.contact, [
+      { name: 'Edited', status: 'ready' },
+    ]);
+  }
+
   // Read the live projection after *each* SDK update. A transient
   // duplicate would otherwise be invisible in the final server model.
-  const editor = (await fixture('data-model')).find(
-    (c) => c.name === 'edit a sibling column',
-  );
-  const delivery = await fixture('draft-delivery');
   for (const [index, c] of delivery.rows
     .filter((c) => c.saveEachStep)
     .entries()) {
     const rec = new Reconciler([], '1.0');
     const renderRows = (rows) =>
-      rec.render({ ...declaration, root: editor.root, data: { rows } });
+      rec.render({ ...declaration, root: views.rowNames, data: { rows } });
     const initial = structuredClone(renderRows(c.before));
     const controls = initial.find((m) => m.updateComponents).updateComponents
       .components;

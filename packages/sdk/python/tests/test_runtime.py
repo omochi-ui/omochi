@@ -19,6 +19,7 @@ from omochi_ui import (
 
 ROOT = Path(__file__).parents[4]
 FIXTURE = json.loads((ROOT / "spec/fixtures/basic.json").read_text())
+V1_BASIC = json.loads((ROOT / "spec/fixtures/a2ui-v1/basic.json").read_text())
 CLIENT_ERRORS = json.loads((ROOT / "spec/fixtures/client-errors.json").read_text())
 
 
@@ -75,7 +76,7 @@ class RuntimeTests(unittest.TestCase):
     def test_v1_actions(self):
         async def scenario():
             base = ROOT / "spec/fixtures/a2ui-v1"
-            basic = json.loads((base / "basic.json").read_text())
+            basic = V1_BASIC
             action = json.loads((base / "actions.json").read_text())[0]
             invalid = {
                 **action,
@@ -323,42 +324,29 @@ class RuntimeTests(unittest.TestCase):
 
 class StaleActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_click_on_removed_button_is_stale_only_in_receive_loop(self):
-        state = {"calls": 0}
+        state = {"calls": []}
         app = App(state, version="1.0")
 
-        @app.action("hit", schema=schema.literal(None))
+        @app.action("hit", schema=schema.string())
         async def hit(input, context):
-            await context.update(lambda s: s.update(calls=s["calls"] + 1))
+            await context.update(lambda s: s["calls"].append(input))
 
         @app.surface("main")
         def main(ui, state):
             ui.text("Ready", key="title")
             if not state["calls"]:
-                ui.button("Hit", hit.call(None), key="go")
+                ui.button("Hit", hit.call("main"), key="go")
 
         @app.surface("sibling")
         def sibling(ui, state):
-            ui.button("Hit", hit.call(None), key="go")
+            ui.button("Hit", hit.call("sibling"), key="go")
 
-        def click(surface):
-            return {
-                "version": "1.0",
-                "action": {
-                    "surfaceId": surface,
-                    "name": "hit",
-                    "sourceComponentId": "x676f",
-                    "timestamp": "2026-12-17T00:00:00Z",
-                    "context": {},
-                },
-            }
-
+        main_click, sibling_click = V1_BASIC["queuedClicks"]
         runtime = app.build()
-        await runtime.start(
-            messages_transport([click("main"), click("main"), click("sibling")])
-        )
-        self.assertEqual(state["calls"], 2)
+        await runtime.start(messages_transport([main_click, main_click, sibling_click]))
+        self.assertEqual(state["calls"], ["main", "sibling"])
         with self.assertRaises(ProtocolError):
-            await runtime.handle(click("main"))
+            await runtime.handle(main_click)
 
 
 if __name__ == "__main__":

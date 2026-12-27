@@ -14,6 +14,7 @@ struct Owner {
     template: String,
     base: String,
     row: String,
+    relative: bool,
 }
 
 type Chain = Vec<Owner>;
@@ -334,6 +335,7 @@ struct Template<'a> {
     base: String,
     target: &'a str,
     owners: Chain,
+    relative: bool,
 }
 
 impl<'a> Template<'a> {
@@ -343,6 +345,7 @@ impl<'a> Template<'a> {
             template: self.template.to_owned(),
             base: self.base.clone(),
             row: row.clone(),
+            relative: self.relative,
         });
         (self.target, row, nested)
     }
@@ -473,13 +476,10 @@ fn protect_inputs(
             for chain in inputs.owners.get(path).into_iter().flatten() {
                 // The addressed gap replaces the endpoint row. Keep outer owners.
                 let owners = if let Some(row) = source {
-                    let Some((last, outer)) = chain.split_last() else {
+                    let Some(endpoint) = chain.iter().position(|owner| owner.row == row) else {
                         continue;
                     };
-                    if last.row != row {
-                        continue;
-                    }
-                    outer
+                    &chain[..endpoint]
                 } else {
                     chain.as_slice()
                 };
@@ -524,8 +524,8 @@ fn protect_inputs(
     }
     inputs.prune_owners(rebound);
     // Hidden inputs do not forbid a record change. For surviving records,
-    // still split equal-length arrays so sibling writes leave edits intact.
-    let mut keep_rows = |path: &str| {
+    // prefer sibling writes wherever the new container can be built from leaves.
+    let mut keep_containers = |path: &str| {
         for end in path
             .match_indices('/')
             .skip(1)
@@ -536,6 +536,19 @@ fn protect_inputs(
             let Some((collection, _)) = row.rsplit_once('/') else {
                 continue;
             };
+            if before.pointer(collection).is_none_or(Value::is_null)
+                && !indexed_below(row, collection)
+                && after
+                    .pointer(collection)
+                    .filter(|v| row_id(v).is_none())
+                    .and_then(Value::as_object)
+                    .is_some_and(|next| {
+                        !requires_replacement(&JsonObject::new(), next)
+                            && next.keys().any(|key| !crate::snapshot::is_array_index(key))
+                    })
+            {
+                parents.insert(collection.to_owned());
+            }
             let Some(old) = before.pointer(collection).and_then(Value::as_array) else {
                 continue;
             };
@@ -560,10 +573,10 @@ fn protect_inputs(
         {
             continue;
         }
-        keep_rows(path);
+        keep_containers(path);
         for chain in inputs.owners.get(path).into_iter().flatten() {
             for owner in chain {
-                keep_rows(&owner.row);
+                keep_containers(&owner.row);
             }
         }
     }
@@ -674,19 +687,26 @@ fn input_paths(
                 .or_default()
                 .insert(owners.clone());
             if !path.starts_with('/') {
-                if let Some((collection, index)) = array_row(&base) {
-                    let start = match data.pointer(collection) {
-                        Some(Value::Array(rows)) => rows.len(),
-                        None | Some(Value::Null) => 0,
-                        _ => index,
-                    };
-                    if index > start {
-                        ranges
-                            .entry(collection.to_owned())
-                            .or_default()
-                            .entry(binding[base.len()..].to_owned())
-                            .or_default()
-                            .insert(index);
+                // Relative descendants mount in every enclosing gap, up to
+                // the first absolutely bound collection.
+                for owner in owners.iter().rev() {
+                    if let Some((collection, index)) = array_row(&owner.row) {
+                        let start = match data.pointer(collection) {
+                            Some(Value::Array(rows)) => rows.len(),
+                            None | Some(Value::Null) => 0,
+                            _ => index,
+                        };
+                        if index > start {
+                            ranges
+                                .entry(collection.to_owned())
+                                .or_default()
+                                .entry(binding[owner.row.len()..].to_owned())
+                                .or_default()
+                                .insert(index);
+                        }
+                    }
+                    if !owner.relative {
+                        break;
                     }
                 }
             }
@@ -740,6 +760,7 @@ fn input_paths(
                 base: base.clone(),
                 target,
                 owners: owners.clone(),
+                relative: !path.starts_with('/'),
             };
             // Local rows can be client-created. Use one representative so
             // absolute bindings remain reachable without assuming a count.
@@ -789,6 +810,14 @@ fn row_id(row: &Value) -> Option<&Value> {
     row.get("id").filter(|id| id.is_number() || id.is_string())
 }
 
+// A null patch deletes a field. Empty keys cannot be addressed by a pointer.
+fn requires_replacement(left: &JsonObject, right: &JsonObject) -> bool {
+    !optional_equal(left.get(""), right.get(""))
+        || right
+            .iter()
+            .any(|(key, value)| value.is_null() && left.get(key) != Some(value))
+}
+
 fn data_diff(
     before: Option<&Value>,
     after: &Value,
@@ -827,14 +856,7 @@ fn data_diff(
         .and_then(Value::as_object)
         .or(creating.then_some(&empty));
     if let (Some(left), Some(right)) = (left, after.as_object()) {
-        if !path.is_empty()
-            // Preserve client edits on unchanged inputs. The wire codec
-            // rejects null writes and empty keys on individual fields.
-            && (!optional_equal(left.get(""),right.get(""))
-                || right
-                    .iter()
-                    .any(|(key, value)| value.is_null() && left.get(key) != Some(value))) && !protected.contains(path)
-        {
+        if !path.is_empty() && requires_replacement(left, right) && !protected.contains(path) {
             return Ok(vec![Change {
                 path: path.into(),
                 value: Some(after.clone()),
