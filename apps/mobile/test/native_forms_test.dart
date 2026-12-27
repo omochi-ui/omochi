@@ -2879,10 +2879,7 @@ void _ownershipTests() {
   });
 
   final timePicker = find.byType(modern.TimePickerDialog);
-  Future<void> openTimePicker(
-    WidgetTester tester, {
-    bool editId = false,
-  }) async {
+  Future<void> openTimePicker(WidgetTester tester, {String? editValue}) async {
     data['selection'] = '11:00:45Z';
     component('field').addAll({
       'component': 'DateTimeInput',
@@ -2890,7 +2887,7 @@ void _ownershipTests() {
       'enableTime': true,
     });
     await mount(tester);
-    if (editId) await edit(tester, value: 'B');
+    if (editValue != null) await edit(tester, value: editValue);
     await tester.tap(find.byIcon(modern.Icons.access_time).first);
     await tester.pumpAndSettle();
     expect(timePicker, findsOneWidget);
@@ -2925,12 +2922,49 @@ void _ownershipTests() {
         'input': {'@path': '/selection'},
         'id': {'@path': '/id'},
       };
-      await openTimePicker(tester, editId: true);
+      await openTimePicker(tester, editValue: 'B');
       update(path, path == '/' ? {...data, 'id': 'B'} : 'B');
       await confirmTimeAndSave(tester);
       expect(saved()['id'], 'B');
       expect(saved()['input'], path == '/other' ? '12:05:45Z' : '11:00:45Z');
     });
+  }
+
+  for (final rollback in [true, false]) {
+    testWidgets(
+      'a picker follows a scalar row edited from another list (rollback=$rollback)',
+      (tester) async {
+        data['options'] = ['Red'];
+        component('root')['id'] = 'orders';
+        component('orders')['children']['componentId'] = 'choice';
+        components.addAll([
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['orders', 'inner'],
+          },
+          {
+            'id': 'choice',
+            'component': 'TextField',
+            'label': 'Choice',
+            'value': {'@path': '/options/0'},
+          },
+        ]);
+        component('save')['action']['event']['context'] = {
+          'input': {'@path': '/selection'},
+        };
+        await openTimePicker(tester, editValue: 'Blue');
+        final model = hub.contextForSurface(counterId).dataModel;
+        expect(model.get('/options/0'), 'Blue');
+        update(
+          rollback ? '/orders/0/id' : '/orders/0/progress',
+          rollback ? 'B' : 1,
+        );
+        await confirmTimeAndSave(tester);
+        expect(model.get('/options/0'), rollback ? 'Red' : 'Blue');
+        expect(saved()['input'], rollback ? '11:00:45Z' : '12:05:45Z');
+      },
+    );
   }
 
   testWidgets('redirecting a list clears edits on the reattached model', (
