@@ -37,9 +37,13 @@ TypeScript, Python, Rust, native utilities, Gateway, Hub, Web and Flutter
 support only the wire version `"1.0"`. A v0.9 frame is rejected, including
 when it targets a live 1.0 surface. There is no fallback or negotiation.
 
-Upgrade publishers and consumers together. For a staged rollout, first
-use the dual-version stack through [PR #43](https://github.com/omochi-ui/omochi/pull/43),
-switch every producer to 1.0, and then deploy the 1.0-only release.
+The native Panel and plugin paths in [PR #43](https://github.com/omochi-ui/omochi/pull/43)
+speak only v0.9 variants. Upgrade the native host, the plugin and their
+publishers together, including the return path for Actions.
+
+For Web and Flutter, first deploy the dual-version SDKs, Gateway, Hub and
+renderers from #43. Switch each producer to 1.0 once every consumer of
+its surfaces accepts 1.0. Then deploy the 1.0-only release.
 Remove explicit legacy version settings. A rollback to v0.9 requires
 compatible binaries on both sides. Reconnect services to recreate their
 surfaces after changing versions.

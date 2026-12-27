@@ -10,7 +10,11 @@ Arrange views from multiple apps in one dashboard.
 
 This release cannot communicate with v0.9. Upgrade services, Gateway, Hub and renderers together.
 
-1. For a staged upgrade, deploy the [dual-version build from #43](https://github.com/omochi-ui/omochi/pull/43) on both ends first.
+Native panels and plugins in [#43](https://github.com/omochi-ui/omochi/pull/43) only support v0.9. Upgrade those hosts, plugins and their producers to the 1.0 release together.
+
+For Web and Flutter clients connected through Gateway and Hub, you can upgrade in stages.
+
+1. Install the dual-version build from #43 on the SDK, Gateway, Hub and renderer first.
 2. Switch all producers to 1.0. Regenerate custom catalog bindings and explicitly bind submitted fields in the button event’s `context.input`. Actions no longer include the entire data model.
 3. Deploy the 1.0-only release at both ends, remove legacy version settings and reconnect services to recreate their surfaces.
 

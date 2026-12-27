@@ -255,10 +255,10 @@ has a generation. Losing/replacing it retracts its Surfaces; reconnect requires 
 fresh snapshot. Resource announcements/replies are excluded from UI snapshots.
 One service exceeding replay bounds is retracted without invalidating unrelated
 services. Roster admission is bounded by both service count and encoded bytes.
-Component updates replace the stored definition in place. When a replacement
-omits `component`, the snapshot retains its preceding type and replays it with
-the replacement's properties. See [Gateway v4](../spec/gateway-v4.md) for replay
-ordering.
+Component updates replace the stored definition in place. Every A2UI 1.0
+definition must include `id` and `component`, even when replacing an existing
+ID. A missing type invalidates the update and leaves the previous definition
+available for replay. See [Gateway v4](../spec/gateway-v4.md) for replay ordering.
 
 Gateway v4 uses a nonempty UTF-8 JSON body with a four-byte big-endian length,
 bounded to 4 MiB, on both local IPC streams and remote iroh. Control streams
