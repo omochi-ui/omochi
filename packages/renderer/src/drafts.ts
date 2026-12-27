@@ -50,9 +50,10 @@ function affectedPath(
 ) {
   if (update === '/$local/id' || !update.endsWith('/id')) return update;
   const id = recordId(before.get(update));
-  return id !== recordId(value) || id !== recordId(live.get(update))
-    ? parentPath(update)
-    : update;
+  // An edit to the ID itself never transfers ownership to the local ID.
+  // Removing a local-only ID can also cancel the row that contained it.
+  const removed = id === undefined && recordId(live.get(update)) !== undefined;
+  return id !== recordId(value) || removed ? parentPath(update) : update;
 }
 
 export type DraftOwner = {
