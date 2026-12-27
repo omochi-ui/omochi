@@ -194,6 +194,7 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
+          canSubmit: (node) => _drafts.canSubmit(draftOrigin(node.context!).id),
           canRead: (node, path) {
             final origin = draftOrigin(node.context!);
             return _drafts.canRead(origin.id, origin.owners, path);
@@ -429,7 +430,7 @@ class HubSession extends ChangeNotifier {
       if (key == 'updateDataModel' || key == 'updateComponents') {
         advanceDraftVersion(
           renderer.model.getSurface(renderId)!.dataModel,
-          ambiguous: update?.ambiguous ?? const {},
+          invalidated: update?.invalidated ?? const {},
         );
       }
       // Snapshot replay sends create, definitions, and the root model as

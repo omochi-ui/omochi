@@ -36,6 +36,7 @@ List<CatalogImplementation> nativeCatalogs(
   required NativeModalRegistry modals,
   required FormEdit onEdit,
   required FormRead canRead,
+  required bool Function(LayoutNode) canSubmit,
   required bool Function(String) canPlay,
   required GatewayImageRequest Function(String, String) media,
 }) {
@@ -44,7 +45,7 @@ List<CatalogImplementation> nativeCatalogs(
 
   CatalogImplementation adapt(CatalogImplementation base, bool v1) {
     final overrides = <String, ComponentWidgetBuilder>{
-      'Button': nativeButton(base, canRead),
+      'Button': nativeButton(base, canRead, canSubmit),
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,
@@ -115,43 +116,46 @@ List<CatalogImplementation> nativeCatalogs(
           'h5' => 4.0,
           _ => 0.0,
         };
-        return Padding(
-          padding: EdgeInsets.symmetric(vertical: padding),
-          child: !renderMarkdown
-              ? Semantics(
-                  header: heading != null,
-                  child: Text(text, style: style),
-                )
-              : MarkdownBody(
-                  data: text,
-                  onTapLink: (_, href, _) async {
-                    if (href == null ||
-                        node.disposed ||
-                        !context.mounted ||
-                        node.context!.surface.isDisposed) {
-                      return;
-                    }
-                    try {
-                      await openWebLink(Uri.parse(href), launchLink);
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(
-                            content: Text(messagesFor(context).linkUnavailable),
-                          ),
-                        );
+        return Semantics(
+          header: heading != null,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: padding),
+            child: !renderMarkdown
+                ? Text(text, style: style)
+                : MarkdownBody(
+                    data: text,
+                    onTapLink: (_, href, _) async {
+                      if (href == null ||
+                          node.disposed ||
+                          !context.mounted ||
+                          node.context!.surface.isDisposed) {
+                        return;
                       }
-                    }
-                  },
-                  styleSheet: MarkdownStyleSheet.fromTheme(theme)
-                      .copyWith(p: style),
-                  imageBuilder: (uri, title, alt) => _ResourceImage(
-                    key: ValueKey('$surface/$uri'),
-                    load: () => read(surface, uri.toString()),
-                    description: alt ?? title ?? messagesFor(context).appImage,
-                    fit: BoxFit.contain,
+                      try {
+                        await openWebLink(Uri.parse(href), launchLink);
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                messagesFor(context).linkUnavailable,
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    styleSheet: MarkdownStyleSheet.fromTheme(theme)
+                        .copyWith(p: style),
+                    imageBuilder: (uri, title, alt) => _ResourceImage(
+                      key: ValueKey('$surface/$uri'),
+                      load: () => read(surface, uri.toString()),
+                      description:
+                          alt ?? title ?? messagesFor(context).appImage,
+                      fit: BoxFit.contain,
+                    ),
                   ),
-                ),
+          ),
         );
       },
       'Image': (context, node, data, buildChild) {
