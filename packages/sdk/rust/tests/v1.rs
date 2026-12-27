@@ -45,8 +45,24 @@ fn catalog_sites() {
     let (declaration, sites) = build_ui().build_with_sites();
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     assert_eq!(
-        reconciler.render_with_sites(declaration, &sites).unwrap(),
+        reconciler
+            .render_with_sites(declaration.clone(), &sites)
+            .unwrap(),
         messages
+    );
+    for props in custom["invalidProps"].as_array().unwrap() {
+        let mut bad = declaration.clone();
+        bad.root.slots[0].nodes[1].props = props.as_object().unwrap().clone();
+        assert!(
+            reconciler.render_with_sites(bad, &sites).is_err(),
+            "{props}"
+        );
+    }
+    assert!(
+        reconciler
+            .render_with_sites(declaration, &sites)
+            .unwrap()
+            .is_empty()
     );
     assert_eq!(
         messages[1]["updateComponents"]["components"][1],

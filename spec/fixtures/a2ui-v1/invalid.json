@@ -215,6 +215,7 @@
     {
       "component": "Slider",
       "props": {
+        "max": 100,
         "value": {
           "call": "@index",
           "args": {},
@@ -226,6 +227,7 @@
     {
       "component": "Slider",
       "props": {
+        "max": 100,
         "value": {
           "call": "add",
           "args": {

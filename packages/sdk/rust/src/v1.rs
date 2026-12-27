@@ -70,11 +70,21 @@ struct IndexScope {
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
     match value {
         Value::Object(o) => {
-            if value["@call"] == "@index" {
-                scope.uses_index = true;
-            }
-            if o.contains_key("@call") && o.get("catalogId").is_some_and(|v| v != catalog) {
-                return Err(Error::Declaration("function catalog mismatch".into()));
+            if let Some(call) = value["@call"].as_str() {
+                if o.get("catalogId").is_some_and(|v| v != catalog) {
+                    return Err(Error::Declaration("function catalog mismatch".into()));
+                }
+                if call == "@index" && !o.contains_key("catalogId") {
+                    scope.uses_index = true;
+                } else if !crate::valid_identifier(call) {
+                    return Err(Error::Declaration("invalid function name".into()));
+                }
+                if value["args"]
+                    .as_object()
+                    .is_some_and(|args| args.keys().any(|k| !crate::valid_identifier(k)))
+                {
+                    return Err(Error::Declaration("invalid argument name".into()));
+                }
             }
             for v in o.values() {
                 validate_calls(v, catalog, scope)?
@@ -282,13 +292,35 @@ fn properties(
 pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
-    for scope in scopes.values() {
-        for id in scope.children.iter().chain(&scope.templates) {
-            if !scopes.contains_key(id) {
-                return Err(Error::Declaration(format!(
-                    "undefined child reference {id}"
-                )));
+    // A back edge to the current path is a cycle. A finished node may
+    // still be referenced by other parents, even across template edges.
+    let mut active = std::collections::BTreeSet::new();
+    let mut done = std::collections::BTreeSet::new();
+    for start in scopes.keys() {
+        let mut stack = vec![(start, false)];
+        while let Some((id, exit)) = stack.pop() {
+            if done.contains(id) {
+                continue;
             }
+            if exit {
+                active.remove(id);
+                done.insert(id);
+                continue;
+            }
+            let scope = scopes
+                .get(id)
+                .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
+            if !active.insert(id) {
+                return Err(Error::Declaration(format!("cyclic child reference {id}")));
+            }
+            stack.push((id, true));
+            stack.extend(
+                scope
+                    .children
+                    .iter()
+                    .chain(&scope.templates)
+                    .map(|child| (child, false)),
+            );
         }
     }
     // Ordinary child IDs can alias template nodes. Follow only paths
@@ -344,7 +376,9 @@ fn visit(
     for slot in &mut node.slots {
         for child in &mut slot.nodes {
             visit(child, catalog, sites, scopes)?;
-            if slot.kind != "template" {
+            if slot.kind == "template" {
+                scope.templates.push(child.key.clone());
+            } else {
                 scope.children.push(child.key.clone());
             }
         }

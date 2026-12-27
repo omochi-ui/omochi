@@ -31,18 +31,27 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     { key: 'a', component: 'Empty', props: {} },
     { key: 'b', component: 'Badge', props: custom.props },
   ];
-  const messages = new Reconciler([], '1.0').render(declaration, [
-    ['Badge', 'metadata', 'literal'],
-    ['Badge', 'targets.*', 'child'],
-    ['Badge', 'accessibility', 'literal'],
-    ['Badge', 'accessibility.label', 'child'],
-    ['Badge', 'checks', 'literal'],
-    ['Badge', 'panels.*.child', 'child'],
-    ['Badge', 'panels.*.title', 'expression'],
-    ['Badge', 'action.event.context', 'fields'],
-    ['Badge', 'children', 'children'],
-    ['Badge', 'dynamic', 'expression'],
-  ]);
+  const r = new Reconciler([], '1.0');
+  const render = () =>
+    r.render(declaration, [
+      ['Badge', 'metadata', 'literal'],
+      ['Badge', 'targets.*', 'child'],
+      ['Badge', 'accessibility', 'literal'],
+      ['Badge', 'accessibility.label', 'child'],
+      ['Badge', 'checks', 'literal'],
+      ['Badge', 'panels.*.child', 'child'],
+      ['Badge', 'panels.*.title', 'expression'],
+      ['Badge', 'action.event.context', 'fields'],
+      ['Badge', 'children', 'children'],
+      ['Badge', 'dynamic', 'expression'],
+    ]);
+  const messages = render();
+  for (const props of custom.invalidProps) {
+    declaration.root.slots[0].nodes[1].props = props;
+    assert.throws(render);
+  }
+  declaration.root.slots[0].nodes[1].props = custom.props;
+  assert.deepEqual(render(), []);
   const update = messages[1]!.updateComponents as { components: JsonValue[] };
   assert.deepEqual(update.components[1], custom.expected);
 });

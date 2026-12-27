@@ -340,6 +340,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "unicode-ident",
 ]
 
 [[package]]

@@ -46,21 +46,26 @@ class WireTests(unittest.TestCase):
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
         root = Node("root", "Column", {}, [Slot("/children", "list", children)])
         declaration = Declaration("main", "urn:test:catalog", root, {})
-        messages = Reconciler(version="1.0").render(
-            declaration,
-            (
-                ("Badge", "metadata", "literal"),
-                ("Badge", "targets.*", "child"),
-                ("Badge", "accessibility", "literal"),
-                ("Badge", "accessibility.label", "child"),
-                ("Badge", "checks", "literal"),
-                ("Badge", "panels.*.child", "child"),
-                ("Badge", "panels.*.title", "expression"),
-                ("Badge", "action.event.context", "fields"),
-                ("Badge", "children", "children"),
-                ("Badge", "dynamic", "expression"),
-            ),
+        r = Reconciler(version="1.0")
+        sites = (
+            ("Badge", "metadata", "literal"),
+            ("Badge", "targets.*", "child"),
+            ("Badge", "accessibility", "literal"),
+            ("Badge", "accessibility.label", "child"),
+            ("Badge", "checks", "literal"),
+            ("Badge", "panels.*.child", "child"),
+            ("Badge", "panels.*.title", "expression"),
+            ("Badge", "action.event.context", "fields"),
+            ("Badge", "children", "children"),
+            ("Badge", "dynamic", "expression"),
         )
+        messages = r.render(declaration, sites)
+        for props in custom["invalidProps"]:
+            children[1].props = props
+            with self.assertRaises(DeclarationError):
+                r.render(declaration, sites)
+        children[1].props = custom["props"]
+        self.assertEqual(r.render(declaration, sites), [])
         self.assertEqual(
             messages[1]["updateComponents"]["components"][1], custom["expected"]
         )

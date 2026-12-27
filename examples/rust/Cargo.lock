@@ -191,6 +191,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
+ "unicode-ident",
 ]
 
 [[package]]
