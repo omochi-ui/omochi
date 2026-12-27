@@ -751,6 +751,45 @@ test('a combined clock defers clamping until the user finishes typing', async (t
   await view.submit('2026-12-18T14:20:00Z');
 });
 
+test('blurring an unfinished date keeps the owner of the last edit', async (t) => {
+  const book = '2026-12-21T14:20:35Z';
+  const view = clockView(book, {}, { id: 'A' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '2027-03-04');
+  view.model.set('/id', 'B');
+  view.field('date').focus();
+  view.field('date').blur();
+  view.update('/id', 'A');
+  await view.settle();
+  expect(view.field('date').value).toBe('2027-03-04');
+  expect(view.field('time').value).toBe('');
+  await view.submit(book, true);
+  await view.change('time', '12:30');
+  await view.submit('2027-03-04T12:30:35Z');
+});
+
+test('blurring a partial number does not transfer it to a temporary ID', async (t) => {
+  const view = fieldView(
+    '3',
+    { component: 'TextField', variant: 'number', label: 'Amount' },
+    { id: 'A' },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  const field = view.container.querySelector<HTMLInputElement>('input')!;
+  simulatePartialInput(field);
+  field.value = '';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  view.model.set('/id', 'B');
+  field.focus();
+  field.blur();
+  view.update('/id', 'A');
+  await view.settle();
+  await view.submit('3', true);
+});
+
 for (const change of ['before', 'during', 'root']) {
   test(`an incomplete date resets on ID change (${change})`, async (t) => {
     const book = '2026-12-21T14:20:35Z';

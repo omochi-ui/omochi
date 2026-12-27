@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Collection, Container
+from collections.abc import Callable, Collection, Container
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -466,6 +466,7 @@ def _non_condition_call(
     *,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
+    together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
 ) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
@@ -526,6 +527,7 @@ def _non_condition_call(
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}
+    conditional: dict[str, dict[tuple[str, ...], tuple[str, ...]]] = {}
     lengths = {len(path) for path in paths}
     for source in (*reads, *collections):
         # Mounting a template requires a nonempty collection.
@@ -555,9 +557,17 @@ def _non_condition_call(
                 or forced.get(key, parent) != parent
             ):
                 return True
-            # A shared child can mount through different templates independently.
             if source in reads:
                 forced[key] = parent
+                continue
+            # Independent mounts of a shared child need not have both keys.
+            providers = conditional.setdefault(key, {})
+            if any(
+                other != parent and together is not None and together(source, prior)
+                for prior, other in providers.items()
+            ):
+                return True
+            providers[source] = parent
     return not extension and "valid" not in keys and 1 not in paths.values()
 
 
