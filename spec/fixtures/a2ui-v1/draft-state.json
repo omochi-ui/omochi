@@ -132,6 +132,133 @@
     ]
   },
   {
+    "name": "restoring the confirmed ID keeps the original sibling draft",
+    "initial": { "items": [{ "id": "A", "name": "A" }] },
+    "steps": [
+      {
+        "edit": { "path": "/items/0/name", "value": "A1" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A1" }] },
+        "input": { "items": [{ "id": "A", "name": "A1" }] }
+      },
+      {
+        "edit": { "path": "/items/0/id", "value": "A2" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A2", "name": "A1" }] },
+        "input": { "items": [{ "id": "A2", "name": "A1" }] }
+      },
+      {
+        "server": { "path": "/items/0/id", "value": "A" },
+        "confirmed": { "items": [{ "id": "A", "name": "A" }] },
+        "display": { "items": [{ "id": "A", "name": "A1" }] },
+        "input": { "items": [{ "id": "A", "name": "A1" }] }
+      }
+    ]
+  },
+  {
+    "name": "restoring the confirmed ID discards edits made under the local ID",
+    "initial": {
+      "items": [
+        {
+          "id": "A",
+          "name": "A"
+        }
+      ]
+    },
+    "steps": [
+      {
+        "edit": {
+          "path": "/items/0/id",
+          "value": "A2"
+        },
+        "confirmed": {
+          "items": [
+            {
+              "id": "A",
+              "name": "A"
+            }
+          ]
+        },
+        "display": {
+          "items": [
+            {
+              "id": "A2",
+              "name": "A"
+            }
+          ]
+        },
+        "input": {
+          "items": [
+            {
+              "id": "A2",
+              "name": "A"
+            }
+          ]
+        }
+      },
+      {
+        "edit": {
+          "path": "/items/0/name",
+          "value": "A1"
+        },
+        "confirmed": {
+          "items": [
+            {
+              "id": "A",
+              "name": "A"
+            }
+          ]
+        },
+        "display": {
+          "items": [
+            {
+              "id": "A2",
+              "name": "A1"
+            }
+          ]
+        },
+        "input": {
+          "items": [
+            {
+              "id": "A2",
+              "name": "A1"
+            }
+          ]
+        }
+      },
+      {
+        "server": {
+          "path": "/items/0/id",
+          "value": "A"
+        },
+        "confirmed": {
+          "items": [
+            {
+              "id": "A",
+              "name": "A"
+            }
+          ]
+        },
+        "display": {
+          "items": [
+            {
+              "id": "A",
+              "name": "A"
+            }
+          ]
+        },
+        "input": {
+          "items": [
+            {
+              "id": "A",
+              "name": "A"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "name": "a local ID does not assign the next owner",
     "initial": { "items": [{ "id": "A", "choices": ["a", "b"] }] },
     "steps": [

@@ -1,6 +1,7 @@
 import json
 import unittest
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import replace
 from enum import IntEnum
 from itertools import permutations, product
@@ -104,7 +105,13 @@ class WireTests(unittest.TestCase):
         )
         reconciler = Reconciler(version="1.0")
         self.assertEqual(reconciler.render(declaration), basic["initialMessages"])
-        for patch in fixture("invalid")["declarations"]:
+        invalid = fixture("invalid")
+        field = next(c["root"] for c in fixture("catalog") if "patterns" in c)
+        patterns = [
+            {**field, "slots": [], "props": {**field["props"], "validationRegexp": pat}}
+            for pat in invalid["patterns"]
+        ]
+        for patch in invalid["declarations"] + patterns:
             bad = Declaration(
                 ir["surfaceId"],
                 ir["catalogId"],
@@ -222,6 +229,28 @@ class WireTests(unittest.TestCase):
             messages[2]["updateDataModel"]["value"]["$local"]["status"], initial
         )
 
+    def test_check_arguments_are_encoded_before_render(self) -> None:
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        name = ui.local("name", "abc")
+        args: dict[str, Any] = {"value": name.value()}
+        ui.text_field(
+            "input",
+            label="Name",
+            checks=[{"condition": {"call": "required", "args": args}}],
+        )
+        args["bad"] = object()
+        with self.assertRaises(DeclarationError):
+            ui.build()
+        del args["bad"]
+        declaration = ui.build()
+        r = Reconciler(version="1.0")
+        messages = json.loads(json.dumps(r.render(declaration)))
+        checks = messages[1]["updateComponents"]["components"][0]["@checks"]
+        self.assertEqual(
+            checks[0]["condition"]["args"], {"value": {"@path": "/$local/name"}}
+        )
+        self.assertEqual(r.render(declaration), [])
+
     def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:
         class Level(IntEnum):
             MID = 2
@@ -240,7 +269,14 @@ class WireTests(unittest.TestCase):
                 Reconciler(version="1.0").render(ui.build())
 
     def test_catalog(self) -> None:
-        for case in [*fixture("catalog"), fixture("basic")["voidAction"]]:
+        cases = fixture("catalog")
+        field = next(c for c in cases if "patterns" in c)
+        for pattern in field["patterns"]:
+            copy = deepcopy(field)
+            copy["root"]["props"]["validationRegexp"] = pattern
+            copy["expected"][0]["@checks"][0]["condition"]["args"]["pattern"] = pattern
+            cases.append(copy)
+        for case in [*cases, fixture("basic")["voidAction"]]:
             ir = fixture("basic")["declaration"]
             declaration = Declaration("main", ir["catalogId"], node(case["root"]), {})
             messages = Reconciler(version="1.0").render(declaration)

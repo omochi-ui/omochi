@@ -69,7 +69,7 @@ DraftBinding draftBinding(
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
   final owned = {for (final owner in owners) owner.row, draftPath(base)};
-  for (final target in {...owned, path}) {
+  for (final target in {...owned, draftPath(path)}) {
     var prefix = '';
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);

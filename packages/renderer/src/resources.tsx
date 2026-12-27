@@ -22,7 +22,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
-import { bindTemplate, draftsFor, type DraftOwner } from './drafts.js';
+import { bindTemplate, draftsFor, pointer, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -831,7 +831,7 @@ export function createV1Catalog(policy: ImagePolicy) {
                   typeof path === 'string' ? (
                     <TemplateRow
                       template={context.componentModel.id}
-                      binding={data.resolvePath(path)}
+                      binding={pointer(data.resolvePath(path)) || '/'}
                       row={
                         typeof child === 'string' ? data.path : child.basePath
                       }

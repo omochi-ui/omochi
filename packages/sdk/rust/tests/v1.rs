@@ -1,5 +1,5 @@
 use omochi_ui::{Declaration, Reconciler, WireVersion};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 #[test]
 fn catalog_sites() {
     use omochi_ui::{ComponentProps, JsonObject, Ui};
@@ -69,7 +69,24 @@ fn reconcile_v1() {
         "../../../../spec/fixtures/a2ui-v1/invalid.json"
     ))
     .unwrap();
-    for patch in cases["declarations"].as_array().unwrap() {
+    let catalog: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/catalog.json"
+    ))
+    .unwrap();
+    let field = &catalog.iter().find(|c| c["patterns"].is_array()).unwrap()["root"];
+    let patterns = cases["patterns"].as_array().unwrap().iter().map(|pattern| {
+        let mut patch = field.clone();
+        patch["slots"] = json!([]);
+        patch["props"]["validationRegexp"] = pattern.clone();
+        patch
+    });
+    for patch in cases["declarations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .chain(patterns)
+    {
         let mut bad = basic["declaration"].clone();
         for (k, v) in patch.as_object().unwrap() {
             if matches!(k.as_str(), "data" | "locals") {
@@ -137,12 +154,10 @@ fn custom_template_call_positions() {
             reconciler.render_with_sites(bad, &sites).is_err(),
             "{props}"
         );
-        assert!(
-            reconciler
-                .render_with_sites(declaration.clone(), &sites)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(reconciler
+            .render_with_sites(declaration.clone(), &sites)
+            .unwrap()
+            .is_empty());
     }
 }
 
@@ -176,7 +191,19 @@ fn v1_catalog() {
         "../../../../spec/fixtures/a2ui-v1/catalog.json"
     ))
     .unwrap();
-    for case in cases.iter().chain([&basic["voidAction"]]) {
+    let field = cases.iter().find(|c| c["patterns"].is_array()).unwrap();
+    let patterns = field["patterns"].as_array().unwrap().iter().map(|pattern| {
+        let mut case = field.clone();
+        case["root"]["props"]["validationRegexp"] = pattern.clone();
+        case["expected"][0]["@checks"][0]["condition"]["args"]["pattern"] = pattern.clone();
+        case
+    });
+    for case in cases
+        .iter()
+        .chain([&basic["voidAction"]])
+        .cloned()
+        .chain(patterns)
+    {
         let mut declaration: Declaration =
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         declaration.root = serde_json::from_value(case["root"].clone()).unwrap();
