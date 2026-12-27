@@ -180,6 +180,108 @@
     ]
   },
   {
+    "name": "restore an anonymous record after a temporary ID (absent)",
+    "initial": {"items": [{"name": "A"}]},
+    "steps": [
+      {
+        "edit": {"path": "/items/0/name", "value": "A1"},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1"}]},
+        "input": {"items": [{"name": "A1"}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1", "id": "B"}]},
+        "input": {"items": [{"name": "A1", "id": "B"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": null},
+        "confirmed": {"items": [{"name": "A"}]},
+        "display": {"items": [{"name": "A1"}]},
+        "input": {"items": [{"name": "A1"}]}
+      }
+    ]
+  },
+  {
+    "name": "restore an anonymous record after a temporary ID (boolean)",
+    "initial": {"items": [{"name": "A", "id": false}]},
+    "steps": [
+      {
+        "edit": {"path": "/items/0/name", "value": "A1"},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": false}]},
+        "input": {"items": [{"name": "A1", "id": false}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": "B"}]},
+        "input": {"items": [{"name": "A1", "id": "B"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": false},
+        "confirmed": {"items": [{"name": "A", "id": false}]},
+        "display": {"items": [{"name": "A1", "id": false}]},
+        "input": {"items": [{"name": "A1", "id": false}]}
+      }
+    ]
+  },
+  {
+    "name": "undoing the local ID releases its dependent edits immediately",
+    "initial": {"id": "A", "name": "A"},
+    "steps": [
+      {
+        "edit": {"path": "/id", "value": "B"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "B", "name": "A"},
+        "input": {"id": "B", "name": "A"}
+      },
+      {
+        "edit": {"path": "/name", "value": "for B"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "B", "name": "for B"},
+        "input": {"id": "B", "name": "for B"}
+      },
+      {
+        "edit": {"path": "/id", "value": "A"},
+        "confirmed": {"id": "A", "name": "A"},
+        "display": {"id": "A", "name": "A"},
+        "input": {"id": "A", "name": "A"}
+      }
+    ]
+  },
+  {
+    "name": "a child depends on its temporary ID independently of an edited list",
+    "initial": {"items": [{"id": "A", "name": "A"}]},
+    "steps": [
+      {
+        "edit": {"path": "/items", "value": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]}
+      },
+      {
+        "edit": {"path": "/items/0/id", "value": "B"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "B", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "B", "name": "A"}, {"id": "C"}]}
+      },
+      {
+        "edit": {"path": "/items/0/name", "value": "for B"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "B", "name": "for B"}, {"id": "C"}]},
+        "input": {"items": [{"id": "B", "name": "for B"}, {"id": "C"}]}
+      },
+      {
+        "server": {"path": "/items/0/id", "value": "A"},
+        "confirmed": {"items": [{"id": "A", "name": "A"}]},
+        "display": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]},
+        "input": {"items": [{"id": "A", "name": "A"}, {"id": "C"}]}
+      }
+    ]
+  },
+  {
     "name": "boolean id fields do not define a record",
     "initial": { "id": false, "name": "initial" },
     "steps": [

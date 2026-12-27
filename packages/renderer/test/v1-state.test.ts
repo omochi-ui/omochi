@@ -667,18 +667,19 @@ test('Basic event context keeps bare path and call keys as data beside real 1.0 
   });
 });
 
+const form = createComponentImplementation(
+  { name: 'Form', schema: z.object({ action: ActionSchema }) },
+  () => null,
+);
+const customFormCatalog = new Catalog(
+  'urn:forms',
+  '1.0',
+  [...catalog.components.values(), form],
+  [...catalog.functions.values()],
+);
+
 test('action context names are literal and only their values are expressions', async (t) => {
-  const component = createComponentImplementation(
-    { name: 'Form', schema: z.object({ action: ActionSchema }) },
-    () => null,
-  );
-  const custom = new Catalog(
-    'urn:forms',
-    '1.0',
-    [component],
-    [...catalog.functions.values()],
-  );
-  for (const target of [catalog, custom]) {
+  for (const target of [catalog, customFormCatalog]) {
     const sent: unknown[] = [];
     const renderer = createA2uiRenderer({
       catalogs: [target],
@@ -722,14 +723,13 @@ test('action context names are literal and only their values are expressions', a
     const surface = renderer.processor.model.getSurface('main')!;
     const model = surface.componentsModel.get('root')!;
     const declared = { ...model.properties.action.event.context };
-    if (target === catalog) {
-      expect(declared[0]['@call']).toBe('omochiActionVersion');
-      delete declared[0];
-    }
+    expect(declared[0]['@call']).toBe('omochiActionVersion');
+    expect(declared[0].args.reads).toEqual(['/draft']);
+    delete declared[0];
     expect(JSON.stringify(declared)).toBe(JSON.stringify(context(path)));
     const binder = new GenericBinder<{ action: () => Promise<void> }>(
       new ComponentContext(surface, 'root'),
-      target === catalog ? ButtonApi.schema : component.schema,
+      target === catalog ? ButtonApi.schema : form.schema,
     );
     t.after(() => binder.dispose());
     await binder.snapshot.action();
@@ -742,16 +742,7 @@ test('action context names are literal and only their values are expressions', a
 });
 
 test('custom actions check formatter arguments at click time without changing the supplied catalog', async (t) => {
-  const form = createComponentImplementation(
-    { name: 'Form', schema: z.object({ action: ActionSchema }) },
-    () => null,
-  );
-  const custom = new Catalog(
-    'urn:forms',
-    '1.0',
-    [form],
-    [...catalog.functions.values()],
-  );
+  const custom = customFormCatalog;
   const invoke = custom.invoker;
   const sent: unknown[] = [];
   const renderer = createA2uiRenderer({
@@ -1668,84 +1659,106 @@ test('the server only invalidates the changed record and trims cancelled local t
   }
 });
 
-test('a draft in a reverted local list cannot survive the change of its owner', (t) => {
-  const renderer = setup();
-  t.after(() => renderer.close());
-  const dataModel = {
-    groups: [{ id: 'A' }],
-    choices: ['Red'],
-    selection: 'base',
-  };
-  renderer.apply([
-    {
-      version,
-      createSurface: {
-        ...main,
-        dataModel,
-        components: [{ ...text, id: 'root' }],
+for (const restore of [true, false]) {
+  test(`project owned drafts and pending fields after ${restore ? 'rollback' : 'confirmation'}`, (t) => {
+    const renderer = setup();
+    t.after(() => renderer.close());
+    const dataModel = {
+      groups: [{ id: 'A' }],
+      choices: restore ? ['Red'] : [],
+      selection: 'base',
+    };
+    renderer.apply([
+      {
+        version,
+        createSurface: {
+          ...main,
+          dataModel,
+          components: [{ ...text, id: 'root' }],
+        },
       },
-    },
-  ]);
-  const surface = renderer.processor.model.getSurface('main')!;
-  const model = surface.dataModel;
-  function edit(binding: string, path: string, value: unknown) {
-    const row = binding + '/0';
-    const editor = new ComponentContext(surface, 'root', row);
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const model = surface.dataModel;
+    const drafts = draftsFor(model);
+    const editor = (binding: string) => {
+      const row = binding + '/0';
+      const context = new ComponentContext(surface, 'root', row).dataContext;
+      const owners = [{ template: 'root', binding, row }];
+      t.after(drafts.bindEditor(context, owners));
+      return { context, owners };
+    };
+    const path = restore ? '/choices/0' : '/choices/0/name';
+    editor('/groups').context.set(path, 'Blue');
+    const { context, owners } = editor('/choices');
+    context.set('/selection', 'for Blue');
+    const clock = drafts.field('/when', owners);
+    t.after(clock.mount());
+    clock.incomplete(true);
+    expect(model.get('/selection')).toBe('for Blue');
+    const update = restore
+      ? { path: '/groups/0/id', value: 'B' }
+      : { path, value: 'Blue' };
+    renderer.apply([
+      { version, updateDataModel: { surfaceId: 'main', ...update } },
+    ]);
+    expect(model.get('/choices')).toEqual(
+      restore ? ['Red'] : [{ name: 'Blue' }],
+    );
+    expect(model.get('/selection')).toBe(restore ? 'base' : 'for Blue');
+    expect(drafts.ready).toBe(restore);
+    expect(drafts.size).toBe(restore ? 0 : 1);
+  });
+}
+
+for (const direct of [false, true]) {
+  test(`a different row cannot submit a shared ${direct ? 'custom form' : 'interpolated'} input`, async (t) => {
+    const custom = customFormCatalog;
+    const sent: unknown[] = [];
+    const renderer = createA2uiRenderer({
+      catalogs: [custom],
+      onMessage: (m) => sent.push(m),
+    });
+    t.after(() => renderer.close());
+    const initial = structuredClone(ownership.surface);
+    initial.dataModel.orders.push({ id: 'B' });
+    const button = initial.components.find(
+      (c: { id: string }) => c.id === 'save',
+    );
+    if (direct) {
+      button.component = 'Form';
+      delete button.child;
+    }
+    button.action.event.context = direct
+      ? { id: { '@path': 'id' }, input: { '@path': '/selection' } }
+      : {
+          input: {
+            '@call': 'formatString',
+            args: { value: 'Name: ${/selection}' },
+          },
+        };
+    renderer.apply([
+      { version, createSurface: { ...main, ...initial, catalogId: custom.id } },
+    ]);
+    const surface = renderer.processor.model.getSurface('main')!;
+    const editor = new ComponentContext(surface, 'field', '/orders/0');
     t.after(
-      draftsFor(model).bindEditor(editor.dataContext, [
-        { template: 'root', binding, row },
+      draftsFor(surface.dataModel).bindEditor(editor.dataContext, [
+        { template: 'root', binding: '/orders', row: '/orders/0' },
       ]),
     );
-    editor.dataContext.set(path, value);
-  }
-  edit('/groups', '/choices', ['Blue']);
-  edit('/choices', '/selection', 'for Blue');
-  expect(model.get('/selection')).toBe('for Blue');
-  renderer.apply([
-    {
-      version,
-      updateDataModel: { surfaceId: 'main', path: '/groups/0/id', value: 'B' },
-    },
-  ]);
-  expect(model.get('/choices')).toEqual(['Red']);
-  expect(model.get('/selection')).toBe('base');
-  expect(draftsFor(model).size).toBe(0);
-});
-
-test('a different row cannot submit an interpolated absolute edit', async (t) => {
-  const sent: unknown[] = [];
-  const renderer = createA2uiRenderer({
-    catalogs: [catalog],
-    onMessage: (m) => sent.push(m),
+    editor.dataContext.set('/selection', 'for A');
+    for (const path of ['/orders/1', '/options/0', '/orders/0']) {
+      const binder = new GenericBinder<{ action: () => Promise<void> }>(
+        new ComponentContext(surface, 'save', path),
+        direct ? form.schema : ButtonApi.schema,
+      );
+      t.after(() => binder.dispose());
+      await binder.snapshot.action();
+      expect(sent).toHaveLength(path === '/orders/0' ? 1 : 0);
+    }
   });
-  t.after(() => renderer.close());
-  const initial = structuredClone(ownership.surface);
-  initial.dataModel.orders.push({ id: 'B' });
-  const button = initial.components.find(
-    (c: { id: string }) => c.id === 'save',
-  );
-  button.action.event.context = {
-    input: { '@call': 'formatString', args: { value: 'Name: ${/selection}' } },
-  };
-  renderer.apply([{ version, createSurface: { ...main, ...initial } }]);
-  const surface = renderer.processor.model.getSurface('main')!;
-  const editor = new ComponentContext(surface, 'field', '/orders/0');
-  t.after(
-    draftsFor(surface.dataModel).bindEditor(editor.dataContext, [
-      { template: 'root', binding: '/orders', row: '/orders/0' },
-    ]),
-  );
-  editor.dataContext.set('/selection', 'for A');
-  for (const path of ['/orders/1', '/options/0', '/orders/0']) {
-    const binder = new GenericBinder<{ action: () => Promise<void> }>(
-      new ComponentContext(surface, 'save', path),
-      ButtonApi.schema,
-    );
-    t.after(() => binder.dispose());
-    await binder.snapshot.action();
-    expect(sent).toHaveLength(path === '/orders/0' ? 1 : 0);
-  }
-});
+}
 
 test('reject a template rebind before committing an oversized projection', (t) => {
   const renderer = setup();
