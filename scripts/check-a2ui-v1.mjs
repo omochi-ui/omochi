@@ -28,6 +28,20 @@ const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
 const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
 const functionCall = ajv.getSchema(common.$id + '#/$defs/FunctionCall');
 const dataBinding = ajv.getSchema(common.$id + '#/$defs/DataBinding');
+// Close the combined object, so properties evaluated by either schema
+// (including Checkable in allOf) are accepted without a separate name list.
+const components = new Map(
+  Object.keys(catalog.components).map((name) => [
+    name,
+    ajv.compile({
+      allOf: [
+        { $ref: common.$id + '#/$defs/ComponentCommon' },
+        { $ref: catalog.$id + '#/components/' + name },
+      ],
+      unevaluatedProperties: false,
+    }),
+  ]),
+);
 const dir = 'spec/fixtures/a2ui-v1';
 const remaining = new Set(readdirSync(dir));
 function fixture(name) {
@@ -59,22 +73,13 @@ function validateBasicMessage(message) {
     assert.equal(message.createSurface.catalogId, catalog.$id);
   for (const node of (message.createSurface ?? message.updateComponents)
     ?.components ?? []) {
-    for (const key of ['metadata', 'checks', 'accessibility', 'catalogId'])
-      assert(!Object.hasOwn(node, key), `legacy Basic attribute ${key}`);
-    if (node.component === 'TextField')
-      assert(
-        !Object.hasOwn(node, 'validationRegexp'),
-        'legacy TextField validationRegexp',
-      );
-    if (node.component === 'List')
-      assert(!Object.hasOwn(node, 'listStyle'), 'legacy List listStyle');
     if (Object.hasOwn(node, '@catalogId'))
       assert.equal(node['@catalogId'], catalog.$id);
-    const validate = ajv.getSchema(
-      catalog.$id + '#/components/' + node.component,
-    );
+    const validate = components.get(node.component);
+    assert(validate, node.component);
     assert(validate(node), ajv.errorsText(validate.errors));
-    validateComponentCalls(node);
+    visit(node, common.$defs.ComponentCommon);
+    visit(node, catalog.components[node.component]);
   }
 }
 function validateBasicAction(message) {
@@ -111,24 +116,6 @@ for (const payload of [
     /expected a Surface message/,
   );
 }
-for (const node of [
-  {
-    component: 'TextField',
-    label: 'T',
-    value: 'abc',
-    validationRegexp: '^a+$',
-  },
-  { component: 'List', children: ['label'], listStyle: 'ordered' },
-]) {
-  const message = {
-    version: '1.0',
-    updateComponents: {
-      surfaceId: 'main',
-      components: [{ id: 'root', ...node }],
-    },
-  };
-  assert.throws(() => validateBasicMessage(message), /legacy (TextField|List)/);
-}
 const invalid = fixture('invalid');
 for (const message of invalid.schema) assert(!outbound(message));
 for (const message of invalid.inbound) assert(!inbound(message));
@@ -146,7 +133,38 @@ const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
 const dynamic = ajv.getSchema(common.$id + '#/$defs/DynamicValue');
-function validateCalls(value) {
+// Follow the pinned schemas to the expression sites. In particular, keys
+// inside extensions and the names of context arguments are ordinary data.
+function visit(value, schema, activated = false) {
+  if (!schema || !value || typeof value !== 'object') return;
+  const ref = schema.$ref?.split('/').pop();
+  if (ref?.startsWith('Dynamic') || ref === 'FunctionCall')
+    return validateCalls(value, schema, activated);
+  if (ref === 'CheckRule')
+    return validateCalls(value.condition, { $ref: '#/$defs/DynamicBoolean' });
+  if (ref === 'Action') activated = true;
+  if (ref) return visit(value, common.$defs[ref], activated);
+  for (const part of schema.allOf ?? schema.oneOf ?? [])
+    visit(value, part, activated);
+  for (const [key, item] of Object.entries(value))
+    visit(
+      item,
+      schema.items ?? schema.properties?.[key] ?? schema.additionalProperties,
+      activated,
+    );
+}
+
+function returnTypes(schema) {
+  const ref = schema?.$ref?.split('/').pop();
+  if (ref === 'DynamicValue' || ref === 'FunctionCall') return;
+  const variants = (common.$defs[ref] ?? schema)?.oneOf;
+  if (!variants) return;
+  const types = variants.flatMap((part) => part.type ?? []);
+  if (types.includes('boolean')) types.push('validationResult');
+  return types;
+}
+
+function validateCalls(value, schema, activated = false) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@path')) {
     assert(dataBinding(value), ajv.errorsText(dataBinding.errors));
@@ -162,55 +180,25 @@ function validateCalls(value) {
           ajv.getSchema(catalog.$id + '#/functions/' + name);
     assert(validate, name);
     assert(validate(value), ajv.errorsText(validate.errors));
-    for (const argument of Object.values(value.args ?? {}))
-      validateCalls(argument);
+    const definition = validate.schema;
+    assert(
+      activated || !definition.requiresUserActivation,
+      name + ' requires user activation',
+    );
+    const types = returnTypes(schema);
+    assert(
+      !types || types.includes(definition.returnType),
+      'invalid return type for ' + name,
+    );
+    const args = definition.properties.args.properties;
+    for (const [key, argument] of Object.entries(value.args ?? {}))
+      validateCalls(argument, args[key], activated);
   } else {
     for (const [key, item] of Object.entries(value)) {
       assert(!/^@(?!@)/.test(key), `unescaped literal key ${key}`);
-      validateCalls(item);
+      validateCalls(item, schema?.items, activated);
     }
   }
-}
-// Visit only Basic expression sites. Metadata and static properties are data.
-function validateComponentCalls(node) {
-  for (const field of [
-    '@accessibility',
-    'text',
-    'url',
-    'description',
-    'posterUrl',
-    'name',
-    'label',
-    'value',
-    'placeholder',
-    'min',
-    'max',
-  ])
-    validateCalls(node[field]);
-  if (Object.hasOwn(node, '@checks')) {
-    assert(
-      catalog.components[node.component]?.allOf?.some(
-        (base) => base.$ref === 'common_types.json#/$defs/Checkable',
-      ),
-      'component does not support checks',
-    );
-    for (const { condition } of node['@checks']) {
-      validateCalls(condition);
-      if (Object.hasOwn(condition, '@call'))
-        assert(
-          ['boolean', 'validationResult'].includes(
-            catalog.functions[condition['@call']]?.returnType,
-          ),
-          'invalid check return type',
-        );
-    }
-  }
-  for (const option of node.options ?? []) validateCalls(option.label);
-  for (const tab of node.tabs ?? []) validateCalls(tab.title);
-  validateCalls(node.action?.event?.userMessage);
-  validateCalls(node.action?.functionCall);
-  for (const argument of Object.values(node.action?.event?.context ?? {}))
-    validateCalls(argument);
 }
 const create = structuredClone(basic.initialMessages[0]);
 delete create.createSurface.catalogId;
@@ -219,7 +207,7 @@ const update = structuredClone(basic.initialMessages[1]);
 const text = update.updateComponents.components[0];
 for (const key of ['metadata', 'checks', 'accessibility', 'catalogId']) {
   text[key] = {};
-  assert.throws(() => validateBasicMessage(update), /legacy Basic attribute/);
+  assert.throws(() => validateBasicMessage(update), /unevaluated properties/);
   delete text[key];
 }
 text['@catalogId'] = 'other';
@@ -241,43 +229,59 @@ create.createSurface.dataModel = { temperature: { '@path': 123 } };
 validateBasicMessage(create);
 
 const call = { '@call': 'formatString', args: { value: 'hi' } };
-const nestedCall = (temperature) => ({
-  action: { event: { context: { input: { temperature } } } },
-});
-for (const invalidCall of [
-  { ...call, returnType: 'string' },
-  { ...call, catalogId: 'others' },
-]) {
-  assert.throws(() => validateComponentCalls(nestedCall(invalidCall)));
-  assert.throws(() => validateComponentCalls({ text: invalidCall }));
-  validateComponentCalls({ '@metadata': invalidCall });
-}
-validateComponentCalls(nestedCall({ ...call, catalogId: catalog.$id }));
-const legacy = { '@call': 'formatString', args: { value: { path: '/title' } } };
-assert.throws(() => validateComponentCalls({ text: legacy }));
-validateComponentCalls({ '@metadata': legacy, value: { '@call': '@index' } });
-function checkedMessage(node, condition) {
-  return {
+function checkComponent(node) {
+  validateBasicMessage({
     version: '1.0',
     updateComponents: {
       surfaceId: 'main',
-      components: [{ id: 'root', ...node, '@checks': [{ condition }] }],
+      components: [{ id: 'root', ...node }],
     },
-  };
+  });
 }
 const enabled = { '@path': '/enabled' };
 const field = { component: 'TextField', label: 'Name', value: 'abc' };
-validateBasicMessage(checkedMessage(field, enabled));
+const checked = (condition) => ({ ...field, '@checks': [{ condition }] });
+const button = (action) => ({ component: 'Button', child: 'label', action });
+const nested = (temperature) =>
+  button({ event: { name: 'test', context: { input: { temperature } } } });
+const open = { '@call': 'openUrl', args: { url: 'https://example.org/' } };
+const required = (value) => ({ '@call': 'required', args: { value } });
+const negate = (value) => ({ '@call': 'not', args: { value } });
+const box = (value) => ({ component: 'CheckBox', label: 'OK', value });
+for (const invalidCall of [
+  { ...call, returnType: 'string' },
+  { ...call, catalogId: 'others' },
+  { ...call, args: { value: { path: '/title' } } },
+]) {
+  assert.throws(() => checkComponent(nested(invalidCall)));
+  assert.throws(() => checkComponent({ component: 'Text', text: invalidCall }));
+  checkComponent({
+    ...field,
+    '@metadata': { extensions: { example: invalidCall } },
+  });
+}
+checkComponent(nested({ ...call, catalogId: catalog.$id }));
+checkComponent(button({ functionCall: open }));
+checkComponent(checked(enabled));
+checkComponent(checked(negate(required(call))));
+checkComponent(box(negate(enabled)));
+for (const node of [
+  { ...field, validationRegexp: '^a+$' },
+  { ...field, '@check': [{ condition: enabled }] },
+  { component: 'List', children: ['label'], listStyle: 'ordered' },
+  { component: 'Text', text: 'T', '@checks': [{ condition: enabled }] },
+])
+  assert.throws(() => checkComponent(node), /unevaluated properties/);
+for (const node of [
+  checked(call),
+  checked(negate(call)),
+  box(call),
+  checked({ '@call': 'and', args: { values: [true, call] } }),
+])
+  assert.throws(() => checkComponent(node), /invalid return type/);
 assert.throws(
-  () =>
-    validateBasicMessage(
-      checkedMessage({ component: 'Text', text: 'T' }, enabled),
-    ),
-  /does not support checks/,
-);
-assert.throws(
-  () => validateBasicMessage(checkedMessage(field, call)),
-  /invalid check return type/,
+  () => checkComponent(checked(required(open))),
+  /requires user activation/,
 );
 for (const { expected } of fixture('expressions')) {
   validateCalls(expected);
