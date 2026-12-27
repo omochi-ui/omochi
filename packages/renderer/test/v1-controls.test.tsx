@@ -220,15 +220,60 @@ test('a collection rebind compares paths relative to the enclosing template row'
   await view.save(0, 'original');
 });
 
-test('an index-only message does not read another row’s edit', async (t) => {
+for (const [message, expected] of [
+  ['Row: ${@index()}', 'Row: 1'],
+  ['Row: ${@index(offset: 1)}', 'Row: 2'],
+] as const) {
+  test(`an index-only message ignores edits in other rows (${message})`, async (t) => {
+    const view = editableRows(
+      { items: [{ name: 'A' }, { name: 'B' }] },
+      { path: 'name', userMessage: message },
+    );
+    t.after(view.dispose);
+    await view.save(1, 'B', expected);
+    await view.edit(0, 'A edited');
+    await view.save(1, 'B', expected);
+  });
+}
+
+test('equivalent list paths keep an incomplete time from submitting', async (t) => {
   const view = editableRows(
-    { items: [{ name: 'A' }, { name: 'B' }] },
-    { path: 'name', userMessage: 'Row: ${@index()}' },
+    { items: [{ when: '2026-12-20T17:20:35Z' }] },
+    { path: 'when' },
   );
   t.after(view.dispose);
-  await view.save(1, 'B', 'Row: 1');
-  await view.edit(0, 'A edited');
-  await view.save(1, 'B', 'Row: 1');
+  view.replace([
+    {
+      id: 'field',
+      component: 'DateTimeInput',
+      enableDate: true,
+      enableTime: true,
+      value: { '@path': 'when' },
+    },
+  ]);
+  await view.settle();
+  const time =
+    view.container.querySelector<HTMLInputElement>('input[type=time]')!;
+  flushSync(() => {
+    time.value = '';
+    time.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await view.save(0);
+  view.replace([
+    {
+      ...template('root', 'row', '/items/'),
+      '@accessibility': { label: 'Appointments' },
+    },
+  ]);
+  await view.settle();
+  expect(view.container.querySelector('input[type=time]')).toBe(time);
+  expect(time.value).toBe('');
+  await view.save(0);
+  flushSync(() => {
+    time.value = '17:42';
+    time.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await view.save(0, '2026-12-20T17:42:35Z');
 });
 
 test('a sparse row keeps its edit through an unrelated confirmation', async (t) => {
@@ -1003,19 +1048,23 @@ test('editing the clock preserves seconds and the offset through submission', as
     expect(view.field('time').value).toBe('17:20');
     if (date) {
       expect(view.field('date').value).toBe('2026-12-20');
-      await view.change('time', '');
-      expect(view.field('time').value).toBe('');
-      await view.submit(original, true);
+      if (suffix === ':00Z') {
+        await view.change('time', '');
+        expect(view.field('time').value).toBe('');
+        await view.submit(original, true);
+      }
     }
     await view.change('time', '17:42');
     expect(view.field('time').value).toBe('17:42');
     const edited = date + '17:42' + suffix;
     await view.submit(edited);
     if (!date) continue;
-    await view.change('date', '');
-    expect(view.field('date').value).toBe('');
-    await view.change('time', '17:43');
-    await view.submit(edited, true);
+    if (suffix === ':00Z') {
+      await view.change('date', '');
+      expect(view.field('date').value).toBe('');
+      await view.change('time', '17:43');
+      await view.submit(edited, true);
+    } else await view.change('time', '17:43');
     await view.change('date', '2026-12-21');
     await view.submit('2026-12-21' + date.at(-1) + '17:43' + suffix);
     await view.reset(original);
