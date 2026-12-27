@@ -755,6 +755,25 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
     # collection path even when an inner template reads a different list.
     roots = {"root"}
     owners: dict[str, set[tuple[str, ...]]] = {"root": set()}
+    parents: dict[str, list[tuple[str, tuple[str, ...] | None]]] = {}
+
+    def together(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+        # Walk only when two collections force the same key. Memoize by
+        # component and encountered path, never enumerate all mount chains.
+        pending = [(key, 0)]
+        seen = set()
+        while pending:
+            child, mask = pending.pop()
+            if (child, mask) in seen:
+                continue
+            seen.add((child, mask))
+            for parent, path in parents.get(child, ()):
+                found = mask | (1 if path == a else 0) | (2 if path == b else 0)
+                if found == 3:
+                    return True
+                pending.append((parent, found))
+        return False
+
     for key in reversed(list(graph.static_order())):
         if key not in nodes or key not in owners:
             continue
@@ -767,7 +786,9 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             (at_root and _non_condition_call(c["condition"], at_root=True))
             or (
                 collections
-                and _non_condition_call(c["condition"], collections=collections)
+                and _non_condition_call(
+                    c["condition"], collections=collections, together=together
+                )
             )
             for c in node.get("@checks", ())
         ):
@@ -776,13 +797,18 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             if at_root:
                 roots.add(child)
             owners.setdefault(child, set()).update(collections)
+            parents.setdefault(child, []).append((key, None))
         children = node.get("children")
         if isinstance(children, dict):
             paths = owners.setdefault(children["componentId"], set())
             paths.update(collections)
             path = children["path"]
-            if at_root or path.startswith("/"):
-                paths.add(_merge_path(path, True))
+            collection = (
+                _merge_path(path, True) if at_root or path.startswith("/") else None
+            )
+            if collection is not None:
+                paths.add(collection)
+            parents.setdefault(children["componentId"], []).append((key, collection))
 
 
 def _components(
