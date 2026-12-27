@@ -403,18 +403,33 @@ test('a missing slot index is rejected before a JSON round trip or diff commit',
     snapshot.apply(message);
   assert.deepEqual(render(0), []);
   const replay = snapshot.messages();
-  const children: string[] = [];
-  children[1] = 'x61';
-  assert.throws(() =>
-    snapshot.apply({
-      version: '1.0',
-      updateComponents: {
-        surfaceId: 'main',
-        components: [{ id: 'root', component: 'Column', children }],
-      },
-    }),
-  );
-  assert.deepEqual(snapshot.messages(), replay);
+  const choice = { component: 'ChoicePicker', value: [], options: [] };
+  const field = { component: 'TextField', label: 'Name', value: '' };
+  const sparse: Record<string, JsonValue>[] = [
+    { component: 'Column', children: Array(1) },
+    { component: 'Tabs', tabs: Array(1) },
+    { ...field, '@checks': Array(1) },
+    {
+      ...field,
+      '@checks': [
+        { condition: { '@call': 'and', args: { values: Array(2) } } },
+      ],
+    },
+    { ...choice, options: Array(1) },
+    { ...choice, value: Array(1) },
+  ];
+  for (const node of sparse) {
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'main',
+          components: [{ id: 'root', ...node }],
+        },
+      }),
+    );
+    assert.deepEqual(snapshot.messages(), replay);
+  }
 });
 
 test('a rejected Basic declaration leaves the pending data change for retry', () => {
@@ -860,11 +875,15 @@ test('reject combined path and value depth before committing siblings', () => {
   );
 });
 
-test('each common-field negative case admits its corrected control', () => {
+test('create and update admit a valid common-field control', () => {
+  const tested = new Set<string>();
   for (const message of fixture('invalid').state) {
     const body = message.createSurface ?? message.updateComponents;
     const node = body?.components?.[1];
     if (node?.component !== 'TextField' || node.id !== 'bad') continue;
+    const kind = message.createSurface ? 'create' : 'update';
+    if (tested.has(kind)) continue;
+    tested.add(kind);
     const snapshot = new A2uiSnapshot();
     snapshot.apply(fixture('snapshot').messages[0]);
     body.components[1] = {
@@ -877,4 +896,5 @@ test('each common-field negative case admits its corrected control', () => {
     };
     snapshot.apply(message);
   }
+  assert.deepEqual(tested, new Set(['create', 'update']));
 });

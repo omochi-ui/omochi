@@ -330,6 +330,7 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    rejects_root_check: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[str] = field(default_factory=list)
 
@@ -353,6 +354,8 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         scope = scopes[key]
         if scope.uses_index:
             raise DeclarationError("@index outside a template")
+        if scope.rejects_root_check:
+            raise DeclarationError("invalid root check condition")
         pending.extend(scope.children)
 
 
@@ -410,15 +413,17 @@ def _can_be_boolean(value: Any) -> bool:
     )
 
 
-def _merge_path(path: str) -> tuple[str, ...]:
+def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
     # Separate relative paths until we know the template scope.
     parts = tuple(p.replace("~1", "/").replace("~0", "~") for p in path.split("/") if p)
-    if path.startswith("/"):
+    if at_root and path == ".":
+        return ("/",)
+    if at_root or path.startswith("/"):
         return ("/", *parts)
     return (".",) if path == "." else (".", *parts)
 
 
-def _non_condition_call(condition: dict[str, Any]) -> bool:
+def _non_condition_call(condition: dict[str, Any], *, at_root: bool = False) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
 
@@ -448,7 +453,7 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
                 return True
             extension = True
         elif isinstance(item.get("@path"), str):
-            paths[_merge_path(item["@path"])] += 1
+            paths[_merge_path(item["@path"], at_root)] += 1
         else:
             for wire, value in item.items():
                 key = wire[1:] if wire.startswith("@@") else wire
@@ -457,7 +462,7 @@ def _non_condition_call(condition: dict[str, Any]) -> bool:
                 if key == "valid" and isinstance(value, dict):
                     valid_path = value.get("@path")
                 keys.add(key)
-    valid = _merge_path(valid_path) if isinstance(valid_path, str) else None
+    valid = _merge_path(valid_path, at_root) if isinstance(valid_path, str) else None
     if valid == ("/",) or valid in paths:
         return True
     # Descendant reads require keys in each ancestor operand. An operand
@@ -551,6 +556,12 @@ def properties(
                 path == "checks.*.condition" and "checks" not in custom
             ):
                 _validate_check_call(encoded, catalog)
+                if (
+                    catalog == BASIC_V1
+                    and isinstance(encoded, dict)
+                    and _non_condition_call(encoded, at_root=True)
+                ):
+                    scope.rejects_root_check = True
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children":

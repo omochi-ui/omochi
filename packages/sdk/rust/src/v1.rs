@@ -83,6 +83,7 @@ fn expression(value: &Value) -> Value {
 #[derive(Default)]
 struct IndexScope {
     uses_index: bool,
+    rejects_root_check: bool,
     children: Vec<String>,
     templates: Vec<String>,
 }
@@ -138,7 +139,7 @@ fn segment(key: &str) -> String {
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     if value["@call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value)
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, false)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -236,6 +237,8 @@ fn encode(
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
             validate_check_call(value, catalog)?;
+            scope.rejects_root_check |=
+                catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, true);
         }
         return validate_calls(value, catalog, scope);
     }
@@ -521,6 +524,9 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
+            }
+            if scope.rejects_root_check {
+                return Err(Error::Declaration("invalid root check condition".into()));
             }
             pending.extend(scope.children);
         }

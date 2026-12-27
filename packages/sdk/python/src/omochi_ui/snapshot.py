@@ -743,12 +743,23 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
         ordinary[key] = direct
         graph.add(key, *direct)
     needs_index: set[str] = set()
+    invalid_root: set[str] = set()
     for key in graph.static_order():
         if key in nodes and (
             _uses_index(nodes[key])
             or any(child in needs_index for child in ordinary[key])
         ):
             needs_index.add(key)
+        if key in nodes and (
+            any(
+                _non_condition_call(c["condition"], at_root=True)
+                for c in nodes[key].get("@checks", ())
+            )
+            or any(child in invalid_root for child in ordinary[key])
+        ):
+            invalid_root.add(key)
+    if "root" in invalid_root:
+        raise ValueError("invalid root check condition")
     if "root" in needs_index:
         raise ValueError("@index outside a template")
 
