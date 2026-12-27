@@ -94,9 +94,7 @@ impl WireType {
             (Self::Record(members), Property(key)) => members
                 .iter()
                 .find_map(|(name, member)| (*name == key).then_some(*member)),
-            (Self::Call | Self::Dynamic(_) | Self::DynamicValue, Property("args")) => {
-                Some(Self::Fields)
-            }
+            (Self::Call | Self::Dynamic(_), Property("args")) => Some(Self::Fields),
             (Self::Fields, Property(_) | Extra(_)) | (Self::DynamicValue, _) => {
                 Some(Self::DynamicValue)
             }
@@ -230,10 +228,24 @@ impl<'a> Constraints<'a> {
     }
 
     fn wire_types(&self) -> impl Iterator<Item = WireType> {
+        // DynamicValue also admits literal objects. An ordinary "args" field
+        // becomes an argument map only when the object must be a call.
+        let required = |name: &str| {
+            self.layers.iter().any(|s| {
+                s["required"]
+                    .as_array()
+                    .is_some_and(|keys| keys.iter().any(|key| key == name))
+            })
+        };
         self.layers
             .iter()
             .filter_map(|s| WireType::of(s))
             .chain(self.inherited)
+            .map(move |wire| match wire {
+                WireType::DynamicValue if required("@call") => WireType::Call,
+                WireType::DynamicValue if required("@path") => WireType::Binding,
+                other => other,
+            })
     }
 
     pub(super) fn kinds(&self) -> Kinds {
@@ -270,16 +282,6 @@ impl<'a> Constraints<'a> {
                 WireType::Binding => Some(Expression::Binding),
                 WireType::Call => Some(Expression::Call),
                 WireType::Dynamic(_) if kind == OBJECT => Some(Expression::BindingOrCall),
-                WireType::DynamicValue
-                    if kind == OBJECT
-                        && self.layers.iter().any(|s| {
-                            s["required"].as_array().is_some_and(|keys| {
-                                keys.iter().any(|key| key == "@path" || key == "@call")
-                            })
-                        }) =>
-                {
-                    Some(Expression::BindingOrCall)
-                }
                 _ => None,
             })
             .or_else(|| {

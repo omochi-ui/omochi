@@ -169,6 +169,7 @@ function canMergeValidationResult(
   args: unknown,
   atRoot: boolean,
   collections?: ReadonlySet<string>,
+  together?: (a: string, b: string) => boolean,
 ): boolean {
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
@@ -224,6 +225,7 @@ function canMergeValidationResult(
   // Every descendant read forces an ancestor operand to contribute its
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
+  const conditional = new Map<string, Map<string, string>>();
   const lengths = new Set(Array.from(paths.keys(), (path) => path.length));
   for (const source of [...reads, ...(collections ?? [])]) {
     // Mounting a template requires a nonempty collection.
@@ -253,8 +255,15 @@ function canMergeValidationResult(
         (forced.has(key) && forced.get(key) !== parent)
       )
         return false;
-      // A shared child can mount through different templates independently.
       if (reads.has(source)) forced.set(key, parent);
+      else {
+        // Independent mounts of a shared child need not have both keys.
+        const providers = conditional.get(key) ?? new Map<string, string>();
+        for (const [prior, other] of providers)
+          if (parent !== other && together?.(source, prior)) return false;
+        providers.set(source, parent);
+        conditional.set(key, providers);
+      }
     }
   }
   return extension || keys.has('valid') || [...paths.values()].includes(1);
@@ -265,12 +274,13 @@ export function isNonConditionCall(
   args?: unknown,
   atRoot = false,
   collections?: ReadonlySet<string>,
+  together?: (a: string, b: string) => boolean,
 ): boolean {
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
       (name === 'omochiMergeObjects' &&
-        !canMergeValidationResult(args, atRoot, collections)))
+        !canMergeValidationResult(args, atRoot, collections, together)))
   );
 }
 
@@ -780,6 +790,7 @@ export function validateBasicTree(
   // collection that has a statically determined absolute path.
   const ordinary = new Set(['root']);
   const owners = new Map([['root', new Set<string>()]]);
+  const parents = new Map<string, [string, string | undefined][]>();
   for (const id of [...done].reverse()) {
     const collections = owners.get(id);
     if (!collections) continue;
@@ -787,6 +798,25 @@ export function validateBasicTree(
     const node = nodes.get(id)!;
     const atRoot = ordinary.has(id);
     if (atRoot && usesIndex(node)) throw new Error('@index outside a template');
+    // Only walk the parent graph for competing providers of the same key.
+    // Track which paths were seen without enumerating every mount chain.
+    function together(a: string, b: string) {
+      const pending: [string, number][] = [[id, 0]];
+      const seen = new Map<string, Set<number>>();
+      while (pending.length) {
+        const [child, mask] = pending.pop()!;
+        const states = seen.get(child) ?? new Set<number>();
+        if (states.has(mask)) continue;
+        states.add(mask);
+        seen.set(child, states);
+        for (const [parent, path] of parents.get(child) ?? []) {
+          const found = mask | (path === a ? 1 : 0) | (path === b ? 2 : 0);
+          if (found === 3) return true;
+          pending.push([parent, found]);
+        }
+      }
+      return false;
+    }
     if (Array.isArray(node['@checks']))
       for (const { condition } of node['@checks'])
         if (
@@ -798,16 +828,22 @@ export function validateBasicTree(
               condition.args,
               false,
               collections,
+              together,
             ))
         )
           throw new Error('invalid check condition');
     basicChildren(node, (child, path) => {
       const paths = owners.get(child) ?? new Set<string>();
       for (const parent of collections) paths.add(parent);
-      if (path === undefined) {
-        if (atRoot) ordinary.add(child);
-      } else if (atRoot || path.startsWith('/'))
-        paths.add(mergePath(path, true));
+      if (path === undefined && atRoot) ordinary.add(child);
+      const collection =
+        path !== undefined && (atRoot || path.startsWith('/'))
+          ? mergePath(path, true)
+          : undefined;
+      if (collection !== undefined) paths.add(collection);
+      const edges = parents.get(child) ?? [];
+      edges.push([id, collection]);
+      parents.set(child, edges);
       owners.set(child, paths);
     });
   }
