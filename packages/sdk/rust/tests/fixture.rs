@@ -289,10 +289,13 @@ async fn get_surface_returns_full_snapshot_after_render() {
     );
 }
 
+fn v1_basic() -> Value {
+    serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap()
+}
+
 #[tokio::test]
 async fn v1_actions() {
-    let basic: Value =
-        serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
+    let basic = v1_basic();
     let actions: Vec<Value> = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/actions.json"
     ))
@@ -349,35 +352,43 @@ async fn v1_actions() {
 
 #[tokio::test]
 async fn queued_click_on_removed_button_is_stale_only_in_receive_loop() {
-    let mut app = App::new(0).with_version(omochi_ui::WireVersion::V1);
+    let mut app = App::new(Vec::<String>::new()).with_version(omochi_ui::WireVersion::V1);
     let hit = app
-        .action::<(), _, _>("hit", |_, ctx| async move {
-            ctx.update(|calls| *calls += 1).await
+        .action::<String, _, _>("hit", |input, ctx| async move {
+            ctx.update(move |calls| calls.push(input)).await
         })
         .unwrap();
     for id in ["main", "sibling"] {
         let hit = hit.clone();
         app.surface(id, move |ui, calls| {
             ui.add(Text::new("Ready").key("title"))?;
-            if id == "sibling" || *calls == 0 {
-                ui.add(Button::new("Hit").key("go").on_press(hit.call(())?))?;
+            if id == "sibling" || calls.is_empty() {
+                ui.add(
+                    Button::new("Hit")
+                        .key("go")
+                        .on_press(hit.call(id.to_owned())?),
+                )?;
             }
             Ok(())
         })
         .unwrap();
     }
-    let click = |id| json!({"version":"1.0","action":{"surfaceId":id,"name":"hit","sourceComponentId":"x676f","timestamp":"2026-12-17T00:00:00Z","context":{}}});
+    let [main, sibling]: [Value; 2] =
+        serde_json::from_value(v1_basic()["queuedClicks"].take()).unwrap();
     let mut runtime = app.build();
     runtime
         .start_with(messages_transport(
-            vec![click("main"), click("main"), click("sibling")],
+            vec![main.clone(), main.clone(), sibling],
             Arc::default(),
         ))
         .await
         .unwrap();
-    assert_eq!(runtime.read(|calls| *calls).await, 2);
+    assert_eq!(
+        runtime.read(|calls| calls.clone()).await,
+        ["main", "sibling"]
+    );
     assert!(matches!(
-        runtime.handle(click("main")).await,
+        runtime.handle(main).await,
         Err(Error::Protocol(_))
     ));
 }
