@@ -1888,9 +1888,16 @@ mod tests {
     fn nested_expression_constraints_follow_the_encoder() {
         let binding =
             json!({"type":"object","required":["@path"],"properties":{"@path":{"enum":["/x"]}}});
+        let record =
+            |args: Value| json!({"type":"object","required":["args"],"properties":{"args":args}});
         let fields = json!({"type":"object","properties":{
             "input": binding,
-            "summary": {"type":"object","required":["@call"],"properties":{"@call":{"enum":["summarize"]}}}
+            "scalar": record(json!({"anyOf":[{"type":"string"},{"type":"number"}]})),
+            "bound": record(binding.clone()),
+            "summary": {"type":"object","required":["@call","args"],"properties":{
+                "@call":{"enum":["summarize"]},
+                "args":{"properties":{"subject":binding}}
+            }}
         }});
         for (common, props) in [
             ("Action", json!({"event":{"properties":{"context":fields}}})),
@@ -1899,11 +1906,14 @@ mod tests {
             let schema = json!({"allOf":[common_ref(common),{"type":"object","properties":props}]});
             let property = Property::analyze("item".into(), schema, false, false).unwrap();
             let output = property.kind.render(Language::Ts);
-            assert!(output.contains(r#""input"?: { "path": "/x" }"#), "{output}");
-            assert!(
-                output.contains(r#""summary"?: { "call": "summarize" }"#),
-                "{output}"
-            );
+            for expected in [
+                r#""input"?: { "path": "/x" }"#,
+                r#""scalar"?: { "args": string | number }"#,
+                r#""bound"?: { "args": { "path": "/x" } }"#,
+                r#""summary"?: { "call": "summarize"; "args": { "subject"?: { "path": "/x" } } }"#,
+            ] {
+                assert!(output.contains(expected), "{output}");
+            }
         }
     }
 
