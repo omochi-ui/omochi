@@ -50,6 +50,55 @@ void main() {
       expect(plan.state.changes, isEmpty);
     },
   );
+  for (final temporaryId in [false, true]) {
+    test(
+      'cancel a row edit with a surviving owner (temporary ID: $temporaryId)',
+      () {
+        const row = {'id': 'A', 'name': 'original'};
+        final live = core.DataModel({
+          'groups': [row],
+          'selection': 'original',
+          'note': '',
+        });
+        var state = DraftState(live.get('/'));
+        void edit(String path, Object value, {bool inRow = false}) {
+          final plan = state.edit(
+            live,
+            path,
+            value,
+            source,
+            owners: [
+              if (inRow)
+                (template: 'list', collection: '/groups', row: '/groups/0'),
+            ],
+          );
+          state = plan.state;
+          live.set('/', plan.data);
+        }
+
+        final owner = {...row, if (temporaryId) 'id': 'B'};
+        if (temporaryId) edit('/groups', [owner]);
+        edit('/groups/0', {...owner, 'name': 'changed'});
+        edit('/selection', 'edited', inRow: true);
+        edit('/groups/0/name', 'original');
+        expect(state.changes, isNot(contains('/groups/0')));
+        expect(live.get('/selection'), 'edited');
+        edit('/note', 'confirmed');
+        final plan = state.server(live, {
+          'path': '/note',
+          'value': 'confirmed',
+        });
+        expect(plan.data['selection'], 'edited');
+        live.set('/', plan.data);
+        final rollback = plan.state.server(live, {
+          'path': '/groups/0/id',
+          'value': 'A',
+        });
+        expect(rollback.data['selection'], temporaryId ? 'original' : 'edited');
+      },
+    );
+  }
+
   test('recompute missing owners until all remaining rows exist', () {
     final live = core.DataModel({
       'orders': [],
