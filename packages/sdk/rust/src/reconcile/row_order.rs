@@ -212,7 +212,19 @@ impl Plan<'_> {
             }
         }
         let group = std::mem::replace(&mut self.active, conflict);
-        let found = self.search(0, &mut HashSet::new());
+        let found = self.search(0, &mut HashSet::new()) || {
+            // A non-conflicting row can release an identity needed by
+            // the search. Try those writes first as well.
+            let others = group
+                .iter()
+                .copied()
+                .filter(|i| !self.active.contains(i))
+                .collect();
+            let conflict = std::mem::replace(&mut self.active, others);
+            self.schedule();
+            self.active = conflict;
+            self.search(0, &mut HashSet::new())
+        };
         self.active = group;
         if found {
             self.schedule();
@@ -221,7 +233,7 @@ impl Plan<'_> {
 
     // Disjoint leaves make the model depend only on the completed subset.
     fn search(&mut self, mask: u16, failed: &mut HashSet<u16>) -> bool {
-        if self.order.len() == self.active.len() {
+        if mask.count_ones() as usize == self.active.len() {
             return true;
         }
         if failed.contains(&mask) {

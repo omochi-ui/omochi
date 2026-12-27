@@ -27,8 +27,6 @@ typedef DraftPlan = ({
   Set<String> ambiguous,
 });
 
-String draftPath(String path) => canonicalPointer(path);
-
 bool _covers(String parent, String target) =>
     target == parent || target.startsWith('$parent/');
 
@@ -312,9 +310,9 @@ class DraftState {
     DraftSource source, {
     List<DraftOwner> owners = const [],
   }) {
-    final path = draftPath(pointer);
+    final path = canonicalPointer(pointer);
     final edits = Map.of(changes);
-    final canonical = draftPath(source.base);
+    final canonical = canonicalPointer(source.base);
     final base = canonical.isEmpty ? '/' : canonical;
     source = (
       base: base,
@@ -395,7 +393,7 @@ class DraftState {
   // action outside the template can still collect the entire form.
   bool canRead(List<DraftOwner> readers, String pointer) {
     if (readers.isEmpty) return true;
-    final path = draftPath(pointer);
+    final path = canonicalPointer(pointer);
     for (final entry in changes.entries) {
       if (!_covers(path, entry.key) && !_covers(entry.key, path)) continue;
       for (final (index, owner) in entry.value.owners.indexed) {
@@ -425,7 +423,7 @@ class DraftState {
       for (final owner in change.owners) {
         final path = paths[owner.template];
         if (path != null &&
-            draftPath(core.DataModel.resolvePath(path, base)) !=
+            canonicalPointer(core.DataModel.resolvePath(path, base)) !=
                 owner.collection) {
           return true;
         }
@@ -440,7 +438,7 @@ class DraftState {
 
   DraftPlan server(core.DataModel live, Json body) {
     final data = patchedModel(live.get('/'), body);
-    final path = draftPath(body['path'] as String? ?? '/');
+    final path = canonicalPointer(body['path'] as String? ?? '/');
     final server = core.DataModel(patchedModel(confirmed.get('/'), body));
     final ambiguous = <String>{};
     final affected = _affected(confirmed, server, live, path, ambiguous);
@@ -450,7 +448,7 @@ class DraftState {
     for (final entry in changes.entries) {
       final key = entry.key;
       final change = entry.value;
-      final base = draftPath(change.source.base);
+      final base = canonicalPointer(change.source.base);
       if (change.owners.any(
             (owner) =>
                 invalidated.any((row) => _covers(row, owner.row)) ||

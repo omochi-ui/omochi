@@ -282,7 +282,7 @@ export function orderRows(
   }
   const failed = new Set<number>();
   function search(mask: number): boolean {
-    if (order.length === active.length) return true;
+    if (mask === (1 << active.length) - 1) return true;
     if (failed.has(mask)) return false;
     for (const [bit, i] of active.entries()) {
       if (done.has(i)) continue;
@@ -323,7 +323,14 @@ export function orderRows(
           }
           for (const i of order) done.delete(i);
           order.length = 0;
-          if (search(0)) schedule(group);
+          if (!search(0)) {
+            // A non-conflicting row can release an identity needed by
+            // the search. Try those writes first as well.
+            schedule(group.filter((i) => !active.includes(i)));
+            failed.clear();
+            search(0);
+          }
+          if (active.every((i) => done.has(i))) schedule(group);
         }
         active = group;
       }

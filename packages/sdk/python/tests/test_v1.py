@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from omochi_ui import BASIC_CATALOG, STANDARD_CATALOG, UI
+from omochi_ui.catalog import Catalog
 from omochi_ui.errors import DeclarationError, ProtocolError
+from omochi_ui.expression import Expr
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
 from omochi_ui.snapshot import A2uiSnapshot
@@ -251,6 +253,44 @@ class WireTests(unittest.TestCase):
             checks[0]["condition"]["args"], {"value": {"@path": "/$local/name"}}
         )
         self.assertEqual(r.render(declaration), [])
+
+    def test_raw_check_arguments_are_validated_before_reconciliation(self) -> None:
+        args: dict[str, Any] = {"value": object()}
+        root = Node(
+            "root",
+            "TextField",
+            {
+                "label": "Name",
+                "value": {"path": "/name"},
+                "checks": [{"condition": {"call": "required", "args": args}}],
+            },
+        )
+        declaration = Declaration("main", BASIC_CATALOG.id, root, {"name": "Ada"})
+        renderer = Reconciler(version="1.0")
+        with self.assertRaises(DeclarationError):
+            renderer.render(declaration)
+        args["value"] = Expr[str]("/name")
+        messages = json.loads(json.dumps(renderer.render(declaration)))
+        field = messages[1]["updateComponents"]["components"][0]
+        self.assertEqual(
+            field["@checks"][0]["condition"]["args"], {"value": {"@path": "/name"}}
+        )
+        self.assertEqual(renderer.render(declaration), [])
+
+    def test_custom_checks_can_be_literal_values(self) -> None:
+        class State(IntEnum):
+            READY = 1
+
+        catalog: Catalog[Any] = Catalog(
+            "urn:test:catalog", "Test", wire_sites=(("Badge", "checks", "literal"),)
+        )
+        ui = UI("main", catalog, lambda *_: "unused")
+        ui.component("Badge", key="badge", checks=State.READY)
+        messages = Reconciler(version="1.0").render(ui.build(), catalog.wire_sites)
+        components = json.loads(json.dumps(messages))[1]["updateComponents"][
+            "components"
+        ]
+        self.assertEqual(components[0]["checks"], 1)
 
     def test_slider_accepts_int_enum_and_rejects_invalid_numbers(self) -> None:
         class Level(IntEnum):

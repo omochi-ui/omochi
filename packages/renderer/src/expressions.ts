@@ -92,7 +92,11 @@ export function renewButtons(components: Iterable<ComponentModel>) {
   }
 }
 
-function interpolationReads(value: unknown, reads: Set<string | null>) {
+function interpolationReads(
+  value: unknown,
+  reads: Set<string | null>,
+  depth = 0,
+) {
   if (typeof value !== 'string') {
     reads.add(null);
     return;
@@ -102,11 +106,18 @@ function interpolationReads(value: unknown, reads: Set<string | null>) {
   function visit(part: unknown) {
     if (!part || typeof part !== 'object') return;
     if ('path' in part && typeof part.path === 'string') reads.add(part.path);
-    else if ('args' in part && part.args && typeof part.args === 'object')
+    else if ('args' in part && part.args && typeof part.args === 'object') {
+      if (
+        'call' in part &&
+        part.call === 'formatString' &&
+        'value' in part.args
+      )
+        interpolationReads(part.args.value, reads, depth + 1);
       Object.values(part.args).forEach(visit);
-    else reads.add(null);
+    } else reads.add(null);
   }
   try {
+    checkExpressionDepth(depth);
     new ExpressionParser().parse(value).forEach(visit);
   } catch {
     reads.add(null);

@@ -226,7 +226,7 @@ def order_rows(
     failed: set[int] = set()
 
     def search(mask: int) -> bool:
-        if len(order) == len(active):
+        if mask.bit_count() == len(active):
             return True
         if mask in failed:
             return False
@@ -284,7 +284,13 @@ def order_rows(
                         put(index, before[index])
                     done.difference_update(order)
                     order.clear()
-                    if search(0):
+                    if not search(0):
+                        # A non-conflicting row can release an identity needed
+                        # by the search. Try those writes first as well.
+                        schedule([i for i in group if i not in active])
+                        failed.clear()
+                        search(0)
+                    if all(i in done for i in active):
                         schedule(group)
                 active = group
         if len(order) != len(active):
