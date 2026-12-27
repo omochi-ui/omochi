@@ -223,10 +223,11 @@ test('a collection rebind compares paths relative to the enclosing template row'
 for (const [message, expected] of [
   ['Row: ${@index()}', 'Row: 1'],
   ['Row: ${@index(offset: 1)}', 'Row: 2'],
+  ['Row: ${formatString(value:/fmt)}', 'Row: B'],
 ] as const) {
-  test(`an index-only message ignores edits in other rows (${message})`, async (t) => {
+  test(`a row-local message ignores edits in other rows (${message})`, async (t) => {
     const view = editableRows(
-      { items: [{ name: 'A' }, { name: 'B' }] },
+      { items: [{ name: 'A' }, { name: 'B' }], fmt: '${name}' },
       { path: 'name', userMessage: message },
     );
     t.after(view.dispose);
@@ -236,20 +237,19 @@ for (const [message, expected] of [
   });
 }
 
-test('a nested format string cannot submit another row’s edit', async (t) => {
-  const view = editableRows(
-    { items: [{ name: 'A' }, { name: 'B' }] },
-    {
-      path: 'name',
-      userMessage: "Row: ${formatString(value:'${/items/0/name}')}",
-    },
-  );
-  t.after(view.dispose);
-  await view.save(1, 'B', 'Row: A');
-  await view.edit(0, 'edited');
-  await view.save(1);
-  await view.save(0, 'edited', 'Row: edited');
-});
+for (const value of ["'${/items/0/name}'", '/fmt']) {
+  test(`a nested format string cannot submit another row’s edit (${value})`, async (t) => {
+    const view = editableRows(
+      { items: [{ name: 'A' }, { name: 'B' }], fmt: '${/items/0/name}' },
+      { path: 'name', userMessage: `Row: \${formatString(value:${value})}` },
+    );
+    t.after(view.dispose);
+    await view.save(1, 'B', 'Row: A');
+    await view.edit(0, 'edited');
+    await view.save(1);
+    await view.save(0, 'edited', 'Row: edited');
+  });
+}
 
 test('equivalent list paths keep an incomplete time from submitting', async (t) => {
   const view = editableRows(
@@ -257,15 +257,14 @@ test('equivalent list paths keep an incomplete time from submitting', async (t) 
     { path: 'when' },
   );
   t.after(view.dispose);
-  view.replace([
-    {
-      id: 'field',
-      component: 'DateTimeInput',
-      enableDate: true,
-      enableTime: true,
-      value: { '@path': 'when' },
-    },
-  ]);
+  const clock = (path: string) => ({
+    id: 'field',
+    component: 'DateTimeInput',
+    enableDate: true,
+    enableTime: true,
+    value: { '@path': path },
+  });
+  view.replace([clock('when')]);
   await view.settle();
   const time =
     view.container.querySelector<HTMLInputElement>('input[type=time]')!;
@@ -279,6 +278,7 @@ test('equivalent list paths keep an incomplete time from submitting', async (t) 
       ...template('root', 'row', '/items/'),
       '@accessibility': { label: 'Appointments' },
     },
+    clock('when/'),
   ]);
   await view.settle();
   expect(view.container.querySelector('input[type=time]')).toBe(time);
@@ -751,20 +751,24 @@ test('a combined clock defers clamping until the user finishes typing', async (t
   await view.submit('2026-12-18T14:20:00Z');
 });
 
-test('a root replacement discards both incomplete fields even if the timestamp stays the same', async (t) => {
-  const book = '2026-12-21T14:20:35Z';
-  const view = clockView(book, {}, { id: 'A' });
-  t.after(view.dispose);
-  await view.settle();
-  await view.change('time', '');
-  await view.change('date', '2027-03-04');
-  view.update('/', { id: 'B', $local: { book } });
-  await view.settle();
-  expect(view.field('date').value).toBe('2026-12-21');
-  expect(view.field('time').value).toBe('14:20');
-  await view.change('time', '12:30');
-  await view.submit('2026-12-21T12:30:35Z');
-});
+for (const rollback of [true, false]) {
+  test(`an incomplete date resets on ${rollback ? 'temporary ID rollback' : 'root replacement'}`, async (t) => {
+    const book = '2026-12-21T14:20:35Z';
+    const view = clockView(book, {}, { id: 'A' });
+    if (rollback) view.model.set('/id', 'B');
+    t.after(view.dispose);
+    await view.settle();
+    await view.change('time', '');
+    await view.change('date', '2027-03-04');
+    if (rollback) view.update('/id', 'A');
+    else view.update('/', { id: 'B', $local: { book } });
+    await view.settle();
+    expect(view.field('date').value).toBe('2026-12-21');
+    expect(view.field('time').value).toBe('14:20');
+    await view.change('time', '12:30');
+    await view.submit('2026-12-21T12:30:35Z');
+  });
+}
 
 test('a root replacement discards the hidden suffix of a cleared time field', async (t) => {
   const view = clockView('14:20:35Z', { enableDate: false }, { id: 'A' });
@@ -1016,6 +1020,22 @@ test('a date with no time inside mixed limits restores both fields', async (t) =
     expect(view.field('date').value).toBe('2026-12-21');
     expect(view.field('time').value).toBe('13:20');
     await view.submit(initial);
+  }
+});
+
+test('only daily limits can wrap around midnight', async (t) => {
+  const initial = '2026-12-21T13:20:00Z';
+  for (const day of ['', '2026-12-21T']) {
+    const view = clockView(
+      initial,
+      { min: { '@path': '/start' }, max: day + '15:00:00Z' },
+      { start: day + '12:00:00Z' },
+    );
+    t.after(view.dispose);
+    view.update('/start', day + '16:00:00Z');
+    await view.settle();
+    await view.change('time', '18:00');
+    await view.submit(day ? initial : '2026-12-21T18:00:00Z', !!day);
   }
 });
 

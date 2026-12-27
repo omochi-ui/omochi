@@ -32,6 +32,11 @@
   outline-offset: 2px;
 }
 
+.omochi-surface .caption {
+  font-size: var(--a2ui-font-size-xs, 0.8125rem);
+  color: var(--a2ui-text-caption-color, light-dark(#666, #aaa));
+}
+
 .omochi-surface :where(p, pre) {
   margin: 0;
 }

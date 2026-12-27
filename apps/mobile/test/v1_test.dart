@@ -20,6 +20,12 @@ dynamic fixture(String name) => jsonDecode(
 Iterable<dynamic> catalogCases() sync* {
   for (final entry in fixture('catalog') as List) {
     yield entry;
+    if (entry['root']['component'] == 'List') {
+      final variant = jsonDecode(jsonEncode(entry));
+      variant['expected'].first['@metadata']['extensions']['omochiMarkdown'] =
+          true;
+      yield variant;
+    }
     for (final pattern in entry['patterns'] ?? const []) {
       final variant = jsonDecode(jsonEncode(entry));
       final check = variant['expected'].single['@checks'].single;
@@ -138,14 +144,15 @@ void main() {
         (c) => c['id'] == 'root',
       );
       if (root['component'] == 'List') {
-        expect(find.text('**plain**'), findsOneWidget);
-        expect(find.text('1. '), findsOneWidget);
-        expect(
-          find.byWidgetPredicate(
-            (widget) => widget is Semantics && widget.properties.header == true,
-          ),
-          findsWidgets,
+        final extensions = entry['expected'].first['@metadata']['extensions'];
+        final markdown = extensions['omochiMarkdown'] == true;
+        final heading = find.text(
+          markdown ? 'plain' : '**plain**',
+          findRichText: true,
         );
+        expect(heading, findsOneWidget);
+        expect(find.text('1. '), findsOneWidget);
+        expect(tester.getSemantics(heading).flagsCollection.isHeader, isTrue);
       } else if (root['component'] == 'CheckBox') {
         expect(find.text('OK'), findsOneWidget);
         final box = tester.widget<modern.Checkbox>(

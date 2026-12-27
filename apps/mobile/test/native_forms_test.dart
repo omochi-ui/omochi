@@ -2910,11 +2910,56 @@ void _ownershipTests() {
     expect(saved()['input'], 'server');
   });
 
-  for (final confirm in [true, false]) {
-    testWidgets('a picker watches the confirmed root ID (confirm=$confirm)', (
+  testWidgets('a numeric field can be submitted only when complete', (
+    tester,
+  ) async {
+    data['selection'] = '2';
+    component('field')['variant'] = 'number';
+    await mount(tester);
+    for (final value in ['-', '1.', '-.']) {
+      await edit(tester, value: value);
+      expect(displayed(tester), value);
+      await save(tester);
+      expect(client.scope!.actions, isEmpty);
+    }
+    await edit(tester, value: '-.5');
+    await save(tester);
+    expect(saved()['input'], '-.5');
+  });
+
+  final timePicker = find.byType(modern.TimePickerDialog);
+  Future<void> openTimePicker(
+    WidgetTester tester, {
+    bool editId = false,
+  }) async {
+    data['selection'] = '11:00:45Z';
+    component('field').addAll({
+      'component': 'DateTimeInput',
+      'enableDate': false,
+      'enableTime': true,
+    });
+    await mount(tester);
+    if (editId) await edit(tester, value: 'B');
+    await tester.tap(find.byIcon(modern.Icons.access_time).first);
+    await tester.pumpAndSettle();
+    expect(timePicker, findsOneWidget);
+  }
+
+  Future<void> confirmTimeAndSave(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    if (timePicker.evaluate().isNotEmpty) {
+      Navigator.of(tester.element(timePicker))
+          .pop(const modern.TimeOfDay(hour: 12, minute: 5));
+      await tester.pumpAndSettle();
+    }
+    await save(tester);
+  }
+
+  for (final path in ['/id', '/', '/other']) {
+    testWidgets('a picker watches the confirmed root ID (update $path)', (
       tester,
     ) async {
-      data.addAll({'selection': '11:00:45Z', 'id': 'A'});
+      data['id'] = 'A';
       component('root').addAll({
         'component': 'Column',
         'children': ['identity', 'field', 'save'],
@@ -2925,29 +2970,15 @@ void _ownershipTests() {
         'label': 'ID',
         'value': {'@path': '/id'},
       });
-      component('field').addAll({
-        'component': 'DateTimeInput',
-        'enableDate': false,
-        'enableTime': true,
-      });
       component('save')['action']['event']['context'] = {
         'input': {'@path': '/selection'},
         'id': {'@path': '/id'},
       };
-      await mount(tester);
-      await edit(tester, value: 'B');
-      await tester.tap(find.byIcon(modern.Icons.access_time));
-      await tester.pumpAndSettle();
-      final picker = find.byType(modern.TimePickerDialog);
-      expect(picker, findsOneWidget);
-      update(confirm ? '/id' : '/other', 'B');
-      await tester.pumpAndSettle();
-      Navigator.of(tester.element(picker))
-          .pop(const modern.TimeOfDay(hour: 12, minute: 5));
-      await tester.pumpAndSettle();
-      await save(tester);
+      await openTimePicker(tester, editId: true);
+      update(path, path == '/' ? {...data, 'id': 'B'} : 'B');
+      await confirmTimeAndSave(tester);
       expect(saved()['id'], 'B');
-      expect(saved()['input'], confirm ? '11:00:45Z' : '12:05:45Z');
+      expect(saved()['input'], path == '/other' ? '12:05:45Z' : '11:00:45Z');
     });
   }
 
@@ -3084,20 +3115,20 @@ void _ownershipTests() {
     });
   }
 
-  for (final change in [
-    'new ID',
-    'same ID',
-    'round trip',
-    'other row',
-    'same record',
-    'anonymous duplicate',
-    'anonymous round trip',
-    'anonymous sibling',
+  for (final (change, accepted) in [
+    ('new ID', false),
+    ('same ID', false),
+    ('round trip', false),
+    ('other row', true),
+    ('same record', true),
+    ('anonymous duplicate', false),
+    ('anonymous round trip', false),
+    ('anonymous sibling', true),
+    ('anonymous progress', true),
   ]) {
     testWidgets('a picker open in a nested row checks its owner ($change)', (
       tester,
     ) async {
-      data['selection'] = '11:00:45Z';
       final anonymous = change.startsWith('anonymous');
       data['orders'] = [
         {'name': 'A', if (!anonymous) 'id': 7},
@@ -3108,16 +3139,7 @@ void _ownershipTests() {
           '@path': '/orders/0/name',
         };
       }
-      component('field').addAll({
-        'component': 'DateTimeInput',
-        'enableDate': false,
-        'enableTime': true,
-      });
-      await mount(tester);
-      await tester.tap(find.byIcon(modern.Icons.access_time).first);
-      await tester.pumpAndSettle();
-      final picker = find.byType(modern.TimePickerDialog);
-      expect(picker, findsOneWidget);
+      await openTimePicker(tester);
       switch (change) {
         case 'new ID':
           update('/orders/0/id', 8);
@@ -3132,6 +3154,7 @@ void _ownershipTests() {
         case 'other row':
           update('/orders/1/id', 8);
         case 'same record':
+        case 'anonymous progress':
           update('/orders/0/progress', 1);
         case 'anonymous duplicate':
           update('/orders/1/name', 'A');
@@ -3141,19 +3164,8 @@ void _ownershipTests() {
         case 'anonymous sibling':
           update('/orders/1/name', 'C');
       }
-      await tester.pumpAndSettle();
-      if (picker.evaluate().isNotEmpty) {
-        Navigator.of(tester.element(picker))
-            .pop(const modern.TimeOfDay(hour: 12, minute: 5));
-        await tester.pumpAndSettle();
-      }
-      await save(tester);
-      expect(
-        saved()['input'],
-        ['other row', 'same record', 'anonymous sibling'].contains(change)
-            ? '12:05:45Z'
-            : '11:00:45Z',
-      );
+      await confirmTimeAndSave(tester);
+      expect(saved()['input'], accepted ? '12:05:45Z' : '11:00:45Z');
     });
   }
 

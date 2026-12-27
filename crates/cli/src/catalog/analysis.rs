@@ -22,9 +22,9 @@ impl Expression {
 // Possible non-null JSON shapes. Nullability is tracked separately so it
 // cannot make two otherwise disjoint wire conversions overlap.
 pub(super) type Kinds = u8;
-const OBJECT: Kinds = 1;
-const ARRAY: Kinds = 2;
-const STRING: Kinds = 4;
+pub(super) const OBJECT: Kinds = 1;
+pub(super) const ARRAY: Kinds = 2;
+pub(super) const STRING: Kinds = 4;
 const NUMBER: Kinds = 8;
 const BOOLEAN: Kinds = 16;
 pub(super) const ALL: Kinds = OBJECT | ARRAY | STRING | NUMBER | BOOLEAN;
@@ -201,6 +201,18 @@ impl<'a> Constraints<'a> {
 
     fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
+        if let Position::Property(name) = position {
+            for layer in &self.layers {
+                if let Some(common) = layer["$ref"].as_str().and_then(common_name)
+                    && let Some(schema) = common_property(common, name)
+                {
+                    let member = Self::new(&[schema]);
+                    child.layers.extend(member.layers);
+                    child.alternatives.extend(member.alternatives);
+                    child.nullable &= member.nullable;
+                }
+            }
+        }
         // A constraint on a named field can be outside the union of the
         // objects defining it. Inspect the projected layers at this position,
         // not the original alternative from an enclosing object.
@@ -261,6 +273,21 @@ impl<'a> Constraints<'a> {
         }
         Ok(layers)
     }
+}
+
+// Project common object members just as if their schemas were inline.
+fn common_property(common: &str, name: &str) -> Option<&'static Value> {
+    use std::sync::LazyLock;
+    static MEMBERS: LazyLock<Value> = LazyLock::new(|| {
+        json!({
+            "Action":{"functionCall": common_ref("FunctionCall"),
+                "event":{"properties":{"userMessage":common_ref("DynamicString")}}},
+            "CheckRule":{"condition":{"type":"object","anyOf":[common_ref("DataBinding"),common_ref("FunctionCall")]}},
+            "AccessibilityAttributes":{"label":common_ref("DynamicString"),
+                "description":common_ref("DynamicString"),"hidden":common_ref("DynamicBoolean")}
+        })
+    });
+    MEMBERS.get(common)?.get(name)
 }
 
 pub(super) fn child_constraints<'a>(
@@ -360,8 +387,13 @@ impl Type {
         if let Some(values) = schema["enum"].as_array() {
             return Ok(Self::Enum(values.clone()));
         }
-        let expression = scope.expression(ALL);
+        // Object keywords constrain only the object alternatives. A literal
+        // sibling of a binding is still a valid input to the same union.
         let explicit = schema["type"].as_str();
+        let object_keywords = ["properties", "required", "additionalProperties"]
+            .iter()
+            .any(|k| schema.get(*k).is_some());
+        let expression = scope.expression(if object_keywords { OBJECT } else { ALL });
         let kind = explicit
             .or_else(|| expression.map(|_| "object"))
             .or_else(|| scope.layers.iter().find_map(|s| known_type(s)));
@@ -377,37 +409,39 @@ impl Type {
                 Ok(Self::Array(Box::new(item)))
             }
             Some("object") => {
-                let mut properties = schema["properties"]
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
+                let keys = expression.map_or(&[][..], Expression::keys);
+                let sdk_key = |name: &str| {
+                    keys.iter()
+                        .find(|(wire, _)| *wire == name)
+                        .map_or_else(|| name.to_owned(), |(_, sdk)| (*sdk).to_owned())
+                };
                 let mut required: BTreeSet<_> = schema["required"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
-                    .map(str::to_owned)
                     .collect();
-                for &(wire, sdk) in expression.map_or(&[][..], Expression::keys) {
-                    if let Some(value) = properties.remove(wire) {
-                        add_component_property(&mut properties, sdk, value);
-                    }
-                    if required.remove(wire) {
-                        required.insert(sdk.to_owned());
-                    }
-                }
                 let mut fields = Vec::new();
-                for (name, value) in properties {
-                    let kind = Self::analyze(&value, &scope.child(Position::Property(&name)))?;
+                for (name, value) in schema["properties"].as_object().into_iter().flatten() {
+                    let kind = Self::analyze(value, &scope.child(Position::Property(name)))?;
+                    let sdk = sdk_key(name);
+                    if sdk != *name
+                        && (schema["properties"].get(&sdk).is_some()
+                            || schema["required"]
+                                .as_array()
+                                .is_some_and(|keys| keys.iter().any(|key| key == &sdk)))
+                    {
+                        bail!("ambiguous SDK key {sdk}");
+                    }
                     fields.push(Field {
-                        required: required.remove(&name),
-                        name,
+                        required: required.remove(name.as_str()),
+                        name: sdk,
                         kind: Some(kind),
                     });
                 }
                 for name in required {
                     fields.push(Field {
-                        name,
+                        name: sdk_key(name),
                         required: true,
                         kind: None,
                     });
@@ -418,12 +452,24 @@ impl Type {
                     .map(|v| Self::analyze(v, &scope.child(Position::Extra)).map(Box::new))
                     .transpose()?;
                 let record = Self::Object(fields, extra);
-                // Object keywords alone do not exclude an explicitly allowed null.
-                if explicit.is_none() && scope.nullable && expression.is_some() {
-                    Ok(Self::Union(vec![record, Self::Enum(vec![Value::Null])]))
-                } else {
-                    Ok(record)
+                if explicit.is_some() || expression.is_none() {
+                    return Ok(record);
                 }
+                let mut choices = vec![record];
+                for (shape, literal) in [
+                    (STRING, Self::Named(["string", "str", "String"])),
+                    (NUMBER, Self::Named(["number", "float", "f64"])),
+                    (BOOLEAN, Self::Named(["boolean", "bool", "bool"])),
+                    (ARRAY, Self::Array(Box::new(Self::UNKNOWN))),
+                ] {
+                    if scope.kinds() & shape != 0 {
+                        choices.push(literal);
+                    }
+                }
+                if scope.nullable {
+                    choices.push(Self::Enum(vec![Value::Null]));
+                }
+                Ok(Self::Union(choices))
             }
             _ => bail!("unsupported schema fragment: {schema}"),
         }
@@ -449,6 +495,24 @@ impl Property {
             &path,
             &mut sites,
         )?;
+        // Encoders consume a whole value at a conversion site. Descendant
+        // roles requiring a different conversion would silently be skipped.
+        for (site, role) in &sites {
+            if *role == "literal" {
+                continue;
+            }
+            for (at, _) in site.match_indices('.') {
+                if let Some(&parent) = sites.get(&site[..at])
+                    && parent != "literal"
+                    && !(matches!(parent, "expression" | "fields") && *role == "expression")
+                {
+                    bail!(
+                        "{site}: {role} conversion is shadowed by {parent} at {}",
+                        &site[..at]
+                    );
+                }
+            }
+        }
         let kind = Type::analyze(&schema, &scope)?;
         let string_enum = schema["enum"]
             .as_array()

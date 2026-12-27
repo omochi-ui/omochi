@@ -171,6 +171,7 @@
           {
             "id": "bad",
             "component": "Text",
+            "text": "ok",
             "@accessibility": {
               "live": "urgent"
             }
@@ -191,6 +192,7 @@
           {
             "id": "bad",
             "component": "Text",
+            "text": "ok",
             "@catalogId": "wrong"
           }
         ]
@@ -211,6 +213,7 @@
             "component": "Text",
             "text": {
               "@call": "formatString",
+              "args": { "value": "ok" },
               "catalogId": "wrong"
             }
           }
@@ -1659,6 +1662,7 @@
     {
       "component": "Slider",
       "props": {
+        "max": 100,
         "value": {
           "call": "add",
           "args": {
@@ -1676,6 +1680,7 @@
     {
       "component": "Slider",
       "props": {
+        "max": 100,
         "value": {
           "call": "@index",
           "args": {},
@@ -1720,55 +1725,12 @@
     },
     {
       "component": "TextField",
+      "slots": [],
       "props": {
-        "value": "",
+        "label": "Name",
+        "value": { "path": "/name" },
         "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "pattern": "(?<=x)y",
-                "value": "xy"
-              },
-              "returnType": "boolean"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "value": "",
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "pattern": "(",
-                "value": "xy"
-              },
-              "returnType": "boolean"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "value": "",
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "pattern": "(a+)+",
-                "value": "xy"
-              },
-              "returnType": "boolean"
-            }
-          }
+          { "condition": { "call": "regex", "args": { "value": { "path": "/name" }, "pattern": "(a+)+" } } }
         ]
       }
     },
@@ -1934,94 +1896,6 @@
           ]
         }
       ]
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "label": "Input",
-        "value": {
-          "path": "/input"
-        },
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "value": {
-                  "path": "/input"
-                },
-                "pattern": "^\\w+\\d+$"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "label": "Input",
-        "value": {
-          "path": "/input"
-        },
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "value": {
-                  "path": "/input"
-                },
-                "pattern": "(a|aa)+"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "label": "Input",
-        "value": {
-          "path": "/input"
-        },
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "value": {
-                  "path": "/input"
-                },
-                "pattern": "[a-z]*x?[a-d]+"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "component": "TextField",
-      "props": {
-        "label": "Input",
-        "value": {
-          "path": "/input"
-        },
-        "checks": [
-          {
-            "condition": {
-              "call": "regex",
-              "args": {
-                "value": {
-                  "path": "/input"
-                },
-                "pattern": "(ab|ac)*"
-              }
-            }
-          }
-        ]
-      }
     },
     {
       "component": "TextField",

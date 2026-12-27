@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../draft_state.dart';
 import '../form_drafts.dart';
+import '../surface_update.dart';
 import '../wall_clock.dart';
 import 'map_template.dart';
 
@@ -86,13 +87,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
         return false;
       }
       if (initial.rows == null) return true;
-      final next = draftBinding(
-        model,
-        base,
-        path,
-        owners: owners,
-        opened: initial,
-      );
+      final next = draftBinding(model, base, path, owners: owners);
       return next.present == initial.present &&
           sameDraftRows(next.rows, initial.rows);
     }
@@ -101,10 +96,12 @@ class _WallTimeInputState extends State<WallTimeInput> {
     if (clock.hasEmptyRange) return;
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
-    final stopWatching = watchDraftVersion(model, (ambiguous) {
-      final rows = initial.rows;
+    final watched = {canonicalPointer(path), ...?initial.rows?.keys};
+    final stopWatching = watchDraftVersion(model, (invalidated) {
       stale =
-          rows == null || rows.keys.any(ambiguous.contains) || !stillCurrent();
+          initial.rows == null ||
+          watched.any((key) => invalidatesDraft(invalidated, key)) ||
+          !stillCurrent();
     });
     try {
       final current = clock.initial ?? DateTime.now();

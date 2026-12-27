@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 from .errors import CapabilityError, DeclarationError
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
-from .snapshot import _is_array_index
+from .snapshot import _clone, _is_array_index
 from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
@@ -560,6 +560,15 @@ class Reconciler:
 
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
+        # Validate before equality comparisons: Decimal("1") == 1 in Python.
+        try:
+            data = (
+                _clone(declaration.data, 3, finite=True)
+                if self._version == "1.0"
+                else deepcopy(declaration.data)
+            )
+        except ValueError as exc:
+            raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
         components, scopes = flatten(
             self._version, declaration.root, declaration.catalog_id, sites
@@ -573,7 +582,7 @@ class Reconciler:
             previous = None
 
         if previous is None:
-            initial_data = deepcopy(declaration.data)
+            initial_data = deepcopy(data)
             initial_data["$local"] = {
                 key: deepcopy(value["initial"])
                 for key, value in declaration.locals.items()
@@ -587,7 +596,7 @@ class Reconciler:
             )
         else:
             if self._version == "1.0" and not _json_equal(
-                previous.data.get("", ...), declaration.data.get("", ...)
+                previous.data.get("", ...), data.get("", ...)
             ):
                 raise DeclarationError("cannot patch the empty root key")
             changed = [
@@ -598,13 +607,9 @@ class Reconciler:
             if changed:
                 messages.append(wire.components(changed))
             if self._version == "1.0":
-                protection = _protect_inputs(
-                    previous, components, scopes, declaration.data
-                )
+                protection = _protect_inputs(previous, components, scopes, data)
             protected = protection.parents
-            changes = _data_diff(
-                previous.data, declaration.data, protected, self._version == "1.0"
-            )
+            changes = _data_diff(previous.data, data, protected, self._version == "1.0")
             if self._version == "1.0":
                 _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
@@ -637,7 +642,7 @@ class Reconciler:
             components=components,
             scopes=scopes,
             inputs=protection.inputs,
-            data=deepcopy(declaration.data),
+            data=data,
             locals=deepcopy(declaration.locals),
         )
         return messages
