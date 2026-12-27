@@ -268,6 +268,13 @@ export function orderRows(
     // writes have the same remaining choices, regardless of their order.
     const done = new Uint8Array(active.length);
     const failed = new Set<string>();
+    let space = searchBudget;
+    // The suffix length identifies its starting position in this group.
+    // Completed prefixes consume neither probes nor memo storage.
+    function state() {
+      const first = done.indexOf(0);
+      return first < 0 ? '' : done.subarray(first).join('');
+    }
     const waiting = new Map<number | string, number>();
     function defer(key: number | string, pos: number) {
       waiting.set(key, Math.min(pos, waiting.get(key) ?? pos));
@@ -297,7 +304,7 @@ export function orderRows(
           continue;
         }
         done[pos] = 1;
-        if (failed.size && failed.has(done.join(''))) {
+        if (failed.size && failed.has(state())) {
           done[pos] = 0;
           retry = true;
           continue;
@@ -319,8 +326,11 @@ export function orderRows(
       // targets. Jump back to the last such choice. If its alternatives
       // were exhausted, continue at the preceding choice.
       // Bound the cache in flags. A full cache only costs more probes.
-      if ((failed.size + 1) * done.length <= searchBudget)
-        failed.add(done.join(''));
+      const key = state();
+      if (key.length <= space && !failed.has(key)) {
+        failed.add(key);
+        space -= key.length;
+      }
       const restore = new Set<number>();
       for (;;) {
         const pos = order.pop();

@@ -367,7 +367,8 @@ try {
     await waitFor("document.querySelector('button')?.innerText === 'Save'");
     const first = sent.length;
     await tab.evaluate("document.querySelector('button').click()");
-    const saved = () => sent.slice(first).find((m) => m.action?.name === 'save');
+    const saved = () =>
+      sent.slice(first).find((m) => m.action?.name === 'save');
     for (let i = 0; i < 100 && !saved(); i++) await Bun.sleep(20);
     assert.deepEqual(saved()?.action.context.input.contact, [
       { name: 'Edited', status: 'ready' },

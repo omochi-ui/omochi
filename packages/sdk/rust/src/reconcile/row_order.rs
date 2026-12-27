@@ -152,6 +152,11 @@ impl Plan<'_> {
         // Disjoint writes commute. Memoize the completed set, not its order.
         let mut done = vec![false; active.len()];
         let mut failed = HashSet::new();
+        let mut space = SEARCH_BUDGET;
+        // Suffix length identifies its start. Never retain the completed prefix.
+        fn state(done: &[bool]) -> &[bool] {
+            &done[done.iter().position(|&b| !b).unwrap_or(done.len())..]
+        }
         let mut order: Vec<usize> = Vec::new();
         let (mut cursor, mut retry, mut searching) = (0, false, false);
         while order.len() != active.len() {
@@ -182,7 +187,7 @@ impl Plan<'_> {
                     continue;
                 }
                 done[pos] = true;
-                if failed.contains(&done) {
+                if !failed.is_empty() && failed.contains(state(&done)) {
                     done[pos] = false;
                     retry = true;
                     continue;
@@ -204,8 +209,9 @@ impl Plan<'_> {
             // targets. Jump back to the last such choice. If alternatives were
             // exhausted, resume at the preceding choice.
             // Bound the cache in flags. A full cache only costs more probes.
-            if (failed.len() + 1) * done.len() <= SEARCH_BUDGET {
-                failed.insert(done.clone());
+            let memo = state(&done);
+            if memo.len() <= space && failed.insert(memo.to_vec()) {
+                space -= memo.len();
             }
             let mut restore = HashSet::new();
             loop {

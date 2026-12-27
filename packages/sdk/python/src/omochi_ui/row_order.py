@@ -156,6 +156,11 @@ def _collision_groups(
     return list(groups.values())
 
 
+def _pending_state(done: bytearray) -> bytes:
+    # Suffix length identifies its start. Never retain the completed prefix.
+    return bytes(done).lstrip(b"\x01")
+
+
 def order_rows(
     before: list[Any] | tuple[Any, ...],
     after: list[Any] | tuple[Any, ...],
@@ -234,6 +239,8 @@ def order_rows(
         # Disjoint writes commute. Memoize the completed set, not its order.
         done = bytearray(len(active))
         failed: set[bytes] = set()
+        space = search_budget
+
         order: list[int] = []
         waiting: dict[Any, int] = {}
         cursor = 0
@@ -258,7 +265,7 @@ def order_rows(
                         waiting[target] = min(pos, waiting.get(target, pos))
                     continue
                 done[pos] = 1
-                if failed and bytes(done) in failed:
+                if failed and _pending_state(done) in failed:
                     done[pos] = 0
                     retry = True
                     continue
@@ -277,8 +284,10 @@ def order_rows(
             # holder can break this deadlock. Skip an unrelated suffix. If
             # alternatives were exhausted, resume at the preceding choice.
             # Bound the cache in flags. A full cache only costs more probes.
-            if (len(failed) + 1) * len(done) <= search_budget:
-                failed.add(bytes(done))
+            memo = _pending_state(done)
+            if len(memo) <= space and memo not in failed:
+                failed.add(memo)
+                space -= len(memo)
             restore = set()
             while order:
                 pos = order.pop()
