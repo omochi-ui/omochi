@@ -68,8 +68,8 @@ DraftBinding draftBinding(
   }
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
-  final owned = {for (final owner in owners) owner.row, draftPath(base)};
-  for (final target in {...owned, draftPath(path)}) {
+  final owned = {for (final owner in owners) owner.row, canonicalPointer(base)};
+  for (final target in {...owned, canonicalPointer(path)}) {
     var prefix = '';
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);
@@ -217,8 +217,10 @@ class FormDrafts {
   bool _matches(Object? binding, String base, String path) =>
       binding is Map &&
       binding['@path'] is String &&
-      draftPath(core.DataModel.resolvePath(binding['@path'] as String, base)) ==
-          draftPath(path);
+      canonicalPointer(
+            core.DataModel.resolvePath(binding['@path'] as String, base),
+          ) ==
+          canonicalPointer(path);
 
   FormUpdate planUpdate(String id, core.DataModel model, Json body) {
     final active = _active[id];
