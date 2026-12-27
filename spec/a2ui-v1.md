@@ -60,6 +60,11 @@ Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.
 Use the common @accessibility, @metadata and @checks properties.
+For Basic components, translate a static `isValid` result into a constant
+boolean check (`not` of the inverted result). Append one failing check per
+`validationErrors` message. Without `isValid`, an empty error list means
+valid. Reject errors paired with an explicit true result. Use `checks` for
+validation that must change as the user edits a field.
 
 ### State
 

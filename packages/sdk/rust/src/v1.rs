@@ -1,5 +1,5 @@
 use crate::{CatalogSites, Error, JsonObject, Node, Result};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -351,13 +351,14 @@ fn properties(
 fn web_pattern(token: &str, expand_classes: bool) -> std::borrow::Cow<'_, str> {
     use regex::Regex;
     use std::sync::LazyLock;
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]").unwrap());
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[|\]|~").unwrap());
     let mut in_class = false;
     ESCAPE.replace_all(token, |m: &regex::Captures<'_>| match &m[0] {
         "[" | "]" => {
             in_class = &m[0] == "[";
             m[0].to_owned()
         }
+        "~" if in_class => r"\x7e".to_owned(),
         r"\b" if in_class => r"\x08".to_owned(),
         escape if !expand_classes => escape.to_owned(),
         r"\w" => "[A-Za-z0-9_]".to_owned(),
@@ -687,8 +688,38 @@ fn basic(component: &str, props: &mut JsonObject) -> Result<()> {
             );
         }
     }
-    props.remove("isValid");
-    props.remove("validationErrors");
+    if props.contains_key("isValid") || props.contains_key("validationErrors") {
+        let invalid =
+            || Error::Declaration("invalid isValid/validationErrors, use checks instead".into());
+        let errors = props
+            .remove("validationErrors")
+            .unwrap_or_else(|| json!([]));
+        let errors = errors
+            .as_array()
+            .filter(|v| v.iter().all(Value::is_string))
+            .ok_or_else(invalid)?;
+        let valid = props
+            .remove("isValid")
+            .unwrap_or(Value::Bool(errors.is_empty()))
+            .as_bool()
+            .filter(|v| !v || errors.is_empty())
+            .ok_or_else(invalid)?;
+        let checks = props
+            .entry("@checks")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(invalid)?;
+        let condition = json!({"@call":"not","args":{"value":!valid}});
+        if errors.is_empty() {
+            checks.push(json!({"condition":condition}));
+        } else {
+            checks.extend(
+                errors
+                    .iter()
+                    .map(|message| json!({"condition":condition,"message":message})),
+            );
+        }
+    }
 
     if props.contains_key("@checks")
         && !matches!(
