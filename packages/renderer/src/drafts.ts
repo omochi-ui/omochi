@@ -244,7 +244,27 @@ function equal(a: unknown, b: unknown): boolean {
   );
 }
 
-type Draft = { value: unknown; bytes: number; owners: Owners };
+type Draft = {
+  value: unknown;
+  bytes: number;
+  owners: Owners;
+  localIds?: ReadonlySet<string>;
+};
+
+// A sibling entered after an ID edit belongs to the displayed record.
+// Retain earlier drafts if the server restores its original ID.
+function editedIds(path: string, owners: Owners, edits: Map<string, Draft>) {
+  const ids = new Set<string>();
+  for (let record of [path, ...owners.map((owner) => owner.row)]) {
+    for (;;) {
+      const id = record + '/id';
+      if (id !== path && id !== '/$local/id' && edits.has(id)) ids.add(id);
+      if (!record) break;
+      record = parentPath(record);
+    }
+  }
+  return ids;
+}
 type Field = {
   path: string;
   owners: Owners;
@@ -258,6 +278,7 @@ function remember(
   path: string,
   value: unknown,
   owners: Owners,
+  localIds: ReadonlySet<string> = editedIds(path, owners, edits),
 ) {
   const original = base.get<unknown>(path);
   if (equal(original, value)) {
@@ -270,6 +291,7 @@ function remember(
       jsonStringBytes(template) +
       jsonStringBytes(binding) +
       jsonStringBytes(row);
+  for (const id of localIds) bytes += jsonStringBytes(id);
   // Reuse every unchanged subtree of the detached baseline, including
   // siblings nested inside list selections. Do not retain old baselines.
   function retain(next: unknown, old: unknown): unknown {
@@ -300,7 +322,7 @@ function remember(
   for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
   if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
     throw new SessionFault('CapacityExceeded');
-  edits.set(path, { value: stored, bytes, owners });
+  edits.set(path, { value: stored, bytes, owners, localIds });
 }
 
 // Disjoint writes: changing a parent supersedes its children. Editing a
@@ -627,7 +649,8 @@ class SurfaceDrafts {
     const expired = (path: string, owners: Owners) =>
       invalidates(path) || owners.some(({ row }) => invalidates(row));
     for (const [key, draft] of edits)
-      if (expired(key, draft.owners)) edits.delete(key);
+      if (expired(key, draft.owners) || draft.localIds?.has(update))
+        edits.delete(key);
     const restore = new Set<string>();
     if (affected !== update) ambiguous.add(affected);
     for (const row of ambiguous) {
@@ -667,7 +690,14 @@ class SurfaceDrafts {
       if (base) {
         for (const [key, edit] of edits) {
           if (!covers(key, update) && typeof edit.value !== 'object') continue;
-          remember(edits, base, key, lookup(root, key), edit.owners);
+          remember(
+            edits,
+            base,
+            key,
+            lookup(root, key),
+            edit.owners,
+            edit.localIds,
+          );
         }
       }
       this.publish(base, edits, () => {
