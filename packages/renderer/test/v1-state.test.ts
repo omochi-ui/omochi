@@ -1278,6 +1278,7 @@ for (const example of cases) {
       display,
       input,
       blocked,
+      draftCount,
     } of example.steps) {
       if (edit) surface.dataModel.set(edit.path, edit.value);
       else {
@@ -1290,6 +1291,7 @@ for (const example of cases) {
       expect(serverModel.get('/')).toEqual(confirmed);
       const drafts = draftsFor(surface.dataModel);
       expect(drafts.confirmed).toEqual(confirmed);
+      if (draftCount !== undefined) expect(drafts.size).toBe(draftCount);
       if (JSON.stringify(confirmed) === JSON.stringify(display))
         expect(drafts.size).toBe(0);
       expect(surface.dataModel.get('/')).toEqual(display);
