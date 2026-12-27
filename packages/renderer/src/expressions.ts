@@ -53,10 +53,14 @@ export const actionVersion = createFunctionImplementation(
   },
   ({ shifted, button, mount, reads, templates }, context) => {
     const inputs = new Set(reads);
-    for (const path of templates)
+    // Reading a format string can reveal another format binding. Follow
+    // each binding once, resolving it against the row at click time.
+    const pending = new Set(templates);
+    for (const path of pending)
       interpolationReads(
         context.dataModel.get(context.resolvePath(path)),
         inputs,
+        pending,
       );
     return new ActionVersion(
       draftsFor(context.dataModel).capture(context, [...inputs]),
@@ -95,8 +99,21 @@ export function renewButtons(components: Iterable<ComponentModel>) {
 function interpolationReads(
   value: unknown,
   reads: Set<string | null>,
+  templates: Set<string>,
   depth = 0,
 ) {
+  if (value && typeof value === 'object') {
+    const path =
+      '@path' in value
+        ? value['@path']
+        : 'path' in value
+          ? value.path
+          : undefined;
+    if (typeof path === 'string') {
+      templates.add(path);
+      return;
+    }
+  }
   if (typeof value !== 'string') {
     reads.add(null);
     return;
@@ -112,7 +129,7 @@ function interpolationReads(
         part.call === 'formatString' &&
         'value' in part.args
       )
-        interpolationReads(part.args.value, reads, depth + 1);
+        interpolationReads(part.args.value, reads, templates, depth + 1);
       Object.values(part.args).forEach(visit);
     } else reads.add(null);
   }
@@ -226,15 +243,7 @@ export function guardActionInput(
       if (!('args' in value) || !value.args || typeof value.args !== 'object')
         return value;
       if (name === 'formatString' && 'value' in value.args) {
-        const template = value.args.value;
-        if (
-          template &&
-          typeof template === 'object' &&
-          '@path' in template &&
-          typeof template['@path'] === 'string'
-        )
-          templates.add(template['@path']);
-        else interpolationReads(template, reads);
+        interpolationReads(value.args.value, reads, templates);
       }
       // The built-in merger checks its operands recursively and reports
       // non-objects itself. Nested calls still guard their own arguments.
@@ -271,7 +280,7 @@ export function guardActionInput(
     ('@path' in summary || '@call' in summary)
       ? binding(guard(summary))
       : summary;
-  if (calls || button) {
+  if (calls || button || reads.size) {
     // Integer names are evaluated first. Shift the contiguous prefix one
     // place, preserving both expression order and all caller-supplied names.
     context ??= {};

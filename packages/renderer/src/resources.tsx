@@ -21,7 +21,13 @@ import {
   useRef,
   type CSSProperties,
 } from 'react';
-import { calendarDate, clockLimit, limitClock, parseClock } from './clock.js';
+import {
+  calendarDate,
+  clockLimit,
+  limitClock,
+  parseClock,
+  emptyRange,
+} from './clock.js';
 import { bindTemplate, draftsFor, pointer, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
@@ -479,7 +485,8 @@ function useDraftField(
   const path = context.componentModel.properties.value?.['@path'];
   const { dataContext } = context;
   const model = dataContext.dataModel;
-  const target = typeof path === 'string' ? dataContext.resolvePath(path) : '/';
+  const target =
+    typeof path === 'string' ? pointer(dataContext.resolvePath(path)) : '/';
   const fieldState = useMemo(
     () => draftsFor(model).field(target, owners),
     [owners, model, target, dataContext.path, mode],
@@ -752,6 +759,10 @@ export function createV1Catalog(policy: ImagePolicy) {
             event.type === 'change' &&
             document.activeElement === field
           ) {
+            fieldState.incomplete(true);
+            return;
+          }
+          if (next === emptyRange) {
             fieldState.incomplete(true);
             return;
           }

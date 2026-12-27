@@ -88,6 +88,9 @@ function secondsOfDay(clock: Clock) {
   );
 }
 
+// A fully empty range blocks submission until the limits or input change.
+// A date that misses a daily limit can instead revert to the previous day.
+export const emptyRange = Symbol('empty clock range');
 export function limitClock(value: string, min: unknown, max: unknown) {
   const clock = parseClock(value);
   if (!clock || (!min && !max)) return value;
@@ -100,7 +103,7 @@ export function limitClock(value: string, min: unknown, max: unknown) {
     const last = calendarDate(max);
     const firstDay = first ?? lower?.date;
     const lastDay = last ?? upper?.date;
-    if (firstDay && lastDay && firstDay > lastDay) return;
+    if (firstDay && lastDay && firstDay > lastDay) return emptyRange;
     if (first && clock.date < first) clock.date = first;
     if (last && clock.date > last) clock.date = last;
     value = clock.date + value.slice(10);
@@ -111,11 +114,11 @@ export function limitClock(value: string, min: unknown, max: unknown) {
   let limit: Clock | undefined;
   if (lower && upper && start > end) {
     // A daily limit may leave no selectable time on a dated boundary.
-    if (!!lower.date !== !!upper.date) return;
+    if (lower.date && upper.date) return emptyRange;
+    if (lower.date || upper.date) return;
     // A reversed pair of time-only bounds spans midnight. The open gap
     // between max and min is the only part of the day outside that range.
-    if (lower.date || upper.date || current <= end || current >= start)
-      return value;
+    if (current <= end || current >= start) return value;
     const now = secondsOfDay(clock);
     limit =
       secondsOfDay(lower) - now < now - secondsOfDay(upper) ? lower : upper;

@@ -52,7 +52,9 @@ function affectedPath(
   const id = recordId(before.get(update));
   // An edit to the ID itself never transfers ownership to the local ID.
   // Removing a local-only ID can also cancel the row that contained it.
-  const removed = id === undefined && recordId(live.get(update)) !== undefined;
+  const removed =
+    before.get(parentPath(update)) == null &&
+    recordId(live.get(update)) !== undefined;
   return id !== recordId(value) || removed ? parentPath(update) : update;
 }
 
@@ -121,8 +123,8 @@ function foreignInput(
 // affected paths, once per container. Leave gaps unexpanded and payloads
 // shared until planDataPatch has admitted the complete normalized message.
 function overlay(
-  base: DataModel,
-  edits: Map<string, Draft>,
+  base: unknown,
+  edits: Iterable<[string, { value: unknown }]>,
   restore: Iterable<string> = [],
 ) {
   const owned = new WeakSet<object>();
@@ -133,6 +135,7 @@ function overlay(
     value: unknown,
   ): unknown {
     if (i === parts.length) return value;
+    if (value === undefined && (!node || typeof node !== 'object')) return node;
     const key = parts[i]!;
     const parent =
       node && typeof node === 'object' ? node : isArrayIndex(key) ? [] : {};
@@ -160,11 +163,11 @@ function overlay(
     } else copy[key] = next;
     return copy;
   }
-  let root = base.get<unknown>('/');
+  let root = base;
   for (const [path, edit] of edits)
     root = put(root, dataPath(path, true), 0, edit.value);
   for (const row of restore)
-    root = put(root, dataPath(row, true), 0, base.get(row));
+    root = put(root, dataPath(row, true), 0, lookup(base, row));
   return root;
 }
 
@@ -183,38 +186,6 @@ function lookup(root: unknown, path: string) {
     else return undefined;
   }
   return current;
-}
-
-// Dropping a local collection can remove the owner of another absolute
-// edit. Iterate only on actual removals and inspect just owned rows.
-function projectRemaining(
-  base: DataModel,
-  edits: Map<string, Draft>,
-  previous: Map<string, Draft>,
-  restore: Set<string> = new Set(),
-) {
-  for (;;) {
-    const projection = overlay(base, edits, restore);
-    const before = edits.size;
-    for (const [key, draft] of edits) {
-      if (
-        draft.owners.some(({ row }) => {
-          const next = lookup(projection, row);
-          if (next === undefined) return true;
-          // The old list may still have a server row at this index. Compare
-          // the row supplied by the removed draft before accepting it.
-          for (let parent = row; ; parent = parentPath(parent)) {
-            const old = previous.get(parent);
-            if (old && !edits.has(parent))
-              return !equal(lookup(old.value, row.slice(parent.length)), next);
-            if (!parent) return false;
-          }
-        })
-      )
-        edits.delete(key);
-    }
-    if (edits.size === before) return projection;
-  }
 }
 
 function equal(a: unknown, b: unknown): boolean {
@@ -244,12 +215,8 @@ function equal(a: unknown, b: unknown): boolean {
   );
 }
 
-type Draft = {
-  value: unknown;
-  bytes: number;
-  owners: Owners;
-  localIds?: ReadonlySet<string>;
-};
+type Ownership = { owners: Owners; localIds: ReadonlySet<string> };
+type Draft = Ownership & { value: unknown; bytes: number };
 
 // A sibling entered after an ID edit belongs to the displayed record.
 // Retain earlier drafts if the server restores its original ID.
@@ -257,18 +224,16 @@ function editedIds(
   base: DataModel,
   path: string,
   owners: Owners,
-  edits: Map<string, Draft>,
+  live: DataModel,
 ) {
   const ids = new Set<string>();
   for (let record of [path, ...owners.map((owner) => owner.row)]) {
     for (;;) {
       const id = record + '/id';
-      const draft = edits.get(id);
       if (
         id !== path &&
         id !== '/$local/id' &&
-        draft &&
-        recordId(base.get(id)) !== recordId(draft.value)
+        recordId(base.get(id)) !== recordId(live.get(id))
       )
         ids.add(id);
       if (!record) break;
@@ -277,9 +242,8 @@ function editedIds(
   }
   return ids;
 }
-type Field = {
+type Field = Ownership & {
   path: string;
-  owners: Owners;
   revision: Signal<number>;
   incomplete: boolean;
 };
@@ -289,10 +253,19 @@ function remember(
   base: DataModel,
   path: string,
   value: unknown,
-  owners: Owners,
-  localIds: ReadonlySet<string> = editedIds(base, path, owners, edits),
+  { owners, localIds }: Ownership,
 ) {
-  const original = base.get<unknown>(path);
+  // A later child write is relative to its nearest edited ancestor. Keep
+  // the child's path and ownership so rollback leaves siblings untouched.
+  let original = base.get<unknown>(path);
+  for (let at = path; at;) {
+    at = parentPath(at);
+    const ancestor = edits.get(at);
+    if (ancestor) {
+      original = lookup(ancestor.value, path.slice(at.length));
+      break;
+    }
+  }
   if (equal(original, value)) {
     edits.delete(path);
     return;
@@ -337,39 +310,17 @@ function remember(
   edits.set(path, { value: stored, bytes, owners, localIds });
 }
 
-// Disjoint writes: changing a parent supersedes its children. Editing a
-// child later folds it into the parent, including any list length change.
-function nested(value: unknown, suffix: string, next: unknown) {
-  const plan = planDataPatch(
-    { value },
-    '/value' + suffix,
-    next !== undefined,
-    next,
-    true,
-    'literal',
-  );
-  return (plan.materialize() as { value: unknown }).value;
-}
-
 // When a leaf update makes two anonymous rows identical either position
 // could represent the old record. Invalidate both, regardless of patch order.
-function ambiguousRows(before: DataModel, path: string, value: unknown) {
+function ambiguousRows(before: DataModel, path: string, after: unknown) {
   const rows = new Set<string>();
-  if (value === null && before.get(path) === undefined) return rows;
   let prefix = '';
-  let updated: unknown;
   for (const key of path.split('/').filter(Boolean)) {
     const siblings = before.get<unknown>(prefix);
     const parent = prefix;
     prefix += '/' + key;
     if (!Array.isArray(siblings) || !siblings.length) continue;
-    updated ??= overlay(
-      before,
-      new Map([[path, { value: value ?? undefined, bytes: 0, owners: [] }]]),
-    );
-    let next = updated;
-    for (const part of dataPath(prefix, true))
-      next = (next as Record<string, unknown>)[part];
+    const next = lookup(after, prefix);
     if (
       !next ||
       typeof next !== 'object' ||
@@ -424,6 +375,39 @@ class SurfaceDrafts {
     };
   }
 
+  // Recheck each owner against the candidate that already contains the
+  // server write. Losing a collection edit can in turn remove another owner.
+  private projectRemaining(
+    base: unknown,
+    edits: Map<string, Draft>,
+    reset: Set<Field>,
+  ) {
+    const previous = this.edits;
+    const live = this.model;
+    for (;;) {
+      const projection = overlay(base, edits);
+      const before = edits.size;
+      function expired({ owners, localIds }: Ownership) {
+        for (const id of localIds)
+          if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
+            return true;
+        return owners.some(({ row }) => {
+          const next = lookup(projection, row);
+          if (next === undefined) return true;
+          for (let parent = row; ; parent = parentPath(parent)) {
+            if (previous.has(parent) && !edits.has(parent))
+              return !equal(live.get(row), next);
+            if (!parent) return false;
+          }
+        });
+      }
+      for (const [key, draft] of edits) if (expired(draft)) edits.delete(key);
+      if (edits.size !== before) continue;
+      for (const field of this.fields) if (expired(field)) reset.add(field);
+      return projection;
+    }
+  }
+
   planComponents(components: readonly { id: string; children?: unknown }[]) {
     if (!this.edits.size) return;
     const bindings = new Map<string, string>();
@@ -454,13 +438,18 @@ class SurfaceDrafts {
       )
         edits.delete(key);
     if (edits.size === this.edits.size) return;
-    const projection = projectRemaining(this.base!, edits, this.edits);
+    const reset = new Set<Field>();
+    const projection = this.projectRemaining(this.confirmed, edits, reset);
     if (measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
-    return { root: materializeJson(projection, 'literal'), edits };
+    return { root: materializeJson(projection, 'literal'), edits, reset };
   }
 
-  changed(plan?: { root: unknown; edits: Map<string, Draft> }) {
+  changed(plan?: {
+    root: unknown;
+    edits: Map<string, Draft>;
+    reset: Set<Field>;
+  }) {
     if (!plan) {
       this.version++;
       return;
@@ -468,6 +457,7 @@ class SurfaceDrafts {
     this.publish(this.base, plan.edits, () => {
       this.installingRoot = { target: '', remount: false };
       this.model.set('/', plan.root);
+      this.resetFields(plan.reset);
       this.liveBytes = undefined;
     });
   }
@@ -491,8 +481,9 @@ class SurfaceDrafts {
   }
 
   field(path: string, owners: Owners = []) {
-    const field = {
+    const field: Field = {
       path: pointer(path),
+      localIds: new Set(),
       owners,
       revision: signal(0),
       incomplete: false,
@@ -509,6 +500,11 @@ class SurfaceDrafts {
         return field.incomplete;
       },
       incomplete: (value: boolean) => {
+        if (value !== field.incomplete)
+          field.localIds =
+            value && this.base
+              ? editedIds(this.base, field.path, owners, this.model)
+              : new Set();
         field.incomplete = value;
       },
     };
@@ -560,7 +556,7 @@ class SurfaceDrafts {
     if (bytes > modelLimit) throw new SessionFault('CapacityExceeded');
     const base = this.base ?? new DataModel(this.model.get('/'));
     const edits = new Map(this.edits);
-    let parent = target;
+    let nested = false;
     let discarded = false;
     const replaced = ({ row }: DraftOwner) =>
       covers(target, row) &&
@@ -574,28 +570,23 @@ class SurfaceDrafts {
         if (!sameRows(draft.owners, this.source))
           throw new SessionFault('RenderError');
         if (covers(target, key)) edits.delete(key);
-        else parent = key;
+        else nested = true;
       }
     }
-    const edit = present ? value : undefined;
-    remember(
-      edits,
-      base,
-      parent,
-      parent === target
-        ? edit
-        : nested(edits.get(parent)!.value, target.slice(parent.length), edit),
-      this.source,
-    );
-    // Removing a local addition must also remove any placeholder parents.
+    remember(edits, base, target, present ? value : undefined, {
+      owners: this.source,
+      localIds: editedIds(base, target, this.source, this.model),
+    });
     const restore =
       discarded ||
-      (!present && !edits.has(parent) && edits.size < this.edits.size);
-    const fields = [...this.fields].filter((field) =>
-      field.owners.some(replaced),
+      nested ||
+      (!present && !edits.has(target) && edits.size < this.edits.size) ||
+      (target.endsWith('/id') && recordId(previous) !== recordId(value));
+    const fields = new Set(
+      [...this.fields].filter((field) => field.owners.some(replaced)),
     );
     const projection = restore
-      ? projectRemaining(base, edits, this.edits)
+      ? this.projectRemaining(base.get('/'), edits, fields)
       : undefined;
     if (restore && measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
@@ -645,55 +636,59 @@ class SurfaceDrafts {
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
     const affected = affectedPath(update, old, this.model, value);
-    const ambiguous =
+    const after = overlay(this.confirmed, [
+      [update, { value: value ?? undefined }],
+    ]);
+    const invalidated =
       update && (this.base || this.fields.size)
-        ? ambiguousRows(old, update, value)
+        ? ambiguousRows(old, update, after)
         : new Set<string>();
-    const invalidates = (path: string) => {
-      if (covers(affected, path)) return true;
-      while (ambiguous.size && path) {
-        if (ambiguous.has(path)) return true;
+    const remount = invalidated.size > 0 || affected !== update;
+    invalidated.add(affected);
+    function invalidates(path: string) {
+      for (;;) {
+        if (invalidated.has(path)) return true;
+        if (!path) return false;
         path = parentPath(path);
       }
-      return false;
-    };
+    }
+    const expired = (path: string, { owners, localIds }: Ownership) =>
+      invalidates(path) ||
+      owners.some(({ row }) => invalidates(row)) ||
+      localIds.has(update);
+    const fields = new Set(
+      [...this.fields].filter((field) => expired(field.path, field)),
+    );
     const edits = new Map(this.edits);
-    const expired = (path: string, owners: Owners) =>
-      invalidates(path) || owners.some(({ row }) => invalidates(row));
-    for (const [key, draft] of edits)
-      if (expired(key, draft.owners) || draft.localIds?.has(update))
+    let recompose = false;
+    for (const [key, draft] of edits) {
+      if (expired(key, draft)) {
         edits.delete(key);
-    const restore = new Set<string>();
-    if (affected !== update) ambiguous.add(affected);
-    for (const row of ambiguous) {
-      let parent = row;
-      while (parent) {
-        parent = parentPath(parent);
-        if (edits.has(parent)) {
-          restore.add(row);
-          break;
-        }
+        recompose = true;
+      } else {
+        // Apply authoritative descendants to the parent itself, without
+        // folding later edits or their ownership into that parent.
+        const replacements = [...invalidated].filter((row) => covers(key, row));
+        if (!replacements.length) continue;
+        const patched = overlay(after, [[key, draft]], replacements);
+        edits.set(key, { ...draft, value: lookup(patched, key) });
+        recompose = true;
       }
     }
-    const recompose = restore.size > 0 || edits.size !== this.edits.size;
-    const projected =
-      this.base && recompose
-        ? planDataPatch(
-            projectRemaining(this.base, edits, this.edits, restore),
-            path,
-            value !== null,
-            value,
-            true,
-            keys,
-          )
-        : live;
+    const projected = recompose
+      ? planDataPatch(
+          {},
+          '/',
+          true,
+          this.projectRemaining(after, edits, fields),
+          true,
+          keys,
+        )
+      : live;
     if (projected.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const release = budget?.reserve(wrapperBytes + projected.byteSize);
     try {
-      const fields = [...this.fields].filter((field) =>
-        expired(field.path, field.owners),
-      );
       const base =
         confirmed && edits.size
           ? new DataModel(confirmed.materialize() as Record<string, unknown>)
@@ -701,15 +696,11 @@ class SurfaceDrafts {
       const root = projected.materialize();
       if (base) {
         for (const [key, edit] of edits) {
-          if (!covers(key, update) && typeof edit.value !== 'object') continue;
-          remember(
-            edits,
-            base,
-            key,
-            lookup(root, key),
-            edit.owners,
-            edit.localIds,
-          );
+          if (typeof edit.value !== 'object' && !covers(key, update)) continue;
+          if (equal(lookup(root, key), base.get(key))) {
+            for (const path of edits.keys())
+              if (covers(key, path)) edits.delete(path);
+          } else remember(edits, base, key, edit.value, edit);
         }
       }
       this.publish(base, edits, () => {
@@ -719,7 +710,7 @@ class SurfaceDrafts {
           target: affected,
           remount:
             !update ||
-            ambiguous.size > 0 ||
+            remount ||
             Array.isArray(old.get(parentPath(update))) ||
             Array.isArray(value),
         };
@@ -732,9 +723,10 @@ class SurfaceDrafts {
     }
   }
 
-  private resetFields(fields: Field[]) {
+  private resetFields(fields: Iterable<Field>) {
     for (const field of fields) {
       field.incomplete = false;
+      field.localIds = new Set();
       setValue(field.revision, peekValue(field.revision) + 1);
     }
   }
