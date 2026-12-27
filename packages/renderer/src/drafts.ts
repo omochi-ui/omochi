@@ -253,12 +253,24 @@ type Draft = {
 
 // A sibling entered after an ID edit belongs to the displayed record.
 // Retain earlier drafts if the server restores its original ID.
-function editedIds(path: string, owners: Owners, edits: Map<string, Draft>) {
+function editedIds(
+  base: DataModel,
+  path: string,
+  owners: Owners,
+  edits: Map<string, Draft>,
+) {
   const ids = new Set<string>();
   for (let record of [path, ...owners.map((owner) => owner.row)]) {
     for (;;) {
       const id = record + '/id';
-      if (id !== path && id !== '/$local/id' && edits.has(id)) ids.add(id);
+      const draft = edits.get(id);
+      if (
+        id !== path &&
+        id !== '/$local/id' &&
+        draft &&
+        recordId(base.get(id)) !== recordId(draft.value)
+      )
+        ids.add(id);
       if (!record) break;
       record = parentPath(record);
     }
@@ -278,7 +290,7 @@ function remember(
   path: string,
   value: unknown,
   owners: Owners,
-  localIds: ReadonlySet<string> = editedIds(path, owners, edits),
+  localIds: ReadonlySet<string> = editedIds(base, path, owners, edits),
 ) {
   const original = base.get<unknown>(path);
   if (equal(original, value)) {
