@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -271,6 +271,47 @@ def _array_row(path: str) -> tuple[str, int] | None:
     return collection, int(key)
 
 
+def _nested_gaps(
+    source: str,
+    suffix: str,
+    start: int,
+    ranges: dict[str, dict[str, set[int]]],
+    indices: dict[str, set[int]],
+) -> Iterator[tuple[str, str]]:
+    # Match each sparse index against its original endpoint, but descend
+    # only through prefixes the new screen actually reads.
+    outer, _, end = source.rpartition("/")
+    if outer not in indices:
+        return
+    field = source + suffix
+    anchor = source
+    rows = None
+    for row in sorted(_ancestors(field), key=len) + [field]:
+        if len(row) <= len(source) or not (inner := _array_row(row)):
+            continue
+        collection, index = inner
+        rest = field[len(row) :]
+        if index not in ranges.get(collection, {}).get(rest, ()):
+            continue
+        if rows is None:
+            rows = [f"{outer}/{i}" for i in indices[outer] if start <= i < int(end)]
+        # An outer gap has no server children. Inner gaps start at zero.
+        literal = collection[len(anchor) :]
+        nested = []
+        for base in rows:
+            parent = base + literal
+            for i in indices.get(parent, ()):
+                if i <= index:
+                    actual = f"{parent}/{i}"
+                    nested.append(actual)
+                    if i < index:
+                        yield actual, actual + rest
+        if not nested:
+            return
+        rows = nested
+        anchor = row
+
+
 def _protect_inputs(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
@@ -300,7 +341,7 @@ def _protect_inputs(
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
     for path in reads | read_parents:
-        if (position := _array_row(path)) and position[0] in inputs.ranges:
+        if position := _array_row(path):
             indices.setdefault(position[0], set()).add(position[1])
 
     # Visit only addressed gaps or newly declared rows. One missing row
@@ -311,6 +352,16 @@ def _protect_inputs(
         for path in inputs.paths
         if path in read_parents or _submits_path(reads, path)
     }
+
+    def include(row: str, field: str) -> bool:
+        if (field in read_parents or _submits_path(reads, field)) and _lookup(
+            data, field
+        ) is ...:
+            protected.add(field)
+            parents.add(row)
+            return True
+        return False
+
     gap_sources: list[tuple[str, str]] = []
     for collection, fields in inputs.ranges.items():
         prior = _lookup(previous.data, collection)
@@ -328,18 +379,19 @@ def _protect_inputs(
             first = end
             for i in requested:
                 row = f"{collection}/{i}"
-                field = row + suffix
-                if (
-                    whole or field in read_parents or _submits_path(reads, field)
-                ) and _lookup(data, field) is ...:
-                    protected.add(field)
-                    parents.add(row)
+                if include(row, row + suffix):
                     first = min(first, i)
             # The first protected gap intersects every relevant range.
             # Check each endpoint's owners once, not once per gap.
             for endpoint in ends:
-                if first < endpoint:
-                    source = f"{collection}/{endpoint}"
+                source = f"{collection}/{endpoint}"
+                needed = first < endpoint
+                for row, nested_field in _nested_gaps(
+                    source, suffix, start, inputs.ranges, indices
+                ):
+                    if include(row, nested_field):
+                        needed = True
+                if needed:
                     gap_sources.append((source + suffix, source))
 
     # Builder inputs can also be consumed directly by action contexts.

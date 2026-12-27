@@ -333,6 +333,7 @@ class DraftState {
     // A parent edit and a later child override can cancel each other.
     if (edits.length > 1 && sameValue(data, server.get('/'))) edits.clear();
     // A nested write can undo just one branch of a larger form.
+    final before = edits.length;
     core.DataModel? projection;
     for (var key = changedPath; key.isNotEmpty;) {
       key = _parent(key);
@@ -344,10 +345,44 @@ class DraftState {
         edits.removeWhere((target, _) => _covers(key, target));
       }
     }
+    final state = DraftState._(server, edits);
+    if (edits.length != before) {
+      // Removing a redundant branch leaves the displayed rows unchanged.
+      // Their edits now depend on a surviving ancestor or on the server.
+      // Never add a dependency on an ID entered after the original edit.
+      final affected = edits.entries
+          .where((e) => !e.value.dependencies.values.every(edits.containsKey))
+          .toList();
+      for (final entry in affected) {
+        final change = entry.value;
+        final current = state._dependencies(
+          projection!,
+          change.owners,
+          entry.key,
+        );
+        final next = <String, String>{
+          for (final dep in change.dependencies.entries)
+            if (edits.containsKey(dep.value))
+              dep.key: dep.value
+            else
+              dep.key: ?current[dep.key],
+        };
+        _put(
+          edits,
+          server,
+          entry.key,
+          change.value,
+          change.source,
+          change.owners,
+          next,
+          incomplete: change.incomplete,
+        );
+      }
+    }
     projection?.dispose();
     return (
       data: data,
-      state: DraftState._(server, edits),
+      state: state,
       rebuild: rebuild,
       invalidated: invalidated,
     );

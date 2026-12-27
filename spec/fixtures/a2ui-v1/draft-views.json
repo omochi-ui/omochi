@@ -1,4 +1,24 @@
 {
+  "sparseNestedRows": {
+    "key": "root", "component": "Column", "props": {},
+    "slots": [{ "kind": "list", "path": "/children", "nodes": [
+      { "key": "sku", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/3/sku" } } },
+      { "key": "outer", "component": "List", "props": {},
+        "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
+          { "key": "row", "component": "Column", "props": {},
+            "slots": [{ "kind": "list", "path": "/children", "nodes": [
+              { "key": "item", "component": "TextField", "props": { "label": "Item", "value": { "path": "items/3/sku" } } },
+              { "key": "inner", "component": "List", "props": {},
+                "slots": [{ "kind": "template", "path": "/children", "dataPath": "items", "nodes": [
+                  { "key": "name", "component": "TextField", "props": { "label": "Name", "value": { "path": "name" } } }
+                ] }]
+              }
+            ] }]
+          }
+        ] }]
+      }
+    ] }]
+  },
   "rowNames": {
     "key": "root",
     "component": "List",

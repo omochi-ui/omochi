@@ -342,7 +342,7 @@ function NumberInput({
     // A sign or a partial exponent shares the DOM value of an explicit clear.
     const incomplete = input.validity.badInput;
     const pending = fieldState.isIncomplete;
-    fieldState.incomplete(incomplete);
+    fieldState.incomplete(incomplete, event.type !== 'blur');
     if (incomplete && event.type === 'input') event.stopPropagation();
     if (
       pending &&
@@ -512,11 +512,12 @@ export function createV1Catalog(policy: ImagePolicy) {
             host.querySelector<HTMLInputElement>('input[type=date]');
           const timeField =
             host.querySelector<HTMLInputElement>('input[type=time]');
+          const edited = event.type !== 'blur';
           // An unfinished segment can leave value empty without firing change.
           // Check both controls on blur as well, before treating it as a clear.
           if (dateField?.validity.badInput || timeField?.validity.badInput) {
             if (event.type === 'change') event.stopPropagation();
-            fieldState.incomplete(true);
+            fieldState.incomplete(true, edited);
             return;
           }
           if (event.type === 'input') return;
@@ -524,7 +525,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           const time = timeField?.value;
           // Deleting the last segment may also leave value unchanged. Commit
           // that clear on blur only if this field had an unfinished edit.
-          const pending = event.type === 'blur' && fieldState.isIncomplete;
+          const pending = !edited && fieldState.isIncomplete;
           if (
             !date &&
             !time &&
@@ -548,8 +549,7 @@ export function createV1Catalog(policy: ImagePolicy) {
               (!calendarDate(day) || (min && day < min) || (max && day > max))
             ) {
               if (event.type === 'change') event.stopPropagation();
-              const typing =
-                event.type !== 'blur' && document.activeElement === field;
+              const typing = edited && document.activeElement === field;
               fieldState.incomplete(typing);
               // Chromium fires change for each digit. Replacing a focused
               // field after the first digit would discard its input buffer.
@@ -563,27 +563,26 @@ export function createV1Catalog(policy: ImagePolicy) {
           }
           const incomplete =
             Boolean(props.enableDate) && Boolean(date) !== Boolean(time);
-          fieldState.incomplete(incomplete);
-          if (event.type === 'blur' && !pending) return;
           if (event.type === 'change') event.stopPropagation();
-          if (incomplete || !time) return;
+          if (incomplete || !time || (!edited && !pending)) {
+            fieldState.incomplete(incomplete, edited);
+            return;
+          }
           const day = date ? date + (clock?.separator ?? 'T') : '';
           const suffix =
             clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
           const value = day + time.slice(0, 5) + suffix;
           const next = limitClock(value, props.min, props.max);
           if (
-            next !== value &&
-            event.type === 'change' &&
-            document.activeElement === field
+            next === emptyRange ||
+            (next !== value &&
+              event.type === 'change' &&
+              document.activeElement === field)
           ) {
-            fieldState.incomplete(true);
+            fieldState.incomplete(true, edited);
             return;
           }
-          if (next === emptyRange) {
-            fieldState.incomplete(true);
-            return;
-          }
+          fieldState.incomplete(false);
           if (next === undefined || next === props.value) {
             // The model stays unchanged, so no render will reset these fields.
             restoreClock(host, clock);

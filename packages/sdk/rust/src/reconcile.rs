@@ -356,6 +356,71 @@ impl<'a> Template<'a> {
     }
 }
 
+// Match each sparse index against its original endpoint, but descend
+// only through prefixes the new screen actually reads.
+fn nested_gaps(
+    source: &str,
+    field: &str,
+    start: usize,
+    ranges: &SparseRanges,
+    indices: &BTreeMap<&str, BTreeSet<usize>>,
+    mut visit: impl FnMut(String, String),
+) {
+    let (outer, end) = array_row(source).unwrap();
+    let Some(requested) = indices.get(outer) else {
+        return;
+    };
+    let mut anchor = source.len();
+    let mut rows: Option<Vec<String>> = None;
+    for offset in field
+        .match_indices('/')
+        .map(|(i, _)| i)
+        .chain([field.len()])
+    {
+        if offset <= source.len() {
+            continue;
+        }
+        let Some((collection, index)) = array_row(&field[..offset]) else {
+            continue;
+        };
+        let rest = &field[offset..];
+        if !ranges
+            .get(collection)
+            .and_then(|fields| fields.get(rest))
+            .is_some_and(|ends| ends.contains(&index))
+        {
+            continue;
+        }
+        let rows = rows.get_or_insert_with(|| {
+            requested
+                .range(start..)
+                .take_while(|&&i| i < end)
+                .map(|i| format!("{outer}/{i}"))
+                .collect()
+        });
+        // An outer gap has no server children. Inner gaps start at zero.
+        let literal = &collection[anchor..];
+        let mut nested = Vec::new();
+        for base in rows.iter() {
+            let parent = format!("{base}{literal}");
+            if let Some(children) = indices.get(parent.as_str()) {
+                for &i in children.range(..=index) {
+                    let actual = format!("{parent}/{i}");
+                    if i < index {
+                        visit(actual.clone(), format!("{actual}{rest}"));
+                    }
+                    nested.push(actual);
+                }
+            }
+        }
+        if nested.is_empty() {
+            return;
+        }
+        *rows = nested;
+        anchor = offset;
+    }
+}
+
 fn protect_inputs(
     previous: &Snapshot,
     components: &BTreeMap<String, JsonObject>,
@@ -401,9 +466,7 @@ fn protect_inputs(
         .chain(read_parents.iter().copied())
     {
         if let Some((collection, index)) = array_row(path) {
-            if inputs.ranges.contains_key(collection) {
-                indices.entry(collection).or_default().insert(index);
-            }
+            indices.entry(collection).or_default().insert(index);
         }
     }
     // Visit only addressed gaps and newly declared rows. One missing row
@@ -411,6 +474,17 @@ fn protect_inputs(
     let mut parents = BTreeSet::new();
     let mut gap_sources = Vec::new();
     let mut candidates = inputs.paths.clone();
+    let mut include = |row: String, field: String| {
+        if (read_parents.contains(field.as_str()) || submits_path(&reads, &field))
+            && after.pointer(&field).is_none()
+        {
+            candidates.insert(field);
+            parents.insert(row);
+            true
+        } else {
+            false
+        }
+    };
     for (collection, fields) in &inputs.ranges {
         let start = before
             .pointer(collection)
@@ -424,33 +498,43 @@ fn protect_inputs(
         for (suffix, ends) in fields {
             let end = *ends.last().unwrap();
             let mut first = end;
-            let mut include = |i| {
+            let mut include_index = |i| {
                 let row = format!("{collection}/{i}");
                 let field = format!("{row}{suffix}");
-                if (whole || read_parents.contains(field.as_str()) || submits_path(&reads, &field))
-                    && after.pointer(&field).is_none()
-                {
-                    candidates.insert(field);
-                    parents.insert(row);
+                if include(row, field) {
                     first = first.min(i);
                 }
             };
             if whole {
-                (start..stop.min(end)).for_each(&mut include);
+                (start..stop.min(end)).for_each(&mut include_index);
                 if start.max(stop) < end {
-                    include(start.max(stop));
+                    include_index(start.max(stop));
                 }
             }
             if let Some(requested) = indices.get(collection.as_str()) {
                 for &i in requested.range(start..).take_while(|&&i| i < end) {
-                    include(i);
+                    include_index(i);
                 }
             }
             // The first protected gap intersects every relevant range.
             // Check each endpoint's owners once, not once per gap.
-            for endpoint in ends.range(first + 1..) {
+            for &endpoint in ends {
                 let source = format!("{collection}/{endpoint}");
-                gap_sources.push((format!("{source}{suffix}"), source));
+                let field = format!("{source}{suffix}");
+                let mut needed = first < endpoint;
+                nested_gaps(
+                    &source,
+                    &field,
+                    start,
+                    &inputs.ranges,
+                    &indices,
+                    |row, field| {
+                        needed |= include(row, field);
+                    },
+                );
+                if needed {
+                    gap_sources.push((field, source));
+                }
             }
         }
     }

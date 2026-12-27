@@ -309,6 +309,48 @@ function arrayRow(path: string) {
   return { collection: path.slice(0, last), index: Number(key) };
 }
 
+// Match each sparse index against its original endpoint, but descend
+// only through prefixes the new screen actually reads.
+function* nestedGaps(
+  source: string,
+  suffix: string,
+  start: number,
+  ranges: InputHistory['ranges'],
+  indices: Map<string, Set<number>>,
+): Generator<[string, string]> {
+  const outer = arrayRow(source)!;
+  const requested = indices.get(outer.collection);
+  if (!requested) return;
+  const field = source + suffix;
+  let anchor = source;
+  let rows: string[] | undefined;
+  for (const row of [...ancestorsOf(field), field]) {
+    if (row.length <= source.length) continue;
+    const inner = arrayRow(row);
+    const rest = field.slice(row.length);
+    if (!inner || !ranges.get(inner.collection)?.get(rest)?.has(inner.index))
+      continue;
+    rows ??= [...requested]
+      .filter((i) => i >= start && i < outer.index)
+      .map((i) => outer.collection + '/' + i);
+    // An outer gap has no server children. Inner gaps start at zero.
+    const literal = inner.collection.slice(anchor.length);
+    const nested: string[] = [];
+    for (const base of rows) {
+      const parent = base + literal;
+      for (const i of indices.get(parent) ?? []) {
+        if (i > inner.index) continue;
+        const actual = parent + '/' + i;
+        nested.push(actual);
+        if (i < inner.index) yield [actual, actual + rest];
+      }
+    }
+    if (!nested.length) return;
+    rows = nested;
+    anchor = row;
+  }
+}
+
 // Expand only rows addressed by the new screen, or rows the server now
 // declares. One absent row covers the rest of a submitted sparse range.
 function protectInputs(
@@ -342,7 +384,7 @@ function protectInputs(
     for (const path of [...ancestorsOf(field), field]) {
       if (path !== field) readParents.add(path);
       const row = arrayRow(path);
-      if (row && inputs.ranges.has(row.collection)) {
+      if (row) {
         const referenced = indices.get(row.collection) ?? new Set<number>();
         referenced.add(row.index);
         indices.set(row.collection, referenced);
@@ -375,6 +417,17 @@ function protectInputs(
     }
   }
   const candidates = new Set(inputs.paths);
+  function include(row: string, field: string) {
+    if (
+      (readParents.has(field) || submitsPath(reads, field)) &&
+      lookup(data, field) === undefined
+    ) {
+      candidates.add(field);
+      parents.add(row);
+      return true;
+    }
+    return false;
+  }
   for (const [collection, fields] of inputs.ranges) {
     const rows = lookup(previous.data, collection);
     const start = Array.isArray(rows) ? rows.length : 0;
@@ -383,32 +436,32 @@ function protectInputs(
     for (const [suffix, ends] of fields) {
       const end = Math.max(...ends);
       let first = end;
-      const include = (index: number) => {
+      const includeIndex = (index: number) => {
         const row = collection + '/' + index;
-        const field = row + suffix;
-        if (
-          (whole || readParents.has(field) || submitsPath(reads, field)) &&
-          lookup(data, field) === undefined
-        ) {
-          candidates.add(field);
-          parents.add(row);
-          first = Math.min(first, index);
-        }
+        if (include(row, row + suffix)) first = Math.min(first, index);
       };
       if (whole) {
         const stop = Array.isArray(next) ? next.length : 0;
-        for (let i = start; i < Math.min(stop, end); i++) include(i);
+        for (let i = start; i < Math.min(stop, end); i++) includeIndex(i);
         // The first missing row intersects every remaining range.
-        if (Math.max(start, stop) < end) include(Math.max(start, stop));
+        if (Math.max(start, stop) < end) includeIndex(Math.max(start, stop));
       }
       for (const index of indices.get(collection) ?? [])
-        if (index >= start && index < end) include(index);
+        if (index >= start && index < end) includeIndex(index);
       // The first protected gap intersects every relevant range.
       // Check each endpoint's owners once, not once per gap.
       for (const endpoint of ends) {
-        if (first >= endpoint) continue;
         const source = collection + '/' + endpoint;
-        protectOwners(source + suffix, source);
+        let needed = first < endpoint;
+        for (const [row, field] of nestedGaps(
+          source,
+          suffix,
+          start,
+          inputs.ranges,
+          indices,
+        ))
+          if (include(row, field)) needed = true;
+        if (needed) protectOwners(source + suffix, source);
       }
     }
   }
