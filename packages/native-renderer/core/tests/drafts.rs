@@ -38,6 +38,33 @@ fn check(panel: &Panel, id: &str, selection: Value) {
 }
 
 #[test]
+fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
+    let mut panel = panel();
+    let show = |children: Value| {
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+            {"id":"root","component":"Column","children":children},
+            {"id":"first","component":"TextField","label":"First","value":{"@path":"/items/0/choices/0"}},
+            {"id":"second","component":"TextField","label":"Second","value":{"@path":"/items/0/choices/1"}}
+        ]}})
+    };
+    panel
+        .apply(&show(json!(["picker", "first", "second", "save"])))
+        .unwrap();
+    panel.edit("main", "first", json!("x")).unwrap();
+    panel
+        .apply(&show(json!(["first", "second", "save"])))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "second", json!("c")).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "first", json!("a")).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"]["choices"],
+        json!(["a", "c"])
+    );
+}
+
+#[test]
 fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
     let mut panel = panel();
     let tree = panel.tree("main").unwrap();
@@ -342,6 +369,7 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
     for (text, valid) in [
         ("-2", true),
         ("-", false),
+        ("1.", false),
         ("1e", false),
         ("1e-", false),
         ("1e-2", true),
@@ -366,6 +394,34 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
                 valid.then(|| json!(text))
             );
         }
+    }
+}
+
+#[test]
+fn date_time_submission_matches_shared_limits() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/datetime-limits.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut panel = Panel::default();
+        let mut input = json!({
+            "id":"date", "component":"DateTimeInput", "value":{"@path":"/value"},
+            "enableDate": case["mode"] != "time", "enableTime": case["mode"] != "date"
+        });
+        for key in ["min", "max"] {
+            if case.get(key).is_some() {
+                input[key] = json!({"@path": format!("/{key}")});
+            }
+        }
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":case,
+            "components":[
+                {"id":"root","component":"Column","children":["date","save"]},input,
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/value"}}}}},
+                {"id":"label","component":"Text","text":"Save"}]
+        }})).unwrap();
+        assert_eq!(panel.can_activate("main", "save"), case["valid"], "{case}");
     }
 }
 
@@ -645,8 +701,9 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
 
 #[test]
 fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
-    let mut panel = Panel::default();
-    panel.apply(&json!({"version":"1.0","createSurface":{
+    for hide_first in [false, true] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"labels":{"id":"A","ja":"氏名"}},
         "components":[
@@ -659,28 +716,34 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
             {"id":"label","component":"Text","text":"Save"}
         ]
     }})).unwrap();
-    panel.edit("main", "field", json!("名前")).unwrap();
-    panel.apply(&patch("/labels/id", json!("B"))).unwrap();
-    assert_eq!(
-        panel.tree("main").unwrap().children[1].props["value"],
-        "名前"
-    );
-    panel
-        .apply(
-            &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-                {"id":"root","component":"Column","children":["field","save"]}
-            ]}}),
-        )
-        .unwrap();
-    for (id, expected) in [("C", "名前"), ("D", "お名前")] {
-        if id == "D" {
-            panel.edit("main", "field", json!(expected)).unwrap();
+        if !hide_first {
+            panel.edit("main", "field", json!("名前")).unwrap();
+            panel.apply(&patch("/labels/id", json!("B"))).unwrap();
+            assert_eq!(
+                panel.tree("main").unwrap().children[1].props["value"],
+                "名前"
+            );
         }
-        panel.apply(&patch("/labels/id", json!(id))).unwrap();
-        assert_eq!(
-            panel.action("main", "save").unwrap()["action"]["context"]["input"],
-            expected
-        );
+        panel
+            .apply(
+                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                    {"id":"root","component":"Column","children":["field","save"]}
+                ]}}),
+            )
+            .unwrap();
+        if hide_first {
+            panel.edit("main", "field", json!("名前")).unwrap();
+        }
+        for (id, expected) in [("C", "名前"), ("D", "お名前")] {
+            if id == "D" {
+                panel.edit("main", "field", json!(expected)).unwrap();
+            }
+            panel.apply(&patch("/labels/id", json!(id))).unwrap();
+            assert_eq!(
+                panel.action("main", "save").unwrap()["action"]["context"]["input"],
+                expected
+            );
+        }
     }
 }
 

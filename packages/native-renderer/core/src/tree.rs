@@ -476,7 +476,13 @@ impl Surface {
             reads,
             ..
         } = builder;
-        drafts.set_collections(templates.values());
+        drafts.set_collections(
+            templates.values(),
+            mounts
+                .targets
+                .values()
+                .filter_map(|target| target.path.as_deref()),
+        );
         drafts.revalidate_hidden(bindings, &defs, model.as_ref(), settings, &mut blocked)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.

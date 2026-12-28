@@ -160,16 +160,22 @@ impl Drafts {
         self.edits.is_empty()
     }
 
-    pub fn set_collections<'a>(&'a mut self, mounted: impl Iterator<Item = &'a Template>) {
+    pub fn set_collections<'a>(
+        &'a mut self,
+        mounted: impl Iterator<Item = &'a Template>,
+        targets: impl Iterator<Item = &'a str>,
+    ) {
         let retained = self.edits.values().flat_map(|e| &e.templates);
-        // A field outside a display-only list has no template owner.
-        // Keep its collection identity for the lifetime of the child edit.
-        let hidden = self.collections.iter().filter(|p| self.has_child_edit(p));
+        // A standalone field can outlive the list, even before the first edit.
+        let hidden = targets
+            .flat_map(|path| path.match_indices('/').map(move |(end, _)| &path[..end]))
+            .filter_map(|parent| self.collections.get(parent));
         self.collections = Arc::new(
             mounted
                 .chain(retained)
                 .map(|t| &t.path)
                 .chain(hidden)
+                .chain(self.collections.iter().filter(|p| self.has_child_edit(p)))
                 .cloned()
                 .collect(),
         );
@@ -506,10 +512,12 @@ impl Drafts {
         });
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
-        // A fresh edit uses the constraints of the currently mounted fields.
-        // A hidden editor only constrains drafts that predate the transition.
-        self.rules
-            .retain(|binding| !covers(&path, &binding.path) && !covers(&binding.path, &path));
+        // Replacing one child does not supersede pending edits to its siblings.
+        // Keep their shared checks before adding rules from the current view.
+        self.rules = std::mem::take(&mut self.rules)
+            .into_iter()
+            .filter(|binding| self.touches(&binding.path))
+            .collect();
         let mut edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),

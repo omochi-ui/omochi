@@ -154,27 +154,12 @@ pub fn accepts(kind: &str, props: &Value, current: Option<&Value>) -> bool {
     }
     // Keep the text buffer editable, but never submit a partial number.
     if kind == "TextField" && props["variant"] == "number" {
-        return current == "" || crate::expressions::number(current).is_some();
+        let complete = current.as_str().is_none_or(|text| {
+            let mantissa = text.trim().split(['e', 'E']).next().unwrap_or_default();
+            !mantissa.ends_with('.')
+        });
+        return current == "" || complete && crate::expressions::number(current).is_some();
     }
     normalize(kind, props, current.clone())
         .is_ok_and(|v| omochi_ui::data_path::json_equal(&v, current))
-}
-
-#[test]
-fn date_time_submission_matches_shared_limits() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../spec/fixtures/a2ui-v1/datetime-limits.json"
-    ))
-    .unwrap();
-    for case in cases {
-        let props = serde_json::json!({
-            "enableDate": case["mode"] != "time", "enableTime": case["mode"] != "date",
-            "min": case["min"], "max": case["max"]
-        });
-        assert_eq!(
-            accepts("DateTimeInput", &props, Some(&case["value"])),
-            case["valid"],
-            "{case}"
-        );
-    }
 }
