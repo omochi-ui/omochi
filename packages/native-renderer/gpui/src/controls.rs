@@ -10,7 +10,9 @@ use gpui_component::{
     input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
     slider::{Slider, SliderEvent, SliderState},
 };
-use omochi_renderer_core::{Node, slider_position, slider_value, split_input_datetime};
+use omochi_renderer_core::{
+    Node, bounded_datetime, calendar_bound_day, slider_position, slider_value, split_input_datetime,
+};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -324,82 +326,10 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
     group.into_any_element()
 }
 
-// Floating datetimes and date-only bounds use UTC for comparisons in the core.
-fn editor_offset(time: &str) -> chrono::FixedOffset {
-    omochi_renderer_core::parse_zoned_datetime(&format!("2000-01-01T{time}"))
-        .map(|dt| *dt.offset())
-        .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).unwrap())
-}
-
-fn calendar_bound(value: &str, time: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    Some(
-        omochi_renderer_core::parse_input_datetime(value)?
-            .and_utc()
-            .with_timezone(&editor_offset(time)),
-    )
-}
-
-fn calendar_bound_day(
-    bound: &str,
-    time: &str,
-    with_time: bool,
-    minimum: bool,
-) -> Option<NaiveDate> {
-    if with_time && split_input_datetime(bound).0.is_empty() {
-        return None;
-    }
-    let limit = calendar_bound(bound, if with_time { time } else { "" })?;
-    let day = limit.date_naive();
-    // A date-only selection commits midnight UTC, so a lower bound later
-    // that day makes the entire day unavailable.
-    if !with_time && minimum && limit.time() != NaiveTime::MIN {
-        day.succ_opt()
-    } else {
-        Some(day)
-    }
-}
-
 fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> String {
     let time = if time.is_empty() { "00:00" } else { time };
     let value = day.map_or_else(|| time.to_owned(), |d| format!("{d}T{time}"));
-    if let Some((bound, limit)) = omochi_renderer_core::exceeded_datetime_limit(&value, min, max) {
-        if day.is_some() {
-            return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-        }
-        if split_input_datetime(bound).0.is_empty() {
-            return bound.to_owned();
-        }
-        // A time-only wire value is always anchored on the epoch's local
-        // date. Choose an offset which keeps that date when removing it.
-        let epoch = chrono::DateTime::UNIX_EPOCH.date_naive();
-        let original = omochi_renderer_core::parse_zoned_datetime(bound);
-        let edge = if limit.date_naive() < epoch {
-            23 * 60 + 59
-        } else {
-            -(23 * 60 + 59)
-        };
-        for zone in [
-            Some(*limit.offset()),
-            original.map(|v| *v.offset()),
-            chrono::FixedOffset::east_opt(edge * 60),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let local = limit.with_timezone(&zone);
-            if local.date_naive() == epoch {
-                return local
-                    .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
-                    .split_once('T')
-                    .unwrap()
-                    .1
-                    .to_owned();
-            }
-        }
-        // No time on the protocol's anchor date can satisfy this bound.
-        return value;
-    }
-    value
+    bounded_datetime(&value, min, max)
 }
 
 fn datetime(
@@ -415,8 +345,8 @@ fn datetime(
     let current_date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
     let mut group = div().flex().flex_wrap().gap_2();
     if date {
-        let min = calendar_bound_day(string(p, "min"), current_time, time, true);
-        let max = calendar_bound_day(string(p, "max"), current_time, time, false);
+        let min = calendar_bound_day(string(p, "min"), current_time, time);
+        let max = calendar_bound_day(string(p, "max"), current_time, time);
         let selected = w.use_keyed_state(
             SharedString::from(format!("date/{min:?}/{max:?}")),
             cx,
@@ -528,7 +458,7 @@ fn datetime(
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded_time, calendar_bound, calendar_bound_day, commit_clock_draft};
+    use super::{bounded_time, calendar_bound_day, commit_clock_draft};
     use chrono::NaiveDate;
     #[test]
     fn minute_precision_clock_preserves_offsets_during_bounded_edits() {
@@ -537,10 +467,14 @@ mod tests {
             bounded_time(Some(day), "12:31+02:00", "", "2026-05-01T10:30:00Z"),
             "2026-05-01T12:30:00+02:00"
         );
-        assert_eq!(bounded_time(None, "12:31+02:00", "", "10:30Z"), "10:30Z");
         assert_eq!(
-            calendar_bound_day("15:30:00Z", "00:15+09:00", true, false),
-            None
+            bounded_time(None, "12:31+02:00", "", "10:30Z"),
+            "12:30:00+02:00"
+        );
+        assert_eq!(calendar_bound_day("15:30:00Z", "00:15+09:00", true), None);
+        assert_eq!(
+            bounded_time(None, "15:30:35+09:00", "", "15:30:00"),
+            "15:30:00+09:00"
         );
         for (time, expected) in [
             ("00:15+09:00", "2026-05-01T00:15+09:00"),
@@ -570,7 +504,7 @@ mod tests {
     fn either_clock_field_can_make_the_first_time_only_selection() {
         assert_eq!(
             bounded_time(None, "00:45", "", "1970-01-01T00:30:00+01:00"),
-            "00:30:00+01:00"
+            "00:45"
         );
         for first in ["09:00", "00:30"] {
             assert_eq!(bounded_time(None, first, "09:30", "09:45"), "09:30");
@@ -578,36 +512,34 @@ mod tests {
         assert_eq!(bounded_time(None, "09:42", "09:30", "09:45"), "09:42");
     }
     #[test]
-    fn date_only_picker_enables_only_days_with_admissible_utc_midnights() {
-        let may2 = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
-        for (bound, minimum) in [
-            ("2026-05-01T12:00:00Z", true),
-            ("2026-05-01T23:30:00-10:00", false),
-            ("2026-05-02", true),
+    fn date_only_picker_uses_the_written_calendar_date() {
+        let may1 = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
+        for bound in [
+            "2026-05-01T12:00:00Z",
+            "2026-05-01T23:30:00-10:00",
+            "2026-05-01",
         ] {
-            assert_eq!(calendar_bound_day(bound, "", false, minimum), Some(may2));
+            assert_eq!(calendar_bound_day(bound, "", false), Some(may1));
         }
+        assert_eq!(calendar_bound_day("09:00:00Z", "", false), None);
     }
     #[test]
     fn calendar_and_selection_compare_bounds_in_the_editors_timezone() {
         let day = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
         for separator in ["T", "t", " "] {
             let end = format!("2026-05-01{separator}23:00:00Z");
-            assert_eq!(
-                calendar_bound_day(&end, "12:00+02:00", true, false),
-                Some(day)
-            );
+            assert_eq!(calendar_bound_day(&end, "12:00+02:00", true), Some(day));
             assert_eq!(
                 bounded_time(Some(day), "12:00+02:00", "", &end),
                 "2026-05-02T01:00:00+02:00"
             );
         }
         let min = "2026-05-01T23:30:00-10:00";
-        assert_eq!(calendar_bound(min, "").unwrap().date_naive(), day);
-        assert_eq!(bounded_time(Some(day), "", min, ""), "2026-05-02T09:30:00Z");
+        assert_eq!(calendar_bound_day(min, "", true).unwrap(), day);
+        assert_eq!(bounded_time(Some(day), "", min, ""), "2026-05-02T09:30:00");
         assert_eq!(
             bounded_time(Some(day), "12:00", "", "2026-05-02"),
-            "2026-05-02T00:00:00Z"
+            "2026-05-02T12:00"
         );
         assert_eq!(
             bounded_time(Some(day), "00:00:00+02:00", min, ""),
@@ -619,8 +551,11 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 5, 1).unwrap();
         let min = "2026-05-01T09:00:00Z";
         let max = "2026-05-01T17:00:00Z";
-        assert_eq!(bounded_time(Some(day), "", min, max), min);
-        assert_eq!(bounded_time(Some(day), "21:00", min, max), max);
+        assert_eq!(bounded_time(Some(day), "", min, max), "2026-05-01T09:00:00");
+        assert_eq!(
+            bounded_time(Some(day), "21:00", min, max),
+            "2026-05-01T17:00:00"
+        );
         assert_eq!(
             bounded_time(Some(day), "12:30", min, max),
             "2026-05-01T12:30"

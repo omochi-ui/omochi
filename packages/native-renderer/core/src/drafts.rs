@@ -14,7 +14,7 @@ pub(super) struct Drafts {
     collections: Arc<BTreeSet<String>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
-    rules: BTreeMap<Binding, Value>,
+    rules: BTreeSet<Binding>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -119,7 +119,10 @@ fn discard_local_row(model: &mut Value, row: &str) {
     };
     match model.pointer_mut(parent) {
         Some(Value::Array(rows)) => {
-            if let Ok(index) = key.parse::<usize>() {
+            if let Ok(index) = key.parse::<usize>()
+                && index < rows.len()
+                && index.to_string() == key
+            {
                 if index + 1 == rows.len() {
                     rows.pop();
                 } else if let Some(entry) = rows.get_mut(index) {
@@ -159,7 +162,17 @@ impl Drafts {
 
     pub fn set_collections<'a>(&'a mut self, mounted: impl Iterator<Item = &'a Template>) {
         let retained = self.edits.values().flat_map(|e| &e.templates);
-        self.collections = Arc::new(mounted.chain(retained).map(|t| t.path.clone()).collect());
+        // A field outside a display-only list has no template owner.
+        // Keep its collection identity for the lifetime of the child edit.
+        let hidden = self.collections.iter().filter(|p| self.has_child_edit(p));
+        self.collections = Arc::new(
+            mounted
+                .chain(retained)
+                .map(|t| &t.path)
+                .chain(hidden)
+                .cloned()
+                .collect(),
+        );
     }
 
     fn record_id(&self, record: &str) -> bool {
@@ -171,85 +184,62 @@ impl Drafts {
             || path
                 .match_indices('/')
                 .any(|(end, _)| self.edits.contains_key(&path[..end]))
-            || self
-                .edits
-                .range(format!("{path}/")..)
-                .next()
-                .is_some_and(|(k, _)| covers(path, k))
+            || self.has_child_edit(path)
     }
 
-    pub fn revalidate(
+    fn has_child_edit(&self, path: &str) -> bool {
+        self.edits
+            .range(format!("{path}/")..)
+            .next()
+            .is_some_and(|(k, _)| covers(path, k))
+    }
+
+    // The snapshot retains unmounted definitions. Keep just the binding
+    // for a draft and resolve the current constraints in its original row.
+    pub fn revalidate_hidden(
         &mut self,
         mounted: BTreeSet<Binding>,
         defs: &std::collections::HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
         settings: &crate::Settings,
-    ) -> Result<BTreeSet<String>, String> {
-        let mut invalid = BTreeSet::new();
-        let mut budget = Budget(MAX_DRAFT_BYTES);
-        let mut rules = std::mem::take(&mut self.rules);
-        rules.retain(|binding, _| {
-            self.touches(&binding.path)
-                && model
-                    .and_then(|root| root.pointer(&binding.scope))
-                    .is_some()
-        });
-        for binding in mounted {
-            rules.entry(binding).or_default();
-        }
+        invalid: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
         let mut map_indices = BTreeMap::new();
-        for (binding, constraints) in &mut rules {
+        for binding in std::mem::replace(&mut self.rules, mounted) {
             let Binding {
                 path,
                 scope,
                 component,
-            } = binding;
-            if let Some(def) = defs.get(component) {
-                let wire = &def.fields;
-                if wire["component"]
-                    .as_str()
-                    .is_some_and(|kind| crate::inputs::constrained(kind, wire))
-                    && wire["value"]["path"]
-                        .as_str()
-                        .is_some_and(|p| absolute(scope, p) == *path)
-                {
-                    // Many rows may reference the same definition. Charge its
-                    // retained fields before cloning them for this row.
-                    let fields: BTreeMap<_, _> = [
-                        "component",
-                        "enableDate",
-                        "enableTime",
-                        "min",
-                        "max",
-                        "steps",
-                        "options",
-                        "variant",
-                    ]
-                    .into_iter()
-                    .filter_map(|key| wire.get(key).map(|v| (key, v)))
-                    .collect();
-                    serde_json::to_writer(&mut budget, &fields).map_err(|e| e.to_string())?;
-                    *constraints = Value::Object(
-                        fields
-                            .into_iter()
-                            .map(|(k, v)| (k.to_owned(), v.clone()))
-                            .collect(),
-                    );
-                }
+            } = &binding;
+            if self.rules.contains(&binding)
+                || !self.touches(path)
+                || model.and_then(|root| root.pointer(scope)).is_none()
+            {
+                continue;
             }
-            let Some(fields) = constraints.as_object() else {
+            let Some(def) = defs.get(component) else {
                 continue;
             };
+            let wire = &def.fields;
+            let kind = wire["component"].as_str().unwrap();
+            if !crate::inputs::constrained(kind, wire)
+                || wire["value"]["path"]
+                    .as_str()
+                    .is_none_or(|p| absolute(scope, p) != *path)
+            {
+                continue;
+            }
             let ctx = crate::expressions::Context {
                 index: scope.rsplit_once('/').and_then(|(parent, member)| {
                     match model?.pointer(parent)? {
                         Value::Array(_) => member.parse().ok(),
                         Value::Object(rows) => {
-                            let indices = map_indices.entry(parent).or_insert_with(|| {
-                                crate::expressions::map_rows(rows)
-                                    .map(|(i, key)| (key, i))
-                                    .collect::<BTreeMap<_, _>>()
-                            });
+                            let indices =
+                                map_indices.entry(parent.to_owned()).or_insert_with(|| {
+                                    crate::expressions::map_rows(rows)
+                                        .map(|(i, key)| (key, i))
+                                        .collect::<BTreeMap<_, _>>()
+                                });
                             indices.get(member).copied()
                         }
                         _ => None,
@@ -261,22 +251,24 @@ impl Drafts {
                 settings,
             };
             let props = Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), ctx.property(value)))
-                    .collect(),
+                [
+                    "enableDate",
+                    "enableTime",
+                    "min",
+                    "max",
+                    "options",
+                    "variant",
+                ]
+                .into_iter()
+                .filter_map(|k| wire.get(k).map(|v| (k.to_owned(), ctx.property(v))))
+                .collect(),
             );
-            let kind = props["component"].as_str().unwrap();
-            if !ctx
-                .lookup(path)
-                .is_some_and(|value| crate::inputs::accepts(kind, &props, value))
-            {
+            if !crate::inputs::accepts(kind, &props, ctx.lookup(path)) {
                 invalid.insert(path.clone());
             }
+            self.rules.insert(binding);
         }
-        self.rules = rules;
-        self.check_size()?;
-        Ok(invalid)
+        self.check_size()
     }
 
     pub fn compose(&self, confirmed: Value) -> Result<Value, String> {
@@ -481,14 +473,14 @@ impl Drafts {
                 && !optional_equal(live.pointer(row), replacement.pointer(&row[parent.len()..]))
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
-        self.rules.retain(|key, _| !replaced(&key.scope));
+        self.rules.retain(|key| !replaced(&key.scope));
         Ok(reset)
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
         self.edits
             .retain(|_, edit| !edit.scopes().any(|owner| covers(parent, owner)));
-        self.rules.retain(|key, _| !covers(parent, &key.scope));
+        self.rules.retain(|key| !covers(parent, &key.scope));
     }
 
     pub fn edit(
@@ -517,7 +509,7 @@ impl Drafts {
         // A fresh edit uses the constraints of the currently mounted fields.
         // A hidden editor only constrains drafts that predate the transition.
         self.rules
-            .retain(|binding, _| !covers(&path, &binding.path) && !covers(&binding.path, &path));
+            .retain(|binding| !covers(&path, &binding.path) && !covers(&binding.path, &path));
         let mut edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),
@@ -616,12 +608,10 @@ impl Drafts {
                 }
             }
         }
-        let visible = if deleting {
-            overlay_model(live, [(path.as_str(), &body["value"])]).map_err(|e| e.to_string())?
-        } else {
-            live
+        let mut next = Self {
+            collections: self.collections.clone(),
+            ..Self::default()
         };
-        let mut next = Self::default();
         for (key, edit) in &self.edits {
             if covers(&path, key)
                 || edit.local_ids.contains(&path)
@@ -636,18 +626,18 @@ impl Drafts {
             if covers(key, patch_path) {
                 // A local scalar, or a locally incompatible container, can
                 // no longer own this branch after a confirmed child write.
-                if !container(&edit.value) {
-                    if deleting {
-                        next.remember(after, key.clone(), edit);
-                    }
+                let suffix = &patch_path[key.len()..];
+                if deleting {
+                    // Deleting a missing server key also clears a local slot,
+                    // without applying array-index rules to an unrelated key.
+                    discard_local_row(&mut edit.value, suffix);
+                } else if container(&edit.value)
+                    && let Ok(patched) = overlay_model(edit.value, [(suffix, patch_value)])
+                {
+                    edit.value = patched;
+                } else {
                     continue;
                 }
-                edit.value =
-                    match overlay_model(edit.value, [(&patch_path[key.len()..], patch_value)]) {
-                        Ok(value) => value,
-                        Err(_) if !deleting => continue,
-                        Err(e) => return Err(e.to_string()),
-                    };
             }
             for row in &reset {
                 if row != &path && covers(key, row) {
@@ -673,7 +663,7 @@ impl Drafts {
             if deleting {
                 for (end, _) in path.match_indices('/').skip(1) {
                     let parent = &path[..end];
-                    if visible.pointer(parent).is_some_and(container)
+                    if live.pointer(parent).is_some_and(container)
                         && !projected.pointer(parent).is_some_and(container)
                     {
                         reset.insert(parent.to_owned());
@@ -686,9 +676,9 @@ impl Drafts {
         if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
-        for (binding, rule) in &self.rules {
+        for binding in &self.rules {
             if next.touches(&binding.path) && !invalidated(&reset, &binding.scope) {
-                next.rules.insert(binding.clone(), rule.clone());
+                next.rules.insert(binding.clone());
             }
         }
         next.check_size()?;

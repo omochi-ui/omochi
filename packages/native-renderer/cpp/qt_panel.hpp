@@ -14,6 +14,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTimeZone>
 #include <QTimer>
 #include <cmath>
 #include <functional>
@@ -112,9 +113,10 @@ class QtPanel : public QWidget {
     if (widget && (widget->focusPolicy() & Qt::TabFocus))
       order.push_back(widget);
   }
-  void edit(std::string &key, const Json::Value &value) {
-    if (panel.edit_and_rebind(surface, key, json_wire(value)))
-      schedule_refresh();
+  bool edit(std::string &key, const Json::Value &value) {
+    const bool accepted = panel.edit_and_rebind(surface, key, json_wire(value));
+    schedule_refresh();
+    return accepted;
   }
   void schedule_refresh() {
     if (pending)
@@ -208,6 +210,10 @@ class QtPanel : public QWidget {
       slot.label->setBuddy(control);
     }
     QStringList errors;
+    if (auto error = control->property("a2uiEditError"); error.isValid()) {
+      errors << error.toString();
+      control->setProperty("a2uiEditError", {});
+    }
     for (const auto &msg : node["errors"])
       if (msg.isString())
         errors << QString::fromStdString(msg.asString());
@@ -385,28 +391,40 @@ class QtPanel : public QWidget {
       date->setProperty("a2uiEnableTime", t);
       date->clearMinimumDateTime();
       date->clearMaximumDateTime();
-      auto input = [&](QString str) {
-        if (d && t)
-          return QDateTime::fromString(str, Qt::ISODate);
-        if (t)
-          return QDateTime(QDate(2000, 1, 1),
-                           QTime::fromString(str, Qt::ISODate));
-        return QDateTime(QDate::fromString(str, Qt::ISODate), QTime(0, 0));
+      // Core projects bounds into the editor's own wall clock. Use a
+      // fixed calendar so a local DST transition cannot shift those fields.
+      const auto &clock = node["clock"];
+      date->setProperty("a2uiSuffix", qtext(clock, "suffix"));
+      auto stamp = [](const QString &wall) {
+        return QDateTime::fromString(wall + "Z", Qt::ISODate);
       };
-      auto min = input(qtext(p, "min")), max = input(qtext(p, "max")),
-           selected = input(qtext(p, "value"));
-      if (min.isValid())
-        date->setMinimumDateTime(min);
-      if (max.isValid())
-        date->setMaximumDateTime(max);
-      if (selected.isValid())
-        date->setDateTime(selected);
-      else {
-        date->setSpecialValueText(" ");
-        date->setDateTime(date->minimumDateTime());
+      const auto lo = qtext(clock, "min"), hi = qtext(clock, "max");
+      auto lower = QTime::fromString(lo, Qt::ISODate),
+           upper = QTime::fromString(hi, Qt::ISODate);
+      if (!lower.isValid() || !upper.isValid() || lower <= upper) {
+        if (lower.isValid())
+          date->setMinimumTime(lower);
+        if (upper.isValid())
+          date->setMaximumTime(upper);
       }
-      if (selected.isValid())
-        date->setSpecialValueText({});
+      if (auto min = stamp(lo); min.isValid())
+        date->setMinimumDateTime(min);
+      else if (auto day = QDate::fromString(lo, Qt::ISODate); day.isValid())
+        date->setMinimumDate(day);
+      if (auto max = stamp(hi); max.isValid())
+        date->setMaximumDateTime(max);
+      else if (auto day = QDate::fromString(hi, Qt::ISODate); day.isValid())
+        date->setMaximumDate(day);
+      auto value = qtext(clock, "value");
+      if (t && !d)
+        value.prepend("2000-01-01T");
+      else if (d && !t)
+        value += "T00:00:00";
+      const auto selected = stamp(value);
+      date->setSpecialValueText(selected.isValid() ? QString() : " ");
+      date->setDateTime(selected.isValid() ? selected
+                                           : date->minimumDateTime());
+      date->setProperty("a2uiCommitted", date->dateTime());
       focusable(date);
     }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
@@ -608,14 +626,32 @@ class QtPanel : public QWidget {
     }
     if (kind == "DateTimeInput") {
       auto *picker = new QDateTimeEdit(parent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+      picker->setTimeZone(QTimeZone::UTC);
+#else
+      picker->setTimeSpec(Qt::UTC);
+#endif
       connect(picker, &QDateTimeEdit::dateTimeChanged, this,
               [this, key, picker](QDateTime dt) {
                 bool d = picker->property("a2uiEnableDate").toBool(),
                      t = picker->property("a2uiEnableTime").toBool();
-                auto value = d && t ? dt.toString(Qt::ISODate)
+                auto value = d && t ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
                              : d    ? dt.date().toString(Qt::ISODate)
                                     : dt.time().toString(Qt::ISODate);
-                edit(*key, value.toStdString());
+                if (t)
+                  value += picker->property("a2uiSuffix").toString();
+                // QDateTimeEdit's time limits apply on the calendar edges
+                // only. Core checks recurring bounds on every selected day.
+                if (edit(*key, value.toStdString())) {
+                  picker->setProperty("a2uiCommitted", dt);
+                  picker->setProperty("a2uiEditError", {});
+                } else {
+                  picker->setProperty("a2uiEditError", QString::fromStdString(
+                                                           panel.edit_error()));
+                  const QSignalBlocker blocker(picker);
+                  picker->setDateTime(
+                      picker->property("a2uiCommitted").toDateTime());
+                }
               });
       return picker;
     }

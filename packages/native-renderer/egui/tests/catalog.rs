@@ -354,6 +354,27 @@ fn formatted_primary_button_keeps_contrasting_ink_on_a_light_accent() {
 }
 
 #[test]
+fn calendar_edits_keep_lowercase_utc_and_fractional_seconds() {
+    let mut s = Screen::new();
+    s.panel.apply(&serde_json::json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+        {"id":"root","component":"DateTimeInput","enableDate":true,"enableTime":true,
+        "value":{"@path":"/clock"},"max":"15:30:00Z"}
+    ]}})).unwrap();
+    s.panel
+        .apply(&serde_json::json!({"version":"1.0","updateDataModel":{
+            "surfaceId":"main","path":"/clock","value":"2026-12-21t14:20:35.1234z"
+        }}))
+        .unwrap();
+    s.frame(vec![]);
+    s.click("21");
+    s.frame(vec![Event::Text("22".into())]);
+    assert_eq!(
+        s.panel.tree("main").unwrap().props["value"],
+        "2026-12-22T14:20:35.1234z"
+    );
+}
+
+#[test]
 fn set_empty_time_clamps_to_minute_precision_minimum() {
     let mut s = Screen::new();
     // The data model may supply a local time without a zone or seconds.

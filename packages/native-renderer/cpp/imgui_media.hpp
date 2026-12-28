@@ -151,6 +151,7 @@ struct ImGuiAsset {
 
 struct ImGuiMount {
   std::optional<std::size_t> revision;
+  std::string rejected_key, edit_error;
   Json::Value tree, theme, header;
   int seen = -1;
   std::map<std::string, ImGuiAsset> assets;

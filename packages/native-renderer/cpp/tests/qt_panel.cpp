@@ -59,6 +59,29 @@ static void check_scalar_editor() {
         "missing resolved multiline placeholder");
 }
 
+static void check_daily_time_limit() {
+  omochi::Panel panel;
+  panel.apply(R"({
+    "version":"1.0","createSurface":{"surfaceId":"main",
+    "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    "components":[{"id":"root","component":"DateTimeInput","enableDate":true,
+        "enableTime":true,"value":"2026-12-21T14:00:00Z","max":"15:30:00Z"}]}})");
+  omochi::QtPanel view(panel, "main", [](std::string) {});
+  auto *picker = view.findChild<QDateTimeEdit *>();
+  check(picker && picker->time() == QTime(14, 0), "missing UTC editor");
+  picker->setTime(QTime(16, 0));
+  check(picker->time() == QTime(14, 0), "rejected time remained visible");
+  QApplication::processEvents();
+  check(picker->accessibleDescription().contains("outside"),
+        "missing time error");
+  picker->setTime(QTime(15, 30));
+  QApplication::processEvents();
+  check(picker->accessibleDescription().isEmpty() &&
+            omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
+                "2026-12-21T15:30:00Z",
+        "valid daily endpoint lost the clock or zone");
+}
+
 static void check_slider_steps() {
   omochi::Panel panel;
   panel.apply(
@@ -146,6 +169,7 @@ int main(int argc, char **argv) {
   try {
     check_scalar_editor();
     check_slider_steps();
+    check_daily_time_limit();
     check_repeated_image_source();
     omochi::Panel panel;
     QWidget window;

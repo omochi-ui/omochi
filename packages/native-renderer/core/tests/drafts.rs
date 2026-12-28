@@ -207,6 +207,7 @@ fn removing_and_recreating_local_rows_revokes_previous_callbacks() {
 fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
     for (path, index, keep_second) in [
         ("/items", 0, false),
+        ("/items/0", 0, false),
         ("/items/0/name", 0, false),
         ("/items/0/name", 0, true),
         ("/items/3/name", 3, false),
@@ -236,7 +237,16 @@ fn deleting_a_local_only_collection_also_discards_scoped_absolute_writes() {
         let tree = panel.tree("main").unwrap();
         let key = &tree.children[1].children[0].key;
         panel.edit_instance("main", key, json!("for A")).unwrap();
-        assert!(panel.apply(&patch("/items/0", Value::Null)).is_err());
+        if initial.get("items").is_some() {
+            // The wire forbids index deletion only on a confirmed array.
+            assert!(panel.apply(&patch("/items/0", Value::Null)).is_err());
+        } else {
+            panel.apply(&patch("/items/other", Value::Null)).unwrap();
+            assert_eq!(
+                panel.action("main", "save").unwrap()["action"]["context"]["input"],
+                "for A"
+            );
+        }
         panel.apply(&patch(path, Value::Null)).unwrap();
         if keep_second {
             let tree = panel.tree("main").unwrap();
@@ -408,6 +418,32 @@ fn daily_bounds_follow_the_selected_day_and_offset_on_confirmation() {
 }
 
 #[test]
+fn recheck_confirmed_inputs_without_blocking_independent_actions() {
+    let mut panel = Panel::default();
+    let slider =
+        |max| json!({"component":"Slider","id":"slider","max":max,"value":{"@path":"/form/level"}});
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"form":{"level":10}},
+        "components":[
+            {"id":"root","component":"Column","children":["save","cancel","slider"]},slider(100),
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/form"}}}}},
+            {"id":"cancel","component":"Button","child":"label","action":{"event":{"name":"cancel"}}},
+            {"id":"label","component":"Text","text":"OK"}]
+    }})).unwrap();
+    panel.edit("main", "slider", json!(80)).unwrap();
+    panel.apply(&patch("/form/level", json!(80))).unwrap();
+    for max in [50, 80] {
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[slider(max)]}})).unwrap();
+        assert!(panel.can_activate("main", "cancel"));
+        assert_eq!(panel.can_activate("main", "save"), max >= 80);
+        assert_eq!(
+            panel.tree("main").unwrap().children[2].errors.is_empty(),
+            max >= 80
+        );
+    }
+}
+
+#[test]
 fn recheck_drafts_before_submitting_when_constraints_change() {
     let mut panel = Panel::default();
     let picker = |value: &str| {
@@ -419,13 +455,14 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
     let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
     let fields = root(json!([
-        "save", "summary", "cancel", "date", "pick", "alias"
+        "save", "summary", "cancel", "date", "pick", "alias", "item"
     ]));
     panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"form":{"date":"2026-12-10","pick":["a"]},"min":"2026-12-01"},
         "components":[fields,picker("b"),
             {"id":"alias","component":"TextField","label":"Raw","value":{"@path":"/form/date"}},
+            {"id":"item","component":"TextField","label":"Item","value":{"@path":"/form/pick/0"}},
             {"id":"date","component":"DateTimeInput","label":"Date","enableDate":true,
                 "value":{"@path":"/form/date"},"min":{"@path":"/min"}},
             {"component":"Button","id":"save","child":"label","action":{"event":{
@@ -442,8 +479,23 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
         .apply(&update(json!([root(json!(["save"]))])))
         .unwrap();
     assert!(!panel.can_activate("main", "save"));
-    panel.apply(&update(json!([fields]))).unwrap();
+    // Removing a field from the layout retains its checks, but moving
+    // its definition to a new binding releases the old one.
+    let mut date = json!({"id":"date","component":"DateTimeInput","label":"Date",
+        "enableDate":true,"value":{"@path":"/other"},"min":{"@path":"/min"}});
+    panel.apply(&update(json!([date]))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"]["date"],
+        "2026-11-15"
+    );
+    date["value"]["@path"] = json!("/form/date");
+    panel.apply(&update(json!([fields, date]))).unwrap();
+    assert!(!panel.can_activate("main", "save"));
     panel.edit("main", "date", json!("2026-12-15")).unwrap();
+    panel.edit("main", "item", json!("x")).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "item", json!("b")).unwrap();
+    assert!(panel.can_activate("main", "save"));
     panel.edit("main", "pick", json!(["b"])).unwrap();
     assert!(panel.can_activate("main", "save"));
     let confirm = root(json!(["save", "summary", "cancel"]));
@@ -587,6 +639,47 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
         assert_eq!(
             panel.activate("main", "save").unwrap().unwrap()["action"]["context"],
             json!({"id":"B","input":"for B"})
+        );
+    }
+}
+
+#[test]
+fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"labels":{"id":"A","ja":"氏名"}},
+        "components":[
+            {"id":"root","component":"Column","children":["list","field","save"]},
+            {"id":"list","component":"List","children":{"componentId":"text","path":"/labels"}},
+            {"id":"text","component":"Text","text":{"@path":"."}},
+            {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/labels/ja"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "field", json!("名前")).unwrap();
+    panel.apply(&patch("/labels/id", json!("B"))).unwrap();
+    assert_eq!(
+        panel.tree("main").unwrap().children[1].props["value"],
+        "名前"
+    );
+    panel
+        .apply(
+            &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                {"id":"root","component":"Column","children":["field","save"]}
+            ]}}),
+        )
+        .unwrap();
+    for (id, expected) in [("C", "名前"), ("D", "お名前")] {
+        if id == "D" {
+            panel.edit("main", "field", json!(expected)).unwrap();
+        }
+        panel.apply(&patch("/labels/id", json!(id))).unwrap();
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            expected
         );
     }
 }

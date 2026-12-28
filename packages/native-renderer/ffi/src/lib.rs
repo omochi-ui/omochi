@@ -175,6 +175,9 @@ pub unsafe extern "C" fn omochi_panel_tree(handle: &mut Handle, surface: Bytes) 
         let mut tree = serde_json::to_value(&root).map_err(|e| e.to_string())?;
         fn decorate(node: &mut serde_json::Value, source: &Node) {
             node["viewKey"] = source.view_id().into();
+            if source.kind == "DateTimeInput" {
+                node["clock"] = omochi_renderer_core::datetime_editor(&source.props);
+            }
             if source.kind == "Text" {
                 let runs = omochi_renderer_core::component_text_runs(&source.props);
                 node["textRuns"] = serde_json::json!(runs);

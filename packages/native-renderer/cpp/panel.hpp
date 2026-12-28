@@ -90,6 +90,8 @@ public:
       throw std::invalid_argument(copy(omochi_panel_result(handle)));
     return copy(omochi_panel_result(handle));
   }
+  // Read immediately after a failed edit, before a tree refresh.
+  std::string edit_error() const { return copy(omochi_panel_result(handle)); }
   bool edit(std::string_view surface, std::string_view key,
             std::string_view value) {
     return edit_with(omochi_panel_edit, surface, key, value);

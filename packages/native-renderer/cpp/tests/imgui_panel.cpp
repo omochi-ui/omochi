@@ -15,7 +15,7 @@ static ImGuiID button_id(omochi::Panel &panel, std::string surface,
   return ImGui::GetItemID();
 }
 
-static bool slider_edits_follow_steps() {
+static bool keyboard_edits_follow_limits() {
   omochi::Panel panel;
   panel.apply(
       R"({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Slider","max":0.0004,"value":0,"steps":4}]}})");
@@ -38,24 +38,30 @@ static bool slider_edits_follow_steps() {
     ImGui::End();
     ImGui::Render();
   };
-  frame();
-  io.AddMousePosEvent(center.x, center.y);
-  frame();
-  io.AddMouseButtonEvent(0, true);
-  frame();
-  io.AddMouseButtonEvent(0, false);
-  frame();
+  auto click_last = [&] {
+    frame();
+    io.AddMousePosEvent(center.x, center.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+  };
+  click_last();
   if (value() != 0.0002)
     return false;
 
   // Clicking the slider above gave it keyboard focus. Space activates it
   // without switching to the text editor used for direct numeric entry.
   ImGui::SetNavCursorVisible(true);
-  auto press = [&](ImGuiKey key) {
+  auto keypress = [&](ImGuiKey key) {
     io.AddKeyEvent(key, true);
     frame();
     io.AddKeyEvent(key, false);
     frame();
+  };
+  auto press = [&](ImGuiKey key) {
+    keypress(key);
     return value();
   };
   panel.apply(
@@ -75,7 +81,17 @@ static bool slider_edits_follow_steps() {
   panel.apply(
       R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Slider","max":100,"value":0}]}})");
   frame();
-  return press(ImGuiKey_RightArrow) == 1;
+  if (press(ImGuiKey_RightArrow) != 1)
+    return false;
+  panel.apply(R"({"version":"1.0","updateComponents":{"surfaceId":"main",
+    "components":[{"id":"root","component":"DateTimeInput","enableDate":true,
+        "enableTime":true,"value":"2026-12-21T14:20:35Z","max":"15:30:00Z"}]}})");
+  click_last(); // seconds
+  ImGui::SetNavCursorVisible(true);
+  keypress(ImGuiKey_Space);
+  keypress(ImGuiKey_RightArrow);
+  return omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
+         "2026-12-21T14:20:36Z";
 }
 
 static bool clicks_reach_their_mount() {
@@ -184,7 +200,7 @@ int main(int argc, char **argv) {
   ImGui::End();
   ImGui::Render();
   const bool routed = clicks_reach_their_mount();
-  const bool stepped = slider_edits_follow_steps();
+  const bool stepped = keyboard_edits_follow_limits();
   ImGui::DestroyContext();
   return first != 0 && first != second && first != third && routed && stepped
              ? 0

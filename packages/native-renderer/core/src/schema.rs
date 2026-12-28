@@ -134,9 +134,7 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
             let validator = jsonschema::options()
                 .should_validate_formats(true)
                 .with_format("time", |s| {
-                    chrono::NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                        || s.parse::<chrono::NaiveTime>().is_ok()
-                        || crate::parse_zoned_datetime(&format!("1970-01-01T{s}")).is_some()
+                    crate::split_input_datetime(s).0.is_empty() && crate::input_clock(s).is_some()
                 })
                 .build(&schema)
                 .expect("bundled Basic Catalog schema");

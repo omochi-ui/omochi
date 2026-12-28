@@ -111,6 +111,9 @@ class ImGuiTree {
   static bool field_label(const Node &n) {
     return n["kind"] != "CheckBox" && !str(n["props"], "label").empty();
   }
+  bool rejected(const Node &n) const {
+    return !mount.rejected_key.empty() && mount.rejected_key == str(n, "key");
+  }
   ImVec2 measure(const Node &n, float w) {
     w = std::max(1.f, w);
     auto key = std::make_pair(&n, w);
@@ -119,7 +122,8 @@ class ImGuiTree {
     auto s = intrinsic(n, w);
     if (field_label(n))
       s.y += line;
-    s.y += (n["errors"].size() + n["notices"].size()) * (line + gap);
+    s.y +=
+        (n["errors"].size() + n["notices"].size() + rejected(n)) * (line + gap);
     return measured.emplace(key, s).first->second;
   }
   ImVec2 intrinsic(const Node &n, float w) {
@@ -198,7 +202,10 @@ class ImGuiTree {
     return {w, line};
   }
   void edit(const Node &n, const Json::Value &value) {
-    panel.edit_instance(surface, str(n, "key"), json_wire(value));
+    if (!panel.edit_instance(surface, str(n, "key"), json_wire(value))) {
+      mount.rejected_key = str(n, "key");
+      mount.edit_error = panel.edit_error();
+    }
   }
   void layout(const Node &n, ImVec2 pos, ImVec2 size, bool scroll = false) {
     auto &c = n["children"], &p = n["props"];
@@ -471,7 +478,8 @@ class ImGuiTree {
     bool t = flag(p, "enableTime"), d = flag(p, "enableDate");
     if (!d && !t)
       return;
-    auto wire = str(p, "value");
+    const auto &clock = n["clock"];
+    auto wire = str(clock, "value");
     int y = 2000, m = 1, day = 1, h = 0, min = 0, s = 0;
     if (d) {
       std::sscanf(wire.c_str(), "%d-%d-%d", &y, &m, &day);
@@ -523,11 +531,10 @@ class ImGuiTree {
           v += "T";
         v += time;
       }
-      auto lo = str(p, "min"), hi = str(p, "max");
-      if (!lo.empty() && v < lo)
-        v = lo;
-      if (!hi.empty() && v > hi)
-        v = hi;
+      // Submit the editor's wall time to Core. A daily limit and a
+      // full timestamp cannot be compared as strings.
+      if (t)
+        v += str(clock, "suffix");
       edit(n, v);
     }
   }
@@ -546,8 +553,9 @@ class ImGuiTree {
       size.y = std::max(1.f, size.y - line);
       ImGui::SetCursorScreenPos(pos);
     }
-    size.y = std::max(1.f, size.y - (n["errors"].size() + n["notices"].size()) *
-                                        (line + gap));
+    size.y = std::max(
+        1.f, size.y - (n["errors"].size() + n["notices"].size() + rejected(n)) *
+                          (line + gap));
     if (k == "Row" || k == "Column") {
       layout(n, pos, size);
     } else if (k == "List") {
@@ -678,6 +686,8 @@ class ImGuiTree {
     if (!name.empty() &&
         ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
       ImGui::SetTooltip("%s", name.c_str());
+    if (rejected(n))
+      text(mount.edit_error);
     for (auto &error : n["errors"]) {
       if (error.isString())
         text(error.asString());
@@ -754,6 +764,7 @@ inline std::optional<std::string> draw(Panel &panel, const std::string &surface,
   auto &mount = views[ImGui::GetID("##mount")];
   mount.seen = frame;
   if (mount.revision != panel.revision()) {
+    mount.rejected_key.clear();
     mount.tree = parse_json(panel.tree_json(surface));
     mount.theme = parse_json(panel.theme_json(surface));
     mount.header = theme_header(mount.theme);

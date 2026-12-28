@@ -1,7 +1,7 @@
 use super::{View, string};
-use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
+use chrono::{Datelike, Local, NaiveDate, Timelike};
 use egui::{Id, Response, Ui};
-use omochi_renderer_core::{Node, exceeded_datetime_limit, slider_position, slider_value};
+use omochi_renderer_core::{Node, bounded_datetime, input_clock, slider_position, slider_value};
 use serde_json::{Value, json};
 
 impl View<'_> {
@@ -166,16 +166,9 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
     }
     let current = string(node, "value");
     let now = Local::now().naive_local();
-    let (date_part, time_part) = omochi_renderer_core::split_input_datetime(current);
+    let (date_part, _) = omochi_renderer_core::split_input_datetime(current);
     let day = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").unwrap_or(now.date());
-    let zone_start = time_part
-        .char_indices()
-        .find(|(_, c)| matches!(c, 'Z' | '+' | '-'))
-        .map_or(time_part.len(), |(i, _)| i);
-    let (clock, zone) = time_part.split_at(zone_start);
-    let t = NaiveTime::parse_from_str(clock, "%H:%M:%S%.f")
-        .or_else(|_| NaiveTime::parse_from_str(clock, "%H:%M"))
-        .unwrap_or_default();
+    let (t, suffix) = input_clock(current).unwrap_or_default();
     let mut y = day.year();
     let mut m = day.month();
     let mut d = day.day();
@@ -219,21 +212,13 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
     }
     if changed {
         let day = format!("{y:04}-{m:02}-{d:02}");
-        let time_str = format!("{h:02}:{min:02}:{s:02}{zone}");
-        let mut result = match (date, time) {
+        let time_str = format!("{h:02}:{min:02}:{s:02}{suffix}");
+        let result = match (date, time) {
             (true, true) => format!("{day}T{time_str}"),
             (true, false) => day,
             _ => time_str,
         };
-        if let Some((bound, limit)) =
-            exceeded_datetime_limit(&result, string(node, "min"), string(node, "max"))
-        {
-            result = if date && time {
-                limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
-            } else {
-                bound.to_owned()
-            };
-        }
+        let result = bounded_datetime(&result, string(node, "min"), string(node, "max"));
         *next = Some(json!(result));
     }
 }

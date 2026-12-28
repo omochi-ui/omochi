@@ -448,6 +448,7 @@ impl Surface {
             generation,
             drafts: &drafts,
             bindings: BTreeSet::new(),
+            blocked: BTreeSet::new(),
             reads: HashMap::new(),
             defs: &defs,
             model: model.as_ref(),
@@ -471,11 +472,12 @@ impl Surface {
             templates,
             mounts,
             bindings,
+            mut blocked,
             reads,
             ..
         } = builder;
         drafts.set_collections(templates.values());
-        let blocked = drafts.revalidate(bindings, &defs, model.as_ref(), settings)?;
+        drafts.revalidate_hidden(bindings, &defs, model.as_ref(), settings, &mut blocked)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.
         if !blocked.is_empty()
@@ -526,6 +528,7 @@ impl Surface {
 struct Builder<'a> {
     drafts: &'a Drafts,
     bindings: BTreeSet<crate::drafts::Binding>,
+    blocked: BTreeSet<String>,
     reads: HashMap<String, HashSet<String>>,
     generation: u64,
     defs: &'a HashMap<String, crate::schema::ViewProps>,
@@ -759,7 +762,7 @@ impl Builder<'_> {
             "Button" => {
                 let reads = std::cell::RefCell::default();
                 let ctx = Context {
-                    reads: (!self.drafts.is_empty()).then_some(&reads),
+                    reads: Some(&reads),
                     ..ctx
                 };
                 let action = &wire["action"];
@@ -840,14 +843,18 @@ impl Builder<'_> {
                 );
                 if let Some(path) = &path
                     && crate::inputs::constrained(&node.kind, &node.props)
-                    && self.drafts.touches(path)
                 {
-                    self.bindings.insert(crate::drafts::Binding {
-                        path: path.clone(),
-                        component: id.to_owned(),
-                        scope: scope.to_owned(),
-                    });
-                    if !crate::inputs::accepts(&node.kind, &node.props, &node.props["value"]) {
+                    // Current constraints apply to confirmed values as well as
+                    // edits. Only an edit carries its rules into a hidden view.
+                    if self.drafts.touches(path) {
+                        self.bindings.insert(crate::drafts::Binding {
+                            path: path.clone(),
+                            component: id.to_owned(),
+                            scope: scope.to_owned(),
+                        });
+                    }
+                    if !crate::inputs::accepts(&node.kind, &node.props, ctx.lookup(path)) {
+                        self.blocked.insert(path.clone());
                         node.errors
                             .push("Value no longer satisfies the input constraints".into());
                     }

@@ -1,11 +1,13 @@
 //! Transport-independent A2UI 1.0 Basic Catalog client.
+mod datetime;
 mod drafts;
 mod expressions;
 mod inputs;
-pub use inputs::{
-    current_choices, exceeded_datetime_limit, number_input_text, parse_input_datetime,
-    parse_zoned_datetime, slider_position, slider_value, split_input_datetime,
+pub use datetime::{
+    bounded_datetime, calendar_bound_day, datetime_editor, exceeded_datetime_limit, input_clock,
+    parse_input_datetime, parse_zoned_datetime, split_input_datetime,
 };
+pub use inputs::{current_choices, number_input_text, slider_position, slider_value};
 mod intl;
 mod schema;
 mod text;
