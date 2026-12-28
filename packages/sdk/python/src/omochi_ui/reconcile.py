@@ -65,6 +65,22 @@ class _InputHistory:
                 self.paths.discard(path)
             if path not in self.paths:
                 del self.owners[path]
+        # Only template occurrences at this endpoint mount the intervening
+        # rows. A standalone binding to the same field cannot keep them alive.
+        for collection, fields in list(self.ranges.items()):
+            for suffix, ends in list(fields.items()):
+                for index in ends.copy():
+                    row = f"{collection}/{index}"
+                    if not any(
+                        owner.row == row
+                        for chain in self.owners.get(row + suffix, ())
+                        for owner in chain
+                    ):
+                        ends.remove(index)
+                if not ends:
+                    del fields[suffix]
+            if not fields:
+                del self.ranges[collection]
 
 
 @dataclass(slots=True)
@@ -276,13 +292,11 @@ def _nested_gaps(
     suffix: str,
     start: int,
     ranges: dict[str, dict[str, set[int]]],
-    indices: dict[str, set[int]],
+    requested: Callable[[str, int, int], set[int]],
 ) -> Iterator[tuple[str, str]]:
     # Match each sparse index against its original endpoint, but descend
     # only through prefixes the new screen actually reads.
     outer, _, end = source.rpartition("/")
-    if outer not in indices:
-        return
     field = source + suffix
     anchor = source
     rows = None
@@ -294,18 +308,17 @@ def _nested_gaps(
         if index not in ranges.get(collection, {}).get(rest, ()):
             continue
         if rows is None:
-            rows = [f"{outer}/{i}" for i in indices[outer] if start <= i < int(end)]
+            rows = [f"{outer}/{i}" for i in requested(outer, start, int(end))]
         # An outer gap has no server children. Inner gaps start at zero.
         literal = collection[len(anchor) :]
         nested = []
         for base in rows:
             parent = base + literal
-            for i in indices.get(parent, ()):
-                if i <= index:
-                    actual = f"{parent}/{i}"
-                    nested.append(actual)
-                    if i < index:
-                        yield actual, actual + rest
+            for i in requested(parent, 0, index + 1):
+                actual = f"{parent}/{i}"
+                nested.append(actual)
+                if i < index:
+                    yield actual, actual + rest
         if not nested:
             return
         rows = nested
@@ -345,7 +358,17 @@ def _protect_inputs(
             indices.setdefault(position[0], set()).add(position[1])
 
     # Visit only addressed gaps or newly declared rows. One missing row
-    # represents the remainder of a submitted sparse range.
+    # represents the remainder of a submitted sparse range at each level.
+    def requested(collection: str, start: int, end: int) -> set[int]:
+        result = {i for i in indices.get(collection, ()) if start <= i < end}
+        if _submits_path(reads, collection):
+            after = _lookup(data, collection)
+            stop = len(after) if isinstance(after, (list, tuple)) else 0
+            result.update(range(start, min(stop, end)))
+            if max(start, stop) < end:
+                result.add(max(start, stop))
+        return result
+
     parents: set[str] = set()
     protected = {
         path
@@ -366,18 +389,10 @@ def _protect_inputs(
     for collection, fields in inputs.ranges.items():
         prior = _lookup(previous.data, collection)
         start = len(prior) if isinstance(prior, (list, tuple)) else 0
-        after = _lookup(data, collection)
-        whole = _submits_path(reads, collection)
         for suffix, ends in fields.items():
             end = max(ends)
-            requested = {i for i in indices.get(collection, set()) if start <= i < end}
-            if whole:
-                stop = len(after) if isinstance(after, (list, tuple)) else 0
-                requested.update(range(start, min(stop, end)))
-                if max(start, stop) < end:
-                    requested.add(max(start, stop))
             first = end
-            for i in requested:
+            for i in requested(collection, start, end):
                 row = f"{collection}/{i}"
                 if include(row, row + suffix):
                     first = min(first, i)
@@ -387,7 +402,7 @@ def _protect_inputs(
                 source = f"{collection}/{endpoint}"
                 needed = first < endpoint
                 for row, nested_field in _nested_gaps(
-                    source, suffix, start, inputs.ranges, indices
+                    source, suffix, start, inputs.ranges, requested
                 ):
                     if include(row, nested_field):
                         needed = True

@@ -41,6 +41,22 @@ impl InputHistory {
             }
             self.paths.contains(path)
         });
+        // A standalone binding to the same endpoint cannot mount the gap rows.
+        self.ranges.retain(|collection, fields| {
+            fields.retain(|suffix, ends| {
+                ends.retain(|index| {
+                    let row = format!("{collection}/{index}");
+                    self.owners
+                        .get(&format!("{row}{suffix}"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .any(|owner| owner.row == row)
+                });
+                !ends.is_empty()
+            });
+            !fields.is_empty()
+        });
     }
 }
 
@@ -406,13 +422,10 @@ fn nested_gaps(
     field: &str,
     start: usize,
     ranges: &SparseRanges,
-    indices: &BTreeMap<&str, BTreeSet<usize>>,
+    requested: impl Fn(&str, usize, usize) -> BTreeSet<usize>,
     mut visit: impl FnMut(String, String),
 ) {
     let (outer, end) = array_row(source).unwrap();
-    let Some(requested) = indices.get(outer) else {
-        return;
-    };
     let mut anchor = source.len();
     let mut rows: Option<Vec<String>> = None;
     for offset in field
@@ -435,9 +448,8 @@ fn nested_gaps(
             continue;
         }
         let rows = rows.get_or_insert_with(|| {
-            requested
-                .range(start..)
-                .take_while(|&&i| i < end)
+            requested(outer, start, end)
+                .into_iter()
                 .map(|i| format!("{outer}/{i}"))
                 .collect()
         });
@@ -446,14 +458,12 @@ fn nested_gaps(
         let mut nested = Vec::new();
         for base in rows.iter() {
             let parent = format!("{base}{literal}");
-            if let Some(children) = indices.get(parent.as_str()) {
-                for &i in children.range(..=index) {
-                    let actual = format!("{parent}/{i}");
-                    if i < index {
-                        visit(actual.clone(), format!("{actual}{rest}"));
-                    }
-                    nested.push(actual);
+            for i in requested(&parent, 0, index + 1) {
+                let actual = format!("{parent}/{i}");
+                if i < index {
+                    visit(actual.clone(), format!("{actual}{rest}"));
                 }
+                nested.push(actual);
             }
         }
         if nested.is_empty() {
@@ -513,7 +523,24 @@ fn protect_inputs(
         }
     }
     // Visit only addressed gaps and newly declared rows. One missing row
-    // represents the remainder of a submitted sparse range.
+    // represents the remainder of a submitted sparse range at each level.
+    let requested = |collection: &str, start: usize, end: usize| {
+        let mut result = BTreeSet::new();
+        if let Some(explicit) = indices.get(collection) {
+            result.extend(explicit.range(start..).take_while(|&&i| i < end).copied());
+        }
+        if submits_path(&reads, collection) {
+            let stop = after
+                .pointer(collection)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            result.extend(start..stop.min(end));
+            if start.max(stop) < end {
+                result.insert(start.max(stop));
+            }
+        }
+        result
+    };
     let mut parents = BTreeSet::new();
     let mut gap_sources = Vec::new();
     let mut candidates = inputs.paths.clone();
@@ -533,30 +560,14 @@ fn protect_inputs(
             .pointer(collection)
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        let stop = after
-            .pointer(collection)
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let whole = submits_path(&reads, collection);
         for (suffix, ends) in fields {
             let end = *ends.last().unwrap();
             let mut first = end;
-            let mut include_index = |i| {
+            for i in requested(collection, start, end) {
                 let row = format!("{collection}/{i}");
                 let field = format!("{row}{suffix}");
                 if include(row, field) {
                     first = first.min(i);
-                }
-            };
-            if whole {
-                (start..stop.min(end)).for_each(&mut include_index);
-                if start.max(stop) < end {
-                    include_index(start.max(stop));
-                }
-            }
-            if let Some(requested) = indices.get(collection.as_str()) {
-                for &i in requested.range(start..).take_while(|&&i| i < end) {
-                    include_index(i);
                 }
             }
             // The first protected gap intersects every relevant range.
@@ -570,7 +581,7 @@ fn protect_inputs(
                     &field,
                     start,
                     &inputs.ranges,
-                    &indices,
+                    requested,
                     |row, field| {
                         needed |= include(row, field);
                     },

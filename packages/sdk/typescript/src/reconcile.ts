@@ -321,11 +321,9 @@ function* nestedGaps(
   suffix: string,
   start: number,
   ranges: InputHistory['ranges'],
-  indices: Map<string, Set<number>>,
+  requested: (collection: string, start: number, end: number) => Set<number>,
 ): Generator<[string, string]> {
   const outer = arrayRow(source)!;
-  const requested = indices.get(outer.collection);
-  if (!requested) return;
   const field = source + suffix;
   let anchor = source;
   let rows: string[] | undefined;
@@ -335,16 +333,15 @@ function* nestedGaps(
     const rest = field.slice(row.length);
     if (!inner || !ranges.get(inner.collection)?.get(rest)?.has(inner.index))
       continue;
-    rows ??= [...requested]
-      .filter((i) => i >= start && i < outer.index)
-      .map((i) => outer.collection + '/' + i);
+    rows ??= [...requested(outer.collection, start, outer.index)].map(
+      (i) => outer.collection + '/' + i,
+    );
     // An outer gap has no server children. Inner gaps start at zero.
     const literal = inner.collection.slice(anchor.length);
     const nested: string[] = [];
     for (const base of rows) {
       const parent = base + literal;
-      for (const i of indices.get(parent) ?? []) {
-        if (i > inner.index) continue;
+      for (const i of requested(parent, 0, inner.index + 1)) {
         const actual = parent + '/' + i;
         nested.push(actual);
         if (i < inner.index) yield [actual, actual + rest];
@@ -433,26 +430,29 @@ function protectInputs(
     }
     return false;
   }
+  function requested(collection: string, start: number, end: number) {
+    const result = new Set<number>();
+    for (const i of indices.get(collection) ?? [])
+      if (i >= start && i < end) result.add(i);
+    if (submitsPath(reads, collection)) {
+      const next = lookup(data, collection);
+      const stop = Array.isArray(next) ? next.length : 0;
+      for (let i = start; i < Math.min(stop, end); i++) result.add(i);
+      // One missing row represents the remaining range at each level.
+      if (Math.max(start, stop) < end) result.add(Math.max(start, stop));
+    }
+    return result;
+  }
   for (const [collection, fields] of inputs.ranges) {
     const rows = lookup(previous.data, collection);
     const start = Array.isArray(rows) ? rows.length : 0;
-    const next = lookup(data, collection);
-    const whole = submitsPath(reads, collection);
     for (const [suffix, ends] of fields) {
       const end = Math.max(...ends);
       let first = end;
-      const includeIndex = (index: number) => {
+      for (const index of requested(collection, start, end)) {
         const row = collection + '/' + index;
         if (include(row, row + suffix)) first = Math.min(first, index);
-      };
-      if (whole) {
-        const stop = Array.isArray(next) ? next.length : 0;
-        for (let i = start; i < Math.min(stop, end); i++) includeIndex(i);
-        // The first missing row intersects every remaining range.
-        if (Math.max(start, stop) < end) includeIndex(Math.max(start, stop));
       }
-      for (const index of indices.get(collection) ?? [])
-        if (index >= start && index < end) includeIndex(index);
       // The first protected gap intersects every relevant range.
       // Check each endpoint's owners once, not once per gap.
       for (const endpoint of ends) {
@@ -463,7 +463,7 @@ function protectInputs(
           suffix,
           start,
           inputs.ranges,
-          indices,
+          requested,
         ))
           if (include(row, field)) needed = true;
         if (needed) protectOwners(source + suffix, source);
@@ -540,6 +540,24 @@ function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
       if (chain.some(expired)) chains.delete(key);
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
+  }
+  // A standalone binding to the same endpoint cannot mount the gap rows.
+  for (const [collection, fields] of inputs.ranges) {
+    for (const [suffix, ends] of fields) {
+      for (const index of ends) {
+        const row = collection + '/' + index;
+        const chains = inputs.owners.get(row + suffix);
+        if (
+          !chains ||
+          ![...chains.values()].some((chain) =>
+            chain.some((owner) => owner.row === row),
+          )
+        )
+          ends.delete(index);
+      }
+      if (!ends.size) fields.delete(suffix);
+    }
+    if (!fields.size) inputs.ranges.delete(collection);
   }
 }
 

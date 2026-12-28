@@ -27,6 +27,20 @@
       "patches": [["/profile/optional", "ready"]]
     },
     {
+      "source": "wholeItems", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "unsafe": { "profile": { "rows": [null, { "items": [null, null, null, { "sku": "X", "name": "X" }] }] } },
+      "retry": { "profile": { "rows": [], "optional": "ready" } },
+      "patches": [["/profile/optional", "ready"]]
+    },
+    {
+      "source": "wholeItems", "loading": 0,
+      "before": { "profile": { "rows": [] } },
+      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
+      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
+      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }]]]
+    },
+    {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
       "retry": { "profile": { "rows": [], "optional": null } },
@@ -40,6 +54,23 @@
       "loadingPatches": [["/rows/0/score", 2]],
       "retry": { "rows": [{ "name": "Amy", "score": 2 }] },
       "patches": []
+    },
+    {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 1,
+      "before": { "profile": { "rows": [] }, "other": [] },
+      "viaRoot": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "list", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/other", "nodes": [
+              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
+            ] }]
+          }
+        ] }]
+      },
+      "retry": { "profile": { "rows": [null, null, { "sku": "Tea" }] }, "other": [] },
+      "patches": [["/profile/rows", [null, null, { "sku": "Tea" }]]]
     },
     {
       "source": "confirm the parent of an edited gap field after closing a sparse list",
@@ -1206,6 +1237,16 @@
       "afterRoot": {
         "key": "root", "component": "Button",
         "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/items/0/name" } } } } },
+        "slots": [{ "kind": "single", "path": "/child", "nodes": [
+          { "key": "ok", "component": "Text", "props": { "text": "Save" } }
+        ] }]
+      }
+    },
+    "wholeItems": {
+      "root": "sparseNestedRows",
+      "afterRoot": {
+        "key": "root", "component": "Button",
+        "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/items" } } } } },
         "slots": [{ "kind": "single", "path": "/child", "nodes": [
           { "key": "ok", "component": "Text", "props": { "text": "Save" } }
         ] }]
