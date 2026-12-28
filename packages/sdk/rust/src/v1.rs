@@ -81,7 +81,8 @@ fn expression(value: &Value) -> Value {
 }
 
 #[derive(Default)]
-struct IndexScope {
+pub(crate) struct IndexScope {
+    pub(crate) needs_merge: bool,
     uses_index: bool,
     rejects_root_check: bool,
     children: Vec<String>,
@@ -92,6 +93,7 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     match value {
         Value::Object(o) => {
             if let Some(call) = value["@call"].as_str() {
+                scope.needs_merge |= call == "omochiMergeObjects";
                 if o.get("catalogId").is_some_and(|v| v != catalog) {
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
@@ -511,7 +513,11 @@ fn validate_checks(props: &JsonObject) -> Result<()> {
     Ok(())
 }
 
-pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Result<()> {
+pub(crate) fn encode_tree(
+    node: &mut Node,
+    catalog: &str,
+    sites: &CatalogSites,
+) -> Result<BTreeMap<String, IndexScope>> {
     let mut scopes = BTreeMap::new();
     visit(node, catalog, sites, &mut scopes)?;
     // A back edge to the current path is a cycle. A finished node may
@@ -552,7 +558,7 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
     while let Some(id) = pending.pop() {
         if visited.insert(id.clone()) {
             let scope = scopes
-                .remove(&id)
+                .get(&id)
                 .ok_or_else(|| Error::Declaration(format!("undefined child reference {id}")))?;
             if scope.uses_index {
                 return Err(Error::Declaration("@index outside a template".into()));
@@ -560,10 +566,10 @@ pub fn encode_tree(node: &mut Node, catalog: &str, sites: &CatalogSites) -> Resu
             if scope.rejects_root_check {
                 return Err(Error::Declaration("invalid root check condition".into()));
             }
-            pending.extend(scope.children);
+            pending.extend(scope.children.iter().cloned());
         }
     }
-    Ok(())
+    Ok(scopes)
 }
 
 fn visit(

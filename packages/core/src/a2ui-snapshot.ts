@@ -211,32 +211,31 @@ function canMergeValidationResult(
       }
     }
   }
-  if (validPath === '' || (validPath !== undefined && paths.has(validPath)))
-    return false;
+  if (validPath === '') return false;
   // Every operand is resolved recursively, including call arguments.
   const reads = new Set<string>();
+  // Nested operands require objects without contributing their keys to
+  // this merge. The outer valid field may itself come from a path.
+  const objects = new Set(paths.keys());
   pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
     if (
-      validPath !== undefined &&
       record(value) &&
       value['@call'] === 'omochiMergeObjects' &&
       record(value.args) &&
-      Array.isArray(value.args.objects) &&
-      value.args.objects.some(
-        (part: unknown) =>
-          record(part) &&
-          typeof part['@path'] === 'string' &&
-          mergePath(part['@path'], atRoot) === validPath,
-      )
-    )
-      return false;
+      Array.isArray(value.args.objects)
+    ) {
+      for (const part of value.args.objects)
+        if (record(part) && typeof part['@path'] === 'string')
+          objects.add(mergePath(part['@path'], atRoot));
+    }
     if (record(value) && typeof value['@path'] === 'string')
       reads.add(mergePath(value['@path'], atRoot));
     else if (value && typeof value === 'object')
       for (const item of Object.values(value)) pending.push(item);
   }
+  if (validPath !== undefined && objects.has(validPath)) return false;
   // Every descendant read forces an ancestor operand to contribute its
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
@@ -265,7 +264,8 @@ function canMergeValidationResult(
         .replaceAll('~0', '~');
       if (
         count > 1 ||
-        (key === 'valid' && (collection || paths.has(source) || end !== -1)) ||
+        (key === 'valid' &&
+          (collection || objects.has(source) || end !== -1)) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
       )
