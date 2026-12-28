@@ -1,7 +1,21 @@
 final _isoClock = RegExp(
-  r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:[.,]\d+)?)?([zZ]|[+-]\d\d(?::?\d\d)?)?$',
+  r'^(?:(\d{4}-\d\d-\d\d)[Tt ])?((?:[01]\d|2[0-3]):[0-5]\d)(:[0-5]\d(?:[.,]\d+)?)?([zZ]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?$',
 );
 final _isoDate = RegExp(r'^\d{4}-\d\d-\d\d$');
+
+// DateTime.parse normalizes impossible dates and converts zoned instants
+// to UTC. Validate the written calendar day first, before either operation.
+DateTime? _calendar(String value) {
+  if (!_isoDate.hasMatch(value)) return null;
+  final day = DateTime.tryParse('${value}T00:00:00Z');
+  return day != null && day.toIso8601String().startsWith(value) ? day : null;
+}
+
+RegExpMatch? _clock(String value) {
+  final match = _isoClock.firstMatch(value);
+  final day = match?[1];
+  return day != null && _calendar(day) == null ? null : match;
+}
 
 DateTime _onDay(DateTime day, DateTime clock) => DateTime.utc(
   day.year,
@@ -61,10 +75,9 @@ class WallClock {
     String? min,
     String? max,
   }) : date = !time || enableDate {
-    final match = _isoClock.firstMatch(raw);
+    final match = _clock(raw);
     if (!time) {
-      final day = DateTime.tryParse(raw);
-      if (day != null) initial = DateTime.utc(day.year, day.month, day.day);
+      initial = _calendar(raw);
     } else if (match != null && (match[1] != null) == date) {
       final local = '${match[1] ?? '1970-01-01'}T${match[2]}${match[3] ?? ''}';
       initial = DateTime.tryParse('${local}Z');
@@ -100,13 +113,11 @@ class WallClock {
 
   _Limit? _bound(String? value) {
     if (value == null) return null;
-    if (date && (_isoDate.hasMatch(value) || !time)) {
-      final day = DateTime.tryParse(value);
-      return day == null
-          ? null
-          : _Limit(DateTime.utc(day.year, day.month, day.day));
+    final match = _clock(value);
+    if (date && (!time || _isoDate.hasMatch(value))) {
+      final day = _calendar(match?[1] ?? value);
+      return day == null ? null : _Limit(day);
     }
-    final match = _isoClock.firstMatch(value);
     if (match == null || !date && match[1] != null) return null;
     final stamp = match[1] == null
         ? '1970-01-01T$value'
