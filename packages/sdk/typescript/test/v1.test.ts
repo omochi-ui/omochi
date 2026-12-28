@@ -1108,7 +1108,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
     let previous = { ...fixture('basic').declaration, root, data: c.before };
     r.render(previous);
     for (let i = 0; i < c.loading; i++) {
-      previous = {
+      const loading = {
         ...previous,
         root: c.viaRoot ?? {
           key: 'root',
@@ -1117,6 +1117,14 @@ test('drafts survive loading screens and each intermediate row update', () => {
         },
         data: c.via ?? c.before,
       };
+      if (c.unsafeVia) {
+        assert.throws(
+          () => r.render({ ...loading, data: c.unsafeVia }),
+          DeclarationError,
+        );
+        assert.deepEqual(r.render(previous), []);
+      }
+      previous = loading;
       const middle = patches(r.render(previous));
       if (c.loadingPatches) assert.deepEqual(middle, c.loadingPatches);
     }

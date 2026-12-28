@@ -769,9 +769,17 @@ fn draft_delivery() {
         previous.data = c["before"].as_object().unwrap().clone();
         r.render(previous.clone()).unwrap();
         for i in 0..c["loading"].as_u64().unwrap() {
-            previous.root = draft_view(&c.get("viaRoot").cloned().unwrap_or_else(
+            let root = draft_view(&c.get("viaRoot").cloned().unwrap_or_else(
                 || json!({"key":"root","component":"Text","props":{"text":format!("Loading {i}")}}),
             ));
+            if let Some(data) = c["unsafeVia"].as_object() {
+                let mut rejected = previous.clone();
+                rejected.root = root.clone();
+                rejected.data = data.clone();
+                assert!(r.render(rejected).is_err(), "{c}");
+                assert!(r.render(previous.clone()).unwrap().is_empty());
+            }
+            previous.root = root;
             if let Some(data) = c["via"].as_object() {
                 previous.data = data.clone();
             }

@@ -372,37 +372,31 @@
       "patches": [["/profile/status", "ok"]]
     },
     {
-      "source": "confirm profile",
-      "before": {
-        "profile": {
-          "name": "Initial"
-        }
-      },
-      "loading": 1,
-      "via": {
-        "profile": {
-          "name": "Initial",
-          "optional": null
-        }
-      },
-      "loadingPatches": [["/profile", { "name": "Initial", "optional": null }]],
-      "retry": {
-        "profile": {
-          "name": "Initial",
-          "optional": null,
-          "extra": null
-        }
-      },
-      "patches": [
-        [
-          "/profile",
-          {
-            "name": "Initial",
-            "optional": null,
-            "extra": null
-          }
-        ]
-      ]
+      "source": "confirm profile", "loading": 1, "saveProfile": true,
+      "before": { "profile": { "name": "Initial" } },
+      "unsafeVia": { "profile": { "name": "Initial", "optional": null } },
+      "via": { "profile": { "name": "Initial", "optional": "Added" } },
+      "loadingPatches": [["/profile/optional", "Added"]],
+      "retry": { "profile": { "name": "Initial", "optional": "Added" } },
+      "patches": []
+    },
+    {
+      "source": "confirm profile", "loading": 1,
+      "before": { "profile": { "name": "Initial" } },
+      "unsafeVia": { "profile": { "name": "Initial", "": "new" } },
+      "via": { "profile": { "name": "Confirmed", "optional": null } },
+      "loadingPatches": [["/profile", { "name": "Confirmed", "optional": null }]],
+      "retry": { "profile": { "name": "Confirmed", "optional": null } },
+      "patches": []
+    },
+    {
+      "source": "owned", "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "unsafeVia": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "A" }] },
+      "via": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "B" }] },
+      "loadingPatches": [["/profile", { "selection": "", "optional": null }], ["/rows", [{ "id": "B" }]]],
+      "retry": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "B" }] },
+      "patches": []
     },
     {
       "source": "absolute",

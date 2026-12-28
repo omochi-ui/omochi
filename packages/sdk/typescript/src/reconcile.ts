@@ -149,6 +149,19 @@ function sameIdentity(
   return inputs.collections.has(path) || equal(rowId(before), rowId(after));
 }
 
+function sameRecord(
+  inputs: InputHistory,
+  path: string,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  if (lookup(before, path) !== undefined && lookup(after, path) === undefined)
+    return false;
+  return ['', ...ancestorsOf(path), path].every((key) =>
+    sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
+  );
+}
+
 function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
@@ -517,21 +530,27 @@ function protectInputs(
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
-  pruneOwners(inputs, rebound);
-  // Hidden inputs do not forbid a record change. For surviving records,
-  // prefer sibling writes wherever the new container can be built from leaves.
+  pruneOwners(
+    inputs,
+    (owner) =>
+      rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
+  );
+  // Hidden inputs do not forbid a record change. An unchanged server
+  // field still needs its object ancestors, even on a loading screen.
   function keepContainers(path: string) {
+    const existing = lookup(previous.data, path) !== undefined;
     for (const row of [...ancestorsOf(path), path]) {
       const collection = row.slice(0, row.lastIndexOf('/'));
       const old = lookup(previous.data, collection);
       const next = lookup(data, collection);
       if (
-        old == null &&
         object(next) &&
         sameIdentity(inputs, collection, old, next) &&
-        !indexedBelow(row, collection) &&
-        !requiresReplacement({}, next) &&
-        Object.keys(next).some((key) => !isArrayIndex(key))
+        ((existing && object(old)) ||
+          (old == null &&
+            !indexedBelow(row, collection) &&
+            !requiresReplacement({}, next) &&
+            Object.keys(next).some((key) => !isArrayIndex(key))))
       )
         parents.add(collection);
       if (!Array.isArray(old)) continue;
@@ -549,7 +568,8 @@ function protectInputs(
     if (
       readParents.has(path) ||
       submitsPath(reads, path) ||
-      !equal(lookup(previous.data, path), lookup(data, path))
+      !equal(lookup(previous.data, path), lookup(data, path)) ||
+      !sameRecord(inputs, path, previous.data, data)
     )
       continue;
     keepContainers(path);
@@ -850,15 +870,6 @@ export class Reconciler {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
         const { paths, rows, ranges } = surface.inputs;
-        const sameRecord = (path: string) =>
-          ['', ...ancestorsOf(path), path].every((key) =>
-            sameIdentity(
-              surface.inputs,
-              key,
-              lookup(surface.data, key),
-              lookup(data, key),
-            ),
-          );
         for (const group of [paths, rows, ranges])
           for (const path of group.keys()) {
             const old = lookup(surface.data, path),
@@ -868,15 +879,15 @@ export class Reconciler {
               Array.isArray(old) &&
               Array.isArray(next) &&
               old.length === next.length;
-            if (!sameRecord(path) || (!gaps && !equal(old, next)))
+            if (
+              !sameRecord(surface.inputs, path, surface.data, data) ||
+              (!gaps && !equal(old, next))
+            )
               group.delete(path);
           }
         pruneOwners(
           surface.inputs,
-          ({ row }) =>
-            !sameRecord(row) ||
-            (lookup(surface.data, row) !== undefined &&
-              lookup(data, row) === undefined),
+          ({ row }) => !sameRecord(surface.inputs, row, surface.data, data),
         );
       }
       surface.data = clone(data);

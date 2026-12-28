@@ -881,13 +881,18 @@ class WireTests(unittest.TestCase):
                 )
                 r.render(previous)
                 for i in range(c["loading"]):
-                    previous = replace(
+                    loading = replace(
                         previous,
                         root=node(c["viaRoot"])
                         if "viaRoot" in c
                         else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
                     )
+                    if "unsafeVia" in c:
+                        with self.assertRaises(DeclarationError):
+                            r.render(replace(loading, data=c["unsafeVia"]))
+                        self.assertEqual(r.render(previous), [])
+                    previous = loading
                     middle = patches(r.render(previous))
                     if "loadingPatches" in c:
                         self.assertEqual(middle, c["loadingPatches"])

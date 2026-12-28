@@ -716,6 +716,7 @@
     },
     "rejected": {
       "profile": {
+        "id": "new",
         "url": "https://example.org/old",
         "optional": null
       }

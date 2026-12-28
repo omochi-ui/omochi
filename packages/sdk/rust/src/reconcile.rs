@@ -35,9 +35,9 @@ struct InputHistory {
 
 impl InputHistory {
     // A path can still be written by another row or a standalone editor.
-    fn prune_owners(&mut self, expired: impl Fn(&Owner) -> bool) {
+    fn prune_owners(&mut self, expired: impl Fn(&Owner, &BTreeSet<String>) -> bool) {
         self.owners.retain(|path, chains| {
-            chains.retain(|chain| !chain.iter().any(&expired));
+            chains.retain(|chain| !chain.iter().any(|owner| expired(owner, &self.collections)));
             if chains.is_empty() {
                 self.paths.remove(path);
             }
@@ -223,7 +223,7 @@ impl Reconciler {
             if !resets.is_empty() {
                 protection
                     .inputs
-                    .prune_owners(|owner| submits_path(&resets, &owner.row));
+                    .prune_owners(|owner, _| submits_path(&resets, &owner.row));
             }
         } else {
             let values: Vec<_> = component_values
@@ -281,22 +281,9 @@ impl Reconciler {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
-                let collections = std::mem::take(&mut inputs.collections);
-                let same_record = |path: &str| {
-                    path.match_indices('/')
-                        .map(|(i, _)| &path[..i])
-                        .chain([path])
-                        .all(|key| {
-                            same_identity(
-                                &collections,
-                                key,
-                                surface.data.pointer(key),
-                                data.pointer(key),
-                            )
-                        })
-                };
+                let collections = &inputs.collections;
                 let same = |path: &String| {
-                    same_record(path)
+                    same_record(collections, path, &surface.data, &data)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
                 inputs.paths.retain(same);
@@ -308,14 +295,15 @@ impl Reconciler {
                         .and_then(Value::as_array)
                         .zip(data.pointer(key).and_then(Value::as_array))
                         .is_some_and(|(a, b)| a.len() == b.len());
-                    if gaps { same_record(key) } else { same(key) }
+                    if gaps {
+                        same_record(collections, key, &surface.data, &data)
+                    } else {
+                        same(key)
+                    }
                 });
-                inputs.prune_owners(|owner| {
-                    !same_record(&owner.row)
-                        || (surface.data.pointer(&owner.row).is_some()
-                            && data.pointer(&owner.row).is_none())
+                inputs.prune_owners(|owner, collections| {
+                    !same_record(collections, &owner.row, &surface.data, &data)
                 });
-                inputs.collections = collections;
             }
             surface.data = data;
         }
@@ -684,10 +672,13 @@ fn protect_inputs(
             parents.insert(parent.to_owned());
         }
     }
-    inputs.prune_owners(rebound);
-    // Hidden inputs do not forbid a record change. For surviving records,
-    // prefer sibling writes wherever the new container can be built from leaves.
+    inputs.prune_owners(|owner, collections| {
+        rebound(owner) || !same_record(collections, &owner.row, before, after)
+    });
+    // Hidden inputs do not forbid a record change. An unchanged server
+    // field still needs its object ancestors, even on a loading screen.
     let mut keep_containers = |path: &str| {
+        let existing = before.pointer(path).is_some();
         for end in path
             .match_indices('/')
             .skip(1)
@@ -698,24 +689,23 @@ fn protect_inputs(
             let Some((collection, _)) = row.rsplit_once('/') else {
                 continue;
             };
-            if before.pointer(collection).is_none_or(Value::is_null)
-                && !indexed_below(row, collection)
-                && after
-                    .pointer(collection)
-                    .filter(|v| same_identity(&inputs.collections, collection, None, Some(v)))
-                    .and_then(Value::as_object)
-                    .is_some_and(|next| {
-                        !requires_replacement(&JsonObject::new(), next)
-                            && next.keys().any(|key| !crate::snapshot::is_array_index(key))
-                    })
-            {
-                parents.insert(collection.to_owned());
+            let old = before.pointer(collection);
+            let new = after.pointer(collection);
+            if let Some(next) = new.and_then(Value::as_object) {
+                let creating = old.is_none_or(Value::is_null)
+                    && !indexed_below(row, collection)
+                    && !requires_replacement(&JsonObject::new(), next)
+                    && next.keys().any(|key| !crate::snapshot::is_array_index(key));
+                if (creating || (existing && old.is_some_and(Value::is_object)))
+                    && same_identity(&inputs.collections, collection, old, new)
+                {
+                    parents.insert(collection.to_owned());
+                }
             }
-            let Some(old) = before.pointer(collection).and_then(Value::as_array) else {
+            let Some(old) = old.and_then(Value::as_array) else {
                 continue;
             };
-            if after
-                .pointer(collection)
+            if new
                 .and_then(Value::as_array)
                 .is_some_and(|new| new.len() == old.len())
                 && same_identity(
@@ -734,6 +724,7 @@ fn protect_inputs(
         if read_parents.contains(path.as_str())
             || submits_path(&reads, path)
             || !optional_equal(before.pointer(path), after.pointer(path))
+            || !same_record(&inputs.collections, path, before, after)
         {
             continue;
         }
@@ -770,7 +761,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
     inputs.paths.retain(|p| !submits_path(&writes, p));
     inputs.rows.retain(|p| !submits_path(&writes, p));
     inputs.ranges.retain(|p, _| !submits_path(&writes, p));
-    inputs.prune_owners(|owner| submits_path(&writes, &owner.row));
+    inputs.prune_owners(|owner, _| submits_path(&writes, &owner.row));
     let mut size = 0;
     for (i, key) in inputs
         .paths
@@ -987,6 +978,16 @@ fn same_identity(
     after: Option<&Value>,
 ) -> bool {
     collections.contains(path) || optional_equal(before.and_then(row_id), after.and_then(row_id))
+}
+
+fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
+    if before.pointer(path).is_some() && after.pointer(path).is_none() {
+        return false;
+    }
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .chain([path])
+        .all(|key| same_identity(collections, key, before.pointer(key), after.pointer(key)))
 }
 
 // A null patch deletes a field. Empty keys cannot be addressed by a pointer.

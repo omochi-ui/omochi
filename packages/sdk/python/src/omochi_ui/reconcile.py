@@ -62,6 +62,16 @@ class _InputHistory:
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
         return path in self.collections or _json_equal(row_id(before), row_id(after))
 
+    def same_record(
+        self, path: str, before: dict[str, Any], after: dict[str, Any]
+    ) -> bool:
+        if _lookup(before, path) is not ... and _lookup(after, path) is ...:
+            return False
+        return all(
+            self.same_identity(key, _lookup(before, key), _lookup(after, key))
+            for key in _ancestors(path) | {"", path}
+        )
+
     def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
         for path, chains in list(self.owners.items()):
@@ -478,22 +488,32 @@ def _protect_inputs(
             ):
                 raise DeclarationError("draft parent may already be an array")
             parents.add(parent)
-    inputs.prune_owners(rebound)
+    inputs.prune_owners(
+        lambda owner: (
+            rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
+        )
+    )
 
-    # Hidden inputs do not forbid a record change. For surviving records,
-    # prefer sibling writes wherever the new container can be built from leaves.
+    # Hidden inputs do not forbid a record change. An unchanged server
+    # field still needs its object ancestors, even on a loading screen.
     def keep_containers(path: str) -> None:
+        existing = _lookup(previous.data, path) is not ...
         for row in (*_ancestors(path), path):
             collection = row.rpartition("/")[0]
             old = _lookup(previous.data, collection)
             new = _lookup(data, collection)
             if (
-                old in (..., None)
-                and isinstance(new, dict)
+                isinstance(new, dict)
                 and inputs.same_identity(collection, old, new)
-                and not _indexed_below(row, collection)
-                and not _requires_replacement({}, new)
-                and any(not _is_array_index(key) for key in new)
+                and (
+                    (existing and isinstance(old, dict))
+                    or (
+                        old in (..., None)
+                        and not _indexed_below(row, collection)
+                        and not _requires_replacement({}, new)
+                        and any(not _is_array_index(key) for key in new)
+                    )
+                )
             ):
                 parents.add(collection)
             if not isinstance(old, (list, tuple)):
@@ -508,7 +528,9 @@ def _protect_inputs(
                 parents.update((collection, row))
 
     for path in inputs.paths - protected:
-        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+        if _json_equal(
+            _lookup(previous.data, path), _lookup(data, path)
+        ) and inputs.same_record(path, previous.data, data):
             keep_containers(path)
             for chain in inputs.owners.get(path, ()):
                 for owner in chain:
@@ -750,16 +772,6 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
 
-                def same_record(path: str) -> bool:
-                    return all(
-                        history.same_identity(
-                            key,
-                            _lookup(surface.data, key),
-                            _lookup(data, key),
-                        )
-                        for key in _ancestors(path) | {"", path}
-                    )
-
                 for paths in (history.paths, history.rows, history.ranges):
                     for path in list(paths):
                         old, new = _lookup(surface.data, path), _lookup(data, path)
@@ -769,7 +781,7 @@ class Reconciler:
                             and isinstance(new, (list, tuple))
                             and len(old) == len(new)
                         )
-                        if not same_record(path) or (
+                        if not history.same_record(path, surface.data, data) or (
                             not gaps and not _json_equal(old, new)
                         ):
                             if isinstance(paths, dict):
@@ -777,12 +789,6 @@ class Reconciler:
                             else:
                                 paths.remove(path)
                 history.prune_owners(
-                    lambda owner: (
-                        not same_record(owner.row)
-                        or (
-                            _lookup(surface.data, owner.row) is not ...
-                            and _lookup(data, owner.row) is ...
-                        )
-                    )
+                    lambda owner: not history.same_record(owner.row, surface.data, data)
                 )
             surface.data = deepcopy(data)
