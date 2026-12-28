@@ -872,17 +872,20 @@ export class Reconciler {
     return messages;
   }
 
-  hasComponent(
+  hasComponent(surfaceId: string, source: string): boolean | undefined {
+    return this.surfaces.get(surfaceId)?.components.has(source);
+  }
+
+  matchesAction(
     surfaceId: string,
     source: string,
-    eventName?: string,
+    eventName: string,
   ): boolean | undefined {
     const surface = this.surfaces.get(surfaceId);
     if (!surface) return undefined;
     const node = surface.components.get(source);
     if (!node) return false;
     if (
-      eventName === undefined ||
       node.component !== 'Button' ||
       ![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)
     )

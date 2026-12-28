@@ -499,7 +499,7 @@ function useDraftEditor(context: ComponentContext) {
   const binding = properties.value?.['@path'];
   useLayoutEffect(
     () => draftsFor(data.dataModel).bindEditor(data, owners, id),
-    [data, owners, id, type, binding],
+    [data, owners, id, type, binding, properties.variant],
   );
   return owners;
 }

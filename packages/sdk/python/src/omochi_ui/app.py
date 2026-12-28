@@ -436,14 +436,14 @@ class Runtime(Generic[StateType, UIType]):
             raise ProtocolError(f"unknown action: {name!r}") from error
         async with self._lock:
             if source is not None:
-                exists = self._reconciler.has_component(*source, event_name=name)
+                exists = self._reconciler.matches_action(*source, event_name=name)
                 if exists is None:
                     # A preview must not consume the first render's initial diff.
                     preview = Reconciler(
                         self._reconciler.capabilities, version=self._version
                     )
                     preview.render(self.declaration(source[0]), self.catalog.wire_sites)
-                    exists = preview.has_component(*source, event_name=name)
+                    exists = preview.matches_action(*source, event_name=name)
                 if not exists:
                     if received and source[1] in self._published.get(source[0], ()):
                         return []
