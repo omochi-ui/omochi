@@ -261,6 +261,38 @@ impl<'a> Constraints<'a> {
         kinds
     }
 
+    // Literal objects in expression positions pass through the same encoder
+    // as bindings and calls. Reject required shapes it would reinterpret.
+    fn literal_expression(&self) -> Result<bool> {
+        if !self
+            .wire_types()
+            .any(|wire| matches!(wire, WireType::DynamicValue))
+        {
+            return Ok(false);
+        }
+        let required: BTreeSet<_> = self
+            .layers
+            .iter()
+            .flat_map(|s| s["required"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let accepts = |name, shape| self.child(Position::Property(name)).kinds() & shape != 0;
+        if required.len() == 1 && required.contains("path") && accepts("path", STRING) {
+            bail!("ambiguous SDK key path: a single string path becomes a binding");
+        }
+        if required.contains("call")
+            && required.contains("args")
+            && required
+                .iter()
+                .all(|key| matches!(*key, "call" | "args" | "returnType" | "catalogId"))
+            && accepts("call", STRING)
+            && accepts("args", OBJECT)
+        {
+            bail!("ambiguous SDK key call: call and args become a function");
+        }
+        Ok(true)
+    }
+
     fn child_id(&self) -> bool {
         self.wire_types()
             .any(|wire| matches!(wire, WireType::Child))
@@ -499,7 +531,11 @@ impl Type {
             }
             Some("object") => {
                 let keys = expression.map_or(&[][..], Expression::keys);
+                let literal = expression.is_none() && scope.literal_expression()?;
                 let sdk_key = |name: &str| {
+                    if literal && name.starts_with("@@") {
+                        return name[1..].to_owned();
+                    }
                     keys.iter()
                         .find(|(wire, _)| *wire == name)
                         .map_or_else(|| name.to_owned(), |(_, sdk)| (*sdk).to_owned())
@@ -543,7 +579,7 @@ impl Type {
                     })
                     .transpose()?;
                 let record = Self::Object(fields, extra);
-                if explicit.is_some() || expression.is_none() {
+                if explicit.is_some() {
                     return Ok(record);
                 }
                 let mut choices = vec![record];
@@ -588,6 +624,7 @@ impl Property {
         )?;
         // Encoders consume a whole value at a conversion site. Descendant
         // roles requiring a different conversion would silently be skipped.
+        let mut inherited = BTreeSet::new();
         for (site, role) in &sites {
             if *role == "literal" {
                 continue;
@@ -597,6 +634,13 @@ impl Property {
                     && parent != "literal"
                     && !(matches!(parent, "expression" | "fields") && *role == "expression")
                 {
+                    if parent == "children"
+                        && *role == "child"
+                        && matches!(&site[at + 1..], "*" | "componentId")
+                    {
+                        inherited.insert(site.clone());
+                        continue;
+                    }
                     bail!(
                         "{site}: {role} conversion is shadowed by {parent} at {}",
                         &site[..at]
@@ -604,6 +648,7 @@ impl Property {
                 }
             }
         }
+        sites.retain(|site, _| !inherited.contains(site));
         let kind = Type::analyze(&schema, &scope)?;
         let string_enum = schema["enum"]
             .as_array()
