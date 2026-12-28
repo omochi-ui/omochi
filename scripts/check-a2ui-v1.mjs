@@ -143,7 +143,12 @@ function visit(value, schema, activated = false) {
   if (!schema || !value || typeof value !== 'object') return;
   const ref = schema.$ref?.split('/').pop();
   if (ref?.startsWith('Dynamic') || ref === 'FunctionCall')
-    return validateCalls(value, schema, activated);
+    return validateCalls(
+      value,
+      schema,
+      activated,
+      activated && ref === 'FunctionCall',
+    );
   if (ref === 'CheckRule')
     return validateCalls(value.condition, { $ref: '#/$defs/DynamicBoolean' });
   if (ref === 'Action') activated = true;
@@ -168,7 +173,7 @@ function returnTypes(schema) {
   return types;
 }
 
-function validateCalls(value, schema, activated = false) {
+function validateCalls(value, schema, activated = false, actionTarget = false) {
   if (!value || typeof value !== 'object') return;
   if (Object.hasOwn(value, '@path')) {
     assert(dataBinding(value), ajv.errorsText(dataBinding.errors));
@@ -188,6 +193,12 @@ function validateCalls(value, schema, activated = false) {
     assert(
       activated || !definition.requiresUserActivation,
       name + ' requires user activation',
+    );
+    // Activation applies to all arguments, but only the action itself
+    // may omit a return value.
+    assert(
+      actionTarget || definition.returnType !== 'void',
+      'void call in value',
     );
     const types = returnTypes(schema);
     assert(
@@ -266,6 +277,9 @@ for (const invalidCall of [
 }
 checkComponent(nested({ ...call, catalogId: catalog.$id }));
 checkComponent(button({ functionCall: open }));
+checkComponent(button({ functionCall: required(call) }));
+for (const node of [nested(open), button({ functionCall: required(open) })])
+  assert.throws(() => checkComponent(node), /void/);
 checkComponent(checked(enabled));
 checkComponent(checked(negate(required(call))));
 checkComponent(box(negate(enabled)));
