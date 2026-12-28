@@ -1886,18 +1886,37 @@ mod tests {
 
     #[test]
     fn ambiguous_literal_arguments_cannot_be_round_tripped() {
-        for (name, kind) in [("path", "string"), ("call", "string")] {
-            let mut file =
-                json!({"type":"object","required":[name],"properties":{name:{"type":kind}}});
-            if name == "call" {
-                file["required"] = json!(["call", "args"]);
-                file["properties"]["args"] = json!({"type":"object"});
-            }
+        for file in [
+            json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}),
+            json!({"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}),
+            json!({"type":"object","required":["call","args"],"properties":{"call":{"type":"string"},"args":{"type":"object"}}}),
+            json!({"type":"object","properties":{"call":{"type":"string"},"args":{"type":"object"}}}),
+        ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             let error = Property::analyze("item".into(), schema, false, false)
                 .err()
                 .unwrap();
             assert!(error.to_string().contains("ambiguous SDK key"));
+        }
+    }
+
+    #[test]
+    fn literal_keys_must_be_distinct_after_decoding() {
+        let mut schema = common_ref("DynamicValue");
+        schema["properties"] = json!({"@path":{"type":"string"},"@@path":{"type":"string"}});
+        let error = Property::analyze("value".into(), schema, false, false)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("ambiguous SDK key @path"),
+            "{error:#}"
+        );
+        for file in [
+            json!({"type":"object","properties":{"path":{"type":"number"}}}),
+            json!({"type":"object","properties":{"path":{"type":"string"}},"required":["other"]}),
+        ] {
+            let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
+            Property::analyze("item".into(), schema, false, false).unwrap();
         }
     }
 
