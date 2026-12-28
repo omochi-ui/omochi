@@ -255,7 +255,18 @@ function validInput(context: DataContext, editor: Editor) {
   const data = new DataContext(surface, editor.base, editor.index);
   if (inputPath(data, props.value) !== path) return true;
   const value = data.dataModel.get<unknown>(path);
+  // Absence is handled by the form's required check.
+  if (value == null) return true;
   switch (component.type) {
+    case 'TextField':
+      return (
+        props.variant !== 'number' ||
+        value === '' ||
+        Number.isFinite(value) ||
+        (typeof value === 'string' &&
+          /^[+-]?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) &&
+          Number.isFinite(Number(value)))
+      );
     case 'Slider':
       return (
         typeof value === 'number' &&
@@ -440,18 +451,42 @@ class SurfaceDrafts {
   private source: Owners = [];
   private constraints = new Set<Editor>();
   private templates = new Map<DataContext, string>();
+  private bindings = new Set<{ path: string }>();
+  private hiddenMaps = new Set<string>();
+  private pruning = false;
+
+  // Layout effects can unmount and remount an editor in a single commit.
+  // Keep only ancestors of fields that are still bound after that commit.
+  private pruneMaps() {
+    if (this.pruning || !this.hiddenMaps.size) return;
+    this.pruning = true;
+    queueMicrotask(() => {
+      this.pruning = false;
+      const kept = new Set<string>();
+      for (const { path } of this.bindings) {
+        for (let p = path; p;) {
+          p = parentPath(p);
+          if (this.hiddenMaps.has(p)) kept.add(p);
+        }
+      }
+      this.hiddenMaps = kept;
+    });
+  }
 
   bindTemplate(context: DataContext, binding: string) {
-    this.templates.set(context, pointer(context.resolvePath(binding)));
+    const path = pointer(context.resolvePath(binding));
+    this.templates.set(context, path);
     return () => {
       this.templates.delete(context);
+      this.hiddenMaps.add(path);
+      this.pruneMaps();
     };
   }
 
   // An external editor may stay visible after the list disappears. Its
   // next write and a later server patch must classify the same map keys.
   private collections() {
-    const paths = new Set(this.templates.values());
+    const paths = new Set([...this.templates.values(), ...this.hiddenMaps]);
     for (const { maps } of this.edits.values())
       for (const path of maps) paths.add(path);
     for (const { maps } of this.fields)
@@ -489,11 +524,14 @@ class SurfaceDrafts {
     const set = context.set;
     const field = id ? context.surface?.componentsModel.get(id) : undefined;
     const path = inputPath(context, field?.properties.value);
+    const binding = path !== undefined ? { path } : undefined;
+    if (binding) this.bindings.add(binding);
     let cleanup: (() => void) | undefined;
     if (
       field &&
       path !== undefined &&
-      ['ChoicePicker', 'DateTimeInput', 'Slider'].includes(field.type)
+      (['ChoicePicker', 'DateTimeInput', 'Slider'].includes(field.type) ||
+        (field.type === 'TextField' && field.properties.variant === 'number'))
     ) {
       const editor = {
         path,
@@ -543,6 +581,8 @@ class SurfaceDrafts {
     };
     return () => {
       cleanup?.();
+      if (binding) this.bindings.delete(binding);
+      this.pruneMaps();
       context.set = set;
     };
   }
@@ -606,23 +646,42 @@ class SurfaceDrafts {
         );
       });
     const edits = new Map(this.edits);
-    for (const [key, edit] of edits) if (reassigned(edit)) edits.delete(key);
+    function rebound(
+      model: DataModel,
+      editor: Pick<Editor, 'id' | 'base'>,
+      path: string,
+    ) {
+      const next = changes.get(editor.id);
+      return (
+        next &&
+        'value' in next &&
+        inputPath(new DataContext(model, editor.base), next.value) !== path
+      );
+    }
+    let rulesChanged = false;
+    for (const [key, edit] of edits) {
+      if (reassigned(edit)) {
+        edits.delete(key);
+        continue;
+      }
+      const editors = edit.editors.filter(
+        (editor) => !rebound(this.model, editor, editor.path),
+      );
+      if (editors.length !== edit.editors.length) {
+        remember(edits, this.base!, key, edit.value, { ...edit, editors });
+        rulesChanged = true;
+      }
+    }
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
       if (reassigned(field)) reset.add(field);
       const editor = field.editor;
       if (!editor) continue;
-      const next = changes.get(editor.id);
-      if (
-        next &&
-        inputPath(new DataContext(this.model, editor.base), next.value) !==
-          field.path
-      )
-        reset.add(field);
+      if (rebound(this.model, editor, field.path)) reset.add(field);
     }
     if (edits.size === this.edits.size)
-      return reset.size ? { edits, reset } : undefined;
+      return rulesChanged || reset.size ? { edits, reset } : undefined;
     const projection = this.projectRemaining(this.confirmed, edits, reset);
     if (measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
@@ -635,7 +694,10 @@ class SurfaceDrafts {
     reset: Set<Field>;
   }) {
     if (plan?.root === undefined) {
-      if (plan) this.resetFields(plan.reset);
+      if (plan) {
+        this.edits = plan.edits;
+        this.resetFields(plan.reset);
+      }
       this.version++;
       return;
     }
