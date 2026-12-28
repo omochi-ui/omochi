@@ -33,17 +33,38 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+// Validate both outgoing declarations and incoming replay data before copying.
+// A structured clone alone would erase prototypes or retain non-JSON objects.
+function replayContainer(value: unknown, depth: number): value is object {
+  if (typeof value === 'number' && !Number.isFinite(value))
+    throw new Error('non-finite replay number');
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  )
+    return false;
+  if (
+    typeof value !== 'object' ||
+    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  )
+    throw new Error('non-JSON model value');
+  if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
+  const proto = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && proto !== null && proto !== Object.prototype)
+    throw new Error('non-JSON model object');
+  return true;
+}
+
+// Include the service frame and the two update envelope levels.
 export function validateReplayDepth(
   value: unknown,
   depth = REPLAY_BODY_DEPTH,
 ): void {
-  if (typeof value === 'number' && !Number.isFinite(value))
-    throw new Error('non-finite replay number');
-  if (value && typeof value === 'object') {
-    if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
+  if (replayContainer(value, depth))
     for (const child of Object.values(value))
       validateReplayDepth(child, depth + 1);
-  }
 }
 export function validMetadata(value: unknown) {
   return (
@@ -164,11 +185,12 @@ function mergePath(path: string, atRoot: boolean): string {
   return parts.length && path !== '.' ? './' + parts.join('/') : '.';
 }
 
-// A shallow merge must be able to supply one boolean valid property.
-// Paths and extension functions have unknown keys until evaluation.
-function canMergeValidationResult(
+// Check each shallow merge independently. Only a merge consumed as a
+// validation result needs to supply a boolean valid property.
+function canMerge(
   args: unknown,
-  atRoot: boolean,
+  validation: boolean,
+  atRoot = false,
   collections?: ReadonlySet<string>,
   together?: (a: string, b: string) => boolean,
 ): boolean {
@@ -199,9 +221,13 @@ function canMergeValidationResult(
     } else {
       for (const [wire, value] of Object.entries(item)) {
         const key = wire.startsWith('@@') ? wire.slice(1) : wire;
-        if (keys.has(key) || (key === 'valid' && !canBeBoolean(value)))
+        if (
+          keys.has(key) ||
+          (validation && key === 'valid' && !canBeBoolean(value))
+        )
           return false;
         if (
+          validation &&
           key === 'valid' &&
           record(value) &&
           typeof value['@path'] === 'string'
@@ -264,7 +290,8 @@ function canMergeValidationResult(
         .replaceAll('~0', '~');
       if (
         count > 1 ||
-        (key === 'valid' &&
+        (validation &&
+          key === 'valid' &&
           (collection || objects.has(source) || end !== -1)) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
@@ -281,7 +308,12 @@ function canMergeValidationResult(
       }
     }
   }
-  return extension || keys.has('valid') || [...paths.values()].includes(1);
+  return (
+    !validation ||
+    extension ||
+    keys.has('valid') ||
+    [...paths.values()].includes(1)
+  );
 }
 
 export function isNonConditionCall(
@@ -295,7 +327,7 @@ export function isNonConditionCall(
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
       (name === 'omochiMergeObjects' &&
-        !canMergeValidationResult(args, atRoot, collections, together)))
+        !canMerge(args, true, atRoot, collections, together)))
   );
 }
 
@@ -409,6 +441,8 @@ function basicExpression(
   if (stringCalls.has(name)) return expected === 'string';
   if (booleanCalls.has(name) || validationCalls.has(name))
     return expected === 'boolean';
+  if (name === 'omochiMergeObjects')
+    return expected === 'boolean' && canMerge(v.args, true);
   return name !== 'openUrl';
 }
 
@@ -487,7 +521,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
           : basicExpression(args.url, 'string'))
       );
     case 'omochiMergeObjects':
-      return only('objects') && Array.isArray(args.objects);
+      return only('objects') && canMerge(args, false);
     case 'and':
     case 'or':
       return (
@@ -938,8 +972,8 @@ export function parseSurfaceMessage(value: unknown): Message {
   )
     throw new Error('invalid createSurface');
   if (kind === 'createSurface') {
-    validateReplayDepth(payload.metadata);
-    validateReplayDepth(payload.dataModel);
+    if ('metadata' in payload) validateReplayDepth(payload.metadata);
+    if ('dataModel' in payload) validateReplayDepth(payload.dataModel);
   }
   if (kind === 'updateComponents' || 'components' in payload) {
     if (!Array.isArray(payload.components) || !payload.components.length)
@@ -979,19 +1013,7 @@ interface SurfaceSnapshot {
 
 // Duplicate shared references just as encoding and decoding the wire JSON does.
 function modelCopy(value: unknown, depth = REPLAY_BODY_DEPTH): unknown {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    Number.isFinite(value)
-  )
-    return value;
-  if (
-    typeof value !== 'object' ||
-    typeof (value as { toJSON?: unknown }).toJSON === 'function'
-  )
-    throw new Error('non-JSON model value');
-  if (depth >= MAX_REPLAY_DEPTH) throw new Error('replay depth exceeded');
+  if (!replayContainer(value, depth)) return value;
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
     const copy: unknown[] = [];
@@ -1001,9 +1023,6 @@ function modelCopy(value: unknown, depth = REPLAY_BODY_DEPTH): unknown {
     }
     return copy;
   }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== null && proto !== Object.prototype)
-    throw new Error('non-JSON model object');
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [k, modelCopy(v, depth + 1)]),
   );

@@ -580,13 +580,3 @@ impl Serialize for FlattenKey {
 }
 
 pub const MERGE_OBJECTS_CAPABILITY: &str = "omochi.mergeObjects/1";
-pub(crate) fn uses_object_merge(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => {
-            map.get("call").and_then(Value::as_str) == Some("omochiMergeObjects")
-                || map.values().any(uses_object_merge)
-        }
-        Value::Array(items) => items.iter().any(uses_object_merge),
-        _ => false,
-    }
-}

@@ -15,6 +15,7 @@ from typing import (
     overload,
 )
 
+from . import v1
 from ._context import RenderScope
 from .catalog import (
     BASIC_CATALOG,
@@ -56,7 +57,6 @@ from .expression import (
     Expr,
     encode_input,
     references,
-    uses_object_merge,
 )
 from .ir import Declaration, Node, Slot, validate_declaration_surface_id
 from .references import DynamicLocal, Local, ModelBinding, same_type
@@ -681,15 +681,25 @@ class UI:
                 del self._data["inputs"][name]
         # Walk the layout iteratively. The depth of a property's JSON is
         # independent of how many slots surround its component.
-        capabilities: set[str] = set()
+        scope = v1.IndexScope()
+        catalog = (
+            v1.BASIC_V1 if self.catalog.id == STANDARD_CATALOG else self.catalog.id
+        )
 
         def copy_node(node: Node) -> Node:
             # Preserve provenance until the last read, then detach all
             # expression arguments before the render scope closes.
             self._check_references(references(node.props))
             props = encode_input(node.props)
-            if uses_object_merge(props):
-                capabilities.add(MERGE_OBJECTS_CAPABILITY)
+            if not scope.needs_merge:
+                v1.properties(
+                    props,
+                    node.component,
+                    catalog,
+                    scope,
+                    self.catalog.wire_sites,
+                    capabilities_only=True,
+                )
             return replace(node, props=props, slots=[])
 
         root = copy_node(self._root)
@@ -708,7 +718,9 @@ class UI:
             root=root,
             data=self._data,
             locals=self._locals,
-            required_capabilities=capabilities,
+            required_capabilities={MERGE_OBJECTS_CAPABILITY}
+            if scope.needs_merge
+            else set(),
         )
 
 
