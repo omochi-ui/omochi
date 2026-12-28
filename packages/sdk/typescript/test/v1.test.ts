@@ -594,6 +594,41 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   });
 });
 
+test('rejects non-JSON models before publishing a create or update', () => {
+  const { messages } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply(messages[0]);
+  const before = snapshot.messages();
+  for (const price of [
+    new Date(),
+    1n,
+    Infinity,
+    undefined,
+    Symbol(),
+    () => 0,
+    new Map(),
+  ]) {
+    const value = { nested: [price] };
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'main', path: '/price', value },
+      }),
+    );
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        createSurface: {
+          ...messages[0].createSurface,
+          surfaceId: 'new',
+          dataModel: value,
+        },
+      }),
+    );
+    assert.deepEqual(snapshot.messages(), before);
+  }
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');

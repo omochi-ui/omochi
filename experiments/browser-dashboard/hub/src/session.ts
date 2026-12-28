@@ -498,9 +498,10 @@ class BrowserSession implements LiveSession {
       if (
         !routed ||
         routed.channelId !== run.actor.key ||
-        run.snapshot?.version(
+        !run.snapshot?.acceptsClient(
           scoped.lease.surfaceId.slice(run.actor.key.length + 1),
-        ) !== validated.version ||
+          validated,
+        ) ||
         surfaceIdForClient(validated) !== scoped.lease.surfaceId
       )
         throw new SessionFault('ScopeExpired');

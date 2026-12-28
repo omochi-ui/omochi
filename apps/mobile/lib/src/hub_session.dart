@@ -194,10 +194,15 @@ class HubSession extends ChangeNotifier {
           launchLink: launchLink,
           useHub: () => true,
           modals: _modals,
-          canSubmit: (node) => _drafts.canSubmit(draftOrigin(node.context!).id),
           canRead: (node, path) {
-            final origin = draftOrigin(node.context!);
-            return _drafts.canRead(origin.id, origin.owners, path);
+            final owner = node.context!;
+            final origin = draftOrigin(owner);
+            return _drafts.canRead(
+              origin.id,
+              owner.surface,
+              origin.owners,
+              path,
+            );
           },
           onEdit: (node, path, value) {
             final owner = node.context!;

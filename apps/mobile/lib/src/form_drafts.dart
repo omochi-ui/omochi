@@ -53,7 +53,7 @@ DraftBinding draftBinding(
   final present = model.hasPath(path);
   var size = 0;
   final id = recordId(model.get('/id'));
-  if (id != null) {
+  if (id != null && isRecordPath('', owners)) {
     final identity = jsonEncode([false, id]);
     size += identity.length;
     if (size <= 32768) rows['/'] = (snapshot: false, identity: identity);
@@ -68,7 +68,7 @@ DraftBinding draftBinding(
       prefix = '$prefix/$segment';
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      final key = row is Map && prefix != r'/$local'
+      final key = row is Map && isRecordPath(prefix, owners)
           ? recordId(row['id'])
           : null;
       final template = owned.contains(prefix);
@@ -200,10 +200,18 @@ class FormDrafts {
 
   // Flutter accepts prefixes like '-' and '1.' while editing a number.
   static final _number = RegExp(r'^-?(?:\d+|\d*\.\d+)$');
-  bool canSubmit(String id) => _active[id]?.state.complete ?? true;
-
-  bool canRead(String id, List<DraftOwner> readers, String path) =>
-      _active[id]?.state.canRead(readers, path) ?? true;
+  bool canRead(
+    String id,
+    core.SurfaceModel surface,
+    List<DraftOwner> readers,
+    String path,
+  ) =>
+      _active[id]?.state.canRead(
+        readers,
+        path,
+        (key, change) => _validInput(surface, surface.dataModel, key, change),
+      ) ??
+      true;
 
   FormUpdate? planComponents(
     String id,
@@ -211,7 +219,7 @@ class FormDrafts {
     List<Json> components,
   ) {
     final active = _active[id];
-    final plan = active?.state.components(components);
+    final plan = active?.state.components(currentModel(), components);
     if (active == null || plan == null) return null;
     return (
       data: plan.data,
@@ -286,9 +294,7 @@ class FormDrafts {
       final original = state.confirmed.get(path);
       final value = entry.value.value;
       if (source.options != null && value is List) {
-        final options = (jsonDecode(source.options!) as List)
-            .map((item) => item['value'])
-            .toSet();
+        final options = choiceValues(jsonDecode(source.options!));
         if (!value.every(options.contains)) continue;
       }
       bool supported(Object? v) => source.options != null
@@ -356,11 +362,6 @@ class FormDrafts {
             _options(component) != change.source.options) {
           continue;
         }
-        final values = {
-          for (final item in component.properties['options'] as List)
-            item['value'],
-        };
-        if (!(change.value as List).every(values.contains)) continue;
       }
       // New surrounding data can make a previously safe edit over-expand.
       try {
@@ -376,26 +377,20 @@ class FormDrafts {
       }
     }
     // A bound can itself be a restored input. Check the complete model
-    // and recheck dependencies after dropping a time. Each pass removes
+    // and recheck dependencies after dropping a field. Each pass removes
     // at least one of the (at most 32) edits or finishes.
-    final clocks = {
-      for (final entry in result.entries)
-        if (surface.componentsModel.get(entry.value.source.component)?.type ==
-            'DateTimeInput')
-          entry.key,
-    };
     while (result.isNotEmpty) {
       final rejected = <String>{
         for (final entry in result.entries)
           if (!entry.value.dependencies.values.every(result.containsKey))
             entry.key,
       };
-      if (rejected.isEmpty && clocks.isNotEmpty) {
+      if (rejected.isEmpty) {
         final candidate = core.DataModel(model);
         try {
-          for (final path in clocks) {
-            if (!_validTime(surface, candidate, result[path]!)) {
-              rejected.add(path);
+          for (final entry in result.entries) {
+            if (!_validInput(surface, candidate, entry.key, entry.value)) {
+              rejected.add(entry.key);
             }
           }
         } finally {
@@ -404,7 +399,6 @@ class FormDrafts {
       }
       if (rejected.isEmpty) break;
       for (final path in rejected) {
-        clocks.remove(path);
         result.remove(path);
         model = patchedModel(model, {
           'path': path,
@@ -415,15 +409,29 @@ class FormDrafts {
     return result;
   }
 
-  bool _validTime(
+  // Read constraints from the current component, using the same projection
+  // as the action or reconnect candidate. Hidden editors retain their bindings.
+  bool _validInput(
     core.SurfaceModel surface,
     core.DataModel model,
+    String path,
     DraftChange edit,
   ) {
-    final props = surface.componentsModel
-        .get(edit.source.component)!
-        .properties;
+    if (edit.incomplete) return false;
+    final component = surface.componentsModel.get(edit.source.component);
+    if (component == null ||
+        !const {
+          'Slider',
+          'ChoicePicker',
+          'DateTimeInput',
+        }.contains(component.type)) {
+      return true;
+    }
+    final props = component.properties;
     final base = edit.source.base;
+    if (!_matches(props['value'], base, path)) return true;
+    final value = model.get(path);
+    if (component.type == 'DateTimeInput' && value == '') return true;
     int? index;
     if (base != '/') {
       final split = base.lastIndexOf('/');
@@ -447,15 +455,32 @@ class FormDrafts {
       invokerForCatalog: (id) => surface.resolveCatalog(id).invoke,
     );
     try {
+      if (component.type == 'ChoicePicker') {
+        final options = choiceValues(
+          context.resolveDynamicValue(props['options']),
+        );
+        return value is List &&
+            (props['variant'] == 'multipleSelection' || value.length <= 1) &&
+            value.every(options.contains);
+      }
       final min = context.resolveDynamicValue(props['min']);
       final max = context.resolveDynamicValue(props['max']);
+      if (component.type == 'Slider') {
+        final lower = props.containsKey('min') ? min : 0;
+        final upper = props.containsKey('max') ? max : 100;
+        return value is num &&
+            lower is num &&
+            upper is num &&
+            value >= lower &&
+            value <= upper;
+      }
       if (props.containsKey('min') && min is! String ||
           props.containsKey('max') && max is! String) {
         return false;
       }
-      return edit.value is String &&
+      return value is String &&
           WallClock(
-            edit.value as String,
+            value,
             enableDate: props['enableDate'] == true,
             time: props['enableTime'] == true,
             min: min as String?,

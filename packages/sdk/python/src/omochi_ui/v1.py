@@ -355,6 +355,7 @@ class IndexScope:
     binding: str | None = None
     submitted: list[str] = field(default_factory=list)
     rejects_root_check: bool = False
+    needs_merge: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[tuple[str, str]] = field(default_factory=list)
 
@@ -392,6 +393,8 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
         if "@call" in value:
+            if value["@call"] == "omochiMergeObjects":
+                scope.needs_merge = True
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
@@ -424,12 +427,15 @@ def _validate_check_call(value: Any, catalog: str) -> None:
 
 
 # These Basic functions can never be the outermost condition of a check.
-NON_CONDITION_CALLS = (
+_STRING_CALLS = (
     "formatString",
     "formatNumber",
     "formatCurrency",
     "formatDate",
     "pluralize",
+)
+NON_CONDITION_CALLS = (
+    *_STRING_CALLS,
     "@index",
     "openUrl",
     "omochiNull",
@@ -518,6 +524,19 @@ def _non_condition_call(
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
+            if valid is not None and item.get("@call") == "omochiMergeObjects":
+                args = item.get("args")
+                if (
+                    isinstance(args, dict)
+                    and isinstance(args.get("objects"), list)
+                    and any(
+                        isinstance(part, dict)
+                        and isinstance(path := part.get("@path"), str)
+                        and _merge_path(path, at_root) == valid
+                        for part in args["objects"]
+                    )
+                ):
+                    return True
             if isinstance(path := item.get("@path"), str):
                 reads.add(_merge_path(path, at_root))
             else:
@@ -607,6 +626,7 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
+            value = encode_input(value)
             if any(_has_void_call(item, catalog) for item in value.values()):
                 raise DeclarationError("void call in action context")
             result = {k: expression(v, scope.submitted) for k, v in value.items()}
@@ -619,11 +639,8 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
-            if path == "@checks.*.condition" or (
-                path == "checks.*.condition" and "checks" not in custom
-            ):
-                # Direct declarations can bypass UI.build().
-                value = encode_input(value)
+            # Direct declarations can bypass UI.build().
+            value = encode_input(value)
 
             # Only generated Action sites pair these names with a context.
             def in_action(suffix: str) -> bool:

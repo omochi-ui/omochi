@@ -37,18 +37,33 @@ function covers(parent: string, path: string) {
   return path === parent || path.startsWith(parent + '/');
 }
 
+function overlaps(a: string, b: string) {
+  return covers(a, b) || covers(b, a);
+}
+
 function recordId(v: unknown) {
   return typeof v === 'string' || typeof v === 'number' ? v : undefined;
 }
 
-// The local namespace is a set of independent keys, not a record.
+// A template's map keys remain independent while its editors are hidden.
+function dictionary(parent: string, owners: Owners) {
+  return (
+    parent === '/$local' ||
+    parent === '/inputs' ||
+    owners.some(({ row }) => parentPath(row) === parent)
+  );
+}
+
 function affectedPath(
   update: string,
   before: DataModel,
   live: DataModel,
   value: unknown,
+  ownership: Iterable<Ownership>,
 ) {
-  if (update === '/$local/id' || !update.endsWith('/id')) return update;
+  if (!update.endsWith('/id')) return update;
+  for (const { owners } of ownership)
+    if (dictionary(parentPath(update), owners)) return update;
   const id = recordId(before.get(update));
   // An edit to the ID itself never transfers ownership to the local ID.
   // Removing a local-only ID can also cancel the row that contained it.
@@ -99,9 +114,9 @@ function foreignInput(
   for (const read of reads) {
     // An unknown dependency (computed interpolation) cannot claim
     // the whole-list exception merely because it might read any path.
-    const path = read === null ? '' : pointer(context.resolvePath(read));
+    const path = read ?? '';
     for (const [key, edit] of edits) {
-      if (!covers(path, key) && !covers(key, path)) continue;
+      if (!overlaps(path, key)) continue;
       for (const [index, { row }] of edit.owners.entries()) {
         const reader = rows[index];
         if (reader === undefined || reader === row) continue;
@@ -188,6 +203,24 @@ function lookup(root: unknown, path: string) {
   return current;
 }
 
+function canPatch(root: unknown, path: string, present: boolean) {
+  const parts = dataPath(path, true);
+  let node = root;
+  for (const [index, key] of parts.entries()) {
+    if (node == null) return true;
+    if (typeof node !== 'object') return !present;
+    if (
+      Array.isArray(node) &&
+      (!isArrayIndex(key) || (!present && index === parts.length - 1))
+    )
+      return false;
+    node = Object.hasOwn(node, key)
+      ? (node as Record<string, unknown>)[key]
+      : undefined;
+  }
+  return true;
+}
+
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (
@@ -232,7 +265,7 @@ function editedIds(
       const id = record + '/id';
       if (
         id !== path &&
-        id !== '/$local/id' &&
+        !dictionary(record, owners) &&
         recordId(base.get(id)) !== recordId(live.get(id))
       )
         ids.add(id);
@@ -246,7 +279,7 @@ type Field = Ownership & {
   path: string;
   revision: Signal<number>;
   incomplete: boolean;
-  emptyRange: boolean;
+  invalid: boolean;
 };
 
 function inherited(edits: Map<string, Draft>, base: DataModel, path: string) {
@@ -364,12 +397,22 @@ class SurfaceDrafts {
 
   // Bind just the mounted editor. Other writes to the public model have
   // no implicit template owner, even when the same path is on screen.
-  bindEditor(context: DataContext, owners: Owners) {
+  bindEditor(
+    context: DataContext,
+    owners: Owners,
+    choices?: ReadonlySet<string>,
+  ) {
     const set = context.set;
     context.set = (path, value) => {
       this.source = owners;
       try {
-        set.call(context, path, value);
+        // The Basic picker toggles against its last selection, including
+        // removed options. Keep filtered but still offered choices.
+        const next =
+          choices && Array.isArray(value)
+            ? value.filter((item) => choices.has(item))
+            : value;
+        set.call(context, path, next);
       } finally {
         this.source = [];
       }
@@ -397,7 +440,9 @@ class SurfaceDrafts {
             return true;
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
-          if (next === undefined) return true;
+          // A child edit can materialize an entire row in a vacant slot.
+          if (next === undefined || (next === null && live.get(row) != null))
+            return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return !equal(live.get(row), next);
@@ -468,8 +513,20 @@ class SurfaceDrafts {
 
   capture(context: DataContext, reads: (string | null)[]) {
     const version = this.version;
-    const ready = this.ready && !foreignInput(context, reads, this.edits);
-    return () => ready && this.ready && version === this.version;
+    const paths = reads.map((read) =>
+      read === null ? null : pointer(context.resolvePath(read)),
+    );
+    const ready = () => {
+      if (this.writing || version !== this.version) return false;
+      for (const field of this.fields) {
+        if (!field.incomplete && !field.invalid) continue;
+        if (paths.some((path) => path === null || overlaps(path, field.path)))
+          return false;
+      }
+      return true;
+    };
+    const admitted = ready() && !foreignInput(context, paths, this.edits);
+    return () => admitted && ready();
   }
 
   constructor(private model: DataModel) {}
@@ -481,10 +538,7 @@ class SurfaceDrafts {
     return this.edits.size;
   }
   get ready() {
-    return (
-      !this.writing &&
-      ![...this.fields].some((field) => field.incomplete || field.emptyRange)
-    );
+    return !this.writing;
   }
 
   field(path: string, owners: Owners = []) {
@@ -494,7 +548,7 @@ class SurfaceDrafts {
       owners,
       revision: signal(0),
       incomplete: false,
-      emptyRange: false,
+      invalid: false,
     };
     return {
       revision: field.revision,
@@ -507,8 +561,8 @@ class SurfaceDrafts {
       get isIncomplete() {
         return field.incomplete;
       },
-      setEmptyRange: (empty: boolean) => {
-        field.emptyRange = empty;
+      setInvalid: (invalid: boolean) => {
+        field.invalid = invalid;
       },
       incomplete: (value: boolean, edited = true) => {
         // Blur can reveal a partial value for the first time, but merely
@@ -645,21 +699,21 @@ class SurfaceDrafts {
   ) {
     if (this.writing) throw new SessionFault('RenderError');
     const update = pointer(path);
-    const live = planDataPatch(
-      this.model.get('/'),
+    const confirmed = planDataPatch(
+      this.confirmed,
       path,
       value !== null,
       value,
       true,
       keys,
     );
-    const confirmed =
-      this.base &&
-      planDataPatch(this.confirmed, path, value !== null, value, true, keys);
-    if (confirmed && confirmed.byteSize > modelLimit)
+    if (confirmed.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
-    const affected = affectedPath(update, old, this.model, value);
+    const affected = affectedPath(update, old, this.model, value, [
+      ...this.edits.values(),
+      ...this.fields,
+    ]);
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
@@ -694,6 +748,16 @@ class SurfaceDrafts {
         // folding later edits or their ownership into that parent.
         const replacements = [...invalidated].filter((row) => covers(key, row));
         if (!replacements.length) continue;
+        // The confirmed patch is valid. Discard a local ancestor only if
+        // its shape prevents writing the authoritative descendant.
+        if (
+          covers(key, update) &&
+          !canPatch(draft.value, update.slice(key.length), value !== null)
+        ) {
+          edits.delete(key);
+          recompose = true;
+          continue;
+        }
         const patched = overlay(after, [[key, draft]], replacements);
         edits.set(key, { ...draft, value: lookup(patched, key) });
         recompose = true;
@@ -708,15 +772,23 @@ class SurfaceDrafts {
           true,
           keys,
         )
-      : live;
+      : !this.base
+        ? confirmed
+        : planDataPatch(
+            this.model.get('/'),
+            path,
+            value !== null,
+            value,
+            true,
+            keys,
+          );
     if (projected.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const release = budget?.reserve(wrapperBytes + projected.byteSize);
     try {
-      const base =
-        confirmed && edits.size
-          ? new DataModel(confirmed.materialize() as Record<string, unknown>)
-          : undefined;
+      const base = edits.size
+        ? new DataModel(confirmed.materialize() as Record<string, unknown>)
+        : undefined;
       const root = projected.materialize();
       if (base) {
         for (const [key, edit] of edits) {
