@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { createRoot } from 'react-dom/client';
@@ -453,6 +454,13 @@ test('native media elements participate in weighted rows and columns', (t) => {
 const choices = (...values: string[]) =>
   values.map((value) => ({ value, label: value.toUpperCase() }));
 
+const rawInput = (path = '/$local/book') => ({
+  id: 'alias',
+  component: 'TextField',
+  label: 'Raw',
+  value: { '@path': path },
+});
+
 for (const initiallyMounted of [true, false])
   test(`editing through an alias respects the ${initiallyMounted ? 'existing' : 'new'} date constraint on confirmation`, async (t) => {
     const view = clockView('2026-12-10', {
@@ -468,21 +476,9 @@ for (const initiallyMounted of [true, false])
           ? ['when', 'alias', 'save']
           : ['alias', 'save'],
       },
-      {
-        id: 'alias',
-        component: 'TextField',
-        label: 'Raw',
-        value: { '@path': '/$local/book' },
-      },
+      rawInput(),
     ]);
-    await view.settle();
-    flushSync(() => {
-      const field =
-        view.container.querySelector<HTMLInputElement>('input[type=text]')!;
-      field.value = '2026-11-15';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await view.settle();
+    await view.type('2026-11-15');
     if (!initiallyMounted) {
       await view.submit('2026-11-15');
       view.replace([{ ...root, children: ['when', 'save'] }]);
@@ -533,6 +529,14 @@ test('a slider draft must fit its new range at submit time', async (t) => {
     { id: 'root', component: 'Column', children: ['when', 'save'] },
   ]);
   await edit('40');
+  await view.submit(40);
+  view.update('/$local/book', 40);
+  const when = { ...slider, id: 'when', value: { '@path': '/$local/book' } };
+  view.replace([{ ...when, max: 30 }]);
+  await view.settle();
+  await view.submit(40, true);
+  view.replace([when]);
+  await view.settle();
   await view.submit(40);
 });
 
@@ -612,6 +616,177 @@ test('a map key named id does not replace the collection', async (t) => {
   await view.save(1, 'B');
 });
 
+test('a map keeps an edit made outside its template when its id key changes', async (t) => {
+  const view = fieldView(
+    { ja: '氏名', id: 'A' },
+    {
+      component: 'TextField',
+      label: 'Name',
+      value: { '@path': '/$local/book/ja' },
+    },
+  );
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+    template('list', 'text', '/$local/book'),
+    { id: 'text', component: 'Text', text: { '@path': '.' } },
+  ]);
+  await view.settle();
+  await view.type('名前');
+  view.update('/$local/book/id', 'B');
+  await view.submit({ ja: '名前', id: 'B' });
+  view.replace([
+    { id: 'root', component: 'Column', children: ['when', 'save'] },
+  ]);
+  await view.type('名前2');
+  view.update('/$local/book/id', 'C');
+  await view.submit({ ja: '名前2', id: 'C' });
+  view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
+  view.update('/$local/book/id', 'D');
+  await view.submit({ ja: '名前2', id: 'D' });
+});
+
+test('a picker validates its whole selection after a child edit, even on confirmation', async (t) => {
+  const picker = {
+    component: 'ChoicePicker',
+    variant: 'multipleSelection',
+    options: choices('a', 'b'),
+  };
+  const view = fieldView(['a'], picker);
+  t.after(view.dispose);
+  const root = { id: 'root', component: 'Column' };
+  view.replace([
+    { ...root, children: ['when', 'alias', 'save'] },
+    rawInput('/$local/book/0'),
+  ]);
+  await view.type('b');
+  await view.submit(['b']);
+  await view.type('x');
+  await view.submit(['x'], true);
+  view.replace([{ ...root, children: ['save'] }]);
+  await view.settle();
+  await view.submit(['x'], true);
+  view.replace([{ ...picker, id: 'when', value: { '@path': '/other' } }]);
+  await view.settle();
+  await view.submit(['x']);
+  view.update('/$local/book/0', 'a');
+  await view.submit(['a']);
+});
+
+const limits = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../spec/fixtures/a2ui-v1/datetime-limits.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+for (const { mode, value, min, max, valid } of [
+  ...limits,
+  { mode: 'time', value: '12:60:00', valid: false },
+  { mode: 'datetime', value: '2026-12-21T12:30:00+25:00', valid: false },
+]) {
+  test(`validate ${mode} ${value} against ${min} to ${max} before sending`, async (t) => {
+    const view = clockView(
+      '',
+      {
+        enableTime: mode !== 'date',
+        enableDate: mode !== 'time',
+        ...(min && { min: { '@path': '/min' } }),
+        ...(max && { max: { '@path': '/max' } }),
+      },
+      { ...(min && { min }), ...(max && { max }) },
+    );
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
+      rawInput(),
+    ]);
+    await view.type(value);
+    await view.submit(value, !valid);
+    await view.type('');
+    await view.submit('');
+  });
+}
+
+for (const number of [false, true]) {
+  test(`an unfinished ${number ? 'number' : 'clock'} is still pending on confirmation until overwritten`, async (t) => {
+    const value = number ? '3' : '2026-12-21T14:20:35Z';
+    const view = number
+      ? fieldView(value, {
+          component: 'TextField',
+          label: 'Qty',
+          variant: 'number',
+        })
+      : clockView(value);
+    t.after(view.dispose);
+    await view.settle();
+    if (number) {
+      const input = view.container.querySelector('input')!;
+      simulatePartialInput(input);
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } else await view.change('time', '');
+    await view.submit(value, true);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([{ ...root, children: ['save'] }]);
+    await view.settle();
+    await view.submit(value, true);
+    view.update('/unrelated', 'new');
+    await view.submit(value, true);
+    view.update('/$local/book', value);
+    await view.submit(value);
+  });
+}
+
+for (const ownerChange of ['id', 'binding']) {
+  test(`a hidden incomplete edit expires on a change to the owner's ${ownerChange}`, async (t) => {
+    const selection = '2026-12-21T14:20:35Z';
+    const view = editableRows({
+      items: [{ id: 'A' }],
+      other: [{ id: 'A' }],
+      selection,
+    });
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'field',
+        component: 'DateTimeInput',
+        enableDate: true,
+        enableTime: true,
+        value: { '@path': '/selection' },
+      },
+    ]);
+    await view.settle();
+    const time =
+      view.container.querySelector<HTMLInputElement>('input[type=time]')!;
+    time.value = '';
+    time.dispatchEvent(new Event('change', { bubbles: true }));
+    view.replace([{ id: 'row', component: 'Column', children: ['save'] }]);
+    await view.save(0);
+    if (ownerChange === 'id') view.update('/items/0/id', 'B');
+    else view.replace([template('root', 'row', '/other')]);
+    await view.save(0, selection);
+  });
+}
+
+test('a later edit can complete an input after returning from confirmation', async (t) => {
+  const value = '2026-12-21T14:20:35Z';
+  const view = clockView(value);
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  const root = { id: 'root', component: 'Column' };
+  view.replace([{ ...root, children: ['save'] }]);
+  await view.submit(value, true);
+  view.replace([{ ...root, children: ['when', 'save'] }]);
+  await view.settle();
+  await view.submit(value, true);
+  await view.change('time', '14:21');
+  await view.submit('2026-12-21T14:21:35Z');
+});
+
 function clockView(
   value: string,
   options: Record<string, unknown> = {},
@@ -661,6 +836,16 @@ function fieldView(
   return {
     ...view,
     field,
+    async type(next: string) {
+      await settle();
+      flushSync(() => {
+        const input =
+          view.container.querySelector<HTMLInputElement>('input[type=text]')!;
+        input.value = next;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await settle();
+    },
     async reset(next: string) {
       view.update(path, next);
       await settle();

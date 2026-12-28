@@ -1,7 +1,7 @@
 // The Basic controls edit only the date and HH:mm. Keep all other ISO fields
 // as text, including fractional precision beyond JavaScript milliseconds.
 const isoClock =
-  /^(?:(\d{4}-\d{2}-\d{2})([Tt ]))?(\d{2}:\d{2})(:\d{2})?([.,]\d+)?([Zz]|[+-]\d{2}(?::?\d{2})?)?$/;
+  /^(?:(\d{4}-\d{2}-\d{2})([Tt ]))?((?:[01]\d|2[0-3]):[0-5]\d)(?:(:[0-5]\d)([.,]\d+)?)?([Zz]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?$/;
 
 export function parseClock(value: unknown) {
   if (typeof value !== 'string') return;
@@ -16,6 +16,7 @@ export function parseClock(value: unknown) {
     fraction = '',
     zone = '',
   ] = match;
+  if (date && !calendarDate(date)) return;
   return {
     date,
     separator,
@@ -91,9 +92,34 @@ function secondsOfDay(clock: Clock) {
 // A fully empty range blocks submission until the limits or input change.
 // A date that misses a daily limit can instead revert to the previous day.
 export const emptyRange = Symbol('empty clock range');
-export function limitClock(value: string, min: unknown, max: unknown) {
+// Requiring the complete shape here makes alias writes obey the same rules
+// as edits made in the date/time controls. A clear is always explicit.
+export function limitDateTime(
+  value: string,
+  {
+    enableDate,
+    enableTime,
+    min,
+    max,
+  }: {
+    enableDate?: boolean;
+    enableTime?: boolean;
+    min?: unknown;
+    max?: unknown;
+  },
+) {
+  if (value === '') return value;
+  if (!enableTime) {
+    if (!calendarDate(value)) return;
+    const first = calendarDate(min) ?? parseClock(min)?.date;
+    const last = calendarDate(max) ?? parseClock(max)?.date;
+    return (!first || value >= first) && (!last || value <= last)
+      ? value
+      : undefined;
+  }
   const clock = parseClock(value);
-  if (!clock || (!min && !max)) return value;
+  if (!clock || Boolean(clock.date) !== Boolean(enableDate)) return;
+  if (!min && !max) return value;
   // A date without a clock includes the entire calendar day. Clamp only
   // the day first, then enforce any time bound on that day.
   const lower = clockLimit(min, clock);
