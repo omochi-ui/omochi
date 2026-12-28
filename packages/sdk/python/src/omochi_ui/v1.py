@@ -495,33 +495,31 @@ def _non_condition_call(
                 ):
                     valid = _merge_path(path, at_root)
                 keys.add(key)
-    if valid == ("/",) or valid in paths:
+    if valid == ("/",):
         return True
     # Every operand is resolved recursively, including call arguments.
     reads: set[tuple[str, ...]] = set()
+    objects = set(paths)
     pending.append(condition)
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
-            if valid is not None and item.get("@call") == "omochiMergeObjects":
+            if item.get("@call") == "omochiMergeObjects":
                 args = item.get("args")
-                if (
-                    isinstance(args, dict)
-                    and isinstance(args.get("objects"), list)
-                    and any(
-                        isinstance(part, dict)
-                        and isinstance(path := part.get("@path"), str)
-                        and _merge_path(path, at_root) == valid
-                        for part in args["objects"]
-                    )
-                ):
-                    return True
+                if isinstance(args, dict) and isinstance(args.get("objects"), list):
+                    for part in args["objects"]:
+                        if isinstance(part, dict) and isinstance(
+                            path := part.get("@path"), str
+                        ):
+                            objects.add(_merge_path(path, at_root))
             if isinstance(path := item.get("@path"), str):
                 reads.add(_merge_path(path, at_root))
             else:
                 pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
+    if valid in objects:
+        return True
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}
@@ -549,7 +547,7 @@ def _non_condition_call(
                 paths[parent] > 1
                 or (
                     key == "valid"
-                    and (collection or source in paths or len(source) > i + 1)
+                    and (collection or source in objects or len(source) > i + 1)
                 )
                 or key in keys
                 or forced.get(key, parent) != parent
