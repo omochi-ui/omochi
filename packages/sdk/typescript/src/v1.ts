@@ -6,7 +6,8 @@ import {
 } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
-import type { JsonObject, JsonValue } from './types.js';
+import { BASIC_CATALOG } from './catalog.js';
+import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
 export const BASIC_V1 =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
@@ -66,30 +67,34 @@ function hasVoidCall(
   return Object.values(value).some((item) => hasVoidCall(item, catalog));
 }
 
-export function expression(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(expression);
+export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
+  if (Array.isArray(value)) return value.map((item) => expression(item, scope));
   if (!value || typeof value !== 'object') return value;
   const entries = definedEntries(value);
   const keys = entries.map(([key]) => key);
   if (keys.length === 1 && keys[0] === 'path' && typeof value.path === 'string')
     return { '@path': value.path };
   if (isCall(value, keys)) {
+    if (scope && value.call === 'omochiMergeObjects') scope.needsMerge = true;
     const result: JsonObject = { '@call': value.call };
-    result.args = fields(value.args);
+    result.args = fields(value.args, scope);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
     entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item),
+      expression(item, scope),
     ]),
   );
 }
 
-function fields(values: JsonObject): JsonObject {
+function fields(values: JsonObject, scope?: IndexScope): JsonObject {
   return Object.fromEntries(
-    definedEntries(values).map(([key, value]) => [key, expression(value)]),
+    definedEntries(values).map(([key, value]) => [
+      key,
+      expression(value, scope),
+    ]),
   );
 }
 
@@ -202,7 +207,6 @@ function validateCalls(
 ): void {
   if (!value || typeof value !== 'object') return;
   if (!Array.isArray(value) && typeof value['@call'] === 'string') {
-    if (value['@call'] === 'omochiMergeObjects') scope.needsMerge = true;
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
     if (value['@call'] === '@index' && !('catalogId' in value))
@@ -241,12 +245,38 @@ function validateCheckCall(
     scope.rejectsRootCheck = true;
 }
 
+// The builder is version independent. Visit the very same expression sites as
+// the encoder without imposing 1.0 validation on a legacy declaration.
+export function usesObjectMerge(
+  node: NodeIR,
+  catalog: string,
+  sites?: WireSites,
+): boolean {
+  const scope: IndexScope = { usesIndex: false, children: [], templates: [] };
+  const pending = [node];
+  while (pending.length) {
+    const current = pending.pop()!;
+    properties(
+      current.props,
+      current.component,
+      catalog === BASIC_CATALOG.id ? BASIC_V1 : catalog,
+      scope,
+      sites,
+      true,
+    );
+    if (scope.needsMerge) return true;
+    for (const slot of current.slots ?? []) pending.push(...slot.nodes);
+  }
+  return false;
+}
+
 export function properties(
   props: JsonObject,
   component: string,
   catalog: string,
   scope: IndexScope,
   sites: WireSites = [],
+  capabilitiesOnly = false,
 ): JsonObject {
   const custom = new Map<string, string>();
   if (catalog !== BASIC_V1) {
@@ -254,7 +284,7 @@ export function properties(
       if (name === component) custom.set(field, kind);
   }
   function child(value: JsonValue, template = false): JsonValue {
-    if (typeof value !== 'string') return value;
+    if (capabilitiesOnly || typeof value !== 'string') return value;
     const id = componentId(value);
     (template ? scope.templates : scope.children).push(id);
     return id;
@@ -280,9 +310,13 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      if (Object.values(value).some((item) => hasVoidCall(item, catalog)))
+      if (
+        !capabilitiesOnly &&
+        Object.values(value).some((item) => hasVoidCall(item, catalog))
+      )
         throw new DeclarationError('void call in action context');
-      const result = fields(value);
+      const result = fields(value, scope);
+      if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
       return result;
@@ -293,6 +327,7 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
+      if (capabilitiesOnly) return expression(value, scope);
       // Generated Action sites pair functionCall with an event context.
       const action =
         catalog === BASIC_V1
@@ -303,7 +338,7 @@ export function properties(
             ) === 'fields';
       if (hasVoidCall(value, catalog, action))
         throw new DeclarationError('void call outside Action.functionCall');
-      const result = expression(value);
+      const result = expression(value, scope);
       if (
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'))
@@ -339,6 +374,11 @@ export function properties(
         ]),
       );
     return value;
+  }
+  if (capabilitiesOnly) {
+    for (const [name, value] of definedEntries(props))
+      encode(segment(name), value);
+    return props;
   }
   return Object.fromEntries(
     definedEntries(props).map(([name, value]) => {

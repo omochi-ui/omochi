@@ -51,21 +51,24 @@ def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
     return any(_has_void_call(item, catalog) for item in value.values())
 
 
-def expression(value: Any) -> Any:
+def expression(value: Any, scope: IndexScope | None = None) -> Any:
     if isinstance(value, list):
-        return [expression(item) for item in value]
+        return [expression(item, scope) for item in value]
     if not isinstance(value, dict):
         return value
     if value.keys() == {"path"} and isinstance(value["path"], str):
         return {"@path": value["path"]}
     if _is_call(value):
+        if scope is not None and value["call"] == "omochiMergeObjects":
+            scope.needs_merge = True
         result: dict[str, Any] = {"@call": value["call"]}
-        result["args"] = {k: expression(v) for k, v in value["args"].items()}
+        result["args"] = {k: expression(v, scope) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
         return result
     return {
-        ("@" + k if k.startswith("@") else k): expression(v) for k, v in value.items()
+        ("@" + k if k.startswith("@") else k): expression(v, scope)
+        for k, v in value.items()
     }
 
 
@@ -371,8 +374,6 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
         if "@call" in value:
-            if value["@call"] == "omochiMergeObjects":
-                scope.needs_merge = True
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
@@ -572,6 +573,8 @@ def properties(
     catalog: str,
     scope: IndexScope,
     sites: tuple[tuple[str, str, str], ...],
+    *,
+    capabilities_only: bool = False,
 ) -> dict[str, Any]:
     custom = {
         field: kind
@@ -580,7 +583,7 @@ def properties(
     }
 
     def child(value: Any, *, template: bool = False) -> Any:
-        if not isinstance(value, str):
+        if capabilities_only or not isinstance(value, str):
             return value
         key = component_id(value)
         (scope.templates if template else scope.children).append(key)
@@ -600,9 +603,13 @@ def properties(
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
-            if any(_has_void_call(item, catalog) for item in value.values()):
+            if not capabilities_only and any(
+                _has_void_call(item, catalog) for item in value.values()
+            ):
                 raise DeclarationError("void call in action context")
-            result = {k: expression(v) for k, v in value.items()}
+            result = {k: expression(v, scope) for k, v in value.items()}
+            if capabilities_only:
+                return result
             for field_value in result.values():
                 _validate_calls(field_value, catalog, scope)
             return result
@@ -612,6 +619,8 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
+            if capabilities_only:
+                return expression(value, scope)
             # Direct declarations can bypass UI.build().
             value = encode_input(value)
             # Generated Action sites pair functionCall with an event context.
@@ -624,7 +633,7 @@ def properties(
             )
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
-            encoded = expression(value)
+            encoded = expression(value, scope)
             if path == "@checks.*.condition" or (
                 path == "checks.*.condition" and "checks" not in custom
             ):
@@ -656,6 +665,12 @@ def properties(
         if isinstance(value, dict):
             return {k: encode(field_path(path, k), v) for k, v in value.items()}
         return value
+
+    # Builders also support legacy components. Only inspect expression sites here.
+    if capabilities_only:
+        for name, value in props.items():
+            encode(segment(name), value)
+        return props
 
     result = {}
     for name, value in props.items():

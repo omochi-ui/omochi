@@ -179,11 +179,3 @@ def merge_objects(result: Schema[T_co], *parts: SchemaValue[Any]) -> ObjectMerge
             if not field.optional and (name not in members or members[name].optional):
                 raise DeclarationError(f"missing merged field: {name}")
     return ObjectMerge("", tuple(parts), _schema=result)
-
-
-def uses_object_merge(value: Any) -> bool:
-    if isinstance(value, dict):
-        return value.get("call") == "omochiMergeObjects" or any(
-            uses_object_merge(v) for v in value.values()
-        )
-    return isinstance(value, list) and any(uses_object_merge(v) for v in value)

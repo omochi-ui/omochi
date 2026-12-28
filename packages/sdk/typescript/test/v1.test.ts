@@ -271,6 +271,18 @@ test('validate the final props and detach them from later writes', () => {
   assert.deepEqual(props.accessibility, { hidden: { path: '/$local/hidden' } });
 });
 
+test('metadata never declares a merge capability', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const metadata = fixture('basic').custom.props['@metadata'];
+  const options = { key: 'label', metadata };
+  ui.text('Hello', options);
+  const declaration = ui.build();
+  assert.deepEqual(declaration.requiredCapabilities, []);
+  const update = new Reconciler([], '1.0').render(declaration)[1]!
+    .updateComponents as { components: Record<string, JsonValue>[] };
+  assert.deepEqual(update.components[0]!['@metadata'], metadata);
+});
+
 test('merged check conditions preserve reference owners and require the merge capability', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const status = ui.local('status', { valid: true });

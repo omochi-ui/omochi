@@ -1,4 +1,10 @@
-import { Expr, localReference, snapshotRoot } from './expression.js';
+import { usesObjectMerge } from './v1.js';
+import {
+  Expr,
+  MERGE_OBJECTS_CAPABILITY,
+  localReference,
+  snapshotRoot,
+} from './expression.js';
 import type {
   AudioPlayerProps,
   BasicComponentMap,
@@ -426,7 +432,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
   }
 
   build(): Declaration {
-    const snapshot = snapshotRoot(this.root, this.bindings);
+    const root = snapshotRoot(this.root, this.bindings);
     const inputs = this.data.inputs as JsonObject;
     for (const name of Object.keys(inputs))
       if (!this.uncontrolledInputNames.has(name)) delete inputs[name];
@@ -434,7 +440,14 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       irVersion: '2',
       surfaceId: this.surfaceId,
       catalogId: this.catalog.id,
-      ...snapshot,
+      root,
+      requiredCapabilities: usesObjectMerge(
+        root,
+        this.catalog.id,
+        this.catalog.wireSites,
+      )
+        ? [MERGE_OBJECTS_CAPABILITY]
+        : [],
       data: this.data,
       locals: clone(this.locals),
     };
