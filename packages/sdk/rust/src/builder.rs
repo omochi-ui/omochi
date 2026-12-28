@@ -733,13 +733,7 @@ impl Ui {
 
     /// Preserve generated catalog conversions for [`crate::Reconciler::render_with_sites`].
     pub fn build_with_sites(mut self) -> (Declaration, crate::CatalogSites) {
-        let sites = std::mem::take(&mut self.sites);
-        (self.build(), sites)
-    }
-
-    /// Build plain IR v2. Use [`Self::build_with_sites`] for generated catalogs.
-    pub fn build(mut self) -> Declaration {
-        if crate::input::uses_object_merge(&serde_json::to_value(&self.root).expect("JSON node")) {
+        if crate::v1::uses_object_merge(&self.root, &self.catalog_id, &self.sites) {
             self.required_capabilities
                 .insert(crate::MERGE_OBJECTS_CAPABILITY.into());
         }
@@ -747,7 +741,7 @@ impl Ui {
             .as_object_mut()
             .unwrap()
             .retain(|name, _| self.uncontrolled_inputs.contains(name));
-        Declaration {
+        let declaration = Declaration {
             ir_version: "2".into(),
             surface_id: self.surface_id,
             catalog_id: self.catalog_id,
@@ -755,7 +749,13 @@ impl Ui {
             data: self.data,
             locals: self.locals,
             required_capabilities: self.required_capabilities,
-        }
+        };
+        (declaration, self.sites)
+    }
+
+    /// Build plain IR v2. Use [`Self::build_with_sites`] for generated catalogs.
+    pub fn build(self) -> Declaration {
+        self.build_with_sites().0
     }
 }
 

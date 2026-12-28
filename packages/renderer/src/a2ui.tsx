@@ -242,7 +242,7 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
               );
               const drafts = draftsFor(surface.dataModel);
               const plan = drafts.planComponents(components);
-              if (plan)
+              if (plan?.root !== undefined)
                 validateExpansion(
                   surface,
                   components,

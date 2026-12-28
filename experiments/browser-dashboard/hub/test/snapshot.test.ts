@@ -316,3 +316,52 @@ test('1.0 rejects mixed catalogs and out-of-range array edits without charges', 
   payload.release();
   state.dispose();
 });
+
+test('Basic creation and patches validate the candidate before replacing the replay', async () => {
+  const { messages, graph, indexScope } = await Bun.file(
+    new URL('../../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+  ).json();
+  const { surfaceId, catalogId } = messages[0].createSurface;
+  for (const { initial, invalid } of [
+    indexScope,
+    { ...graph, invalid: graph.cycle },
+  ]) {
+    const { state, snapshots } = setup();
+    const createTree = (components: typeof initial) =>
+      state.apply({
+        version: '1.0',
+        createSurface: { surfaceId, catalogId, components },
+      });
+    const patch = (components: typeof initial) =>
+      state.apply({
+        version: '1.0',
+        updateComponents: { surfaceId, components },
+      });
+    const replay = () => {
+      const payload = state.renderPayload(prefix);
+      try {
+        return payload.messages;
+      } finally {
+        payload.release();
+      }
+    };
+    const protocolError = { code: 'ProtocolError' };
+    for (const node of invalid) {
+      const tree = initial.map((item: { id: string }) =>
+        item.id === node.id ? node : item,
+      );
+      assert.throws(() => createTree(tree), protocolError);
+      assert.equal(snapshots.usedBytes, 0);
+    }
+    createTree(initial);
+    const before = replay(),
+      used = snapshots.usedBytes;
+    for (const node of invalid) {
+      assert.throws(() => patch([node]), protocolError);
+      assert.deepEqual(replay(), before);
+      assert.equal(snapshots.usedBytes, used);
+    }
+    if (initial === graph.initial) patch(graph.reversed);
+    state.dispose();
+  }
+});
