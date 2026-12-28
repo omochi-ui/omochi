@@ -117,14 +117,6 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
-        let missing: Vec<_> = declaration
-            .required_capabilities
-            .difference(&self.capabilities)
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
-            return Err(Error::Capability(missing.join(", ")));
-        }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
         let scopes = {
@@ -133,6 +125,19 @@ impl Reconciler {
             }
             crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?
         };
+        if scopes.values().any(|scope| scope.needs_merge) {
+            declaration
+                .required_capabilities
+                .insert(crate::MERGE_OBJECTS_CAPABILITY.into());
+        }
+        let missing: Vec<_> = declaration
+            .required_capabilities
+            .difference(&self.capabilities)
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::Capability(missing.join(", ")));
+        }
         let (component_values, components) = flatten(&declaration.root);
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {
@@ -632,10 +637,9 @@ fn protect_inputs(
     inputs.prune_owners(|owner, collections| {
         rebound(owner) || !same_record(collections, &owner.row, before, after)
     });
-    // Hidden inputs do not forbid a record change. An unchanged server
-    // field still needs its object ancestors, even on a loading screen.
+    // A client can edit a field before the server first supplies it.
+    // Hiding that field still requires leaf writes on the same record.
     let mut keep_containers = |path: &str| {
-        let existing = before.pointer(path).is_some();
         for end in path
             .match_indices('/')
             .skip(1)
@@ -648,16 +652,16 @@ fn protect_inputs(
             };
             let old = before.pointer(collection);
             let new = after.pointer(collection);
-            if let Some(next) = new.and_then(Value::as_object) {
-                let creating = old.is_none_or(Value::is_null)
-                    && !indexed_below(row, collection)
-                    && !requires_replacement(&JsonObject::new(), next)
-                    && next.keys().any(|key| !crate::snapshot::is_array_index(key));
-                if (creating || (existing && old.is_some_and(Value::is_object)))
-                    && same_identity(&inputs.collections, collection, old, new)
-                {
-                    parents.insert(collection.to_owned());
+            if new.is_some_and(Value::is_object)
+                && old.is_none_or(|v| v.is_object() || v.is_null())
+                && same_identity(&inputs.collections, collection, old, new)
+            {
+                if old.is_none_or(Value::is_null) && indexed_below(row, collection) {
+                    return Err(Error::Declaration(
+                        "draft parent may already be an array".into(),
+                    ));
                 }
+                parents.insert(collection.to_owned());
             }
             let Some(old) = old.and_then(Value::as_array) else {
                 continue;
@@ -676,6 +680,7 @@ fn protect_inputs(
                 parents.insert(row.to_owned());
             }
         }
+        Ok(())
     };
     for path in &inputs.paths {
         if read_parents.contains(path.as_str())
@@ -685,10 +690,10 @@ fn protect_inputs(
         {
             continue;
         }
-        keep_containers(path);
+        keep_containers(path)?;
         for chain in inputs.owners.get(path).into_iter().flatten() {
             for owner in chain {
-                keep_containers(&owner.row);
+                keep_containers(&owner.row)?;
             }
         }
     }

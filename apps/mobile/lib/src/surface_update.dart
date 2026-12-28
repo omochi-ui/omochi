@@ -183,6 +183,7 @@ void validateExpansion(
   core.SurfaceModel? surface, {
   List? components,
   Object? data,
+  void Function(String id, String type, String base, Map props)? onInput,
   int maxNodes = 10000,
 }) {
   final changes = <String, Map>{};
@@ -198,8 +199,20 @@ void validateExpansion(
       if (checkingPrefix) throw const ExpansionExceeded();
       throw const FormatException('Surface depth limit or cycle');
     }
-    final props = changes[id] ?? surface?.componentsModel.get(id)?.properties;
+    final changed = changes[id];
+    final component = changed == null ? surface?.componentsModel.get(id) : null;
+    final props = changed ?? component?.properties;
     if (props != null) {
+      // Only the final graph defines bindings. Intermediate prefixes are
+      // visited below solely to check the expansion budget.
+      if (!checkingPrefix && onInput != null && props['value'] is Map) {
+        onInput(
+          id,
+          component?.type ?? changed!['component'] as String,
+          path,
+          props,
+        );
+      }
       for (final key in const ['child', 'trigger', 'content']) {
         if (props[key] case final String child) visit(child, path);
       }

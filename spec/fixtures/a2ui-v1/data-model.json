@@ -3228,7 +3228,7 @@
     "afterRoot": "existingRowNames"
   },
   {
-    "name": "releasing the list and input allows the parent replacement",
+    "name": "confirming the new name allows a parent replacement after the list closes",
     "root": "newRowName",
     "afterRoot": {
       "key": "root",
@@ -3244,7 +3244,7 @@
     },
     "after": {
       "profile": {
-        "rows": [],
+        "rows": [{ "name": "Confirmed" }],
         "optional": null
       }
     },
@@ -3268,7 +3268,7 @@
           "surfaceId": "main",
           "path": "/profile",
           "value": {
-            "rows": [],
+            "rows": [{ "name": "Confirmed" }],
             "optional": null
           }
         }

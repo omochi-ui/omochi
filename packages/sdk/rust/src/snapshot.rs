@@ -795,30 +795,25 @@ fn invalid_condition(
             }
         }
     }
-    if valid
-        .as_ref()
-        .is_some_and(|p| p == &["/"] || paths.contains_key(p))
-    {
+    if valid.as_ref().is_some_and(|p| p == &["/"]) {
         return true;
     }
     // Every operand is resolved recursively, including call arguments.
     let mut reads = HashSet::new();
+    let mut objects = HashSet::new();
     pending.push(condition);
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(object) => {
                 if item["@call"] == "omochiMergeObjects"
-                    && valid.as_ref().is_some_and(|valid| {
-                        item["args"]["objects"].as_array().is_some_and(|parts| {
-                            parts.iter().any(|part| {
-                                part["@path"]
-                                    .as_str()
-                                    .is_some_and(|path| &merge_path(path, at_root) == valid)
-                            })
-                        })
-                    })
+                    && let Some(parts) = item["args"]["objects"].as_array()
                 {
-                    return true;
+                    objects.extend(
+                        parts
+                            .iter()
+                            .filter_map(|part| part["@path"].as_str())
+                            .map(|path| merge_path(path, at_root)),
+                    );
                 }
                 if let Some(path) = item["@path"].as_str() {
                     reads.insert(merge_path(path, at_root));
@@ -829,6 +824,9 @@ fn invalid_condition(
             Value::Array(array) => pending.extend(array),
             _ => {}
         }
+    }
+    if valid.as_ref().is_some_and(|path| objects.contains(path)) {
+        return true;
     }
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
@@ -858,7 +856,7 @@ fn invalid_condition(
                 let key = source[i].as_str();
                 if *count > 1
                     || (key == "valid"
-                        && (collection || paths.contains_key(source) || source.len() > i + 1))
+                        && (collection || objects.contains(source) || source.len() > i + 1))
                     || keys.contains(key)
                     || forced.get(key).is_some_and(|seen| *seen != parent)
                 {

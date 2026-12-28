@@ -19,25 +19,40 @@
       "before": { "labels": { "ja": "氏名", "id": "A" } },
       "via": { "labels": { "ja": "氏名", "id": "B" } },
       "sync": { "labels": { "ja": "氏名", "id": "C" } },
+      "error": "unrepresentable data patch",
       "unsafe": { "labels": { "ja": "氏名", "id": "C", "optional": null } },
       "retry": { "labels": { "ja": "氏名", "id": "C", "es": "Nombre" } },
       "patches": [["/labels/es", "Nombre"]]
     },
     {
       "source": "confirm profile", "loading": 1, "saveProfile": true,
+      "before": { "profile": {} },
+      "error": "unrepresentable data patch",
+      "unsafeVia": { "profile": { "optional": null } },
+      "via": { "profile": { "optional": "Added" } },
+      "loadingPatches": [["/profile/optional", "Added"]],
+      "retry": { "profile": { "optional": "Added" } }, "patches": []
+    },
+    {
+      "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": {}, "via": { "profile": { "status": "ready" } },
+      "error": "unrepresentable data patch",
+      "unsafeVia": { "profile": { "optional": null } },
       "loadingPatches": [["/profile/status", "ready"]],
       "retry": { "profile": { "status": "ready" } }, "patches": []
     },
     {
       "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": { "profile": null }, "via": { "profile": { "status": "ready" } },
+      "error": "unrepresentable data patch",
+      "unsafeVia": { "profile": { "optional": null } },
       "loadingPatches": [["/profile/status", "ready"]],
       "retry": { "profile": { "status": "ready" } }, "patches": []
     },
     {
       "source": "nestedGap", "loading": 1,
       "before": { "profile": { "rows": [] } },
+      "error": "unrepresentable data patch",
       "unsafe": { "profile": { "rows": [], "optional": null } },
       "retry": { "profile": { "rows": [], "optional": "ready" } },
       "patches": [["/profile/optional", "ready"]]
@@ -45,13 +60,18 @@
     {
       "source": "twoGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
-      "unsafe": { "profile": { "rows": [], "optional": null } },
+      "error": "unrepresentable data patch",
+      "unsafe": { "profile": {
+        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
+        "optional": null
+      } },
       "retry": { "profile": { "rows": [], "optional": "ready" } },
       "patches": [["/profile/optional", "ready"]]
     },
     {
       "source": "wholeItems", "loading": 1,
       "before": { "profile": { "rows": [] } },
+      "error": "replacement would reset an input",
       "unsafe": { "profile": { "rows": [null, { "items": [null, null, null, { "sku": "X", "name": "X" }] }] } },
       "retry": { "profile": { "rows": [], "optional": "ready" } },
       "patches": [["/profile/optional", "ready"]]
@@ -59,6 +79,7 @@
     {
       "source": "wholeItems", "loading": 0,
       "before": { "profile": { "rows": [] } },
+      "error": "replacement would reset an input",
       "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
       "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
       "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }]]]
@@ -66,8 +87,14 @@
     {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
-      "retry": { "profile": { "rows": [], "optional": null } },
-      "patches": [["/profile", { "rows": [], "optional": null }]]
+      "retry": { "profile": {
+        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
+        "optional": null
+      } },
+      "patches": [["/profile", {
+        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
+        "optional": null
+      }]]
     },
     {
       "source": "edit a sibling column",
@@ -99,6 +126,7 @@
       "source": "confirm the parent of an edited gap field after closing a sparse list",
       "loading": 1,
       "before": { "profile": { "rows": [{ "sku": "Coffee" }] } },
+      "error": "replacement would rebind an input",
       "unsafe": { "profile": { "rows": [{ "sku": "Coffee" }] } },
       "unsafeRoot": "reboundGap",
       "retry": { "profile": { "rows": [{ "sku": "Coffee" }], "optional": "ready" } },
@@ -120,6 +148,7 @@
           }
         ] }]
       },
+      "error": "replacement would rebind an input",
       "unsafe": { "profile": { "rows": [{ "sku": "Coffee" }] } },
       "unsafeRoot": "reboundGap",
       "retry": { "profile": { "rows": [{ "sku": "Coffee" }], "optional": "ready" } },
@@ -153,6 +182,7 @@
           }
         ] }]
       },
+      "error": "replacement would rebind an input",
       "unsafe": { "rows": [{ "items": [{ "name": "Amy" }] }], "items": [{}] },
       "unsafeRoot": {
         "key": "root", "component": "List", "props": {},
@@ -182,6 +212,7 @@
           "name": "Initial"
         }
       },
+      "error": "unrepresentable data patch",
       "unsafe": {
         "profile": {
           "name": "Initial",
@@ -204,6 +235,7 @@
       "before": {
         "profile": {}
       },
+      "error": "unrepresentable data patch",
       "unsafe": {
         "profile": {
           "rows": {
@@ -233,6 +265,7 @@
           "rows": null
         }
       },
+      "error": "unrepresentable data patch",
       "unsafe": {
         "profile": {
           "rows": {
@@ -275,6 +308,7 @@
       "before": {
         "profile": {}
       },
+      "error": "replacement would reset an input",
       "unsafe": {
         "profile": {
           "rows": [
@@ -301,6 +335,7 @@
           "rows": null
         }
       },
+      "error": "replacement would reset an input",
       "unsafe": {
         "profile": {
           "rows": [
@@ -352,6 +387,7 @@
           "rows": []
         }
       },
+      "error": "replacement would reset an input",
       "unsafe": {
         "profile": {
           "rows": [
@@ -374,6 +410,7 @@
     {
       "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": { "profile": { "name": "Initial" } },
+      "error": "unrepresentable data patch",
       "unsafeVia": { "profile": { "name": "Initial", "optional": null } },
       "via": { "profile": { "name": "Initial", "optional": "Added" } },
       "loadingPatches": [["/profile/optional", "Added"]],
@@ -383,6 +420,7 @@
     {
       "source": "confirm profile", "loading": 1,
       "before": { "profile": { "name": "Initial" } },
+      "error": "unrepresentable data patch",
       "unsafeVia": { "profile": { "name": "Initial", "": "new" } },
       "via": { "profile": { "name": "Confirmed", "optional": null } },
       "loadingPatches": [["/profile", { "name": "Confirmed", "optional": null }]],
@@ -392,6 +430,7 @@
     {
       "source": "owned", "loading": 1,
       "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "error": "unrepresentable data patch",
       "unsafeVia": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "A" }] },
       "via": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "B" }] },
       "loadingPatches": [["/profile", { "selection": "", "optional": null }], ["/rows", [{ "id": "B" }]]],
@@ -409,6 +448,7 @@
       "source": "absolute",
       "before": { "selection": "", "rows": [{ "id": "A", "progress": 1 }] },
       "loading": 2,
+      "error": "edited row identity changed",
       "unsafe": { "selection": "", "rows": [{ "id": "B", "progress": 1 }] },
       "retry": { "selection": "", "rows": [{ "id": "A", "progress": 2 }] },
       "patches": [["/rows/0/progress", 2]]
@@ -421,6 +461,7 @@
         "rows": [{ "id": "A" }, { "id": "B" }]
       },
       "loading": 0,
+      "error": "edited row identity changed",
       "unsafe": {
         "items": [{ "id": "i", "s": 1 }],
         "selection": "",
@@ -444,6 +485,7 @@
       "source": "edit a sibling column",
       "before": { "rows": { "x": { "id": "A", "name": "", "score": 1 } } },
       "loading": 0,
+      "error": "edited row identity changed",
       "unsafe": { "rows": { "x": { "id": "B", "name": "", "score": 1 } } },
       "retry": { "rows": { "x": { "id": "A", "name": "", "score": 2 } } },
       "patches": [["/rows/x/score", 2]]
@@ -453,6 +495,7 @@
       "before": { "profile": { "name": "Initial" } },
       "loading": 1,
       "sync": { "profile": { "name": "Initial" }, "progress": 1 },
+      "error": "unrepresentable data patch",
       "unsafe": {
         "profile": { "name": "Initial", "optional": null },
         "progress": 1
@@ -480,6 +523,7 @@
         ]
       },
       "loading": 0,
+      "error": "ambiguous intermediate array rows",
       "unsafe": {
         "rows": [
           { "items": [{ "s": 2, "t": 1 }] },
@@ -506,6 +550,7 @@
         ]
       },
       "loading": 0,
+      "error": "ambiguous intermediate array rows",
       "unsafe": {
         "rows": [
           { "items": [{ "s": 2 }, { "s": 1 }] },
@@ -569,6 +614,7 @@
         "rows": [{ "id": "A" }],
         "other": [{ "id": "B" }]
       },
+      "error": "replacement would rebind an input",
       "unsafe": {
         "profile": { "selection": "" },
         "rows": [{ "id": "A" }],
@@ -589,6 +635,7 @@
         "rows": [{ "id": "A" }],
         "other": [{ "id": "B" }]
       },
+      "error": "replacement would rebind an input",
       "unsafe": {
         "profile": { "selection": "" },
         "rows": [{ "id": "A" }],
@@ -605,6 +652,7 @@
       "source": "localRebound",
       "loading": 0,
       "before": { "profile": { "selection": "" } },
+      "error": "replacement would rebind an input",
       "unsafe": { "profile": { "selection": "" } },
       "retry": { "profile": { "selection": "confirmed" } },
       "patches": [["/profile/selection", "confirmed"]]
@@ -780,6 +828,7 @@
           "score": 1
         }
       ],
+      "error": "ambiguous intermediate array rows",
       "patches": null
     },
     {
@@ -799,6 +848,7 @@
           "score": 2
         }
       ],
+      "error": "ambiguous intermediate array rows",
       "patches": null
     },
     {
@@ -948,6 +998,7 @@
           "score": 3
         }
       ],
+      "error": "unrepresentable data patch",
       "patches": null
     },
     {
@@ -990,6 +1041,7 @@
           "score": 1.0
         }
       ],
+      "error": "ambiguous intermediate array rows",
       "patches": null
     },
     {
@@ -1013,6 +1065,7 @@
           "score": 2
         }
       ],
+      "error": "edited row identity changed",
       "patches": null
     },
     {

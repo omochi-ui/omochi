@@ -464,12 +464,17 @@ test('a rejected Basic declaration leaves the pending data change for retry', ()
   const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
   const { mergedRoot, invalidRoots } = fixture('snapshot');
   declaration.root = mergedRoot;
+  assert.throws(
+    () => new Reconciler([], '1.0').render(declaration),
+    CapabilityError,
+  );
   declaration.data = { n: 0 };
   r.render(declaration);
   declaration.data.n = 1;
   for (const root of invalidRoots)
     assert.throws(
       () => r.render({ ...declaration, root }),
+      DeclarationError,
       JSON.stringify(root),
     );
   assert.deepEqual(r.render(declaration), [
@@ -1093,6 +1098,8 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  const rejects = (reason: string) => (error: unknown) =>
+    error instanceof DeclarationError && error.message === reason;
   const data = fixture('data-model');
   const source = (name: string) =>
     data.find((item: { name: string }) => item.name === name);
@@ -1121,7 +1128,8 @@ test('drafts survive loading screens and each intermediate row update', () => {
       if (c.unsafeVia) {
         assert.throws(
           () => r.render({ ...loading, data: c.unsafeVia }),
-          DeclarationError,
+          rejects(c.error),
+          c.source,
         );
         assert.deepEqual(r.render(previous), []);
       }
@@ -1141,7 +1149,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
             root: c.unsafeRoot ?? afterRoot,
             data: c.unsafe,
           }),
-        c.unsafeRoot ? /replacement would rebind an input/ : /./,
+        rejects(c.error),
         c.source,
       );
       assert.deepEqual(r.render(previous), []);
@@ -1162,7 +1170,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
       });
     render(c.before);
     if (c.patches === null) {
-      assert.throws(() => render(c.after));
+      assert.throws(() => render(c.after), rejects(c.error));
       assert.deepEqual(render(c.before), []);
     } else assert.deepEqual(patches(render(c.after)), c.patches);
   }

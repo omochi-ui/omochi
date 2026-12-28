@@ -315,6 +315,7 @@ class HubSession extends ChangeNotifier {
       }
       var renderMessage = j;
       FormUpdate? update;
+      void Function()? commitBindings;
       GatewaySurface? scope;
       if (_native?.usesScopedSurfaces == true) {
         scope = _native!.surfaceFor(id);
@@ -391,7 +392,8 @@ class HubSession extends ChangeNotifier {
         }
         if (key != 'deleteSurface' && (create || !overLimit(id))) {
           try {
-            validateExpansion(
+            commitBindings = _drafts.planExpansion(
+              id,
               create ? null : existing,
               components: body['components'],
               data: root,
@@ -413,6 +415,7 @@ class HubSession extends ChangeNotifier {
       }
       renderer.processMessages(renderMessage);
       update?.commit();
+      commitBindings?.call();
       if (key == 'updateDataModel' || key == 'updateComponents') {
         advanceDraftVersion(
           renderer.model.getSurface(renderId)!.dataModel,

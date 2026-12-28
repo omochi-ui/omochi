@@ -174,6 +174,7 @@ export interface IndexScope {
   binding?: string;
   submitted: string[];
   rejectsRootCheck?: boolean;
+  needsMerge?: boolean;
   children: string[];
   templates: [string, string][];
 }
@@ -228,6 +229,7 @@ function validateCalls(
 ): void {
   if (!value || typeof value !== 'object') return;
   if (!Array.isArray(value) && typeof value['@call'] === 'string') {
+    if (value['@call'] === 'omochiMergeObjects') scope.needsMerge = true;
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
     if (value['@call'] === '@index' && !('catalogId' in value))

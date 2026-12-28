@@ -1,4 +1,5 @@
 import { isArrayIndex } from '@omochi-ui/core/browser';
+import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
   CapabilityError,
@@ -535,24 +536,22 @@ function protectInputs(
     (owner) =>
       rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
   );
-  // Hidden inputs do not forbid a record change. An unchanged server
-  // field still needs its object ancestors, even on a loading screen.
+  // A client can edit a field before the server first supplies it.
+  // Hiding that field still requires leaf writes on the same record.
   function keepContainers(path: string) {
-    const existing = lookup(previous.data, path) !== undefined;
     for (const row of [...ancestorsOf(path), path]) {
       const collection = row.slice(0, row.lastIndexOf('/'));
       const old = lookup(previous.data, collection);
       const next = lookup(data, collection);
       if (
         object(next) &&
-        sameIdentity(inputs, collection, old, next) &&
-        ((existing && object(old)) ||
-          (old == null &&
-            !indexedBelow(row, collection) &&
-            !requiresReplacement({}, next) &&
-            Object.keys(next).some((key) => !isArrayIndex(key))))
-      )
+        (object(old) || old == null) &&
+        sameIdentity(inputs, collection, old, next)
+      ) {
+        if (old == null && indexedBelow(row, collection))
+          throw new DeclarationError('draft parent may already be an array');
         parents.add(collection);
+      }
       if (!Array.isArray(old)) continue;
       if (
         Array.isArray(next) &&
@@ -749,14 +748,6 @@ export class Reconciler {
   }
 
   render(declaration: Declaration, sites?: WireSites): A2UIMessage[] {
-    const missing = declaration.requiredCapabilities.filter(
-      (value) => !this.capabilities.has(value),
-    );
-    if (missing.length)
-      throw new CapabilityError(
-        `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
-      );
-
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
     const wire = new SurfaceWire(surfaceId, this.version);
@@ -772,6 +763,17 @@ export class Reconciler {
       declaration.catalogId,
       sites,
     );
+    const required = new Set(declaration.requiredCapabilities);
+    for (const scope of scopes.values())
+      if (scope.needsMerge) required.add(MERGE_OBJECTS_CAPABILITY);
+    const missing = [...required].filter(
+      (value) => !this.capabilities.has(value),
+    );
+    if (missing.length)
+      throw new CapabilityError(
+        `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
+      );
+
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();

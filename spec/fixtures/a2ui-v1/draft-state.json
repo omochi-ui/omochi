@@ -1,5 +1,43 @@
 [
   {
+    "name": "a local child at /profile/0/name yields to the first confirmed child at /profile/name",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/0/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": "server" },
+        "confirmed": {"profile": {"name": "server"}},
+        "display": {"profile": {"name": "server"}},
+        "input": {"profile": {"name": "server"}},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
+    "name": "a local child at /profile/name yields to the first confirmed child at /profile/0/name",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": {"name": "local"}},
+        "input": {"profile": {"name": "local"}}
+      },
+      {
+        "server": { "path": "/profile/0/name", "value": "server" },
+        "confirmed": {"profile": [{"name": "server"}]},
+        "display": {"profile": [{"name": "server"}]},
+        "input": {"profile": [{"name": "server"}]},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
     "name": "a confirmed child supersedes only the incompatible parent draft",
     "initial": {},
     "steps": [
