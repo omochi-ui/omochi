@@ -598,6 +598,24 @@ impl Drafts {
         // The snapshot has already validated this write on the confirmed
         // model. Only deletions need the old containers to detect collapse.
         let deleting = body["value"].is_null();
+        // A first write can infer a different container from a local sibling
+        // (e.g. /profile/name versus /profile/0/name). Rebase the nearest
+        // incompatible branch, including any edits owned by its old rows.
+        let (mut patch_path, mut patch_value) = (path.as_str(), &body["value"]);
+        if !deleting {
+            for (end, _) in path.match_indices('/').skip(1) {
+                let branch = &path[..end];
+                if let (Some(local), Some(server)) = (live.pointer(branch), after.pointer(branch))
+                    && container(local)
+                    && container(server)
+                    && local.is_array() != server.is_array()
+                {
+                    reset.insert(branch.to_owned());
+                    (patch_path, patch_value) = (branch, server);
+                    break;
+                }
+            }
+        }
         let visible = if deleting {
             overlay_model(live, [(path.as_str(), &body["value"])]).map_err(|e| e.to_string())?
         } else {
@@ -615,7 +633,7 @@ impl Drafts {
             let mut edit = edit.clone();
             // Apply the patch to each edited ancestor separately. Copying
             // from the displayed model here would also confirm child drafts.
-            if covers(key, &path) {
+            if covers(key, patch_path) {
                 // A local scalar, or a locally incompatible container, can
                 // no longer own this branch after a confirmed child write.
                 if !container(&edit.value) {
@@ -624,12 +642,12 @@ impl Drafts {
                     }
                     continue;
                 }
-                edit.value = match overlay_model(edit.value, [(&path[key.len()..], &body["value"])])
-                {
-                    Ok(value) => value,
-                    Err(_) if !deleting => continue,
-                    Err(e) => return Err(e.to_string()),
-                };
+                edit.value =
+                    match overlay_model(edit.value, [(&patch_path[key.len()..], patch_value)]) {
+                        Ok(value) => value,
+                        Err(_) if !deleting => continue,
+                        Err(e) => return Err(e.to_string()),
+                    };
             }
             for row in &reset {
                 if row != &path && covers(key, row) {

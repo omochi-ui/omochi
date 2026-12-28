@@ -10,7 +10,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
     slider::{Slider, SliderEvent, SliderState},
 };
-use omochi_renderer_core::{Node, slider_position, slider_value};
+use omochi_renderer_core::{Node, slider_position, slider_value, split_input_datetime};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -324,11 +324,6 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
     group.into_any_element()
 }
 
-fn date_part(text: &str) -> Option<NaiveDate> {
-    text.get(..10)
-        .and_then(|v| NaiveDate::parse_from_str(v, "%Y-%m-%d").ok())
-}
-
 // Floating datetimes and date-only bounds use UTC for comparisons in the core.
 fn editor_offset(time: &str) -> chrono::FixedOffset {
     omochi_renderer_core::parse_zoned_datetime(&format!("2000-01-01T{time}"))
@@ -350,7 +345,7 @@ fn calendar_bound_day(
     with_time: bool,
     minimum: bool,
 ) -> Option<NaiveDate> {
-    if with_time && !bound.contains('T') && bound.contains(':') {
+    if with_time && split_input_datetime(bound).0.is_empty() {
         return None;
     }
     let limit = calendar_bound(bound, if with_time { time } else { "" })?;
@@ -371,7 +366,7 @@ fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> Str
         if day.is_some() {
             return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
         }
-        if !bound.contains('T') && bound.contains(':') {
+        if split_input_datetime(bound).0.is_empty() {
             return bound.to_owned();
         }
         // A time-only wire value is always anchored on the epoch's local
@@ -416,13 +411,8 @@ fn datetime(
     let p = &n.props;
     let date = p["enableDate"].as_bool().unwrap_or(false);
     let time = p["enableTime"].as_bool().unwrap_or(false);
-    let text = string(p, "value");
-    let current_date = date_part(text);
-    let current_time = if date {
-        text.split_once('T').map(|v| v.1).unwrap_or("")
-    } else {
-        text
-    };
+    let (day, current_time) = split_input_datetime(string(p, "value"));
+    let current_date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
     let mut group = div().flex().flex_wrap().gap_2();
     if date {
         let min = calendar_bound_day(string(p, "min"), current_time, time, true);
@@ -601,6 +591,17 @@ mod tests {
     #[test]
     fn calendar_and_selection_compare_bounds_in_the_editors_timezone() {
         let day = NaiveDate::from_ymd_opt(2026, 5, 2).unwrap();
+        for separator in ["T", "t", " "] {
+            let end = format!("2026-05-01{separator}23:00:00Z");
+            assert_eq!(
+                calendar_bound_day(&end, "12:00+02:00", true, false),
+                Some(day)
+            );
+            assert_eq!(
+                bounded_time(Some(day), "12:00+02:00", "", &end),
+                "2026-05-02T01:00:00+02:00"
+            );
+        }
         let min = "2026-05-01T23:30:00-10:00";
         assert_eq!(calendar_bound(min, "").unwrap().date_naive(), day);
         assert_eq!(bounded_time(Some(day), "", min, ""), "2026-05-02T09:30:00Z");

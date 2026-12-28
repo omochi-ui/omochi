@@ -2,15 +2,30 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
 use std::collections::HashSet;
 
+/// Split a Basic date, time or datetime. An absent part is empty. The
+/// catalog permits a space or lower-case t as well as upper-case T.
+pub fn split_input_datetime(value: &str) -> (&str, &str) {
+    value
+        .split_once(['T', 't', ' '])
+        .filter(|(date, _)| date.len() == 10)
+        .unwrap_or_else(|| {
+            if value.contains(':') {
+                ("", value)
+            } else {
+                (value, "")
+            }
+        })
+}
+
 /// Parse an ISO datetime with an explicit UTC offset and preserve its wall time.
 pub fn parse_zoned_datetime(value: &str) -> Option<DateTime<chrono::FixedOffset>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
         return Some(dt);
     }
     // RFC 3339 requires seconds, while ISO 8601 also allows minute precision.
-    let (date, time) = value.split_once('T')?;
+    let (date, time) = split_input_datetime(value);
     let (minutes, zone) = time.split_at_checked(5)?;
-    if !zone.starts_with(['Z', '+', '-']) {
+    if !zone.starts_with(['Z', 'z', '+', '-']) {
         return None;
     }
     DateTime::parse_from_rfc3339(&format!("{date}T{minutes}:00{zone}")).ok()
@@ -24,7 +39,8 @@ pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
     if let Ok(t) = s.parse::<NaiveDateTime>() {
         return Some(t);
     }
-    let (ymd, hms) = s.split_once('T').unwrap_or(("1970-01-01", s));
+    let (ymd, hms) = split_input_datetime(s);
+    let ymd = if ymd.is_empty() { "1970-01-01" } else { ymd };
     if let Ok(t) = NaiveTime::parse_from_str(hms, "%H:%M").or_else(|_| hms.parse()) {
         return Some(NaiveDate::parse_from_str(ymd, "%Y-%m-%d").ok()?.and_time(t));
     }
@@ -37,7 +53,8 @@ pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
 }
 
 fn daily(value: &str) -> bool {
-    !value.contains('T') && value.contains(':')
+    let (date, time) = split_input_datetime(value);
+    date.is_empty() && !time.is_empty()
 }
 
 /// Return the exceeded bound in the editor's offset. A time-only limit
@@ -225,10 +242,11 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
                 || parse_input_datetime(s).is_some_and(|_| {
                     let day = props["enableDate"] == true;
                     let time = props["enableTime"] == true;
+                    let (date, clock) = split_input_datetime(s);
                     let matches = match (day, time) {
-                        (true, true) => s.contains('T'),
-                        (true, false) => !s.contains(['T', ':']),
-                        (false, true) => !s.contains('T') && s.contains(':'),
+                        (true, true) => !date.is_empty() && !clock.is_empty(),
+                        (true, false) => clock.is_empty(),
+                        (false, true) => date.is_empty(),
                         _ => true,
                     };
                     matches

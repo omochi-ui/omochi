@@ -166,10 +166,7 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
     }
     let current = string(node, "value");
     let now = Local::now().naive_local();
-    let (date_part, time_part) =
-        current
-            .split_once('T')
-            .unwrap_or(if date { (current, "") } else { ("", current) });
+    let (date_part, time_part) = omochi_renderer_core::split_input_datetime(current);
     let day = NaiveDate::parse_from_str(date_part, "%Y-%m-%d").unwrap_or(now.date());
     let zone_start = time_part
         .char_indices()

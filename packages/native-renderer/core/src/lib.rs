@@ -4,7 +4,7 @@ mod expressions;
 mod inputs;
 pub use inputs::{
     current_choices, exceeded_datetime_limit, number_input_text, parse_input_datetime,
-    parse_zoned_datetime, slider_position, slider_value,
+    parse_zoned_datetime, slider_position, slider_value, split_input_datetime,
 };
 mod intl;
 mod schema;

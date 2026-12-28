@@ -283,6 +283,40 @@ fn confirmed_children_replace_only_incompatible_local_parents() {
 }
 
 #[test]
+fn changing_a_local_collection_type_releases_its_rows_and_keeps_siblings() {
+    for (local, server, expected) in [
+        ("name", "0/name", json!([{"name":"Alice"}])),
+        ("0/name", "name", json!({"name":"Alice"})),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"selection":"base"},
+            "components":[
+                {"id":"root","component":"Column","children":["name","note","list","save"]},
+                {"id":"name","component":"TextField","label":"Name","value":{"@path":format!("/form/profile/{local}")}},
+                {"id":"note","component":"TextField","label":"Note","value":{"@path":"/form/note"}},
+                {"id":"list","component":"List","children":{"componentId":"row","path":"/form/profile"}},
+                {"id":"row","component":"TextField","label":"Selection","value":{"@path":"/selection"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})).unwrap();
+        panel.edit("main", "name", json!("A")).unwrap();
+        panel.edit("main", "note", json!("keep")).unwrap();
+        panel.edit("main", "row", json!("for A")).unwrap();
+        let row = &panel.tree("main").unwrap().children[2].children[0].key;
+        panel
+            .apply(&patch(&format!("/form/profile/{server}"), json!("Alice")))
+            .unwrap();
+        assert!(panel.edit_instance("main", row, json!("stale")).is_err());
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            json!({"form":{"profile":expected,"note":"keep"},"selection":"base"})
+        );
+    }
+}
+
+#[test]
 fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() {
     let mut panel = Panel::default();
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
@@ -338,7 +372,11 @@ fn daily_bounds_follow_the_selected_day_and_offset_on_confirmation() {
             {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/date"}}}}},
             {"id":"label","component":"Text","text":"Save"}]
     }})).unwrap();
-    panel.edit("main", "date", json!(input)).unwrap();
+    for separator in ["t", " ", "T"] {
+        panel
+            .edit("main", "date", json!(input.replace('T', separator)))
+            .unwrap();
+    }
     panel
         .apply(
             &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
@@ -348,6 +386,10 @@ fn daily_bounds_follow_the_selected_day_and_offset_on_confirmation() {
         .unwrap();
     for (upper, valid) in [
         ("2026-12-21T05:20:35Z", true),
+        ("2026-12-20t15:30:00Z", false),
+        ("2026-12-20 15:30:00Z", false),
+        ("2026-12-22t01:00:00Z", true),
+        ("2026-12-22 01:00:00Z", true),
         ("05:20:34Z", false),
         ("05:20:35Z", true),
         ("14:20:34", false),
