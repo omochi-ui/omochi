@@ -395,8 +395,7 @@ fn missing_required_field_still_shows_a_validation_message() {
 fn failed_summary_calls_block_actions_but_missing_summary_bindings_are_optional() {
     let index = json!({"@call":"@index","args":{"offset":{"@path":"offset"}}});
     for summary in [
-        index.clone(),
-        json!({"@call":"required","args":{"value":index}}),
+        json!({"@call":"formatNumber","args":{"value":index}}),
         json!({"@path":"label"}),
     ] {
         let mut panel = Panel::default();
@@ -597,7 +596,7 @@ fn numeric_text_field_edits_supply_index_and_currency_without_changing_context_t
         {"id":"offset","component":"TextField","label":"Offset","variant":"number","value":value},
         {"id":"list","component":"List","children":{"componentId":"row","path":"/items"}},
         {"id":"row","component":"Button","child":"label","action":{"event":{"name":"go","context":{"input":index,"money":money,"raw":value}}}},
-        {"id":"label","component":"Text","text":index}
+        {"id":"label","component":"Text","text":{"@call":"formatNumber","args":{"value":index}}}
     ]),json!({"items":[1,2],"offset":1}))).unwrap();
     panel.edit("main", "offset", json!("2")).unwrap();
     let tree = panel.tree("main").unwrap();
