@@ -26,7 +26,13 @@ export type DynamicNumber = number | DataBinding | FunctionCall;
 export type DynamicBoolean = boolean | DataBinding | FunctionCall;
 export type DynamicStringList = string[] | DataBinding | FunctionCall;
 export type DynamicValue =
-  string | number | boolean | JsonValue[] | DataBinding | FunctionCall;
+  | string
+  | number
+  | boolean
+  | JsonValue[]
+  | JsonObject
+  | DataBinding
+  | FunctionCall;
 export interface Accessibility {
   live?: 'polite' | 'assertive' | 'off';
   hidden?: boolean | ReadBinding<boolean> | FunctionCall;
