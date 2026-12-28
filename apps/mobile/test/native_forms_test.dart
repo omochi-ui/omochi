@@ -2941,9 +2941,13 @@ void _ownershipTests() {
     expect(saved()['input'], ['a', 'c']);
   });
 
-  for (final outside in [false, true]) {
+  for (final (outside, hidden) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
     testWidgets(
-      'an id row is independent of other map keys (outside=$outside)',
+      'an id row is independent of other map keys (outside=$outside, hidden=$hidden)',
       (tester) async {
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
@@ -2970,10 +2974,24 @@ void _ownershipTests() {
         await mount(tester);
         if (!outside) await edit(tester, index: 1, value: 'temporary');
         await edit(tester, value: '名前');
+        if (hidden) {
+          replace({
+            ...component('root'),
+            'children': ['field', 'save'],
+          });
+        }
         update('/orders/id', 'B');
         await tester.pumpAndSettle();
         await save(tester);
         expect(saved()['input'], {'ja': '名前', 'id': 'B'});
+        if (hidden) {
+          client.scope!.actions.clear();
+          await edit(tester, value: 'お名前');
+          update('/orders/id', 'C');
+          await tester.pumpAndSettle();
+          await save(tester);
+          expect(saved()['input'], {'ja': 'お名前', 'id': 'C'});
+        }
       },
     );
   }

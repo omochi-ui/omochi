@@ -57,7 +57,8 @@ class _Bindings {
     final model = surface.dataModel;
     final previous = _bindings[model];
     if (previous != null && edits.isNotEmpty) {
-      final pending = edits.toSet()..remove(edited);
+      final pending = edits.toSet();
+      final rewritten = edited != null && pending.remove(edited);
       final ancestors = <String>{};
       for (var path in pending) {
         while (path.isNotEmpty) {
@@ -79,7 +80,13 @@ class _Bindings {
           }
         }
       }
-      collections.addAll(previous.collections.where(touches));
+      // Re-editing replaces the field's constraints, but the enclosing
+      // map still identifies its rows by key while that change is pending.
+      for (final path in previous.collections) {
+        if (touches(path) || rewritten && overlappingDraftPaths(edited, path)) {
+          collections.add(path);
+        }
+      }
     }
     _bindings[model] = this;
   }
