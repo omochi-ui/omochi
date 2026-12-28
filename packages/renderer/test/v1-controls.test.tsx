@@ -616,35 +616,39 @@ test('a map key named id does not replace the collection', async (t) => {
   await view.save(1, 'B');
 });
 
-test('a map keeps an edit made outside its template when its id key changes', async (t) => {
-  const view = fieldView(
-    { ja: '氏名', id: 'A' },
-    {
-      component: 'TextField',
-      label: 'Name',
-      value: { '@path': '/$local/book/ja' },
-    },
-  );
-  t.after(view.dispose);
-  view.replace([
-    { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
-    template('list', 'text', '/$local/book'),
-    { id: 'text', component: 'Text', text: { '@path': '.' } },
-  ]);
-  await view.settle();
-  await view.type('名前');
-  view.update('/$local/book/id', 'B');
-  await view.submit({ ja: '名前', id: 'B' });
-  view.replace([
-    { id: 'root', component: 'Column', children: ['when', 'save'] },
-  ]);
-  await view.type('名前2');
-  view.update('/$local/book/id', 'C');
-  await view.submit({ ja: '名前2', id: 'C' });
-  view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
-  view.update('/$local/book/id', 'D');
-  await view.submit({ ja: '名前2', id: 'D' });
-});
+for (const hideFirst of [true, false])
+  test(`an external map edit keeps its key (hide before editing: ${hideFirst})`, async (t) => {
+    const view = fieldView(
+      { ja: '氏名', id: 'A' },
+      {
+        component: 'TextField',
+        label: 'Name',
+        value: { '@path': '/$local/book/ja' },
+      },
+    );
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+      template('list', 'text', '/$local/book'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    const hide = () =>
+      view.replace([
+        { id: 'root', component: 'Column', children: ['when', 'save'] },
+      ]);
+    if (hideFirst) hide();
+    await view.type('名前');
+    view.update('/$local/book/id', 'B');
+    await view.submit({ ja: '名前', id: 'B' });
+    if (!hideFirst) hide();
+    await view.type('名前2');
+    view.update('/$local/book/id', 'C');
+    await view.submit({ ja: '名前2', id: 'C' });
+    view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
+    view.update('/$local/book/id', 'D');
+    await view.submit({ ja: '名前2', id: 'D' });
+  });
 
 test('a picker validates its whole selection after a child edit, even on confirmation', async (t) => {
   const picker = {
@@ -669,8 +673,41 @@ test('a picker validates its whole selection after a child edit, even on confirm
   view.replace([{ ...picker, id: 'when', value: { '@path': '/other' } }]);
   await view.settle();
   await view.submit(['x']);
+  view.replace([{ ...picker, id: 'when', value: { '@path': '/$local/book' } }]);
+  await view.settle();
+  await view.submit(['x']);
   view.update('/$local/book/0', 'a');
   await view.submit(['a']);
+});
+
+test('an absent optional control does not block a parent read', async (t) => {
+  const view = fieldView(
+    { name: 'J' },
+    {
+      component: 'DateTimeInput',
+      value: { '@path': '/$local/book/optional' },
+    },
+  );
+  t.after(view.dispose);
+  await view.settle();
+  await view.submit({ name: 'J' });
+});
+
+test('a number edited through a text alias must be complete', async (t) => {
+  const view = fieldView('3', {
+    component: 'TextField',
+    label: 'Qty',
+    variant: 'number',
+  });
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
+    rawInput(),
+  ]);
+  await view.type('1e');
+  await view.submit('1e', true);
+  await view.type('1e2');
+  await view.submit('1e2');
 });
 
 const limits = JSON.parse(
@@ -731,6 +768,9 @@ for (const number of [false, true]) {
     await view.submit(value, true);
     const root = { id: 'root', component: 'Column' };
     view.replace([{ ...root, children: ['save'] }]);
+    await view.settle();
+    await view.submit(value, true);
+    view.replace([{ id: 'when', component: 'Text', text: 'Review' }]);
     await view.settle();
     await view.submit(value, true);
     view.update('/unrelated', 'new');

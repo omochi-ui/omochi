@@ -735,8 +735,12 @@ class Reconciler:
         )
         return messages
 
-    def has_component(
-        self, surface_id: str, source: str, event_name: str | None = None
+    def has_component(self, surface_id: str, source: str) -> bool | None:
+        surface = self._surfaces.get(surface_id)
+        return None if surface is None else source in surface.components
+
+    def matches_action(
+        self, surface_id: str, source: str, event_name: str
     ) -> bool | None:
         surface = self._surfaces.get(surface_id)
         if surface is None:
@@ -744,11 +748,7 @@ class Reconciler:
         node = surface.components.get(source)
         if node is None:
             return False
-        if (
-            event_name is not None
-            and surface.catalog_id == STANDARD_CATALOG
-            and node["component"] == "Button"
-        ):
+        if surface.catalog_id == STANDARD_CATALOG and node["component"] == "Button":
             return bool(node["action"].get("event", {}).get("name") == event_name)
         return True
 

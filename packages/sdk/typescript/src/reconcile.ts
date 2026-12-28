@@ -859,20 +859,20 @@ export class Reconciler {
     return messages;
   }
 
-  hasComponent(
+  hasComponent(surfaceId: string, source: string): boolean | undefined {
+    return this.surfaces.get(surfaceId)?.components.has(source);
+  }
+
+  matchesAction(
     surfaceId: string,
     source: string,
-    eventName?: string,
+    eventName: string,
   ): boolean | undefined {
     const surface = this.surfaces.get(surfaceId);
     if (!surface) return undefined;
     const node = surface.components.get(source);
     if (!node) return false;
-    if (
-      eventName === undefined ||
-      node.component !== 'Button' ||
-      surface.catalogId !== BASIC_V1
-    )
+    if (node.component !== 'Button' || surface.catalogId !== BASIC_V1)
       return true;
     const action = node.action as { event?: { name: string } } | undefined;
     return action?.event?.name === eventName;

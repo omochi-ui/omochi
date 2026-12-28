@@ -242,7 +242,7 @@ export class Runtime<
     return this.enqueue(async () => {
       if (source) {
         const { surfaceId, sourceComponentId } = source;
-        let exists = this.reconciler.hasComponent(
+        let exists = this.reconciler.matchesAction(
           surfaceId,
           sourceComponentId,
           name,
@@ -254,7 +254,7 @@ export class Runtime<
             this.version,
           );
           preview.render(this.declaration(surfaceId), this.catalog.wireSites);
-          exists = preview.hasComponent(surfaceId, sourceComponentId, name);
+          exists = preview.matchesAction(surfaceId, sourceComponentId, name);
         }
         if (!exists) {
           if (received && this.published.get(surfaceId)?.has(sourceComponentId))
