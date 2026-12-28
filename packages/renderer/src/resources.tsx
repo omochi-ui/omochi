@@ -492,15 +492,14 @@ function TemplateRow({
   return <DraftRows.Provider value={owners}>{children}</DraftRows.Provider>;
 }
 
-function useDraftEditor(
-  context: ComponentContext,
-  choices?: ReadonlySet<string>,
-) {
+function useDraftEditor(context: ComponentContext) {
   const owners = useContext(DraftRows);
   const data = context.dataContext;
+  const { id, type, properties } = context.componentModel;
+  const binding = properties.value?.['@path'];
   useLayoutEffect(
-    () => draftsFor(data.dataModel).bindEditor(data, owners, choices),
-    [data, owners, choices],
+    () => draftsFor(data.dataModel).bindEditor(data, owners, id),
+    [data, owners, id, type, binding],
   );
   return owners;
 }
@@ -511,9 +510,8 @@ function useDraftField(
   context: ComponentContext,
   mode: string,
   value: unknown,
-  choices?: ReadonlySet<string>,
 ) {
-  const owners = useDraftEditor(context, choices);
+  const owners = useDraftEditor(context);
   const path = context.componentModel.properties.value?.['@path'];
   const { dataContext } = context;
   const model = dataContext.dataModel;
@@ -534,7 +532,7 @@ function useDraftField(
     typeof path === 'string' ? target : null,
     mode,
   ]);
-  return { fieldState, binding, bound: typeof path === 'string' };
+  return { fieldState, binding };
 }
 
 function DraftEditor({
@@ -683,50 +681,19 @@ export function createV1Catalog(policy: ImagePolicy) {
       ),
     ),
   );
-  views.set(
-    'CheckBox',
-    createComponentImplementation(v1.A2uiCheckBox, ({ context }) => (
-      <DraftEditor implementation={v1.A2uiCheckBox} context={context} />
-    )),
-  );
-  views.set(
-    'Slider',
-    createComponentImplementation(v1.A2uiSlider, ({ props, context }) => {
-      const { fieldState, bound } = useDraftField(
-        context,
-        'slider',
-        props.value,
-      );
-      const { value, min = 0, max } = props;
-      useLayoutEffect(() => {
-        fieldState.setInvalid(bound && (value < min || value > max));
-      }, [fieldState, bound, value, min, max]);
-      return <BasicView implementation={v1.A2uiSlider} context={context} />;
-    }),
-  );
+  for (const api of [v1.A2uiCheckBox, v1.A2uiSlider] as const) {
+    views.set(
+      api.name,
+      createComponentImplementation(api, ({ context }) => (
+        <DraftEditor implementation={api} context={context} />
+      )),
+    );
+  }
   views.set(
     'ChoicePicker',
-    createComponentImplementation(v1.A2uiChoicePicker, ({ props, context }) => {
+    createComponentImplementation(v1.A2uiChoicePicker, ({ context }) => {
       const group = useId();
-      const choices = useMemo(
-        () => new Set(props.options.map((option) => option.value)),
-        [props.options],
-      );
-      const { fieldState, bound } = useDraftField(
-        context,
-        'choice',
-        props.value,
-        choices,
-      );
-      const { value, variant } = props;
-      useLayoutEffect(() => {
-        fieldState.setInvalid(
-          bound &&
-            Array.isArray(value) &&
-            ((variant !== 'multipleSelection' && value.length > 1) ||
-              value.some((item) => !choices.has(item))),
-        );
-      }, [fieldState, bound, value, variant, choices]);
+      useDraftEditor(context);
       return (
         <BasicView
           implementation={v1.A2uiChoicePicker}
@@ -743,7 +710,7 @@ export function createV1Catalog(policy: ImagePolicy) {
       ({ props, context }) => {
         const clock = parseClock(props.value);
         const cleared = useRef<ReturnType<typeof parseClock>>(undefined);
-        const { fieldState, binding, bound } = useDraftField(
+        const { fieldState, binding } = useDraftField(
           context,
           props.enableDate ? (props.enableTime ? 'datetime' : 'date') : 'time',
           props.value,
@@ -754,27 +721,6 @@ export function createV1Catalog(policy: ImagePolicy) {
         useLayoutEffect(() => {
           if (props.value !== '') cleared.current = undefined;
         }, [props.value]);
-
-        useLayoutEffect(() => {
-          const { value, min, max } = props;
-          const first = calendarDate(min) ?? parseClock(min)?.date;
-          const last = calendarDate(max) ?? parseClock(max)?.date;
-          fieldState.setInvalid(
-            bound &&
-              typeof value === 'string' &&
-              value !== '' &&
-              (props.enableTime
-                ? limitClock(value, min, max) !== value
-                : !!((first && value < first) || (last && value > last))),
-          );
-        }, [
-          fieldState,
-          bound,
-          props.enableTime,
-          props.value,
-          props.min,
-          props.max,
-        ]);
 
         function editClock(event: Event) {
           const field = event.target;

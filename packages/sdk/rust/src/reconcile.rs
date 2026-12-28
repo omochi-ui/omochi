@@ -116,14 +116,6 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
-        let missing: Vec<_> = declaration
-            .required_capabilities
-            .difference(&self.capabilities)
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
-            return Err(Error::Capability(missing.join(", ")));
-        }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
         let scopes = if self.version == WireVersion::V1 {
@@ -134,6 +126,19 @@ impl Reconciler {
         } else {
             BTreeMap::new()
         };
+        if scopes.values().any(|scope| scope.needs_merge) {
+            declaration
+                .required_capabilities
+                .insert(crate::MERGE_OBJECTS_CAPABILITY.into());
+        }
+        let missing: Vec<_> = declaration
+            .required_capabilities
+            .difference(&self.capabilities)
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::Capability(missing.join(", ")));
+        }
         let (component_values, components) = flatten(&declaration.root);
         if self.version == WireVersion::V1 {
             let catalog = Value::from(if declaration.catalog_id == crate::STANDARD_CATALOG {

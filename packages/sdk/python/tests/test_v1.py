@@ -581,6 +581,8 @@ class WireTests(unittest.TestCase):
         case = fixture("snapshot")
         root = node(case["mergedRoot"])
         d = Declaration("main", STANDARD_CATALOG, root, {"n": 0})
+        with self.assertRaises(CapabilityError):
+            Reconciler(version="1.0").render(d)
         r.render(d)
         d.data["n"] = 1
         for invalid in case["invalidRoots"]:

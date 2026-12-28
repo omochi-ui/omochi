@@ -1,4 +1,5 @@
 import { isArrayIndex } from '@omochi-ui/core/browser';
+import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
   CapabilityError,
@@ -757,14 +758,6 @@ export class Reconciler {
   }
 
   render(declaration: Declaration, sites?: WireSites): A2UIMessage[] {
-    const missing = declaration.requiredCapabilities.filter(
-      (value) => !this.capabilities.has(value),
-    );
-    if (missing.length)
-      throw new CapabilityError(
-        `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
-      );
-
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
     const wire = new SurfaceWire(surfaceId, this.version);
@@ -781,6 +774,17 @@ export class Reconciler {
       declaration.catalogId,
       sites,
     );
+    const required = new Set(declaration.requiredCapabilities);
+    for (const scope of scopes.values())
+      if (scope.needsMerge) required.add(MERGE_OBJECTS_CAPABILITY);
+    const missing = [...required].filter(
+      (value) => !this.capabilities.has(value),
+    );
+    if (missing.length)
+      throw new CapabilityError(
+        `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
+      );
+
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();
