@@ -2676,6 +2676,94 @@ void _ownershipTests() {
     client.scope!.actions.clear();
   }
 
+  for (final reconnect in [false, true]) {
+    testWidgets('a text alias respects the date bound (reconnect=$reconnect)', (
+      tester,
+    ) async {
+      control('', {
+        'value': {'@path': '/form/date'},
+      });
+      data['form'] = {'date': '2026-12-10'};
+      data['min'] = '2026-12-01';
+      component('root')['children'] = ['field', 'date', 'save', 'cancel'];
+      component('save')['action']['event']['context']['input'] = {
+        '@path': '/form',
+      };
+      components.add({
+        'id': 'date',
+        'component': 'DateTimeInput',
+        'enableDate': true,
+        'value': {'@path': '/form/date'},
+        'min': {'@path': '/min'},
+      });
+      await mount(tester);
+      await edit(tester, value: '2026-11-15');
+      if (reconnect) {
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('second');
+        client.onMessage(_create(components, data: data));
+        expect(hub.skippedDrafts(counterId), ['/form/date']);
+        update('/min', '2026-11-15');
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        await _mount(tester, hub);
+        update('/min', '2026-12-01');
+      }
+      await onlyCancel(tester);
+      replace({
+        ...component('root'),
+        'children': ['save', 'cancel'],
+      });
+      await onlyCancel(tester);
+      update('/min', '2026-11-15');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], {'date': '2026-11-15'});
+    });
+  }
+
+  testWidgets(
+    'a newly mounted date alias uses its own row for relative bounds',
+    (tester) async {
+      const target = {'@path': '/rows/ja/date'};
+      control('', {'value': target});
+      data['rows'] = {
+        'ja': {'date': '2026-12-10', 'min': '2026-12-01'},
+        'id': {'date': '2026-12-31', 'min': '2026-12-31'},
+      };
+      component('save')['action']['event']['context']['input'] = target;
+      components.addAll([
+        {
+          'id': 'dates',
+          'component': 'List',
+          'children': {'componentId': 'date', 'path': '/rows'},
+        },
+        {
+          'id': 'date',
+          'component': 'DateTimeInput',
+          'enableDate': true,
+          'value': {'@path': 'date'},
+          'min': {'@path': 'min'},
+        },
+      ]);
+      await mount(tester);
+      await edit(tester, value: '2026-11-15');
+      await save(tester);
+      expect(saved()['input'], '2026-11-15');
+      client.scope!.actions.clear();
+      replace({
+        ...component('root'),
+        'children': ['field', 'dates', 'save', 'cancel'],
+      });
+      await onlyCancel(tester);
+      update('/rows/ja/min', '2026-11-15');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], '2026-11-15');
+    },
+  );
+
   testWidgets(
     'revalidate a selected instant and allow clearing an empty range',
     (tester) async {

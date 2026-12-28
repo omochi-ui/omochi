@@ -9,6 +9,8 @@ import 'wall_clock.dart';
 
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
+typedef _Editor = ({String component, String base});
+typedef _Editors = Map<String, Set<_Editor>>;
 
 typedef FormUpdate = ({
   Json data,
@@ -22,6 +24,20 @@ class _LiveForm {
   _LiveForm(this.form, this.state);
   String? form;
   DraftState state;
+  final editors = <String, Set<_Editor>>{};
+
+  // A confirmation screen may hide the entire form. Keep the constraints
+  // of the last mounted editors until the path is edited or confirmed.
+  void remember(_Editors mounted, {String? edited}) {
+    editors.removeWhere(
+      (path, _) => path == edited || !state.changes.containsKey(path),
+    );
+    for (final entry in mounted.entries) {
+      if (entry.value.isNotEmpty && state.changes.containsKey(entry.key)) {
+        editors[entry.key] = entry.value;
+      }
+    }
+  }
 }
 
 // JSON object property order is not part of a row's identity. Compare
@@ -106,6 +122,58 @@ class FormDrafts {
   final _active = <String, _LiveForm>{};
   final _pending = <String, _Draft>{};
 
+  // Index only constrained editors on edited paths, resolving relative
+  // references in each editor's own template instance. Share the existing
+  // expansion walk instead of rescanning the graph for every action read.
+  _Editors _index(
+    core.SurfaceModel? surface,
+    Map<String, DraftChange> changes, {
+    List? components,
+    Object? data,
+    String? adding,
+  }) {
+    final editors = <String, Set<_Editor>>{};
+    void visit(String id, String type, String base, Map props) {
+      if (!_constrained(type, props)) return;
+      if (props['value'] case {'@path': final String binding}) {
+        final target = canonicalPointer(
+          core.DataModel.resolvePath(binding, base),
+        );
+        if (target == adding || changes.containsKey(target)) {
+          (editors[target] ??= {}).add((component: id, base: base));
+        }
+      }
+    }
+
+    validateExpansion(
+      surface,
+      components: components,
+      data: data,
+      onInput: changes.isEmpty && adding == null ? null : visit,
+    );
+    return editors;
+  }
+
+  bool _constrained(String type, Map props) =>
+      const {'Slider', 'ChoicePicker', 'DateTimeInput'}.contains(type) ||
+      type == 'TextField' && props['variant'] == 'number';
+
+  void Function()? planExpansion(
+    String id,
+    core.SurfaceModel? surface, {
+    List? components,
+    Object? data,
+  }) {
+    final active = surface == null ? null : _active[id];
+    final editors = _index(
+      surface,
+      active?.state.changes ?? const {},
+      components: components,
+      data: data,
+    );
+    return active == null ? null : () => active.remember(editors);
+  }
+
   // Include parent edges and their order. A field can keep its ID and
   // binding while moving into a different form or becoming unreachable.
   String? _form(core.SurfaceModel surface) {
@@ -180,13 +248,11 @@ class FormDrafts {
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&
-          value is String &&
-          value.isNotEmpty &&
-          !_number.hasMatch(value),
+          !_completeNumber(value),
     );
     // Check the final projection, including any removed owners, before
     // either the live data or the set of edits becomes observable.
-    validateExpansion(surface, data: plan.data);
+    final editors = _index(surface, plan.state.changes, data: plan.data);
     core.batch(() {
       if (plan.rebuild) {
         model.set('/', plan.data);
@@ -194,24 +260,36 @@ class FormDrafts {
         model.set(path, value);
       }
       _accept(id, active, plan.state);
+      active.remember(editors, edited: canonicalPointer(path));
       advanceDraftVersion(model);
     });
   }
 
-  // Flutter accepts prefixes like '-' and '1.' while editing a number.
-  static final _number = RegExp(r'^-?(?:\d+|\d*\.\d+)$');
+  // A numeric keyboard can leave '-' or '1.' unfinished. An alias can
+  // also supply a complete signed decimal with an exponent, as in @index.
+  static final _number = RegExp(r'^[+-]?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$');
+  bool _completeNumber(Object? value) =>
+      value is num && value.isFinite ||
+      value is String &&
+          (value.isEmpty ||
+              _number.hasMatch(value.trim()) &&
+                  double.tryParse(value)?.isFinite == true);
+
   bool canRead(
     String id,
     core.SurfaceModel surface,
     List<DraftOwner> readers,
     String path,
-  ) =>
-      _active[id]?.state.canRead(
-        readers,
-        path,
-        (key, change) => _validInput(surface, surface.dataModel, key, change),
-      ) ??
-      true;
+  ) {
+    final active = _active[id];
+    if (active == null) return true;
+    return active.state.canRead(
+      readers,
+      path,
+      (key, change) =>
+          _validInput(surface, surface.dataModel, key, change, active.editors),
+    );
+  }
 
   FormUpdate? planComponents(
     String id,
@@ -329,13 +407,17 @@ class FormDrafts {
 
   bool pending(String id) => _pending.containsKey(id);
 
-  Map<String, DraftChange> _restorable(String id, core.SurfaceModel surface) {
+  ({Map<String, DraftChange> fields, _Editors editors}) _restorable(
+    String id,
+    core.SurfaceModel surface,
+  ) {
     final draft = _pending[id];
     if (draft == null || draft.form == null || draft.form != _form(surface)) {
-      return {};
+      return (fields: {}, editors: {});
     }
     Object? model = surface.dataModel.get('/');
     final result = <String, DraftChange>{};
+    _Editors editors = {};
     final snapshots = <String, DraftRow>{};
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
@@ -369,7 +451,7 @@ class FormDrafts {
           'path': entry.key,
           'value': change.value,
         });
-        validateExpansion(surface, data: candidate);
+        editors = _index(surface, result, adding: entry.key, data: candidate);
         model = candidate;
         result[entry.key] = change;
       } on FormatException {
@@ -389,7 +471,13 @@ class FormDrafts {
         final candidate = core.DataModel(model);
         try {
           for (final entry in result.entries) {
-            if (!_validInput(surface, candidate, entry.key, entry.value)) {
+            if (!_validInput(
+              surface,
+              candidate,
+              entry.key,
+              entry.value,
+              editors,
+            )) {
               rejected.add(entry.key);
             }
           }
@@ -405,32 +493,52 @@ class FormDrafts {
           'value': draft.edits[path]!.original,
         }, legacyNull: true);
       }
+      if (result.isNotEmpty) {
+        editors = _index(surface, result, data: model);
+      }
     }
-    return result;
+    return (fields: result, editors: editors);
   }
 
-  // Read constraints from the current component, using the same projection
-  // as the action or reconnect candidate. Hidden editors retain their bindings.
+  // The last writer can be an unconstrained alias of a date or number.
   bool _validInput(
     core.SurfaceModel surface,
     core.DataModel model,
     String path,
     DraftChange edit,
+    _Editors editors,
   ) {
     if (edit.incomplete) return false;
-    final component = surface.componentsModel.get(edit.source.component);
-    if (component == null ||
-        !const {
-          'Slider',
-          'ChoicePicker',
-          'DateTimeInput',
-        }.contains(component.type)) {
-      return true;
+    for (final editor in editors[path] ?? const <_Editor>{}) {
+      final component = surface.componentsModel.get(editor.component);
+      if (component == null ||
+          !model.hasPath(editor.base) ||
+          !_constrained(component.type, component.properties) ||
+          !_matches(component.properties['value'], editor.base, path)) {
+        continue;
+      }
+      if (!_validEditor(
+        surface,
+        model,
+        component,
+        editor.base,
+        model.get(path),
+      )) {
+        return false;
+      }
     }
+    return true;
+  }
+
+  bool _validEditor(
+    core.SurfaceModel surface,
+    core.DataModel model,
+    core.ComponentModel component,
+    String base,
+    Object? value,
+  ) {
     final props = component.properties;
-    final base = edit.source.base;
-    if (!_matches(props['value'], base, path)) return true;
-    final value = model.get(path);
+    if (component.type == 'TextField') return _completeNumber(value);
     if (component.type == 'DateTimeInput' && value == '') return true;
     int? index;
     if (base != '/') {
@@ -492,10 +600,10 @@ class FormDrafts {
   }
 
   bool canRestore(String id, core.SurfaceModel surface) =>
-      _restorable(id, surface).isNotEmpty;
+      _restorable(id, surface).fields.isNotEmpty;
 
   List<String> skipped(String id, core.SurfaceModel surface) {
-    final kept = _restorable(id, surface);
+    final kept = _restorable(id, surface).fields;
     return [
       for (final path in _pending[id]?.edits.keys ?? const <String>[])
         if (!kept.containsKey(path)) path,
@@ -505,13 +613,14 @@ class FormDrafts {
 
   void decide(String id, core.SurfaceModel surface, {required bool restore}) {
     if (restore) {
-      final fields = _restorable(id, surface);
+      final (:fields, :editors) = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
       final model = surface.dataModel;
       final plan = DraftState(model.get('/')).restore(fields);
       core.batch(() {
         model.set('/', plan.data);
-        _active[id] = _LiveForm(_pending[id]!.form, plan.state);
+        _active[id] = _LiveForm(_pending[id]!.form, plan.state)
+          ..remember(editors);
         advanceDraftVersion(model);
       });
     }
