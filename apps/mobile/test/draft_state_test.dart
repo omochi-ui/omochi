@@ -136,6 +136,79 @@ void main() {
     expect(last.state.changes, isEmpty);
   });
 
+  for (final localGap in [true, false]) {
+    test('returning an occupied row to a null slot (local gap: $localGap)', () {
+      final live = core.DataModel({
+        'orders': [if (!localGap) null],
+        'selection': 'base',
+        'other': 'base',
+      });
+      var state = DraftState(live.get('/'));
+      void edit(String path, String value, [int? row]) {
+        final plan = state.edit(
+          live,
+          path,
+          value,
+          source,
+          owners: [
+            if (row != null)
+              (template: 'rows', collection: '/orders', row: '/orders/$row'),
+          ],
+        );
+        state = plan.state;
+        live.set('/', plan.data);
+      }
+
+      edit('/orders/0/name', 'A');
+      edit('/orders/1/name', 'B');
+      edit('/selection', 'for A', 0);
+      edit('/other', 'for B', 1);
+      final plan = state.server(live, {
+        'path': '/orders/0/name',
+        'value': null,
+      });
+      expect(plan.data, {
+        'orders': [
+          null,
+          {'name': 'B'},
+        ],
+        'selection': 'base',
+        'other': 'for B',
+      });
+    });
+  }
+
+  for (final (target, value) in [
+    ('/profile', ['old']),
+    ('/profile/0', 'old'),
+  ]) {
+    test('an array edit at $target cannot block a server object', () {
+      final live = core.DataModel({'note': 'base'});
+      var state = DraftState(live.get('/'));
+      for (final (key, input) in [
+        ('/note', ['other']),
+        (target, value),
+      ]) {
+        final plan = state.edit(live, key, input, source);
+        state = plan.state;
+        live.set('/', plan.data);
+      }
+      expect(
+        () => state.server(live, {'path': '/note/0', 'value': 'bad'}),
+        throwsFormatException,
+      );
+      final plan = state.server(live, {
+        'path': '/profile/name',
+        'value': 'Alice',
+      });
+      expect(plan.data, {
+        'profile': {'name': 'Alice'},
+        'note': ['other'],
+      });
+      expect(plan.state.changes.keys, ['/note']);
+    });
+  }
+
   test(
     'rolling back a long chain preserves sparse rows up to the last write',
     () {
