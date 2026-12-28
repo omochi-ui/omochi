@@ -46,6 +46,7 @@ String? _editorPath(String type, String base, Map props) =>
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
   final collections = <String>{};
+  final targets = <String>{};
 
   // A confirmation screen may hide any subset of the editors. Keep
   // constraints from earlier projections only while the edit survives.
@@ -56,16 +57,20 @@ class _Bindings {
   }) {
     final model = surface.dataModel;
     final previous = _bindings[model];
-    if (previous != null && edits.isNotEmpty) {
+    if (previous != null) {
       final pending = edits.toSet();
-      final rewritten = edited != null && pending.remove(edited);
+      if (edited != null) pending.remove(edited);
       final ancestors = <String>{};
-      for (var path in pending) {
-        while (path.isNotEmpty) {
-          path = path.substring(0, path.lastIndexOf('/'));
-          if (!ancestors.add(path)) break;
+      void includeAncestors(Iterable<String> paths) {
+        for (var path in paths) {
+          while (path.isNotEmpty) {
+            path = path.substring(0, path.lastIndexOf('/'));
+            if (!ancestors.add(path)) break;
+          }
         }
       }
+
+      includeAncestors(pending);
       bool touches(String path) =>
           ancestors.contains(path) || invalidatesDraft(pending, path);
       for (final entry in previous.editors.entries) {
@@ -80,13 +85,10 @@ class _Bindings {
           }
         }
       }
-      // Re-editing replaces the field's constraints, but the enclosing
-      // map still identifies its rows by key while that change is pending.
-      for (final path in previous.collections) {
-        if (touches(path) || rewritten && overlappingDraftPaths(edited, path)) {
-          collections.add(path);
-        }
-      }
+      // A standalone editor still addresses a map key when the list
+      // disappears before the first edit, or between two edits.
+      includeAncestors(targets);
+      collections.addAll(previous.collections.where(touches));
     }
     _bindings[model] = this;
   }
@@ -185,6 +187,7 @@ class FormDrafts {
   }) {
     final bindings = _Bindings();
     void visit(String id, String type, String base, Map props) {
+      if (_target(props['value'], base) case final path?) targets.add(path);
       final target = _editorPath(type, base, props);
       if (target != null) {
         (bindings.editors[target] ??= {}).add((component: id, base: base));
