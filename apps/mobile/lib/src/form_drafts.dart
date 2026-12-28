@@ -187,7 +187,9 @@ class FormDrafts {
   }) {
     final bindings = _Bindings();
     void visit(String id, String type, String base, Map props) {
-      if (_target(props['value'], base) case final path?) targets.add(path);
+      if (_target(props['value'], base) case final path?) {
+        bindings.targets.add(path);
+      }
       final target = _editorPath(type, base, props);
       if (target != null) {
         (bindings.editors[target] ??= {}).add((component: id, base: base));
