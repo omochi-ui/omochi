@@ -135,6 +135,9 @@ enum GenerateCommand {
     ///
     /// The generator skips union branches excluded by the field's type
     /// constraints and reports an error if no branch applies.
+    /// It rejects literal arguments that can be mistaken for a path binding
+    /// or a function call, even with optional fields, and property names
+    /// that collide after unescaping.
     Catalog(catalog::Options),
 }
 #[derive(Subcommand)]
