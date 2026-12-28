@@ -83,7 +83,7 @@ export function flatten(
   root: NodeIR,
   catalogId: string,
   sites?: WireSites,
-): Map<string, JsonObject> {
+) {
   const modern = version === '1.0';
   if (modern && root.key !== 'root')
     throw new DeclarationError('expected root component');
@@ -197,5 +197,5 @@ export function flatten(
       throw new DeclarationError(String(cause));
     }
   }
-  return result;
+  return { components: result, scopes };
 }
