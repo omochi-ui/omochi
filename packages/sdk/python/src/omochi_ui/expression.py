@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, fields, is_dataclass
+from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -98,6 +99,8 @@ def encode_input(value: Any, ancestors: set[int] | None = None) -> Any:
         if value._scope is not None:
             value._scope.check()
         return {"path": value.path}
+    if isinstance(value, (StrEnum, IntEnum)):
+        return value.value
     if value is None or type(value) in (str, bool, int):
         return value
     if type(value) is float and math.isfinite(value):

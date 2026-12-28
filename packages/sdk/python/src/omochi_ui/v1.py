@@ -331,6 +331,7 @@ def _safe_repeats(pattern: str) -> bool:
 @dataclass
 class IndexScope:
     uses_index: bool = False
+    needs_merge: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[str] = field(default_factory=list)
 
@@ -363,9 +364,36 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         pending.extend(scope.children)
 
 
+_BASIC_RESULTS = {
+    "formatString": "string",
+    "formatNumber": "string",
+    "formatCurrency": "string",
+    "formatDate": "string",
+    "pluralize": "string",
+    "@index": "number",
+    "openUrl": "void",
+    "and": "boolean",
+    "or": "boolean",
+    "not": "boolean",
+    # Validation results are also accepted in boolean expressions.
+    "required": "boolean",
+    "regex": "boolean",
+    "length": "boolean",
+    "numeric": "boolean",
+    "email": "boolean",
+}
+
+
+def _matches_result(value: Any, expected: str) -> bool:
+    name = value.get("@call") if isinstance(value, dict) else None
+    return not isinstance(name, str) or _BASIC_RESULTS.get(name, expected) == expected
+
+
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
         if "@call" in value:
+            if value["@call"] == "omochiMergeObjects":
+                scope.needs_merge = True
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
@@ -381,6 +409,15 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             args = value.get("args")
             if not isinstance(args, dict) or not _valid_pattern(args.get("pattern")):
                 raise DeclarationError("invalid regex check")
+        if catalog == BASIC_V1 and value.get("@call") in ("not", "and", "or"):
+            args = value["args"]
+            operands = (
+                [args.get("value")] if value["@call"] == "not" else args.get("values")
+            )
+            if not isinstance(operands, list) or not all(
+                _matches_result(item, "boolean") for item in operands
+            ):
+                raise DeclarationError("invalid boolean operand")
         for item in value.values():
             _validate_calls(item, catalog, scope)
     if isinstance(value, list):
@@ -435,6 +472,7 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
+            value = encode_input(value)
             if any(_has_void_call(item, catalog) for item in value.values()):
                 raise DeclarationError("void call in action context")
             result = {k: expression(v) for k, v in value.items()}
@@ -447,11 +485,11 @@ def properties(
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
+            # Direct declarations can bypass UI.build().
+            value = encode_input(value)
             if path == "@checks.*.condition" or (
                 path == "checks.*.condition" and "checks" not in custom
             ):
-                # Direct declarations can bypass UI.build().
-                value = encode_input(value)
                 _validate_check_call(value, catalog)
             # Generated Action sites pair functionCall with an event context.
             action = (
@@ -464,6 +502,12 @@ def properties(
             if _has_void_call(value, catalog, action=action):
                 raise DeclarationError("void call outside Action.functionCall")
             encoded = expression(value)
+            if (
+                catalog == BASIC_V1
+                and (site == "CheckBox.value" or path.endswith(".hidden"))
+                and not _matches_result(encoded, "boolean")
+            ):
+                raise DeclarationError("invalid boolean property")
             _validate_calls(encoded, catalog, scope)
             return encoded
         if kind == "children":
