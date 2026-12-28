@@ -470,6 +470,24 @@ class SurfaceDrafts {
         index: context.explicitIndex,
       };
       const editors = this.constraints.get(path) ?? new Set<Editor>();
+      // A later screen can introduce a constraint on an earlier edit.
+      // Account for its source in the same draft budget as the write.
+      const draft = this.edits.get(path);
+      if (
+        draft &&
+        this.base &&
+        !draft.editors.some(
+          (previous) =>
+            previous.id === editor.id &&
+            previous.base === editor.base &&
+            previous.index === editor.index,
+        )
+      ) {
+        remember(this.edits, this.base, path, draft.value, {
+          ...draft,
+          editors: [...draft.editors, editor],
+        });
+      }
       editors.add(editor);
       this.constraints.set(path, editors);
       cleanup = () => {

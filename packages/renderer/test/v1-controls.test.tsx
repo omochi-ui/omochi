@@ -453,46 +453,57 @@ test('native media elements participate in weighted rows and columns', (t) => {
 const choices = (...values: string[]) =>
   values.map((value) => ({ value, label: value.toUpperCase() }));
 
-test('editing through an alias retains the date constraint on confirmation', async (t) => {
-  const view = clockView('2026-12-10', {
-    enableTime: false,
-    min: '2026-12-01',
+for (const initiallyMounted of [true, false])
+  test(`editing through an alias respects the ${initiallyMounted ? 'existing' : 'new'} date constraint on confirmation`, async (t) => {
+    const view = clockView('2026-12-10', {
+      enableTime: false,
+      min: '2026-12-01',
+    });
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      {
+        ...root,
+        children: initiallyMounted
+          ? ['when', 'alias', 'save']
+          : ['alias', 'save'],
+      },
+      {
+        id: 'alias',
+        component: 'TextField',
+        label: 'Raw',
+        value: { '@path': '/$local/book' },
+      },
+    ]);
+    await view.settle();
+    flushSync(() => {
+      const field =
+        view.container.querySelector<HTMLInputElement>('input[type=text]')!;
+      field.value = '2026-11-15';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.settle();
+    if (!initiallyMounted) {
+      await view.submit('2026-11-15');
+      view.replace([{ ...root, children: ['when', 'save'] }]);
+      await view.settle();
+    }
+    await view.submit('2026-11-15', true);
+    view.replace([{ ...root, children: ['save'] }]);
+    await view.settle();
+    await view.submit('2026-11-15', true);
+    view.replace([
+      {
+        id: 'when',
+        component: 'DateTimeInput',
+        enableDate: true,
+        value: { '@path': '/$local/book' },
+        min: '2026-11-01',
+      },
+    ]);
+    await view.settle();
+    await view.submit('2026-11-15');
   });
-  t.after(view.dispose);
-  const root = { id: 'root', component: 'Column' };
-  view.replace([
-    { ...root, children: ['when', 'alias', 'save'] },
-    {
-      id: 'alias',
-      component: 'TextField',
-      label: 'Raw',
-      value: { '@path': '/$local/book' },
-    },
-  ]);
-  await view.settle();
-  flushSync(() => {
-    const field =
-      view.container.querySelector<HTMLInputElement>('input[type=text]')!;
-    field.value = '2026-11-15';
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await view.settle();
-  await view.submit('2026-11-15', true);
-  view.replace([{ ...root, children: ['save'] }]);
-  await view.settle();
-  await view.submit('2026-11-15', true);
-  view.replace([
-    {
-      id: 'when',
-      component: 'DateTimeInput',
-      enableDate: true,
-      value: { '@path': '/$local/book' },
-      min: '2026-11-01',
-    },
-  ]);
-  await view.settle();
-  await view.submit('2026-11-15');
-});
 
 test('a slider draft must fit its new range at submit time', async (t) => {
   const slider = { component: 'Slider', min: 0, max: 100 };
