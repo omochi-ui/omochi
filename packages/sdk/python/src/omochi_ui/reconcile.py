@@ -10,7 +10,7 @@ from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
 from .snapshot import _clone, _is_array_index
-from .v1 import IndexScope
+from .v1 import BASIC_V1, IndexScope
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -356,6 +356,9 @@ def _protect_inputs(
     # Rebuild this index from surviving occurrences and the two screens.
     # An editor can still own a draft after its template is hidden.
     inputs.collections.update(("/inputs", "/$local"))
+    # A standalone editor can target a row without being owned by it.
+    for path in previous.inputs.paths:
+        inputs.collections.update(_ancestors(path) & previous.inputs.collections)
     inputs.collections.update(
         owner.row.rpartition("/")[0]
         for chains in inputs.owners.values()
@@ -476,9 +479,10 @@ def _protect_inputs(
 
     for endpoint_path, source in gap_sources:
         protect_owners(endpoint_path, source)
-    for path in protected:
+
+    def protect(path: str) -> None:
         if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
-            continue
+            return
         parents.add("")
         protect_owners(path)
         for parent in _ancestors(path):
@@ -489,46 +493,39 @@ def _protect_inputs(
             ):
                 raise DeclarationError("draft parent may already be an array")
             parents.add(parent)
+
+    for path in protected:
+        protect(path)
     inputs.prune_owners(
         lambda owner: (
             rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
         )
     )
 
-    # A client can edit a field before the server first supplies it.
-    # Hiding that field still requires leaf writes on the same record.
-    def keep_containers(path: str) -> None:
-        for row in (*_ancestors(path), path):
-            collection = row.rpartition("/")[0]
-            old = _lookup(previous.data, collection)
-            new = _lookup(data, collection)
-            if (
-                isinstance(new, dict)
-                and (isinstance(old, dict) or old in (..., None))
-                and inputs.same_identity(collection, old, new)
-            ):
-                if old in (..., None) and _indexed_below(row, collection):
-                    raise DeclarationError("draft parent may already be an array")
-                parents.add(collection)
-            if not isinstance(old, (list, tuple)):
-                continue
-            if (
-                isinstance(new, (list, tuple))
-                and len(old) == len(new)
-                and inputs.same_identity(
-                    row, _lookup(previous.data, row), _lookup(data, row)
-                )
-            ):
-                parents.update((collection, row))
+    # A screen without a read of the sparse list cannot narrow the set of
+    # possible gap edits. Keep its container until the last owner expires.
+    for collection in inputs.ranges:
+        if (
+            collection not in read_parents
+            and not _submits_path(reads, collection)
+            and inputs.ranges.keys().isdisjoint(_ancestors(collection))
+        ):
+            parents.add(collection)
+            parents.update(_ancestors(collection))
 
+    # Unconfirmed sparse positions are covered by the range calculation.
+    # On a confirmed row, hiding the field does not release its ancestors.
     for path in inputs.paths - protected:
-        if _json_equal(
-            _lookup(previous.data, path), _lookup(data, path)
-        ) and inputs.same_record(path, previous.data, data):
-            keep_containers(path)
-            for chain in inputs.owners.get(path, ()):
-                for owner in chain:
-                    keep_containers(owner.row)
+        if not inputs.same_record(path, previous.data, data):
+            continue
+        if any(
+            row in inputs.rows
+            and (position := _array_row(row))
+            and position[0] in inputs.ranges
+            for row in _ancestors(path) | {path}
+        ):
+            continue
+        protect(path)
     return _InputProtection(parents, inputs)
 
 
@@ -734,9 +731,22 @@ class Reconciler:
         )
         return messages
 
-    def has_component(self, surface_id: str, source: str) -> bool | None:
+    def has_component(
+        self, surface_id: str, source: str, event_name: str | None = None
+    ) -> bool | None:
         surface = self._surfaces.get(surface_id)
-        return source in surface.components if surface is not None else None
+        if surface is None:
+            return None
+        node = surface.components.get(source)
+        if node is None:
+            return False
+        if (
+            event_name is not None
+            and surface.catalog_id in (STANDARD_CATALOG, BASIC_V1)
+            and node["component"] == "Button"
+        ):
+            return bool(node["action"].get("event", {}).get("name") == event_name)
+        return True
 
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:

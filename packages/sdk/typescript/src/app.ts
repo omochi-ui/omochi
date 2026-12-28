@@ -242,7 +242,11 @@ export class Runtime<
     return this.enqueue(async () => {
       if (source) {
         const { surfaceId, sourceComponentId } = source;
-        let exists = this.reconciler.hasComponent(surfaceId, sourceComponentId);
+        let exists = this.reconciler.hasComponent(
+          surfaceId,
+          sourceComponentId,
+          name,
+        );
         if (exists === undefined) {
           // Before the first render, inspect the view without consuming its initial diff.
           const preview = new Reconciler(
@@ -250,7 +254,7 @@ export class Runtime<
             this.version,
           );
           preview.render(this.declaration(surfaceId), this.catalog.wireSites);
-          exists = preview.hasComponent(surfaceId, sourceComponentId);
+          exists = preview.hasComponent(surfaceId, sourceComponentId, name);
         }
         if (!exists) {
           if (received && this.published.get(surfaceId)?.has(sourceComponentId))

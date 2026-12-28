@@ -1,4 +1,4 @@
-import { isArrayIndex } from '@omochi-ui/core/browser';
+import { isArrayIndex, validateReplayDepth } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
@@ -6,8 +6,8 @@ import {
   DeclarationError,
 } from './errors.js';
 import { orderRows, rowId } from './row-order.js';
-import type { IndexScope } from './v1.js';
-import type { WireSites } from './catalog.js';
+import { BASIC_V1, type IndexScope } from './v1.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
@@ -393,6 +393,11 @@ function protectInputs(
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
   // An editor can still own a draft after its template is hidden.
+  // A standalone editor can target a row without being owned by it.
+  for (const path of previous.inputs.paths)
+    for (const parent of ancestorsOf(path))
+      if (previous.inputs.collections.has(parent))
+        inputs.collections.add(parent);
   for (const [path, rows] of previous.inputs.owners) {
     inputs.owners.set(path, new Map(rows));
     for (const chain of rows.values())
@@ -536,44 +541,37 @@ function protectInputs(
     (owner) =>
       rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
   );
-  // A client can edit a field before the server first supplies it.
-  // Hiding that field still requires leaf writes on the same record.
-  function keepContainers(path: string) {
-    for (const row of [...ancestorsOf(path), path]) {
-      const collection = row.slice(0, row.lastIndexOf('/'));
-      const old = lookup(previous.data, collection);
-      const next = lookup(data, collection);
-      if (
-        object(next) &&
-        (object(old) || old == null) &&
-        sameIdentity(inputs, collection, old, next)
-      ) {
-        if (old == null && indexedBelow(row, collection))
-          throw new DeclarationError('draft parent may already be an array');
-        parents.add(collection);
-      }
-      if (!Array.isArray(old)) continue;
-      if (
-        Array.isArray(next) &&
-        next.length === old.length &&
-        sameIdentity(inputs, row, lookup(previous.data, row), lookup(data, row))
-      ) {
-        parents.add(collection);
-        parents.add(row);
-      }
+  // Without a read narrowing the sparse list to specific positions, its
+  // surviving ranges still need their outer container.
+  for (const collection of inputs.ranges.keys()) {
+    const ancestors = ancestorsOf(collection);
+    if (
+      !readParents.has(collection) &&
+      !submitsPath(reads, collection) &&
+      !ancestors.some((parent) => inputs.ranges.has(parent))
+    ) {
+      parents.add(collection);
+      for (const parent of ancestors) parents.add(parent);
     }
   }
+  // The range calculation covers provisional sparse positions. Reuse the
+  // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {
     if (
       readParents.has(path) ||
       submitsPath(reads, path) ||
-      !equal(lookup(previous.data, path), lookup(data, path)) ||
       !sameRecord(inputs, path, previous.data, data)
     )
       continue;
-    keepContainers(path);
-    for (const chain of inputs.owners.get(path)?.values() ?? [])
-      for (const owner of chain) keepContainers(owner.row);
+    if (
+      [...ancestorsOf(path), path].some((row) => {
+        if (!inputs.rows.has(row)) return false;
+        const position = arrayRow(row);
+        return position && inputs.ranges.has(position.collection);
+      })
+    )
+      continue;
+    protect(path);
   }
   return { parents, inputs };
 }
@@ -751,6 +749,17 @@ export class Reconciler {
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
     const wire = new SurfaceWire(surfaceId, this.version);
+    // Check before cloning or comparing. An object such as a Date can compare
+    // equal to an empty record and otherwise advance the delivery history.
+    if (this.version === '1.0') {
+      try {
+        validateReplayDepth(declaration.data);
+        for (const local of Object.values(declaration.locals))
+          validateReplayDepth(local.initial, 5);
+      } catch (cause) {
+        throw new DeclarationError(String(cause));
+      }
+    }
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
       Object.entries(declaration.locals).map(([key, local]) => [
@@ -849,8 +858,23 @@ export class Reconciler {
     return messages;
   }
 
-  hasComponent(surfaceId: string, source: string): boolean | undefined {
-    return this.surfaces.get(surfaceId)?.components.has(source);
+  hasComponent(
+    surfaceId: string,
+    source: string,
+    eventName?: string,
+  ): boolean | undefined {
+    const surface = this.surfaces.get(surfaceId);
+    if (!surface) return undefined;
+    const node = surface.components.get(source);
+    if (!node) return false;
+    if (
+      eventName === undefined ||
+      node.component !== 'Button' ||
+      ![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)
+    )
+      return true;
+    const action = node.action as { event?: { name: string } } | undefined;
+    return action?.event?.name === eventName;
   }
 
   syncData(surfaceId: string, data: JsonObject): void {

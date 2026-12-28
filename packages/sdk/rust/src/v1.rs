@@ -65,32 +65,34 @@ fn format_paths(value: &Value) -> Vec<String> {
     paths
 }
 
-fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
+fn expression(value: &Value, scope: &mut IndexScope, on_press: bool) -> Value {
     match value {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| expression(item, submitted.as_deref_mut()))
+                .map(|item| expression(item, scope, on_press))
                 .collect(),
         ),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
-            if let Some(paths) = submitted {
-                paths.push(value["path"].as_str().unwrap().to_owned());
+            if on_press {
+                scope
+                    .submitted
+                    .push(value["path"].as_str().unwrap().to_owned());
             }
             json!({"@path":value["path"]})
         }
         Value::Object(obj) if is_call(obj) => {
+            scope.needs_merge |= value["call"] == "omochiMergeObjects";
             let mut result = json!({"@call":value["call"]});
-            if let Some(paths) = submitted
-                .as_deref_mut()
-                .filter(|_| value["call"] == "formatString")
-            {
-                paths.extend(format_paths(&value["args"]["value"]));
+            if on_press && value["call"] == "formatString" {
+                scope
+                    .submitted
+                    .extend(format_paths(&value["args"]["value"]));
             }
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v, submitted.as_deref_mut())))
+                        .map(|(k, v)| (k.clone(), expression(v, scope, on_press)))
                         .collect(),
                 );
             }
@@ -108,7 +110,7 @@ fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v, submitted.as_deref_mut()),
+                        expression(v, scope, on_press),
                     )
                 })
                 .collect(),
@@ -120,6 +122,7 @@ fn expression(value: &Value, mut submitted: Option<&mut Vec<String>>) -> Value {
 #[derive(Clone, Default)]
 pub(crate) struct IndexScope {
     pub(crate) needs_merge: bool,
+    capabilities_only: bool,
     uses_index: bool,
     pub(crate) binding: Option<String>,
     pub(crate) submitted: Vec<String>,
@@ -132,7 +135,6 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     match value {
         Value::Object(o) => {
             if let Some(call) = value["@call"].as_str() {
-                scope.needs_merge |= call == "omochiMergeObjects";
                 if o.get("catalogId").is_some_and(|v| v != catalog) {
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
@@ -169,6 +171,9 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
 }
 
 fn child(value: &mut Value, scope: &mut IndexScope, template: Option<String>) -> Result<()> {
+    if scope.capabilities_only {
+        return Ok(());
+    }
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
@@ -214,11 +219,13 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                if has_void_call(argument, catalog, false) {
+                if !scope.capabilities_only && has_void_call(argument, catalog, false) {
                     return Err(Error::Declaration("void call in action context".into()));
                 }
-                *argument = expression(argument, Some(&mut scope.submitted));
-                validate_calls(argument, catalog, scope)?;
+                *argument = expression(argument, scope, !scope.capabilities_only);
+                if !scope.capabilities_only {
+                    validate_calls(argument, catalog, scope)?;
+                }
             }
         }
         return Ok(());
@@ -269,6 +276,10 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
+        if scope.capabilities_only {
+            expression(value, scope, false);
+            return Ok(());
+        }
         // Only generated Action sites pair these names with a context.
         let in_action = |suffix: &str| {
             path.strip_suffix(suffix).is_some_and(|base| {
@@ -287,10 +298,10 @@ fn encode(
         }
         *value = expression(
             value,
-            ((catalog == BASIC_V1 && site == "Button.action.event.context.*")
+            scope,
+            (catalog == BASIC_V1 && site == "Button.action.event.context.*")
                 || action
-                || in_action(".event.userMessage"))
-            .then_some(&mut scope.submitted),
+                || in_action(".event.userMessage"),
         );
         if path == "value" {
             scope.binding = value["@path"].as_str().map(str::to_owned);
@@ -364,6 +375,47 @@ fn encode(
     }
     Ok(())
 }
+// Walk only the encoder's expression sites, without imposing 1.0 validation
+// on builders that can also produce legacy declarations.
+pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
+    let catalog = if catalog == crate::STANDARD_CATALOG {
+        BASIC_V1
+    } else {
+        catalog
+    };
+    let mut scope = IndexScope {
+        capabilities_only: true,
+        ..Default::default()
+    };
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let roles = if catalog == BASIC_V1 {
+            &[][..]
+        } else {
+            sites
+                .get(node.component.as_str())
+                .copied()
+                .unwrap_or_default()
+        };
+        for (name, value) in &node.props {
+            encode(
+                &segment(name),
+                &mut value.clone(),
+                &node.component,
+                catalog,
+                roles,
+                &mut scope,
+            )
+            .expect("capability discovery does not validate");
+            if scope.needs_merge {
+                return true;
+            }
+        }
+        pending.extend(node.slots.iter().flat_map(|slot| &slot.nodes));
+    }
+    false
+}
+
 fn properties(
     props: &JsonObject,
     component: &str,
@@ -698,7 +750,10 @@ mod tests {
         ))
         .unwrap();
         for case in values {
-            assert_eq!(expression(&case["input"], None), case["expected"]);
+            assert_eq!(
+                expression(&case["input"], &mut IndexScope::default(), false),
+                case["expected"]
+            );
         }
     }
 }

@@ -23,11 +23,11 @@ import {
 import {
   calendarDate,
   clockLimit,
-  limitClock,
+  limitDateTime,
   parseClock,
   emptyRange,
 } from './clock.js';
-import { bindTemplate, draftsFor, pointer, type DraftOwner } from './drafts.js';
+import { draftsFor, inputPath, pointer, type DraftOwner } from './drafts.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -322,26 +322,24 @@ function useDraftField(
   value: unknown,
 ) {
   const owners = useDraftEditor(context);
-  const path = context.componentModel.properties.value?.['@path'];
   const { dataContext } = context;
   const model = dataContext.dataModel;
-  const target =
-    typeof path === 'string' ? pointer(dataContext.resolvePath(path)) : '/';
+  const { id, properties } = context.componentModel;
+  const target = inputPath(dataContext, properties.value);
   const fieldState = useMemo(
-    () => draftsFor(model).field(target, owners),
-    [owners, model, target, dataContext.path, mode],
+    () =>
+      draftsFor(model).field(target ?? '/', owners, {
+        id,
+        base: dataContext.path,
+      }),
+    [owners, model, target, id, dataContext.path, mode],
   );
   useLayoutEffect(fieldState.mount, [fieldState]);
   useLayoutEffect(() => {
-    fieldState.incomplete(false);
+    fieldState.incomplete(false, false);
   }, [value, fieldState]);
   const revision = useSignalValue(fieldState.revision);
-  const binding = JSON.stringify([
-    revision,
-    dataContext.path,
-    typeof path === 'string' ? target : null,
-    mode,
-  ]);
+  const binding = JSON.stringify([revision, dataContext.path, target, mode]);
   return { fieldState, binding };
 }
 
@@ -570,16 +568,11 @@ export function createV1Catalog(policy: ImagePolicy) {
             return;
           }
           if (!props.enableTime) {
-            fieldState.incomplete(false);
+            fieldState.incomplete(false, edited);
             // Browsers permit typing past the picker bounds. Let the Basic
             // handler commit valid dates (including a clear) only.
             const day = field.value;
-            const min = calendarDate(field.min);
-            const max = calendarDate(field.max);
-            if (
-              day &&
-              (!calendarDate(day) || (min && day < min) || (max && day > max))
-            ) {
+            if (limitDateTime(day, props) !== day) {
               if (event.type === 'change') event.stopPropagation();
               const typing = edited && document.activeElement === field;
               fieldState.incomplete(typing);
@@ -604,7 +597,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           const day = date ? date + (source?.separator ?? 'T') : '';
           const suffix = source?.suffix ?? (date ? ':00' : '');
           const value = day + time.slice(0, 5) + suffix;
-          const next = limitClock(value, props.min, props.max);
+          const next = limitDateTime(value, props);
           if (
             next === emptyRange ||
             (next !== value &&
@@ -653,7 +646,10 @@ export function createV1Catalog(policy: ImagePolicy) {
           const path = context.componentModel.properties.children?.path;
           const data = context.dataContext;
           useLayoutEffect(
-            () => (typeof path === 'string' ? bindTemplate(data) : undefined),
+            () =>
+              typeof path === 'string'
+                ? draftsFor(data.dataModel).bindTemplate(data, path)
+                : undefined,
             [data, path],
           );
           const isList = api.name === 'List';

@@ -628,7 +628,7 @@
     "after": {
       "rows": [
         {
-          "name": "Alice"
+          "name": "Updated"
         }
       ]
     },
@@ -653,7 +653,7 @@
           "path": "/rows",
           "value": [
             {
-              "name": "Alice"
+              "name": "Updated"
             }
           ]
         }

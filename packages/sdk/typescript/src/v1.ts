@@ -3,9 +3,9 @@ import {
   isNonConditionCall,
   validCheckPattern,
 } from '@omochi-ui/core/browser';
-import type { WireSites } from './catalog.js';
+import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
-import type { JsonObject, JsonValue } from './types.js';
+import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
 export const BASIC_V1 =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
@@ -86,8 +86,13 @@ function hasVoidCall(
   return Object.values(value).some((item) => hasVoidCall(item, catalog));
 }
 
-export function expression(value: JsonValue, submitted?: string[]): JsonValue {
-  if (Array.isArray(value)) return value.map((v) => expression(v, submitted));
+export function expression(
+  value: JsonValue,
+  scope?: IndexScope,
+  onPress = false,
+): JsonValue {
+  if (Array.isArray(value))
+    return value.map((v) => expression(v, scope, onPress));
   if (!value || typeof value !== 'object') return value;
   const entries = definedEntries(value);
   const keys = entries.map(([key]) => key);
@@ -96,30 +101,36 @@ export function expression(value: JsonValue, submitted?: string[]): JsonValue {
     keys[0] === 'path' &&
     typeof value.path === 'string'
   ) {
-    submitted?.push(value.path);
+    if (onPress) scope?.submitted.push(value.path);
     return { '@path': value.path };
   }
   if (isCall(value, keys)) {
+    if (scope && value.call === 'omochiMergeObjects') scope.needsMerge = true;
     const result: JsonObject = { '@call': value.call };
-    if (submitted && value.call === 'formatString')
-      for (const path of formatPaths(value.args.value)) submitted.push(path);
-    result.args = fields(value.args, submitted);
+    if (onPress && scope && value.call === 'formatString')
+      for (const path of formatPaths(value.args.value))
+        scope.submitted.push(path);
+    result.args = fields(value.args, scope, onPress);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
     return result;
   }
   return Object.fromEntries(
     entries.map(([key, item]) => [
       key.startsWith('@') ? '@' + key : key,
-      expression(item, submitted),
+      expression(item, scope, onPress),
     ]),
   );
 }
 
-function fields(values: JsonObject, submitted?: string[]): JsonObject {
+function fields(
+  values: JsonObject,
+  scope?: IndexScope,
+  onPress = false,
+): JsonObject {
   return Object.fromEntries(
     definedEntries(values).map(([key, value]) => [
       key,
-      expression(value, submitted),
+      expression(value, scope, onPress),
     ]),
   );
 }
@@ -229,7 +240,6 @@ function validateCalls(
 ): void {
   if (!value || typeof value !== 'object') return;
   if (!Array.isArray(value) && typeof value['@call'] === 'string') {
-    if (value['@call'] === 'omochiMergeObjects') scope.needsMerge = true;
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
     if (value['@call'] === '@index' && !('catalogId' in value))
@@ -268,12 +278,43 @@ function validateCheckCall(
     scope.rejectsRootCheck = true;
 }
 
+// The builder is version independent. Visit the very same expression sites as
+// the encoder without imposing 1.0 validation on a legacy declaration.
+export function usesObjectMerge(
+  node: NodeIR,
+  catalog: string,
+  sites?: WireSites,
+): boolean {
+  const scope: IndexScope = {
+    usesIndex: false,
+    submitted: [],
+    children: [],
+    templates: [],
+  };
+  const pending = [node];
+  while (pending.length) {
+    const current = pending.pop()!;
+    properties(
+      current.props,
+      current.component,
+      catalog === BASIC_CATALOG.id ? BASIC_V1 : catalog,
+      scope,
+      sites,
+      true,
+    );
+    if (scope.needsMerge) return true;
+    for (const slot of current.slots ?? []) pending.push(...slot.nodes);
+  }
+  return false;
+}
+
 export function properties(
   props: JsonObject,
   component: string,
   catalog: string,
   scope: IndexScope,
   sites: WireSites = [],
+  capabilitiesOnly = false,
 ): JsonObject {
   const custom = new Map<string, string>();
   if (catalog !== BASIC_V1) {
@@ -281,7 +322,7 @@ export function properties(
       if (name === component) custom.set(field, kind);
   }
   function child(value: JsonValue, template?: string): JsonValue {
-    if (typeof value !== 'string') return value;
+    if (capabilitiesOnly || typeof value !== 'string') return value;
     const id = componentId(value);
     if (template === undefined) scope.children.push(id);
     else scope.templates.push([id, template]);
@@ -308,9 +349,13 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      if (Object.values(value).some((item) => hasVoidCall(item, catalog)))
+      if (
+        !capabilitiesOnly &&
+        Object.values(value).some((item) => hasVoidCall(item, catalog))
+      )
         throw new DeclarationError('void call in action context');
-      const result = fields(value, scope.submitted);
+      const result = fields(value, scope, !capabilitiesOnly);
+      if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
         validateCalls(field, catalog, scope);
       return result;
@@ -321,6 +366,7 @@ export function properties(
       kind === 'expression' ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
+      if (capabilitiesOnly) return expression(value, scope);
       // Only generated Action sites pair these names with a context.
       const inAction = (suffix: string) =>
         catalog === BASIC_V1
@@ -333,11 +379,10 @@ export function properties(
         throw new DeclarationError('void call outside Action.functionCall');
       const result = expression(
         value,
+        scope,
         (catalog === BASIC_V1 && site === 'Button.action.event.context.*') ||
           action ||
-          inAction('.event.userMessage')
-          ? scope.submitted
-          : undefined,
+          inAction('.event.userMessage'),
       );
       if (
         path === 'value' &&
@@ -389,6 +434,11 @@ export function properties(
         ]),
       );
     return value;
+  }
+  if (capabilitiesOnly) {
+    for (const [name, value] of definedEntries(props))
+      encode(segment(name), value);
+    return props;
   }
   return Object.fromEntries(
     definedEntries(props).map(([name, value]) => {

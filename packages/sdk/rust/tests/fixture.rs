@@ -351,14 +351,25 @@ async fn v1_actions() {
 }
 
 #[tokio::test]
-async fn queued_click_on_removed_button_is_stale_only_in_receive_loop() {
+async fn queued_clicks_are_stale_only_in_receive_loop() {
+    for replace in [false, true] {
+        stale_click(replace).await;
+    }
+}
+async fn stale_click(replace: bool) {
     let mut app = App::new(Vec::<String>::new()).with_version(omochi_ui::WireVersion::V1);
     let hit = app
         .action::<String, _, _>("hit", |input, ctx| async move {
             ctx.update(move |calls| calls.push(input)).await
         })
         .unwrap();
+    let cancel = app
+        .action::<String, _, _>("cancel", |_, _| async {
+            panic!("stale click was redirected")
+        })
+        .unwrap();
     for id in ["main", "sibling"] {
+        let cancel = cancel.clone();
         let hit = hit.clone();
         app.surface(id, move |ui, calls| {
             ui.add(Text::new("Ready").key("title"))?;
@@ -367,6 +378,12 @@ async fn queued_click_on_removed_button_is_stale_only_in_receive_loop() {
                     Button::new("Hit")
                         .key("go")
                         .on_press(hit.call(id.to_owned())?),
+                )?;
+            } else if replace {
+                ui.add(
+                    Button::new("Cancel")
+                        .key("go")
+                        .on_press(cancel.call(id.to_owned())?),
                 )?;
             }
             Ok(())

@@ -31,6 +31,9 @@ typedef DraftPlan = ({
 bool _covers(String parent, String target) =>
     target == parent || target.startsWith('$parent/');
 
+bool overlappingDraftPaths(String a, String b) =>
+    _covers(a, b) || _covers(b, a);
+
 String _parent(String path) => path.substring(0, path.lastIndexOf('/'));
 
 // Inspect the path itself and all enclosing records, including the root.
@@ -64,7 +67,12 @@ Object? recordId(Object? value) =>
 
 // An "id" key can name a form field or a map row (e.g. the language
 // Indonesian). Only an ID on the record itself identifies its siblings.
-bool isRecordPath(String path, Iterable<DraftOwner> owners) =>
+bool isRecordPath(
+  String path,
+  Iterable<DraftOwner> owners,
+  Set<String> collections,
+) =>
+    !collections.contains(path) &&
     path != r'/$local' &&
     path != '/inputs' &&
     !owners.any((owner) => owner.collection == path);
@@ -83,10 +91,11 @@ Set<String> _invalidated(
   core.DataModel live,
   String path,
   Iterable<DraftOwner> owners,
+  Set<String> collections,
 ) {
   final changedId =
       path.endsWith('/id') &&
-      isRecordPath(_parent(path), owners) &&
+      isRecordPath(_parent(path), owners, collections) &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
@@ -210,14 +219,15 @@ class DraftState {
   Map<String, String> _dependencies(
     core.DataModel live,
     List<DraftOwner> owners,
-    String target,
-  ) {
+    String target, [
+    Set<String> collections = const {},
+  ]) {
     final result = <String, String>{};
     for (var record in {target, for (final owner in owners) owner.row}) {
       while (true) {
         final id = '$record/id';
         if (!_covers(target, id) &&
-            isRecordPath(record, owners) &&
+            isRecordPath(record, owners, collections) &&
             recordId(confirmed.get(id)) != recordId(live.get(id))) {
           final provider = _nearest(id, changes.containsKey);
           if (provider != null) result[id] = provider;
@@ -427,6 +437,7 @@ class DraftState {
     Object? value,
     DraftSource source, {
     List<DraftOwner> owners = const [],
+    Set<String> collections = const {},
     bool incomplete = false,
   }) {
     final path = canonicalPointer(pointer);
@@ -441,7 +452,7 @@ class DraftState {
     );
     final changedId =
         path.endsWith('/id') &&
-        isRecordPath(_parent(path), owners) &&
+        isRecordPath(_parent(path), owners, collections) &&
         recordId(live.get(path)) != recordId(value);
     var rebuild = value == null;
     // A choice picker can replace a complete collection. Compare only the
@@ -459,7 +470,7 @@ class DraftState {
       final key = entry.key;
       final change = entry.value;
       if (key != path &&
-          (_covers(path, key) || _covers(key, path)) &&
+          overlappingDraftPaths(path, key) &&
           (change.source.base != base || !listEquals(change.owners, owners))) {
         throw core.A2uiDataError(
           'Conflicting row for a nested input',
@@ -497,7 +508,7 @@ class DraftState {
           : value,
       binding,
       owners,
-      _dependencies(live, owners, path),
+      _dependencies(live, owners, path, collections),
       incomplete: incomplete,
     );
     final reverted = prior != null && !edits.containsKey(path);
@@ -512,15 +523,11 @@ class DraftState {
 
   // A different instance must not submit a shared field as its own. An
   // action outside the template can still collect the entire form.
-  bool canRead(
-    List<DraftOwner> readers,
-    String pointer,
-    bool Function(String path, DraftChange change) valid,
-  ) {
+  bool canRead(List<DraftOwner> readers, String pointer) {
     final path = canonicalPointer(pointer);
     for (final entry in changes.entries) {
-      if (!_covers(path, entry.key) && !_covers(entry.key, path)) continue;
-      if (!valid(entry.key, entry.value)) return false;
+      if (!overlappingDraftPaths(path, entry.key)) continue;
+      if (entry.value.incomplete) return false;
       for (final (index, owner) in entry.value.owners.indexed) {
         if (index >= readers.length) break;
         final reader = readers[index];
@@ -561,7 +568,11 @@ class DraftState {
         : _plan(confirmed, edits, null, previous: live);
   }
 
-  DraftPlan server(core.DataModel live, Json body) {
+  DraftPlan server(
+    core.DataModel live,
+    Json body, {
+    Set<String> collections = const {},
+  }) {
     // Only the confirmed model can determine whether a server write is legal.
     final data = patchedModel(confirmed.get('/'), body);
     final path = canonicalPointer(body['path'] as String? ?? '/');
@@ -572,7 +583,14 @@ class DraftState {
           _versions[live]?.watchers.values.expand((owners) => owners) ??
               const [],
         );
-    final invalidated = _invalidated(confirmed, server, live, path, owners);
+    final invalidated = _invalidated(
+      confirmed,
+      server,
+      live,
+      path,
+      owners,
+      collections,
+    );
     final edits = Map.of(changes);
     var rebuild = false;
     for (final entry in changes.entries) {
@@ -598,7 +616,9 @@ class DraftState {
         final Object? merged;
         try {
           for (final row in replacements) {
-            value.set('/v${row.substring(key.length)}', server.get(row));
+            final relative = '/v${row.substring(key.length)}';
+            if (!server.hasPath(row) && !value.hasPath(relative)) continue;
+            value.set(relative, server.get(row));
           }
           merged = value.get('/v');
         } on core.A2uiDataError {
@@ -623,11 +643,12 @@ class DraftState {
         rebuild = true;
       }
     }
-    // Reuse a direct patch only when no surviving edit needs a rebase.
+    // Deletion can be a no-op in the confirmed model but address a
+    // non-index key in a local-only list. Reproject surviving edits.
     Json? projected;
     if (edits.isEmpty) {
       projected = data;
-    } else if (!rebuild) {
+    } else if (!rebuild && body['value'] != null) {
       projected = patchedModel(live.get('/'), body);
     }
     return _plan(

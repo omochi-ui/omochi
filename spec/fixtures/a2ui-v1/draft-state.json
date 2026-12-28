@@ -1,5 +1,50 @@
 [
   {
+    "name": "deletion is validated against the confirmed model before rebasing local rows",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile/0/name", "value": "local" },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": null },
+        "confirmed": {},
+        "display": {"profile": [{"name": "local"}]},
+        "input": {"profile": [{"name": "local"}]},
+        "draftCount": 1
+      },
+      {
+        "server": { "path": "/profile/0", "value": null },
+        "confirmed": {},
+        "display": {},
+        "input": {},
+        "draftCount": 0
+      }
+    ]
+  },
+  {
+    "name": "deleting a missing key preserves an edited selection array",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/profile", "value": ["a"] },
+        "confirmed": {},
+        "display": {"profile": ["a"]},
+        "input": {"profile": ["a"]}
+      },
+      {
+        "server": { "path": "/profile/name", "value": null },
+        "confirmed": {},
+        "display": {"profile": ["a"]},
+        "input": {"profile": ["a"]},
+        "draftCount": 1
+      }
+    ]
+  },
+  {
     "name": "a local child at /profile/0/name yields to the first confirmed child at /profile/name",
     "initial": {},
     "steps": [

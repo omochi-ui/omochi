@@ -261,6 +261,7 @@ class HubSession extends ChangeNotifier {
     renderer.processMessages({'version': '1.0', 'createSurface': create});
     final replacement = renderer.model.getSurface(id)!;
     replacement.dataModel.set('/', data);
+    _drafts.rebind(surface.dataModel, replacement.dataModel);
     _receivedData[replacement] = _receivedData[surface];
   }
 
@@ -315,7 +316,7 @@ class HubSession extends ChangeNotifier {
       }
       var renderMessage = j;
       FormUpdate? update;
-      void Function()? commitBindings;
+      void Function(core.SurfaceModel)? commitBindings;
       GatewaySurface? scope;
       if (_native?.usesScopedSurfaces == true) {
         scope = _native!.surfaceFor(id);
@@ -415,7 +416,7 @@ class HubSession extends ChangeNotifier {
       }
       renderer.processMessages(renderMessage);
       update?.commit();
-      commitBindings?.call();
+      commitBindings?.call(renderer.model.getSurface(renderId)!);
       if (key == 'updateDataModel' || key == 'updateComponents') {
         advanceDraftVersion(
           renderer.model.getSurface(renderId)!.dataModel,
@@ -457,7 +458,8 @@ class HubSession extends ChangeNotifier {
       if (scope != null && key != 'deleteSurface') {
         if (overLimit(id)) {
           try {
-            validateExpansion(renderer.model.getSurface(renderId)!);
+            final surface = renderer.model.getSurface(renderId)!;
+            _drafts.planExpansion(id, surface)(surface);
             _overLimit.remove(id);
           } on ExpansionExceeded {
             // Keep applying updates to the detached model until it fits.

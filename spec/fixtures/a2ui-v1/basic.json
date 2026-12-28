@@ -378,7 +378,7 @@
       "metadata": "display",
       "@metadata": {
         "extensions": {
-          "sample": true
+          "sample": true, "source": {"call":"omochiMergeObjects"}, "literal": {"call":"omochiMergeObjects","args":{"objects":[]}}
         }
       },
       "@catalogId": "urn:test:catalog",
@@ -442,7 +442,7 @@
       "metadata": "display",
       "@metadata": {
         "extensions": {
-          "sample": true
+          "sample": true, "source": {"call":"omochiMergeObjects"}, "literal": {"call":"omochiMergeObjects","args":{"objects":[]}}
         }
       },
       "@catalogId": "urn:test:catalog",

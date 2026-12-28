@@ -323,7 +323,12 @@ class RuntimeTests(unittest.TestCase):
 
 
 class StaleActionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_queued_click_on_removed_button_is_stale_only_in_receive_loop(self):
+    async def test_queued_clicks_are_stale_only_in_receive_loop(self):
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                await self._stale_click(replace)
+
+    async def _stale_click(self, replace):
         state = {"calls": []}
         app = App(state, version="1.0")
 
@@ -331,11 +336,17 @@ class StaleActionTests(unittest.IsolatedAsyncioTestCase):
         async def hit(input, context):
             await context.update(lambda s: s["calls"].append(input))
 
+        @app.action("cancel", schema=schema.string())
+        async def cancel(input, context):
+            self.fail("stale click was redirected")
+
         @app.surface("main")
         def main(ui, state):
             ui.text("Ready", key="title")
             if not state["calls"]:
                 ui.button("Hit", hit.call("main"), key="go")
+            elif replace:
+                ui.button("Cancel", cancel.call("main"), key="go")
 
         @app.surface("sibling")
         def sibling(ui, state):

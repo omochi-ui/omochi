@@ -255,10 +255,20 @@ impl Reconciler {
         Ok(messages)
     }
 
-    pub(crate) fn has_component(&self, surface_id: &str, source: &str) -> Option<bool> {
-        self.surfaces
-            .get(surface_id)
-            .map(|s| s.components.contains_key(source))
+    pub(crate) fn matches_action(
+        &self,
+        surface_id: &str,
+        source: &str,
+        name: &str,
+    ) -> Option<bool> {
+        let surface = self.surfaces.get(surface_id)?;
+        Some(surface.components.get(source).is_some_and(|node| {
+            !matches!(
+                surface.catalog_id.as_str(),
+                crate::STANDARD_CATALOG | crate::v1::BASIC_V1
+            ) || node["component"] != "Button"
+                || node["action"]["event"]["name"] == name
+        }))
     }
 
     pub fn close(&mut self, surface_id: &str) -> Vec<Value> {
@@ -440,6 +450,14 @@ fn protect_inputs(
     // Rebuild this index from surviving occurrences and the two screens.
     // An editor can still own a draft after its template is hidden.
     inputs.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
+    // A standalone editor can target a row without being owned by it.
+    for path in &inputs.paths {
+        for (i, _) in path.match_indices('/').skip(1) {
+            if previous.inputs.collections.contains(&path[..i]) {
+                inputs.collections.insert(path[..i].to_owned());
+            }
+        }
+    }
     inputs.collections.extend(
         inputs
             .owners
@@ -583,119 +601,105 @@ fn protect_inputs(
                 })
         })
     };
-    let protect_owners =
-        |parents: &mut BTreeSet<String>, path: &str, source: Option<&str>| -> Result<()> {
-            for chain in inputs.owners.get(path).into_iter().flatten() {
-                // The addressed gap replaces the endpoint row. Keep outer owners.
-                let owners = if let Some(row) = source {
-                    let Some(endpoint) = chain.iter().position(|owner| owner.row == row) else {
-                        continue;
-                    };
-                    &chain[..endpoint]
-                } else {
-                    chain.as_slice()
+    let protect_owners = |inputs: &InputHistory,
+                          parents: &mut BTreeSet<String>,
+                          path: &str,
+                          source: Option<&str>|
+     -> Result<()> {
+        for chain in inputs.owners.get(path).into_iter().flatten() {
+            // The addressed gap replaces the endpoint row. Keep outer owners.
+            let owners = if let Some(row) = source {
+                let Some(endpoint) = chain.iter().position(|owner| owner.row == row) else {
+                    continue;
                 };
-                if chain.iter().any(rebound) {
-                    return Err(Error::Declaration(
-                        "replacement would rebind an input".into(),
-                    ));
-                }
-                for owner in owners {
-                    let row = &owner.row;
-                    parents.insert(row.clone());
-                    parents.extend(
-                        row.match_indices('/')
-                            .skip(1)
-                            .map(|(i, _)| row[..i].to_owned()),
-                    );
-                }
-            }
-            Ok(())
-        };
-    for (path, source) in gap_sources {
-        protect_owners(&mut parents, &path, Some(&source))?;
-    }
-    for path in candidates {
-        if !optional_equal(before.pointer(&path), after.pointer(&path)) {
-            continue;
-        }
-        parents.insert(String::new());
-        protect_owners(&mut parents, &path, None)?;
-        for (i, _) in path.match_indices('/').skip(1) {
-            let parent = &path[..i];
-            if indexed_below(&path, parent)
-                && before.pointer(parent).is_none_or(Value::is_null)
-                && after.pointer(parent).is_some_and(Value::is_object)
-            {
+                &chain[..endpoint]
+            } else {
+                chain.as_slice()
+            };
+            if chain.iter().any(rebound) {
                 return Err(Error::Declaration(
-                    "draft parent may already be an array".into(),
+                    "replacement would rebind an input".into(),
                 ));
             }
-            parents.insert(parent.to_owned());
-        }
-    }
-    inputs.prune_owners(|owner, collections| {
-        rebound(owner) || !same_record(collections, &owner.row, before, after)
-    });
-    // A client can edit a field before the server first supplies it.
-    // Hiding that field still requires leaf writes on the same record.
-    let mut keep_containers = |path: &str| {
-        for end in path
-            .match_indices('/')
-            .skip(1)
-            .map(|(i, _)| i)
-            .chain([path.len()])
-        {
-            let row = &path[..end];
-            let Some((collection, _)) = row.rsplit_once('/') else {
-                continue;
-            };
-            let old = before.pointer(collection);
-            let new = after.pointer(collection);
-            if new.is_some_and(Value::is_object)
-                && old.is_none_or(|v| v.is_object() || v.is_null())
-                && same_identity(&inputs.collections, collection, old, new)
-            {
-                if old.is_none_or(Value::is_null) && indexed_below(row, collection) {
-                    return Err(Error::Declaration(
-                        "draft parent may already be an array".into(),
-                    ));
-                }
-                parents.insert(collection.to_owned());
-            }
-            let Some(old) = old.and_then(Value::as_array) else {
-                continue;
-            };
-            if new
-                .and_then(Value::as_array)
-                .is_some_and(|new| new.len() == old.len())
-                && same_identity(
-                    &inputs.collections,
-                    row,
-                    before.pointer(row),
-                    after.pointer(row),
-                )
-            {
-                parents.insert(collection.to_owned());
-                parents.insert(row.to_owned());
+            for owner in owners {
+                let row = &owner.row;
+                parents.insert(row.clone());
+                parents.extend(
+                    row.match_indices('/')
+                        .skip(1)
+                        .map(|(i, _)| row[..i].to_owned()),
+                );
             }
         }
         Ok(())
     };
-    for path in &inputs.paths {
-        if read_parents.contains(path.as_str())
-            || submits_path(&reads, path)
-            || !optional_equal(before.pointer(path), after.pointer(path))
-            || !same_record(&inputs.collections, path, before, after)
+    for (path, source) in gap_sources {
+        protect_owners(&inputs, &mut parents, &path, Some(&source))?;
+    }
+    let protect =
+        |inputs: &InputHistory, parents: &mut BTreeSet<String>, path: &str| -> Result<()> {
+            if !optional_equal(before.pointer(path), after.pointer(path)) {
+                return Ok(());
+            }
+            parents.insert(String::new());
+            protect_owners(inputs, parents, path, None)?;
+            for (i, _) in path.match_indices('/').skip(1) {
+                let parent = &path[..i];
+                if indexed_below(path, parent)
+                    && before.pointer(parent).is_none_or(Value::is_null)
+                    && after.pointer(parent).is_some_and(Value::is_object)
+                {
+                    return Err(Error::Declaration(
+                        "draft parent may already be an array".into(),
+                    ));
+                }
+                parents.insert(parent.to_owned());
+            }
+            Ok(())
+        };
+    for path in &candidates {
+        protect(&inputs, &mut parents, path)?;
+    }
+    inputs.prune_owners(|owner, collections| {
+        rebound(owner) || !same_record(collections, &owner.row, before, after)
+    });
+    // Without a read narrowing a sparse list, keep its outer container
+    // until the last owner of the range expires.
+    for collection in inputs.ranges.keys() {
+        let ancestors = collection
+            .match_indices('/')
+            .skip(1)
+            .map(|(i, _)| &collection[..i]);
+        if !read_parents.contains(collection.as_str())
+            && !submits_path(&reads, collection)
+            && !ancestors
+                .clone()
+                .any(|parent| inputs.ranges.contains_key(parent))
+        {
+            parents.insert(collection.clone());
+            parents.extend(ancestors.map(str::to_owned));
+        }
+    }
+    // The range calculation covers provisional sparse positions. Reuse the
+    // visible field's owner and ancestor checks for all other live inputs.
+    for path in inputs.paths.difference(&candidates) {
+        if !same_record(&inputs.collections, path, before, after) {
+            continue;
+        }
+        if path
+            .match_indices('/')
+            .skip(1)
+            .map(|(i, _)| &path[..i])
+            .chain([path.as_str()])
+            .any(|row| {
+                inputs.rows.contains(row)
+                    && array_row(row)
+                        .is_some_and(|(collection, _)| inputs.ranges.contains_key(collection))
+            })
         {
             continue;
         }
-        keep_containers(path)?;
-        for chain in inputs.owners.get(path).into_iter().flatten() {
-            for owner in chain {
-                keep_containers(&owner.row)?;
-            }
-        }
+        protect(&inputs, &mut parents, path)?;
     }
     Ok(InputProtection { parents, inputs })
 }

@@ -192,9 +192,19 @@ same projection. Suppress sends while applying changes and discard stale
 asynchronous results. Before sending, check the fields read by the Action,
 including reads through a parent object, interpolation or a function argument.
 Block an incomplete edit or a value outside the current Slider range, date
-or time limits, or ChoicePicker options. Allow independent actions such as
-Cancel. When selecting again, retain only options still offered. A transport acknowledgement does
+or time limits, or ChoicePicker options. Recheck the current control even
+after the server confirms its value. Check an overlapping binding at the
+control's own path, including edits below a selection array. Keep constraints
+on a pending edit through confirmation screens until the field is rebound
+or the edit is superseded. Allow independent actions such as Cancel. When selecting again, retain only options still offered. A transport acknowledgement does
 not confirm values. Never replay Actions on reconnect.
+
+The shared [date and time cases](fixtures/a2ui-v1/datetime-limits.json)
+cover inclusive bounds. Validate the actual calendar date before comparing
+it. A date-only control uses the written calendar day and ignores time-only
+limits. A date-only bound covers the entire day. A time-only bound recurs
+daily. Interpret a bound without an offset on the editor's clock. Convert
+explicit offsets to that clock and preserve the selected offset on edits.
 
 Use decoded pointer segments. A server write wins at and below its actual
 path even for an equal value. Validate the write against the confirmed
@@ -271,7 +281,11 @@ rollback, preserving server nulls and the indices of remaining edits.
 SDKs must protect possible input paths across data-preserving screen
 changes, including intermediate screens with no form. On the same record,
 reject an ancestor replacement required by an explicit null or empty key
-if it would reset an otherwise unchanged input. Release a protected range
+if it would reset an otherwise unchanged input. This includes replacing
+an owning map row when the field itself lives elsewhere, and replacing a
+resized array while a retained row still has pending input. Hiding a
+collection preserves the meaning of its keys for standalone editors too.
+Release a protected range
 when its last owning template switches collections. Consider rows that
 local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily

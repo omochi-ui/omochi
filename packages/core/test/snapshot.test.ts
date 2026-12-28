@@ -54,6 +54,33 @@ test('rejects non-JSON models before publishing a create or update', () => {
   }
 });
 
+test('rejects non-JSON metadata and component extensions before retaining a frame', () => {
+  const snapshot = new A2uiSnapshot();
+  const createSurface = { surfaceId: 'main', catalogId: 'urn:custom' };
+  const metadata = { extensions: { counter: 1n } };
+  assert.throws(
+    () =>
+      snapshot.apply({
+        version: '1.0',
+        createSurface: { ...createSurface, metadata },
+      }),
+    /non-JSON/,
+  );
+  snapshot.apply({ version: '1.0', createSurface });
+  const update = (details: unknown) =>
+    snapshot.apply({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'main',
+        components: [{ id: 'root', component: 'Panel', details }],
+      },
+    });
+  update({ counter: 1 });
+  const before = snapshot.messages();
+  assert.throws(() => update(metadata), /non-JSON/);
+  assert.deepEqual(snapshot.messages(), before);
+});
+
 test('materializes the leaf at the per-array index limit', () => {
   const snapshot = new A2uiSnapshot();
   snapshot.apply(fixture.messages[0]!);

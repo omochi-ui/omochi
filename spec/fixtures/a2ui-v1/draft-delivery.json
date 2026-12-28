@@ -9,6 +9,14 @@
       "patches": [["/inputs/id", null]]
     },
     {
+      "source": "externalLabel", "loading": 2,
+      "before": { "labels": { "ja": "Name", "id": "A" } },
+      "error": "unrepresentable data patch",
+      "unsafeVia": { "labels": { "ja": "Name", "id": "B", "optional": null } },
+      "retry": { "labels": { "ja": "Name", "id": "B" } },
+      "patches": [["/labels/id", "B"]]
+    },
+    {
       "source": "labels", "loading": 0,
       "before": { "labels": { "ja": "氏名", "id": "A" } },
       "retry": { "labels": { "ja": "氏名", "id": "B" } },
@@ -97,9 +105,39 @@
       }]]
     },
     {
+      "source": "twoGaps", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": {
+        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }]
+      } },
+      "retry": { "profile": { "rows": [], "status": "ok" } },
+      "patches": [["/profile/status", "ok"]]
+    },
+    {
+      "source": "edit a sibling column", "loading": 1,
+      "before": { "rows": [{ "name": "Amy" }, { "name": "Bob" }] },
+      "error": "replacement would reset an input",
+      "unsafeVia": { "rows": [{ "name": "Amy" }] },
+      "via": { "rows": [{ "name": "Ann" }] },
+      "loadingPatches": [["/rows", [{ "name": "Ann" }]]],
+      "retry": { "rows": [{ "name": "Ann" }] }, "patches": []
+    },
+    {
+      "source": "owned", "loading": 2,
+      "before": { "profile": { "selection": "" }, "rows": { "x": { "id": "A" } } },
+      "error": "unrepresentable data patch",
+      "unsafeVia": { "profile": { "selection": "" }, "rows": { "x": { "id": "A", "optional": null } } },
+      "via": { "profile": { "selection": "" }, "rows": { "x": { "id": "A", "optional": "safe" } } },
+      "retry": { "profile": { "selection": "" }, "rows": { "x": { "id": "A", "optional": "safe" } } },
+      "patches": []
+    },
+    {
       "source": "edit a sibling column",
       "loading": 1,
       "before": { "rows": [{ "name": "Amy", "score": 1 }] },
+      "error": "replacement would reset an input",
+      "unsafeVia": { "rows": [{ "name": "Amy", "score": 2 }, { "name": "Bob" }] },
       "via": { "rows": [{ "name": "Amy", "score": 2 }] },
       "loadingPatches": [["/rows/0/score", 2]],
       "retry": { "rows": [{ "name": "Amy", "score": 2 }] },
@@ -1292,6 +1330,19 @@
     }
   ],
   "views": {
+    "externalLabel": {
+      "root": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "/labels/ja" } } },
+          { "key": "list", "component": "List", "props": {}, "slots": [
+            { "kind": "template", "path": "/children", "dataPath": "/labels", "nodes": [
+              { "key": "label", "component": "Text", "props": { "text": { "path": "." } } }
+            ] }
+          ] }
+        ] }]
+      }
+    },
     "labels": {
       "root": {
         "key": "root", "component": "List", "props": {},
