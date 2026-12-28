@@ -2,7 +2,6 @@ import { draftsFor } from './drafts.js';
 import {
   jsonBytes,
   parseSurfaceMessage,
-  validateReplayDepth,
   type ClientMessage,
   type RenderBudget,
 } from '@omochi-ui/core/browser';
@@ -215,7 +214,6 @@ export function createA2uiRenderer(options: A2uiRendererOptions) {
             parseSurfaceMessage(message);
             if ('createSurface' in message) {
               const { dataModel } = message.createSurface;
-              validateReplayDepth(dataModel);
               // With a budget, applyDirectCreate validates the whole message.
               if (
                 options.restrictDataKeys &&
