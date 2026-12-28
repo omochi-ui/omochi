@@ -502,13 +502,22 @@ def _protect_inputs(
         )
     )
 
+    def covered_by_range(path: str) -> bool:
+        # A confirmed outer row can contain its own sparse collection.
+        return any(
+            row in inputs.rows
+            and (position := _array_row(row)) is not None
+            and position[0] in inputs.ranges
+            for row in _ancestors(path) | {path}
+        )
+
     # A screen without a read of the sparse list cannot narrow the set of
     # possible gap edits. Keep its container until the last owner expires.
     for collection in inputs.ranges:
         if (
             collection not in read_parents
             and not _submits_path(reads, collection)
-            and inputs.ranges.keys().isdisjoint(_ancestors(collection))
+            and not covered_by_range(collection)
         ):
             parents.add(collection)
             parents.update(_ancestors(collection))
@@ -518,12 +527,7 @@ def _protect_inputs(
     for path in inputs.paths - protected:
         if not inputs.same_record(path, previous.data, data):
             continue
-        if any(
-            row in inputs.rows
-            and (position := _array_row(row))
-            and position[0] in inputs.ranges
-            for row in _ancestors(path) | {path}
-        ):
+        if covered_by_range(path):
             continue
         protect(path)
     return _InputProtection(parents, inputs)

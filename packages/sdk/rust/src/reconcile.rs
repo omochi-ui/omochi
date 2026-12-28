@@ -706,6 +706,18 @@ fn protect_inputs(
     inputs.prune_owners(|owner, collections| {
         rebound(owner) || !same_record(collections, &owner.row, before, after)
     });
+    // A confirmed outer row can contain its own sparse collection.
+    let covered_by_range = |path: &str| {
+        path.match_indices('/')
+            .skip(1)
+            .map(|(i, _)| &path[..i])
+            .chain([path])
+            .any(|row| {
+                inputs.rows.contains(row)
+                    && array_row(row)
+                        .is_some_and(|(collection, _)| inputs.ranges.contains_key(collection))
+            })
+    };
     // Without a read narrowing a sparse list, keep its outer container
     // until the last owner of the range expires.
     for collection in inputs.ranges.keys() {
@@ -715,9 +727,7 @@ fn protect_inputs(
             .map(|(i, _)| &collection[..i]);
         if !read_parents.contains(collection.as_str())
             && !submits_path(&reads, collection)
-            && !ancestors
-                .clone()
-                .any(|parent| inputs.ranges.contains_key(parent))
+            && !covered_by_range(collection)
         {
             parents.insert(collection.clone());
             parents.extend(ancestors.map(str::to_owned));
@@ -729,17 +739,7 @@ fn protect_inputs(
         if !same_record(&inputs.collections, path, before, after) {
             continue;
         }
-        if path
-            .match_indices('/')
-            .skip(1)
-            .map(|(i, _)| &path[..i])
-            .chain([path.as_str()])
-            .any(|row| {
-                inputs.rows.contains(row)
-                    && array_row(row)
-                        .is_some_and(|(collection, _)| inputs.ranges.contains_key(collection))
-            })
-        {
+        if covered_by_range(path) {
             continue;
         }
         protect(&inputs, &mut parents, path)?;
