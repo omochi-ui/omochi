@@ -115,6 +115,14 @@
       "patches": [["/profile/status", "ok"]]
     },
     {
+      "source": "twoGaps", "loading": 1,
+      "before": { "profile": { "rows": [{ "items": [] }] } },
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [{ "items": [null, null, null, { "sku": "X", "name": "X" }] }] } },
+      "retry": { "profile": { "rows": [{ "items": [], "status": "ok" }] } },
+      "patches": [["/profile/rows/0/status", "ok"]]
+    },
+    {
       "source": "edit a sibling column", "loading": 1,
       "before": { "rows": [{ "name": "Amy" }, { "name": "Bob" }] },
       "error": "replacement would reset an input",

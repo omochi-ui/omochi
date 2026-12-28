@@ -545,6 +545,15 @@ function protectInputs(
     (owner) =>
       rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
   );
+  // Only provisional outer rows are represented by an enclosing range.
+  // A confirmed row can contain an independent sparse collection.
+  function coveredByRange(path: string) {
+    return [...ancestorsOf(path), path].some((row) => {
+      if (!inputs.rows.has(row)) return false;
+      const position = arrayRow(row);
+      return position && inputs.ranges.has(position.collection);
+    });
+  }
   // Without a read narrowing the sparse list to specific positions, its
   // surviving ranges still need their outer container.
   for (const collection of inputs.ranges.keys()) {
@@ -552,7 +561,7 @@ function protectInputs(
     if (
       !readParents.has(collection) &&
       !submitsPath(reads, collection) &&
-      !ancestors.some((parent) => inputs.ranges.has(parent))
+      !coveredByRange(collection)
     ) {
       parents.add(collection);
       for (const parent of ancestors) parents.add(parent);
@@ -567,14 +576,7 @@ function protectInputs(
       !sameRecord(inputs, path, previous.data, data)
     )
       continue;
-    if (
-      [...ancestorsOf(path), path].some((row) => {
-        if (!inputs.rows.has(row)) return false;
-        const position = arrayRow(row);
-        return position && inputs.ranges.has(position.collection);
-      })
-    )
-      continue;
+    if (coveredByRange(path)) continue;
     protect(path);
   }
   return { parents, inputs };
