@@ -757,6 +757,12 @@ fn draft_delivery() {
     ))
     .unwrap();
     let source = |name: &str| sources.iter().find(|v| v["name"] == name).unwrap();
+    let reject = |error: omochi_ui::Error, c: &Value| {
+        let omochi_ui::Error::Declaration(reason) = error else {
+            panic!("unexpected error for {c}: {error}");
+        };
+        assert_eq!(reason, c["error"], "{c}");
+    };
     let patches = |messages: Vec<Value>| {
         messages
             .into_iter()
@@ -783,7 +789,7 @@ fn draft_delivery() {
                 let mut rejected = previous.clone();
                 rejected.root = root.clone();
                 rejected.data = data.clone();
-                assert!(r.render(rejected).is_err(), "{c}");
+                reject(r.render(rejected).unwrap_err(), c);
                 assert!(r.render(previous.clone()).unwrap().is_empty());
             }
             previous.root = root;
@@ -808,15 +814,7 @@ fn draft_delivery() {
                 rejected.root = draft_view(root);
             }
             rejected.data = bad.clone();
-            let error = r.render(rejected).unwrap_err();
-            if c.get("unsafeRoot").is_some() {
-                assert!(
-                    error
-                        .to_string()
-                        .contains("replacement would rebind an input"),
-                    "{c}: {error}"
-                );
-            }
+            reject(r.render(rejected).unwrap_err(), c);
             assert!(r.render(previous).unwrap().is_empty());
         }
         confirm.data = c["retry"].as_object().unwrap().clone();
@@ -835,7 +833,7 @@ fn draft_delivery() {
         let mut update = edits.clone();
         update.data.insert("rows".into(), c["after"].clone());
         if c["patches"].is_null() {
-            assert!(r.render(update).is_err(), "{c}");
+            reject(r.render(update).unwrap_err(), c);
             assert!(r.render(edits).unwrap().is_empty());
         } else {
             assert_eq!(

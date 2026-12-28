@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { A2uiSnapshot } from '@omochi-ui/core';
-import { Reconciler } from '@omochi-ui/sdk';
+import { DeclarationError, Reconciler } from '@omochi-ui/sdk';
 import { chromium } from './cdp.mjs';
 
 const fixture = (name) =>
@@ -368,7 +368,12 @@ try {
       component: 'Text',
       props: { text: 'Loading' },
     };
-    if (c.unsafeVia) assert.throws(() => show(loading, c.unsafeVia));
+    if (c.unsafeVia)
+      assert.throws(
+        () => rec.render({ ...declaration, root: loading, data: c.unsafeVia }),
+        (error) =>
+          error instanceof DeclarationError && error.message === c.error,
+      );
     show(loading, c.via);
     await waitFor("document.body.innerText.includes('Loading')");
     show(views[profile.afterRoot], c.retry);

@@ -933,6 +933,11 @@ class WireTests(unittest.TestCase):
         cases = fixture("draft-delivery")
         sources = {c.get("name"): c for c in fixture("data-model")}
 
+        def reject(r: Reconciler, declaration: Declaration, reason: str) -> None:
+            with self.assertRaises(DeclarationError) as caught:
+                r.render(declaration)
+            self.assertEqual(str(caught.exception), reason)
+
         def patches(messages: list[dict[str, Any]]) -> list[list[Any]]:
             return [
                 [p["path"], p["value"]]
@@ -958,8 +963,7 @@ class WireTests(unittest.TestCase):
                         data=c.get("via", c["before"]),
                     )
                     if "unsafeVia" in c:
-                        with self.assertRaises(DeclarationError):
-                            r.render(replace(loading, data=c["unsafeVia"]))
+                        reject(r, replace(loading, data=c["unsafeVia"]), c["error"])
                         self.assertEqual(r.render(previous), [])
                     previous = loading
                     middle = patches(r.render(previous))
@@ -975,13 +979,11 @@ class WireTests(unittest.TestCase):
                     unsafe_root = (
                         node(c["unsafeRoot"]) if "unsafeRoot" in c else confirm.root
                     )
-                    message = (
-                        "replacement would rebind an input"
-                        if "unsafeRoot" in c
-                        else "."
+                    reject(
+                        r,
+                        replace(confirm, root=unsafe_root, data=c["unsafe"]),
+                        c["error"],
                     )
-                    with self.assertRaisesRegex(DeclarationError, message):
-                        r.render(replace(confirm, root=unsafe_root, data=c["unsafe"]))
                     self.assertEqual(r.render(previous), [])
                 self.assertEqual(
                     patches(r.render(replace(confirm, data=c["retry"]))), c["patches"]
@@ -999,8 +1001,7 @@ class WireTests(unittest.TestCase):
                 r.render(edits)
                 updated = replace(edits, data={"rows": c["after"]})
                 if c["patches"] is None:
-                    with self.assertRaises(DeclarationError):
-                        r.render(updated)
+                    reject(r, updated, c["error"])
                     self.assertEqual(r.render(edits), [])
                 else:
                     self.assertEqual(patches(r.render(updated)), c["patches"])

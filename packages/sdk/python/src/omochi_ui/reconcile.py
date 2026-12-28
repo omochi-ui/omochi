@@ -495,27 +495,20 @@ def _protect_inputs(
         )
     )
 
-    # Hidden inputs do not forbid a record change. An unchanged server
-    # field still needs its object ancestors, even on a loading screen.
+    # A client can edit a field before the server first supplies it.
+    # Hiding that field still requires leaf writes on the same record.
     def keep_containers(path: str) -> None:
-        existing = _lookup(previous.data, path) is not ...
         for row in (*_ancestors(path), path):
             collection = row.rpartition("/")[0]
             old = _lookup(previous.data, collection)
             new = _lookup(data, collection)
             if (
                 isinstance(new, dict)
+                and (isinstance(old, dict) or old in (..., None))
                 and inputs.same_identity(collection, old, new)
-                and (
-                    (existing and isinstance(old, dict))
-                    or (
-                        old in (..., None)
-                        and not _indexed_below(row, collection)
-                        and not _requires_replacement({}, new)
-                        and any(not _is_array_index(key) for key in new)
-                    )
-                )
             ):
+                if old in (..., None) and _indexed_below(row, collection):
+                    raise DeclarationError("draft parent may already be an array")
                 parents.add(collection)
             if not isinstance(old, (list, tuple)):
                 continue

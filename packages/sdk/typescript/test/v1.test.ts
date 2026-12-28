@@ -1097,6 +1097,8 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  const rejects = (reason: string) => (error: unknown) =>
+    error instanceof DeclarationError && error.message === reason;
   const data = fixture('data-model');
   const source = (name: string) =>
     data.find((item: { name: string }) => item.name === name);
@@ -1125,7 +1127,8 @@ test('drafts survive loading screens and each intermediate row update', () => {
       if (c.unsafeVia) {
         assert.throws(
           () => r.render({ ...loading, data: c.unsafeVia }),
-          DeclarationError,
+          rejects(c.error),
+          c.source,
         );
         assert.deepEqual(r.render(previous), []);
       }
@@ -1145,7 +1148,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
             root: c.unsafeRoot ?? afterRoot,
             data: c.unsafe,
           }),
-        c.unsafeRoot ? /replacement would rebind an input/ : /./,
+        rejects(c.error),
         c.source,
       );
       assert.deepEqual(r.render(previous), []);
@@ -1166,7 +1169,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
       });
     render(c.before);
     if (c.patches === null) {
-      assert.throws(() => render(c.after));
+      assert.throws(() => render(c.after), rejects(c.error));
       assert.deepEqual(render(c.before), []);
     } else assert.deepEqual(patches(render(c.after)), c.patches);
   }
