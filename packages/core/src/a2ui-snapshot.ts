@@ -425,7 +425,7 @@ const basicFields = new Map<string, { required: string[]; optional: string[] }>(
     },
   }),
 );
-const basicCatalog =
+export const basicCatalog =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 // A binding or call may supply the value at render time. Only literals
 // can be checked against the consuming Dynamic* type before publication.

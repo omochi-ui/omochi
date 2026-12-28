@@ -175,10 +175,20 @@ impl Reconciler {
         Ok(messages)
     }
 
-    pub(crate) fn has_component(&self, surface_id: &str, source: &str) -> Option<bool> {
-        self.surfaces
-            .get(surface_id)
-            .map(|s| s.components.contains_key(source))
+    pub(crate) fn matches_action(
+        &self,
+        surface_id: &str,
+        source: &str,
+        name: &str,
+    ) -> Option<bool> {
+        let surface = self.surfaces.get(surface_id)?;
+        Some(surface.components.get(source).is_some_and(|node| {
+            !matches!(
+                surface.catalog_id.as_str(),
+                crate::STANDARD_CATALOG | crate::v1::BASIC_V1
+            ) || node["component"] != "Button"
+                || node["action"]["event"]["name"] == name
+        }))
     }
 
     pub fn close(&mut self, surface_id: &str) -> Vec<Value> {
