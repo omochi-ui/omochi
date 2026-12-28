@@ -11,6 +11,7 @@ from .v1 import (
     _STRING_CALLS,
     _VALIDATION_CALLS,
     BASIC_V1,
+    _invalid_merge,
     _merge_path,
     _non_condition_call,
     _valid_pattern,
@@ -49,6 +50,8 @@ def _basic_expression(value: Any, expected: str) -> bool:
         return expected == "string"
     if name in _VALIDATION_CALLS or name in ("and", "or", "not"):
         return expected == "boolean"
+    if name == "omochiMergeObjects":
+        return expected == "boolean" and not _non_condition_call(value)
     return name != "openUrl"
 
 
@@ -147,7 +150,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
                 return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
             return keys == {"url"} and _basic_expression(url, "string")
         case "omochiMergeObjects":
-            return keys == {"objects"} and isinstance(args["objects"], (list, tuple))
+            return keys == {"objects"} and not _invalid_merge(args)
         case "and" | "or":
             values = args.get("values")
             return (

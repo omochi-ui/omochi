@@ -258,6 +258,9 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
             Some(name) if validation_call(name) || matches!(name, "not" | "and" | "or") => {
                 expected == "boolean"
             }
+            Some("omochiMergeObjects") => {
+                expected == "boolean" && !non_condition_call(value, false)
+            }
             Some("openUrl") => false,
             _ => true,
         }
@@ -339,7 +342,9 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                         !url.is_empty() && !url.contains(space)
                     }))
         }
-        "omochiMergeObjects" => only(&["objects"]) && args["objects"].is_array(),
+        "omochiMergeObjects" => {
+            only(&["objects"]) && !invalid_merge(args, false, false, &HashSet::new(), |_, _| false)
+        }
         "and" | "or" => {
             only(&["values"])
                 && args["values"]
@@ -719,7 +724,20 @@ fn invalid_condition(
             .as_str()
             .is_some_and(non_condition_scalar);
     }
-    let mut pending = vec![condition];
+    invalid_merge(&condition["args"], true, at_root, collections, together)
+}
+
+fn invalid_merge(
+    args: &Value,
+    validation: bool,
+    at_root: bool,
+    collections: &HashSet<Vec<String>>,
+    together: impl Fn(&[String], &[String]) -> bool,
+) -> bool {
+    let Some(parts) = args["objects"].as_array() else {
+        return true;
+    };
+    let mut pending: Vec<_> = parts.iter().collect();
     let mut keys = HashSet::new();
     // Repeated paths must be empty, and a boolean cannot also be an operand.
     let mut paths = HashMap::new();
@@ -756,12 +774,13 @@ fn invalid_condition(
                     } else {
                         wire
                     };
-                    if key == "valid" {
+                    if validation && key == "valid" {
                         valid = value["@path"]
                             .as_str()
                             .map(|path| merge_path(path, at_root));
                     }
-                    if !keys.insert(key) || (key == "valid" && !can_be_boolean(value)) {
+                    if !keys.insert(key) || (validation && key == "valid" && !can_be_boolean(value))
+                    {
                         return true;
                     }
                 }
@@ -773,8 +792,8 @@ fn invalid_condition(
     }
     // Every operand is resolved recursively, including call arguments.
     let mut reads = HashSet::new();
-    let mut objects = HashSet::new();
-    pending.push(condition);
+    let mut objects: HashSet<_> = paths.keys().cloned().collect();
+    pending.push(&args["objects"]);
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(object) => {
@@ -828,7 +847,8 @@ fn invalid_condition(
             if let Some(count) = paths.get(parent) {
                 let key = source[i].as_str();
                 if *count > 1
-                    || (key == "valid"
+                    || (validation
+                        && key == "valid"
                         && (collection || objects.contains(source) || source.len() > i + 1))
                     || keys.contains(key)
                     || forced.get(key).is_some_and(|seen| *seen != parent)
@@ -851,7 +871,7 @@ fn invalid_condition(
             }
         }
     }
-    !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
+    validation && !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {

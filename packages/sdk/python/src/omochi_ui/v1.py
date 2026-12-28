@@ -456,8 +456,29 @@ def _non_condition_call(
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
 
+    return _invalid_merge(
+        condition.get("args"),
+        validation=True,
+        at_root=at_root,
+        collections=collections,
+        together=together,
+    )
+
+
+def _invalid_merge(
+    args: Any,
+    *,
+    validation: bool = False,
+    at_root: bool = False,
+    collections: Collection[tuple[str, ...]] = (),
+    together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
+) -> bool:
+    # Each nested merge owns its keys. Only the check result needs valid.
+    if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
+        return True
     # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-    pending: list[Any] = [condition]
+    pending: list[Any] = list(args["objects"])
+    operands = args["objects"]
     keys: set[str] = set()
     # Repeated paths must be empty, and a boolean cannot also be an operand.
     paths: Counter[tuple[str, ...]] = Counter()
@@ -486,10 +507,13 @@ def _non_condition_call(
         else:
             for wire, value in item.items():
                 key = wire[1:] if wire.startswith("@@") else wire
-                if key in keys or (key == "valid" and not _can_be_boolean(value)):
+                if key in keys or (
+                    validation and key == "valid" and not _can_be_boolean(value)
+                ):
                     return True
                 if (
-                    key == "valid"
+                    validation
+                    and key == "valid"
                     and isinstance(value, dict)
                     and isinstance(path := value.get("@path"), str)
                 ):
@@ -500,7 +524,7 @@ def _non_condition_call(
     # Every operand is resolved recursively, including call arguments.
     reads: set[tuple[str, ...]] = set()
     objects = set(paths)
-    pending.append(condition)
+    pending.append(operands)
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
@@ -546,7 +570,8 @@ def _non_condition_call(
             if (
                 paths[parent] > 1
                 or (
-                    key == "valid"
+                    validation
+                    and key == "valid"
                     and (collection or source in objects or len(source) > i + 1)
                 )
                 or key in keys
@@ -564,7 +589,9 @@ def _non_condition_call(
             ):
                 return True
             providers[source] = parent
-    return not extension and "valid" not in keys and 1 not in paths.values()
+    return (
+        validation and not extension and "valid" not in keys and 1 not in paths.values()
+    )
 
 
 def properties(

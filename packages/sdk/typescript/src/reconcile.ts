@@ -1,3 +1,4 @@
+import { validateReplayDepth } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
@@ -99,6 +100,17 @@ export class Reconciler {
     const surfaceId = declaration.surfaceId;
     assertDeclarationSurfaceId(surfaceId);
     const wire = new SurfaceWire(surfaceId, this.version);
+    // Check before cloning or comparing. An object such as a Date can compare
+    // equal to an empty record and otherwise advance the delivery history.
+    if (this.version === '1.0') {
+      try {
+        validateReplayDepth(declaration.data);
+        for (const local of Object.values(declaration.locals))
+          validateReplayDepth(local.initial, 5);
+      } catch (cause) {
+        throw new DeclarationError(String(cause));
+      }
+    }
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
       Object.entries(declaration.locals).map(([key, local]) => [

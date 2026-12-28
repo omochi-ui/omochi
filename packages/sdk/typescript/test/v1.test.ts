@@ -536,6 +536,20 @@ test('validate cycles after overlaying the full Basic batch', () => {
   });
 });
 
+test('non-JSON values do not advance initial or incremental delivery', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const render = (a: unknown) => r.render({ ...declaration, data: { a } });
+  const invalid = () => render(new Date('2026-01-01'));
+  assert.throws(invalid, /non-JSON/);
+  const snapshot = new A2uiSnapshot();
+  const initial = render({});
+  assert.equal(initial.length, 3);
+  for (const message of initial) snapshot.apply(message);
+  assert.throws(invalid, /non-JSON/);
+  assert.deepEqual(render({}), []);
+});
+
 test('non-finite data never commits a local reset or its replay', () => {
   const { declaration } = fixture('basic');
   const r = new Reconciler([], '1.0');
