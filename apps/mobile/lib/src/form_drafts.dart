@@ -553,19 +553,14 @@ class FormDrafts {
   ) {
     for (final entry in bindings.editors.entries) {
       final target = entry.key;
-      if (!overlappingDraftPaths(path, target) || !model.hasPath(target)) {
-        continue;
-      }
+      if (!overlappingDraftPaths(path, target)) continue;
+      // Required checks handle presence separately from the value constraints.
+      final value = model.get(target);
+      if (value == null) continue;
       for (final editor in entry.value) {
         final component = surface.componentsModel.get(editor.component);
         if (component == null) continue;
-        if (!_validEditor(
-          surface,
-          model,
-          component,
-          editor.base,
-          model.get(target),
-        )) {
+        if (!_validEditor(surface, model, component, editor.base, value)) {
           return false;
         }
       }

@@ -2839,6 +2839,25 @@ void _ownershipTests() {
     }
   });
 
+  for (final present in [true, false]) {
+    testWidgets('optional slider allows a parent read (present=$present)', (
+      tester,
+    ) async {
+      control(0, {'component': 'Slider', 'max': 100});
+      component('save')['action']['event']['context']['input'] = {'@path': '/'};
+      if (present) {
+        data['selection'] = null;
+      } else {
+        data.remove('selection');
+      }
+      await mount(tester);
+      await save(tester);
+      final input = saved()['input'] as Map;
+      expect(input.containsKey('selection'), present);
+      expect(input['selection'], isNull);
+    });
+  }
+
   testWidgets('a slider bound change also blocks a whole-form read', (
     tester,
   ) async {
