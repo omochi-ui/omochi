@@ -10,7 +10,7 @@ from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
 from .snapshot import _clone, _is_array_index
-from .v1 import BASIC_V1, IndexScope
+from .v1 import IndexScope
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -742,7 +742,7 @@ class Reconciler:
             return False
         if (
             event_name is not None
-            and surface.catalog_id in (STANDARD_CATALOG, BASIC_V1)
+            and surface.catalog_id == STANDARD_CATALOG
             and node["component"] == "Button"
         ):
             return bool(node["action"].get("event", {}).get("name") == event_name)

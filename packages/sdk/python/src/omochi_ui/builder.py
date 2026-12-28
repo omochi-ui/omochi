@@ -682,9 +682,7 @@ class UI:
         # Walk the layout iteratively. The depth of a property's JSON is
         # independent of how many slots surround its component.
         scope = v1.IndexScope()
-        catalog = (
-            v1.BASIC_V1 if self.catalog.id == STANDARD_CATALOG else self.catalog.id
-        )
+        catalog = self.catalog.id
 
         def copy_node(node: Node) -> Node:
             # Preserve provenance until the last read, then detach all

@@ -263,10 +263,8 @@ impl Reconciler {
     ) -> Option<bool> {
         let surface = self.surfaces.get(surface_id)?;
         Some(surface.components.get(source).is_some_and(|node| {
-            !matches!(
-                surface.catalog_id.as_str(),
-                crate::STANDARD_CATALOG | crate::v1::BASIC_V1
-            ) || node["component"] != "Button"
+            surface.catalog_id != crate::STANDARD_CATALOG
+                || node["component"] != "Button"
                 || node["action"]["event"]["name"] == name
         }))
     }

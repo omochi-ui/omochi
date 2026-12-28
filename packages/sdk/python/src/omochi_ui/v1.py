@@ -740,7 +740,7 @@ def properties(
             return {k: encode(field_path(path, k), v) for k, v in value.items()}
         return value
 
-    # Builders also support legacy components. Only inspect expression sites here.
+    # Infer requirements at expression sites before wire validation.
     if capabilities_only:
         for name, value in props.items():
             encode(segment(name), value)

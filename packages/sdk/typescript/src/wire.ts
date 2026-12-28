@@ -1,4 +1,5 @@
 import {
+  REPLAY_BODY_DEPTH,
   validateReplayDepth,
   validateCatalog,
   validateBasicTree,
@@ -56,7 +57,7 @@ export class SurfaceWire {
       try {
         validateReplayDepth(
           value ?? null,
-          3 + (path === '/' ? 0 : parts.length),
+          REPLAY_BODY_DEPTH + (path === '/' ? 0 : parts.length),
         );
       } catch (cause) {
         throw new DeclarationError(
@@ -158,7 +159,7 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
     if (result.has(id))
       throw new DeclarationError('duplicate component key ' + node.key);
     try {
-      validateReplayDepth(value, 4);
+      validateReplayDepth(value, REPLAY_BODY_DEPTH + 1);
       validateCatalog(value, catalogId);
     } catch (cause) {
       throw new DeclarationError(String(cause));

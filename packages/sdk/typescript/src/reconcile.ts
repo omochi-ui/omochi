@@ -1,4 +1,8 @@
-import { isArrayIndex, validateReplayDepth } from '@omochi-ui/core/browser';
+import {
+  isArrayIndex,
+  REPLAY_BODY_DEPTH,
+  validateReplayDepth,
+} from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
@@ -7,7 +11,7 @@ import {
 } from './errors.js';
 import { orderRows, rowId } from './row-order.js';
 import { BASIC_V1, type IndexScope } from './v1.js';
-import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import type { WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
 import type {
   A2UIMessage,
@@ -751,14 +755,12 @@ export class Reconciler {
     const wire = new SurfaceWire(surfaceId, this.version);
     // Check before cloning or comparing. An object such as a Date can compare
     // equal to an empty record and otherwise advance the delivery history.
-    if (this.version === '1.0') {
-      try {
-        validateReplayDepth(declaration.data);
-        for (const local of Object.values(declaration.locals))
-          validateReplayDepth(local.initial, 5);
-      } catch (cause) {
-        throw new DeclarationError(String(cause));
-      }
+    try {
+      validateReplayDepth(declaration.data);
+      for (const local of Object.values(declaration.locals))
+        validateReplayDepth(local.initial, REPLAY_BODY_DEPTH + 2);
+    } catch (cause) {
+      throw new DeclarationError(String(cause));
     }
     const initialData: JsonObject = clone(declaration.data);
     initialData.$local = Object.fromEntries(
@@ -798,10 +800,7 @@ export class Reconciler {
         wire.data('/', initialData),
       );
     } else {
-      if (
-        this.version === '1.0' &&
-        !equal(previous.data[''], declaration.data[''])
-      )
+      if (!equal(previous.data[''], declaration.data['']))
         throw new DeclarationError('cannot patch the empty root key');
       const changed = [...components]
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
@@ -870,7 +869,7 @@ export class Reconciler {
     if (
       eventName === undefined ||
       node.component !== 'Button' ||
-      ![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)
+      surface.catalogId !== BASIC_V1
     )
       return true;
     const action = node.action as { event?: { name: string } } | undefined;

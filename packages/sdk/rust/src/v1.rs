@@ -375,14 +375,8 @@ fn encode(
     }
     Ok(())
 }
-// Walk only the encoder's expression sites, without imposing 1.0 validation
-// on builders that can also produce legacy declarations.
+// Infer requirements at the encoder's expression sites before wire validation.
 pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
-    let catalog = if catalog == crate::STANDARD_CATALOG {
-        BASIC_V1
-    } else {
-        catalog
-    };
     let mut scope = IndexScope {
         capabilities_only: true,
         ..Default::default()

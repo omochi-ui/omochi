@@ -3,7 +3,7 @@ import {
   isNonConditionCall,
   validCheckPattern,
 } from '@omochi-ui/core/browser';
-import { BASIC_CATALOG, type WireSites } from './catalog.js';
+import type { WireSites } from './catalog.js';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue, NodeIR } from './types.js';
 
@@ -278,8 +278,7 @@ function validateCheckCall(
     scope.rejectsRootCheck = true;
 }
 
-// The builder is version independent. Visit the very same expression sites as
-// the encoder without imposing 1.0 validation on a legacy declaration.
+// Infer requirements at the encoder's expression sites before wire validation.
 export function usesObjectMerge(
   node: NodeIR,
   catalog: string,
@@ -294,14 +293,7 @@ export function usesObjectMerge(
   const pending = [node];
   while (pending.length) {
     const current = pending.pop()!;
-    properties(
-      current.props,
-      current.component,
-      catalog === BASIC_CATALOG.id ? BASIC_V1 : catalog,
-      scope,
-      sites,
-      true,
-    );
+    properties(current.props, current.component, catalog, scope, sites, true);
     if (scope.needsMerge) return true;
     for (const slot of current.slots ?? []) pending.push(...slot.nodes);
   }
