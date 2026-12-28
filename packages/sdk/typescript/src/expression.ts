@@ -129,7 +129,6 @@ export function mergeObjects<P extends readonly object[]>(
 // plain path. Subsequent changes to a caller's options cannot bypass this.
 export function snapshotRoot(root: NodeIR, owner: object) {
   const ancestors = new Set<object>();
-  const requiredCapabilities = new Set<string>();
   function copy(value: unknown): unknown {
     if (!value || typeof value !== 'object') return value;
     // Encode the merge before copying its fields. encodeInput retains each
@@ -147,15 +146,10 @@ export function snapshotRoot(root: NodeIR, owner: object) {
       const result = Object.fromEntries(
         Object.entries(value).map(([key, item]) => [key, copy(item)]),
       );
-      if (result.call === 'omochiMergeObjects')
-        requiredCapabilities.add(MERGE_OBJECTS_CAPABILITY);
       return result;
     } finally {
       ancestors.delete(value);
     }
   }
-  return {
-    root: copy(root) as NodeIR,
-    requiredCapabilities: [...requiredCapabilities].sort(),
-  };
+  return copy(root) as NodeIR;
 }

@@ -42,18 +42,19 @@ fn has_void_call(value: &Value, catalog: &str, action: bool) -> bool {
     }
 }
 
-fn expression(value: &Value) -> Value {
+fn expression(value: &Value, scope: &mut IndexScope) -> Value {
     match value {
-        Value::Array(items) => Value::Array(items.iter().map(expression).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(|v| expression(v, scope)).collect()),
         Value::Object(obj) if obj.len() == 1 && value["path"].is_string() => {
             json!({"@path":value["path"]})
         }
         Value::Object(obj) if is_call(obj) => {
+            scope.needs_merge |= value["call"] == "omochiMergeObjects";
             let mut result = json!({"@call":value["call"]});
             if let Some(args) = value["args"].as_object() {
                 result["args"] = Value::Object(
                     args.iter()
-                        .map(|(k, v)| (k.clone(), expression(v)))
+                        .map(|(k, v)| (k.clone(), expression(v, scope)))
                         .collect(),
                 );
             }
@@ -71,7 +72,7 @@ fn expression(value: &Value) -> Value {
                         } else {
                             k.clone()
                         },
-                        expression(v),
+                        expression(v, scope),
                     )
                 })
                 .collect(),
@@ -83,6 +84,7 @@ fn expression(value: &Value) -> Value {
 #[derive(Default)]
 pub(crate) struct IndexScope {
     pub(crate) needs_merge: bool,
+    capabilities_only: bool,
     uses_index: bool,
     rejects_root_check: bool,
     children: Vec<String>,
@@ -93,7 +95,6 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
     match value {
         Value::Object(o) => {
             if let Some(call) = value["@call"].as_str() {
-                scope.needs_merge |= call == "omochiMergeObjects";
                 if o.get("catalogId").is_some_and(|v| v != catalog) {
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
@@ -130,6 +131,9 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
 }
 
 fn child(value: &mut Value, scope: &mut IndexScope, template: bool) -> Result<()> {
+    if scope.capabilities_only {
+        return Ok(());
+    }
     if let Some(id) = value.as_str() {
         if id.is_empty() {
             return Err(Error::Declaration("invalid component key".into()));
@@ -175,11 +179,13 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                if has_void_call(argument, catalog, false) {
+                if !scope.capabilities_only && has_void_call(argument, catalog, false) {
                     return Err(Error::Declaration("void call in action context".into()));
                 }
-                *argument = expression(argument);
-                validate_calls(argument, catalog, scope)?;
+                *argument = expression(argument, scope);
+                if !scope.capabilities_only {
+                    validate_calls(argument, catalog, scope)?;
+                }
             }
         }
         return Ok(());
@@ -230,6 +236,10 @@ fn encode(
                     | "DateTimeInput.max"
             )
     {
+        if scope.capabilities_only {
+            expression(value, scope);
+            return Ok(());
+        }
         // Generated Action sites pair functionCall with an event context.
         let action = if catalog == BASIC_V1 {
             site == "Button.action.functionCall"
@@ -244,7 +254,7 @@ fn encode(
                 "void call outside Action.functionCall".into(),
             ));
         }
-        *value = expression(value);
+        *value = expression(value, scope);
         if path == "@checks.*.condition"
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
@@ -313,6 +323,47 @@ fn encode(
     }
     Ok(())
 }
+// Walk only the encoder's expression sites, without imposing 1.0 validation
+// on builders that can also produce legacy declarations.
+pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
+    let catalog = if catalog == crate::STANDARD_CATALOG {
+        BASIC_V1
+    } else {
+        catalog
+    };
+    let mut scope = IndexScope {
+        capabilities_only: true,
+        ..Default::default()
+    };
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let roles = if catalog == BASIC_V1 {
+            &[][..]
+        } else {
+            sites
+                .get(node.component.as_str())
+                .copied()
+                .unwrap_or_default()
+        };
+        for (name, value) in &node.props {
+            encode(
+                &segment(name),
+                &mut value.clone(),
+                &node.component,
+                catalog,
+                roles,
+                &mut scope,
+            )
+            .expect("capability discovery does not validate");
+            if scope.needs_merge {
+                return true;
+            }
+        }
+        pending.extend(node.slots.iter().flat_map(|slot| &slot.nodes));
+    }
+    false
+}
+
 fn properties(
     props: &JsonObject,
     component: &str,
@@ -644,7 +695,10 @@ mod tests {
         ))
         .unwrap();
         for case in values {
-            assert_eq!(expression(&case["input"]), case["expected"]);
+            assert_eq!(
+                expression(&case["input"], &mut IndexScope::default()),
+                case["expected"]
+            );
         }
     }
 }
