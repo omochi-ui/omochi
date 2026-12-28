@@ -164,6 +164,7 @@
           "component": "Button",
           "child": "item",
           "@checks": [
+            {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/info"}]}}}]}}},
             {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/details"}]}}}]}}},
             {"condition": {"@call": "not", "args": {"value": {"@call": "required", "args": {"value": {"@call": "formatString", "args": {"value": "hi"}}}}}}},
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] } } },
@@ -187,6 +188,7 @@
     }
   },
   "invalidComponents": [
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/valid"}]}}}]}}}]},
     {"id": "pick", "component": "CheckBox", "label": "Pick", "value": {"@call": "formatString", "args": {"value": "hi"}}},
     {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "not", "args": {"value": {"@call": "formatString", "args": {"value": "hi"}}}}}]},
     {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/flag"}]}}}]}}}]},

@@ -446,12 +446,17 @@ test('a rejected Basic declaration leaves the pending data change for retry', ()
   const r = new Reconciler(['omochi.mergeObjects/1'], '1.0');
   const { mergedRoot, invalidRoots } = fixture('snapshot');
   declaration.root = mergedRoot;
+  assert.throws(
+    () => new Reconciler([], '1.0').render(declaration),
+    CapabilityError,
+  );
   declaration.data = { n: 0 };
   r.render(declaration);
   declaration.data.n = 1;
   for (const root of invalidRoots)
     assert.throws(
       () => r.render({ ...declaration, root }),
+      DeclarationError,
       JSON.stringify(root),
     );
   assert.deepEqual(r.render(declaration), [

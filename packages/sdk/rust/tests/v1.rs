@@ -249,12 +249,19 @@ fn rejected_basic_declaration_preserves_unsent_data() {
         "data": {"n": 0}
     }))
     .unwrap();
+    assert!(matches!(
+        Reconciler::with_version([], WireVersion::V1).render(d.clone()),
+        Err(omochi_ui::Error::Capability(_))
+    ));
     r.render(d.clone()).unwrap();
     d.data.insert("n".into(), json!(1));
     for root in case["invalidRoots"].as_array().unwrap() {
         let mut invalid = d.clone();
         invalid.root = serde_json::from_value(root.clone()).unwrap();
-        assert!(r.render(invalid).is_err(), "{root}");
+        assert!(
+            matches!(r.render(invalid), Err(omochi_ui::Error::Declaration(_))),
+            "{root}"
+        );
     }
     assert_eq!(
         r.render(d).unwrap(),
