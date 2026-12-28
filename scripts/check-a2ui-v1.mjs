@@ -180,6 +180,13 @@ const input = {
 };
 assert(dateInput(input), ajv.errorsText(dateInput.errors));
 assert(!dateInput({ ...input, min: 'yesterday' }));
+// Bounds come from the model. The renderers check the validity of the edit.
+for (const { mode, valid, ...model } of fixture('datetime-limits')) {
+  assert(['date', 'time', 'datetime'].includes(mode));
+  assert.equal(typeof valid, 'boolean');
+  assert.equal(typeof model.value, 'string');
+  validateDraftUpdate({ path: '/', value: model });
+}
 const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
