@@ -174,6 +174,12 @@ fn urls_require_explicit_interaction_and_a_host_for_relative_paths() {
 #[test]
 fn validation_feedback_carries_path_and_version_without_models() {
     let mut panel = fixture();
+    for mut message in [json!({}), json!({"version":2}), json!({"version":"9.9"})] {
+        message["deleteSurface"] = json!({"surfaceId":"main"});
+        let error = panel.apply_with_feedback(&message).unwrap_err();
+        assert_eq!(error["error"]["code"], "VALIDATION_FAILED");
+        assert_eq!(error["error"]["path"], "/version");
+    }
     let message = json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
         {"id":"root","component":"Row","children":[]},{"id":"bad","component":"Unknown"}
     ]}});

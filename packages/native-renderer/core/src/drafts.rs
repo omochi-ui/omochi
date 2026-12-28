@@ -4,10 +4,14 @@ use crate::expressions::absolute;
 use omochi_ui::data_path::{json_equal, optional_equal, overlay_model};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub(super) struct Drafts {
     edits: BTreeMap<String, Edit>,
+    // An "id" member of a template collection is a row, even when only
+    // drafts owned by the hidden template remain on a confirmation screen.
+    collections: Arc<BTreeSet<String>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
     rules: BTreeMap<Binding, Value>,
@@ -153,6 +157,15 @@ impl Drafts {
         self.edits.is_empty()
     }
 
+    pub fn set_collections<'a>(&'a mut self, mounted: impl Iterator<Item = &'a Template>) {
+        let retained = self.edits.values().flat_map(|e| &e.templates);
+        self.collections = Arc::new(mounted.chain(retained).map(|t| t.path.clone()).collect());
+    }
+
+    fn record_id(&self, record: &str) -> bool {
+        !matches!(record, "/inputs" | "/$local") && !self.collections.contains(record)
+    }
+
     pub fn touches(&self, path: &str) -> bool {
         self.edits.contains_key(path)
             || path
@@ -195,7 +208,7 @@ impl Drafts {
                 let wire = &def.fields;
                 if wire["component"]
                     .as_str()
-                    .is_some_and(crate::inputs::constrained)
+                    .is_some_and(|kind| crate::inputs::constrained(kind, wire))
                     && wire["value"]["path"]
                         .as_str()
                         .is_some_and(|p| absolute(scope, p) == *path)
@@ -289,16 +302,49 @@ impl Drafts {
         confirmed.pointer(path)
     }
 
-    pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
-        if path == "/$local/id" || !path.ends_with("/id") {
-            return false;
-        }
-        let old = self
-            .edits
+    fn current<'a>(&'a self, confirmed: &'a Value, path: &str) -> Option<&'a Value> {
+        self.edits
             .get(path)
             .map(|e| &e.value)
-            .or_else(|| self.inherited(confirmed, path));
-        !optional_equal(id(old), id(Some(value)))
+            .or_else(|| self.inherited(confirmed, path))
+    }
+
+    pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
+        path.strip_suffix("/id")
+            .is_some_and(|record| self.record_id(record))
+            && !optional_equal(id(self.current(confirmed, path)), id(Some(value)))
+    }
+
+    pub fn local_ids<'a>(
+        &self,
+        confirmed: &Value,
+        owners: impl Iterator<Item = &'a str>,
+    ) -> BTreeSet<String> {
+        let mut ids = BTreeSet::new();
+        for owner in owners {
+            for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
+                let record = &owner[..end];
+                if self.record_id(record) {
+                    let path = format!("{record}/id");
+                    if !optional_equal(
+                        id(confirmed.pointer(&path)),
+                        id(self.current(confirmed, &path)),
+                    ) {
+                        ids.insert(path);
+                    }
+                }
+            }
+        }
+        ids
+    }
+
+    pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, ids: &BTreeSet<String>) -> bool {
+        ids.iter().all(|path| {
+            optional_equal(
+                id(prior.current(confirmed, path)),
+                id(self.current(confirmed, path)),
+            )
+        })
     }
 
     fn remember(&mut self, confirmed: &Value, path: String, edit: Edit) {
@@ -478,19 +524,8 @@ impl Drafts {
             templates,
             local_ids: BTreeSet::new(),
         };
-        let mut local_ids = BTreeSet::new();
-        for owner in edit.scopes().chain([path.as_str()]) {
-            for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
-                let key = format!("{}/id", &owner[..end]);
-                if key != "/$local/id"
-                    && key != path
-                    && !optional_equal(id(confirmed.pointer(&key)), id(visible.pointer(&key)))
-                {
-                    local_ids.insert(key);
-                }
-            }
-        }
-        edit.local_ids = local_ids;
+        edit.local_ids = self.local_ids(confirmed, edit.scopes().chain([path.as_str()]));
+        edit.local_ids.remove(&path);
         self.remember(confirmed, path.clone(), edit);
         self.drop_redundant_branch(confirmed, &visible, &path);
         self.check_size()?;
@@ -528,8 +563,8 @@ impl Drafts {
             Some(self.compose(before.clone())?)
         };
         let mut reset = ambiguous_rows(before, after, &path);
-        if path != "/$local/id"
-            && let Some(record) = path.strip_suffix("/id")
+        if let Some(record) = path.strip_suffix("/id")
+            && self.record_id(record)
         {
             // A confirmed anonymous record survives cancellation of its
             // temporary ID. A record created entirely by local edits does not.
@@ -549,6 +584,7 @@ impl Drafts {
                 .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
+            || self.collections.contains(parent)
             || self
                 .edits
                 .values()
@@ -559,9 +595,14 @@ impl Drafts {
         let Some(live) = live else {
             return Ok((Self::default(), reset));
         };
-        // The original server path must be valid on both models.
-        let visible =
-            overlay_model(live, [(path.as_str(), &body["value"])]).map_err(|e| e.to_string())?;
+        // The snapshot has already validated this write on the confirmed
+        // model. Only deletions need the old containers to detect collapse.
+        let deleting = body["value"].is_null();
+        let visible = if deleting {
+            overlay_model(live, [(path.as_str(), &body["value"])]).map_err(|e| e.to_string())?
+        } else {
+            live
+        };
         let mut next = Self::default();
         for (key, edit) in &self.edits {
             if covers(&path, key)
@@ -575,8 +616,20 @@ impl Drafts {
             // Apply the patch to each edited ancestor separately. Copying
             // from the displayed model here would also confirm child drafts.
             if covers(key, &path) {
-                edit.value = overlay_model(edit.value, [(&path[key.len()..], &body["value"])])
-                    .map_err(|e| e.to_string())?;
+                // A local scalar, or a locally incompatible container, can
+                // no longer own this branch after a confirmed child write.
+                if !container(&edit.value) {
+                    if deleting {
+                        next.remember(after, key.clone(), edit);
+                    }
+                    continue;
+                }
+                edit.value = match overlay_model(edit.value, [(&path[key.len()..], &body["value"])])
+                {
+                    Ok(value) => value,
+                    Err(_) if !deleting => continue,
+                    Err(e) => return Err(e.to_string()),
+                };
             }
             for row in &reset {
                 if row != &path && covers(key, row) {
@@ -592,14 +645,14 @@ impl Drafts {
             }
             next.remember(after, key.clone(), edit);
         }
-        if body["value"].is_null()
+        if deleting
             || path
                 .match_indices('/')
                 .any(|(end, _)| next.edits.contains_key(&path[..end]))
         {
             let projected = next.compose(after.clone())?;
             next.drop_redundant_branch(after, &projected, &path);
-            if body["value"].is_null() {
+            if deleting {
                 for (end, _) in path.match_indices('/').skip(1) {
                     let parent = &path[..end];
                     if visible.pointer(parent).is_some_and(container)
@@ -647,6 +700,11 @@ impl Drafts {
             let replaced = |owner: &str| {
                 let current = projected.pointer(owner);
                 current.is_none()
+                    // A later array element can keep the index alive as null
+                    // after the last edit that created this row disappears.
+                    || (current.is_some_and(Value::is_null)
+                        && removed.range(format!("{owner}/").as_str()..).next()
+                            .is_some_and(|(key, _)| covers(owner, key)))
                     || owner
                         .match_indices('/')
                         .map(|(end, _)| end)
@@ -757,30 +815,48 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_edited_collection_revokes_the_dependent_row() {
-        let before = json!({"groups":[{"id":"A"}],"choices":["Red"],"selection":"base"});
-        let edits = Drafts::default()
-            .edit(&before, "/choices", "/groups/0", vec![], &json!(["Blue"]))
-            .unwrap()
-            .edit(
-                &before,
-                "/selection",
-                "/choices/0",
-                vec![],
-                &json!("for Blue"),
-            )
-            .unwrap();
-        let mut after = before.clone();
-        after["groups"][0]["id"] = json!("B");
-        let (next, _) = edits
-            .server(
-                &before,
-                &after,
-                &json!({"path":"/groups/0/id","value":"B"}),
-                std::iter::empty(),
-            )
-            .unwrap();
-        assert!(next.is_empty());
+    fn removing_an_edited_collection_or_its_last_child_revokes_only_replaced_rows() {
+        for (slot, path, value, replaced) in [
+            (json!("Red"), "/choices", json!(["Blue"]), true),
+            (json!(null), "/choices/0/name", json!("Blue"), true),
+            (
+                json!({"other":"kept"}),
+                "/choices/0/name",
+                json!("Blue"),
+                false,
+            ),
+        ] {
+            let before = json!({"groups":[{"id":"A"}],"choices":[slot],"selection":"base"});
+            let edits = Drafts::default()
+                .edit(&before, path, "/groups/0", vec![], &value)
+                .unwrap()
+                .edit(
+                    &before,
+                    "/selection",
+                    "/choices/0",
+                    vec![],
+                    &json!("for Blue"),
+                )
+                .unwrap();
+            let mut after = before.clone();
+            after["groups"][0]["id"] = json!("B");
+            let (next, reset) = edits
+                .server(
+                    &before,
+                    &after,
+                    &json!({"path":"/groups/0/id","value":"B"}),
+                    ["/choices/0"].into_iter(),
+                )
+                .unwrap();
+            assert_eq!(reset.contains("/choices/0"), replaced);
+            assert_eq!(next.is_empty(), replaced);
+            let projected = next.compose(after).unwrap();
+            assert_eq!(projected["choices"][0], slot);
+            assert_eq!(
+                projected["selection"],
+                if replaced { "base" } else { "for Blue" }
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -34,6 +34,78 @@ pub fn parse_input_datetime(s: &str) -> Option<NaiveDateTime> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .ok()?
         .and_hms_opt(0, 0, 0)
+}
+
+fn daily(value: &str) -> bool {
+    !value.contains('T') && value.contains(':')
+}
+
+/// Return the exceeded bound in the editor's offset. A time-only limit
+/// recurs on the selected day, including when zone conversion crosses midnight.
+pub fn exceeded_datetime_limit<'a>(
+    value: &str,
+    min: &'a str,
+    max: &'a str,
+) -> Option<(&'a str, DateTime<FixedOffset>)> {
+    let selected = if daily(value) {
+        parse_zoned_datetime(&format!("1970-01-01T{value}"))
+    } else {
+        parse_zoned_datetime(value)
+    }
+    .or_else(|| Some(parse_input_datetime(value)?.and_utc().fixed_offset()))?;
+    let limit = |raw: &str| {
+        if raw.is_empty() {
+            return None;
+        }
+        let offset = selected.offset();
+        if !daily(raw) {
+            return Some(parse_input_datetime(raw)?.and_utc().with_timezone(offset));
+        }
+        let time = match parse_zoned_datetime(&format!("1970-01-01T{raw}")) {
+            Some(bound) => bound.with_timezone(offset).time(),
+            None => parse_input_datetime(raw)?.time(),
+        };
+        selected
+            .date_naive()
+            .and_time(time)
+            .and_local_timezone(*offset)
+            .single()
+    };
+    let lower = limit(min);
+    let upper = limit(max);
+    // Two daily limits can straddle midnight. The gap is the only
+    // invalid interval, and pickers clamp to its closer endpoint.
+    if let (Some(start), Some(end)) = (lower, upper)
+        && start > end
+        && daily(min)
+        && daily(max)
+    {
+        if selected <= end || selected >= start {
+            return None;
+        }
+        return Some(if start - selected < selected - end {
+            (min, start)
+        } else {
+            (max, end)
+        });
+    }
+    lower
+        .filter(|&start| selected < start)
+        .map(|v| (min, v))
+        .or_else(|| upper.filter(|&end| selected > end).map(|v| (max, v)))
+}
+
+/// Accept intermediate text while typing a number. Only a finite number
+/// or an explicit clear may be sent by an action.
+pub fn number_input_text(text: &str) -> bool {
+    let finite = |s: &str| s.parse::<f64>().is_ok_and(f64::is_finite);
+    matches!(text, "" | "-" | "+" | "." | "-." | "+.")
+        || finite(text)
+        || text
+            .strip_suffix(['+', '-'])
+            .unwrap_or(text)
+            .strip_suffix(['e', 'E'])
+            .is_some_and(finite)
 }
 
 // Apply the same grid to local and bound edits from every host, including
@@ -150,7 +222,7 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
         }),
         "DateTimeInput" => value.as_str().is_some_and(|s| {
             s.is_empty()
-                || parse_input_datetime(s).is_some_and(|v| {
+                || parse_input_datetime(s).is_some_and(|_| {
                     let day = props["enableDate"] == true;
                     let time = props["enableTime"] == true;
                     let matches = match (day, time) {
@@ -160,14 +232,12 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
                         _ => true,
                     };
                     matches
-                        && props["min"]
-                            .as_str()
-                            .and_then(parse_input_datetime)
-                            .is_none_or(|min| v >= min)
-                        && props["max"]
-                            .as_str()
-                            .and_then(parse_input_datetime)
-                            .is_none_or(|max| v <= max)
+                        && exceeded_datetime_limit(
+                            s,
+                            props["min"].as_str().unwrap_or(""),
+                            props["max"].as_str().unwrap_or(""),
+                        )
+                        .is_none()
                 })
         }),
         _ => false,
@@ -175,11 +245,16 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
     valid.then_some(value).ok_or_else(invalid)
 }
 
-pub fn constrained(kind: &str) -> bool {
+pub fn constrained(kind: &str, props: &Value) -> bool {
     matches!(kind, "ChoicePicker" | "DateTimeInput" | "Slider")
+        || (kind == "TextField" && props["variant"] == "number")
 }
 
 pub fn accepts(kind: &str, props: &Value, current: &Value) -> bool {
+    // Keep the text buffer editable, but never submit a partial number.
+    if kind == "TextField" && props["variant"] == "number" {
+        return current == "" || crate::expressions::number(current).is_some();
+    }
     normalize(kind, props, current.clone())
         .is_ok_and(|v| omochi_ui::data_path::json_equal(&v, current))
 }

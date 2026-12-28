@@ -66,11 +66,7 @@ fn editor(
                         text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit())
                     });
                 } else if number {
-                    field = field.validate(|text, _| {
-                        text.is_empty()
-                            || matches!(text, "-" | "+" | "." | "-.")
-                            || text.parse::<f64>().is_ok()
-                    });
+                    field = field.validate(|text, _| omochi_renderer_core::number_input_text(text));
                 }
                 field
             });
@@ -156,16 +152,14 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
     let p = &n.props;
     let variant = string(p, "variant");
     let label = string(p, "label").to_owned();
-    let surf = s.clone();
-    let key = n.key.clone();
-    let edit = move |value, w: &mut Window, cx: &mut App| surf.edit(&key, value, w, cx);
+    let target = s.editor(&n.key);
     if n.kind == "CheckBox" {
         return Checkbox::new("check")
             .disabled(!n.enabled)
             .tab_stop(true)
             .label(label)
             .checked(p["value"].as_bool().unwrap_or(false))
-            .on_click(move |checked, w, cx| edit(json!(checked), w, cx))
+            .on_click(move |checked, w, cx| target.edit(json!(checked), w, cx))
             .into_any_element();
     }
     let mut group = div().flex().flex_col().gap_1().min_w(px(80.));
@@ -178,7 +172,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                 variant,
                 Some(string(p, "value")),
                 string(p, "placeholder"),
-                Rc::new(move |text, w, cx| edit(json!(text), w, cx)),
+                Rc::new(move |text, w, cx| target.edit(json!(text), w, cx)),
                 w,
                 cx,
             );
@@ -221,13 +215,14 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                 }
                 // The control retains focus across edits to ".", while the
                 // subscription must follow the current interaction key.
+                let drag = target.clone();
                 w.use_keyed_state(
                     SharedString::from(format!("listen/{min}/{max}/{divisions}/{}", n.key)),
                     cx,
                     |w, cx| {
                         cx.subscribe_in(&state, w, move |_, _, event, w, cx| {
                             let SliderEvent::Change(value) = event;
-                            edit(json!(slider_value(min, max, value.start().into())), w, cx);
+                            drag.edit(json!(slider_value(min, max, value.start().into())), w, cx);
                         })
                     },
                 );
@@ -239,8 +234,6 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                         })
                         .read(cx)
                         .clone();
-                    let surf = s.clone();
-                    let key = n.key.clone();
                     group = group.child(
                         div()
                             .id("adjust")
@@ -255,7 +248,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                                     "end" => 1.,
                                     _ => return,
                                 };
-                                surf.edit(&key, json!(slider_value(min, max, next)), w, cx);
+                                target.edit(json!(slider_value(min, max, next)), w, cx);
                                 cx.stop_propagation();
                             })
                             .child(slider),
@@ -301,10 +294,8 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
                 } else if !next.contains(&option) {
                     next.push(option);
                 }
-                let surf = s.clone();
-                let key = n.key.clone();
-                let select =
-                    move |w: &mut Window, cx: &mut App| surf.edit(&key, json!(next), w, cx);
+                let target = target.clone();
+                let select = move |w: &mut Window, cx: &mut App| target.edit(json!(next), w, cx);
                 choices = if chips {
                     choices.child(
                         Button::new(i)
@@ -327,7 +318,7 @@ pub(super) fn control(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> An
             }
             group = group.child(choices);
         }
-        "DateTimeInput" => group = group.child(datetime(n, s, w, cx)),
+        "DateTimeInput" => group = group.child(datetime(n, target, w, cx)),
         _ => {}
     }
     group.into_any_element()
@@ -359,6 +350,9 @@ fn calendar_bound_day(
     with_time: bool,
     minimum: bool,
 ) -> Option<NaiveDate> {
+    if with_time && !bound.contains('T') && bound.contains(':') {
+        return None;
+    }
     let limit = calendar_bound(bound, if with_time { time } else { "" })?;
     let day = limit.date_naive();
     // A date-only selection commits midnight UTC, so a lower bound later
@@ -373,54 +367,52 @@ fn calendar_bound_day(
 fn bounded_time(day: Option<NaiveDate>, time: &str, min: &str, max: &str) -> String {
     let time = if time.is_empty() { "00:00" } else { time };
     let value = day.map_or_else(|| time.to_owned(), |d| format!("{d}T{time}"));
-    let Some(selected) = omochi_renderer_core::parse_input_datetime(&value) else {
-        return value;
-    };
-    for (bound, lower) in [(min, true), (max, false)] {
-        if let Some(limit) = calendar_bound(bound, time)
-            && ((lower && selected < limit.naive_utc()) || (!lower && selected > limit.naive_utc()))
-        {
-            if day.is_some() {
-                return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-            }
-            if !bound.contains('T') && bound.contains(':') {
-                return bound.to_owned();
-            }
-            // A time-only wire value is always anchored on the epoch's local
-            // date. Choose an offset which keeps that date when removing it.
-            let epoch = chrono::DateTime::UNIX_EPOCH.date_naive();
-            let original = omochi_renderer_core::parse_zoned_datetime(bound);
-            let edge = if limit.date_naive() < epoch {
-                23 * 60 + 59
-            } else {
-                -(23 * 60 + 59)
-            };
-            for zone in [
-                Some(*limit.offset()),
-                original.map(|v| *v.offset()),
-                chrono::FixedOffset::east_opt(edge * 60),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let local = limit.with_timezone(&zone);
-                if local.date_naive() == epoch {
-                    return local
-                        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
-                        .split_once('T')
-                        .unwrap()
-                        .1
-                        .to_owned();
-                }
-            }
-            // No time on the protocol's anchor date can satisfy this bound.
-            return value;
+    if let Some((bound, limit)) = omochi_renderer_core::exceeded_datetime_limit(&value, min, max) {
+        if day.is_some() {
+            return limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
         }
+        if !bound.contains('T') && bound.contains(':') {
+            return bound.to_owned();
+        }
+        // A time-only wire value is always anchored on the epoch's local
+        // date. Choose an offset which keeps that date when removing it.
+        let epoch = chrono::DateTime::UNIX_EPOCH.date_naive();
+        let original = omochi_renderer_core::parse_zoned_datetime(bound);
+        let edge = if limit.date_naive() < epoch {
+            23 * 60 + 59
+        } else {
+            -(23 * 60 + 59)
+        };
+        for zone in [
+            Some(*limit.offset()),
+            original.map(|v| *v.offset()),
+            chrono::FixedOffset::east_opt(edge * 60),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let local = limit.with_timezone(&zone);
+            if local.date_naive() == epoch {
+                return local
+                    .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+                    .split_once('T')
+                    .unwrap()
+                    .1
+                    .to_owned();
+            }
+        }
+        // No time on the protocol's anchor date can satisfy this bound.
+        return value;
     }
     value
 }
 
-fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+fn datetime(
+    n: &Node,
+    target: super::Editor,
+    w: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     let p = &n.props;
     let date = p["enableDate"].as_bool().unwrap_or(false);
     let time = p["enableTime"].as_bool().unwrap_or(false);
@@ -460,8 +452,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                 string(p, "max").into(),
             )
         });
-        let surf = s.clone();
-        let key = n.key.clone();
+        let target = target.clone();
         w.use_keyed_state(
             SharedString::from(format!("listen-date/{min:?}/{max:?}/{time}/{}", n.key)),
             cx,
@@ -479,7 +470,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                             }
                         })
                         .unwrap_or_default();
-                    surf.edit(&key, json!(value), w, cx);
+                    target.edit(json!(value), w, cx);
                 })
             },
         );
@@ -490,8 +481,6 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
         );
     }
     if time {
-        let surf = s.clone();
-        let key = n.key.clone();
         // Accept ISO seconds/fractions and offsets from the model and preserve them
         // when changing only the hour or minute with the picker.
         let suffix = current_time.get(5..).unwrap_or("").to_owned();
@@ -504,8 +493,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         for (part, value, limit) in [("Hour", hour, 23), ("Minute", minute, 59)] {
-            let surf = surf.clone();
-            let key = key.clone();
+            let target = target.clone();
             let suffix = suffix.clone();
             let min = string(p, "min").to_owned();
             let max = string(p, "max").to_owned();
@@ -523,7 +511,7 @@ fn datetime(n: &Node, s: &Surface, w: &mut Window, cx: &mut App) -> impl IntoEle
                     return;
                 }
                 let value = bounded_time(if date { current_date } else { None }, &time, &min, &max);
-                surf.edit(&key, json!(value), w, cx);
+                target.edit(json!(value), w, cx);
             };
             group = group.child(w.with_id(part, |w| {
                 let input = editor(
@@ -560,6 +548,17 @@ mod tests {
             "2026-05-01T12:30:00+02:00"
         );
         assert_eq!(bounded_time(None, "12:31+02:00", "", "10:30Z"), "10:30Z");
+        assert_eq!(
+            calendar_bound_day("15:30:00Z", "00:15+09:00", true, false),
+            None
+        );
+        for (time, expected) in [
+            ("00:15+09:00", "2026-05-01T00:15+09:00"),
+            ("23:45+09:00", "2026-05-01T23:45+09:00"),
+            ("00:30:35+09:00", "2026-05-01T00:30:00+09:00"),
+        ] {
+            assert_eq!(bounded_time(Some(day), time, "14:30Z", "15:30Z"), expected);
+        }
     }
 
     #[test]

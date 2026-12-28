@@ -1,7 +1,7 @@
 use super::{View, string};
 use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Id, Response, Ui};
-use omochi_renderer_core::{Node, parse_input_datetime, slider_position, slider_value};
+use omochi_renderer_core::{Node, exceeded_datetime_limit, slider_position, slider_value};
 use serde_json::{Value, json};
 
 impl View<'_> {
@@ -78,10 +78,7 @@ impl View<'_> {
                         .desired_width(ui.available_width().min(320.)),
                 );
                 if r.changed()
-                    && (variant != "number"
-                        || s.is_empty()
-                        || ["-", "+", ".", "-."].contains(&s.as_str())
-                        || s.parse::<f64>().is_ok_and(f64::is_finite))
+                    && (variant != "number" || omochi_renderer_core::number_input_text(&s))
                 {
                     next = Some(json!(s));
                 }
@@ -231,13 +228,14 @@ fn date_time(ui: &mut Ui, node: &Node, next: &mut Option<Value>) {
             (true, false) => day,
             _ => time_str,
         };
-        for (bound, min) in [("min", true), ("max", false)] {
-            let limit = string(node, bound);
-            if let (Some(a), Some(b)) = (parse_input_datetime(&result), parse_input_datetime(limit))
-                && ((min && a < b) || (!min && a > b))
-            {
-                result = limit.to_owned();
-            }
+        if let Some((bound, limit)) =
+            exceeded_datetime_limit(&result, string(node, "min"), string(node, "max"))
+        {
+            result = if date && time {
+                limit.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+            } else {
+                bound.to_owned()
+            };
         }
         *next = Some(json!(result));
     }

@@ -3,7 +3,8 @@ mod drafts;
 mod expressions;
 mod inputs;
 pub use inputs::{
-    current_choices, parse_input_datetime, parse_zoned_datetime, slider_position, slider_value,
+    current_choices, exceeded_datetime_limit, number_input_text, parse_input_datetime,
+    parse_zoned_datetime, slider_position, slider_value,
 };
 mod intl;
 mod schema;
@@ -118,6 +119,7 @@ impl Panel {
     }
     fn apply_message(&mut self, message: &Value, error_path: &mut String) -> Result<(), String> {
         if message["version"] != "1.0" {
+            *error_path = "/version".into();
             return Err("expected A2UI 1.0".into());
         }
         let kinds: [(&str, &[&str]); 4] = [
@@ -212,17 +214,17 @@ impl Panel {
         };
         let mut local = existing.map(|s| s.local.clone()).unwrap_or_default();
         if let Some(batch) = body["components"].as_array() {
-            local.retain(|_, (component, _)| {
+            local.retain(|_, edit| {
                 !batch
                     .iter()
-                    .any(|wire| wire["id"].as_str() == Some(component))
+                    .any(|wire| wire["id"].as_str() == Some(&edit.component))
             });
         }
         let (mut drafts, mut reset, changed_identity) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
                 let confirmed = s.snapshot.data_model(id).unwrap_or(&empty);
-                let (candidate, mut reset) = s.drafts.server(
+                let (candidate, reset) = s.drafts.server(
                     confirmed,
                     snapshot.data_model(id).unwrap_or(&empty),
                     body,
@@ -230,11 +232,6 @@ impl Panel {
                 )?;
                 let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
                 let changed = s.drafts.changes_identity(confirmed, &path, &body["value"]);
-                if let Some((parent, _)) = path.rsplit_once('/')
-                    && s.is_collection(parent)
-                {
-                    reset.insert(path);
-                }
                 (candidate, reset, changed)
             }
             Some(s) => (s.drafts.clone(), BTreeSet::new(), false),
@@ -253,12 +250,13 @@ impl Panel {
                 old.mounted_rows(),
             )?;
         }
-        if let Some(old) = existing
-            && !reset.is_empty()
-        {
-            local.retain(|key, _| {
-                !old.input_affected(key, |scope| drafts::invalidated(&reset, scope))
-            });
+        if let Some(old) = existing {
+            old.retain_local(
+                &mut local,
+                &drafts,
+                snapshot.data_model(id).unwrap_or(&json!({})),
+                &reset,
+            );
         }
         // A callback is bound to the displayed owner. Rolling back a
         // temporary ID can change it without changing the confirmed row.
@@ -460,11 +458,11 @@ impl PanelHandle {
         let mut reset = BTreeSet::new();
         let mut generation = s.generation;
         let mut drafts = s.drafts.clone();
+        let empty = json!({});
+        let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
         if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            let empty = json!({});
-            let confirmed = s.snapshot.data_model(surface).unwrap_or(&empty);
             let revoke = s.revokes_row_callbacks(path, scope)
                 || drafts.changes_identity(confirmed, path, &value);
             // Editing the current scalar row replaces its other drafts
@@ -479,12 +477,17 @@ impl PanelHandle {
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if replaces_rows {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
-                local.retain(|key, _| {
-                    !s.input_affected(key, |base| drafts::invalidated(&reset, base))
-                });
+                s.retain_local(&mut local, &drafts, confirmed, &reset);
             }
         } else {
-            local.insert(key.to_owned(), (id.clone(), value));
+            local.insert(
+                key.to_owned(),
+                tree::LocalEdit {
+                    component: id.clone(),
+                    value,
+                    local_ids: drafts.local_ids(confirmed, s.input_scopes(key)),
+                },
+            );
         }
         let mut updated = Surface::compile(
             s.snapshot.clone(),

@@ -13,7 +13,7 @@ use gpui::{App, Div, ElementId, Stateful, Window, div, prelude::*};
 use omochi_renderer_core::PanelHandle;
 pub use omochi_renderer_core::{Item, Panel};
 use serde_json::Value;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 type ActionCallback = Rc<dyn Fn(&str, Value, &mut Window, &mut App)>;
 
@@ -22,6 +22,42 @@ struct Surface {
     panel: PanelHandle,
     id: String,
     send: ActionCallback,
+}
+
+// Events from a single mounted editor can arrive before the next draw.
+// Share its latest callback across all parts of the control.
+#[derive(Clone)]
+struct Editor {
+    surface: Surface,
+    key: Rc<RefCell<String>>,
+}
+
+impl Editor {
+    fn apply(&self, value: Value) -> Result<(), String> {
+        let surface = &self.surface;
+        let next = surface
+            .panel
+            .edit_and_rebind(&surface.id, &self.key.borrow(), value)?;
+        if let Some(key) = next {
+            self.key.replace(key);
+        }
+        Ok(())
+    }
+
+    fn edit(&self, value: Value, window: &mut Window, cx: &mut App) {
+        if let Err(error) = self.apply(value) {
+            let surface = &self.surface;
+            (surface.send)(
+                &self.key.borrow(),
+                surface
+                    .panel
+                    .client_error(&surface.id, "VALIDATION_FAILED", "", &error),
+                window,
+                cx,
+            );
+        }
+        window.refresh();
+    }
 }
 
 impl Surface {
@@ -42,17 +78,11 @@ impl Surface {
         }
         window.refresh();
     }
-    fn edit(&self, key: &str, value: Value, window: &mut Window, cx: &mut App) {
-        if let Err(error) = self.panel.edit_instance(&self.id, key, value) {
-            (self.send)(
-                key,
-                self.panel
-                    .client_error(&self.id, "VALIDATION_FAILED", "", &error),
-                window,
-                cx,
-            );
+    fn editor(&self, key: &str) -> Editor {
+        Editor {
+            surface: self.clone(),
+            key: Rc::new(RefCell::new(key.to_owned())),
         }
-        window.refresh();
     }
 }
 
@@ -135,6 +165,41 @@ mod tests {
             panel.apply(message).unwrap();
         }
         panel
+    }
+
+    #[test]
+    fn a_second_keystroke_before_redraw_uses_only_the_same_editor() {
+        use serde_json::json;
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":omochi_renderer_core::BASIC_CATALOG,
+            "dataModel":{"rows":["a"]},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"entry","path":"/rows"}},
+                {"id":"entry","component":"TextField","label":"Name","value":{"@path":"."}}
+            ]
+        }})).unwrap();
+        let surface = Surface {
+            panel: panel.handle(),
+            id: "main".into(),
+            send: Rc::new(|_, _, _, _| {}),
+        };
+        let key = &panel.tree("main").unwrap().children[0].key;
+        let editor = surface.editor(key);
+        let stale = surface.editor(key);
+        editor.apply(json!("ab")).unwrap();
+        editor.apply(json!("abc")).unwrap();
+        assert!(stale.apply(json!("stale")).is_err());
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].props["value"],
+            "abc"
+        );
+        panel
+            .apply(&json!({"version":"1.0","updateDataModel":{
+                "surfaceId":"main","path":"/rows/0","value":"new"
+            }}))
+            .unwrap();
+        assert!(editor.apply(json!("abcd")).is_err());
     }
 
     #[test]

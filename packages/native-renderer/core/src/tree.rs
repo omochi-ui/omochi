@@ -186,6 +186,13 @@ struct Target {
     path: Option<String>,
 }
 
+#[derive(Clone)]
+pub(super) struct LocalEdit {
+    pub component: String,
+    pub value: Value,
+    pub local_ids: BTreeSet<String>,
+}
+
 pub(super) struct Surface {
     pub snapshot: Arc<A2uiSnapshot>,
     pub drafts: Drafts,
@@ -193,7 +200,7 @@ pub(super) struct Surface {
     pub version: String,
     pub theme: Value,
     pub generation: u64,
-    pub local: HashMap<String, (String, Value)>,
+    pub local: HashMap<String, LocalEdit>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
     templates: HashMap<String, Template>,
@@ -247,9 +254,12 @@ impl Surface {
                 reset,
                 previous.mounted_rows(),
             )?;
-            self.local.retain(|key, _| {
-                !previous.input_affected(key, |scope| crate::drafts::invalidated(reset, scope))
-            });
+            previous.retain_local(
+                &mut self.local,
+                &self.drafts,
+                self.snapshot.data_model(id).unwrap_or(&json!({})),
+                reset,
+            );
         }
         Ok(discarded || previous_local != self.local.len())
     }
@@ -283,10 +293,6 @@ impl Surface {
             })
     }
 
-    pub fn is_collection(&self, path: &str) -> bool {
-        self.templates.values().any(|t| t.path == path)
-    }
-
     pub fn mounted_rows(&self) -> impl Iterator<Item = &str> {
         self.mounts.rows.values().map(String::as_str)
     }
@@ -295,9 +301,25 @@ impl Surface {
         enclosing_templates(&self.templates, key).cloned().collect()
     }
 
-    pub fn input_affected(&self, key: &str, affected: impl Fn(&str) -> bool) -> bool {
-        self.input_scope(key).is_some_and(&affected)
-            || enclosing_templates(&self.templates, key).any(|t| affected(&t.scope))
+    pub fn input_scopes<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        self.input_scope(key)
+            .into_iter()
+            .chain(enclosing_templates(&self.templates, key).map(|t| t.scope.as_str()))
+    }
+
+    pub fn retain_local(
+        &self,
+        local: &mut HashMap<String, LocalEdit>,
+        next: &Drafts,
+        confirmed: &Value,
+        reset: &BTreeSet<String>,
+    ) {
+        local.retain(|key, edit| {
+            !self
+                .input_scopes(key)
+                .any(|scope| crate::drafts::invalidated(reset, scope))
+                && next.preserves_ids(&self.drafts, confirmed, &edit.local_ids)
+        });
     }
 
     pub fn retain_editor(&mut self, old: &Self, key: &str) -> Option<String> {
@@ -398,7 +420,7 @@ impl Surface {
         snapshot: Arc<A2uiSnapshot>,
         mut drafts: Drafts,
         generation: u64,
-        mut local: HashMap<String, (String, Value)>,
+        mut local: HashMap<String, LocalEdit>,
         settings: &Settings,
     ) -> Result<Self, String> {
         let mut defs = HashMap::new();
@@ -452,6 +474,7 @@ impl Surface {
             reads,
             ..
         } = builder;
+        drafts.set_collections(templates.values());
         let blocked = drafts.revalidate(bindings, &defs, model.as_ref(), settings)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.
@@ -508,7 +531,7 @@ struct Builder<'a> {
     defs: &'a HashMap<String, crate::schema::ViewProps>,
     model: Option<&'a Value>,
     settings: &'a Settings,
-    local: &'a HashMap<String, (String, Value)>,
+    local: &'a HashMap<String, LocalEdit>,
     interactions: HashMap<String, Interaction>,
     aliases: HashMap<String, Alias>,
     templates: HashMap<String, Template>,
@@ -610,8 +633,8 @@ impl Builder<'_> {
         {
             node.props["accessibility"]["live"] = live.clone();
         }
-        if let Some((_, v)) = self.local.get(&key) {
-            node.props["value"] = v.clone();
+        if let Some(edit) = self.local.get(&key) {
+            node.props["value"] = edit.value.clone();
         }
         for field in ["url", "posterUrl"] {
             let Some(url) = node.props.get_mut(field) else {
@@ -816,7 +839,7 @@ impl Builder<'_> {
                     },
                 );
                 if let Some(path) = &path
-                    && crate::inputs::constrained(&node.kind)
+                    && crate::inputs::constrained(&node.kind, &node.props)
                     && self.drafts.touches(path)
                 {
                     self.bindings.insert(crate::drafts::Binding {
