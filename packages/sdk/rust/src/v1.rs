@@ -375,6 +375,18 @@ fn encode(
     }
     Ok(())
 }
+fn field_roles(
+    catalog: &str,
+    component: &str,
+    sites: &CatalogSites,
+) -> &'static [(&'static str, &'static str)] {
+    if catalog == BASIC_V1 {
+        &[]
+    } else {
+        sites.get(component).copied().unwrap_or_default()
+    }
+}
+
 // Infer requirements at the encoder's expression sites before wire validation.
 pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites) -> bool {
     let mut scope = IndexScope {
@@ -383,14 +395,7 @@ pub(crate) fn uses_object_merge(root: &Node, catalog: &str, sites: &CatalogSites
     };
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        let roles = if catalog == BASIC_V1 {
-            &[][..]
-        } else {
-            sites
-                .get(node.component.as_str())
-                .copied()
-                .unwrap_or_default()
-        };
+        let roles = field_roles(catalog, &node.component, sites);
         for (name, value) in &node.props {
             encode(
                 &segment(name),
@@ -417,11 +422,7 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
-    let roles = if catalog == BASIC_V1 {
-        &[][..]
-    } else {
-        sites.get(component).copied().unwrap_or_default()
-    };
+    let roles = field_roles(catalog, component, sites);
     let custom_field = |name: &str| roles.iter().any(|(field, _)| *field == name);
     props
         .iter()
