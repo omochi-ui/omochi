@@ -1898,10 +1898,7 @@ mod tests {
                 .unwrap();
             assert!(error.to_string().contains("ambiguous SDK key"));
         }
-    }
 
-    #[test]
-    fn literal_keys_must_be_distinct_after_decoding() {
         let mut schema = common_ref("DynamicValue");
         schema["properties"] = json!({"@path":{"type":"string"},"@@path":{"type":"string"}});
         let error = Property::analyze("value".into(), schema, false, false)
