@@ -368,31 +368,6 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         pending.extend(scope.children)
 
 
-_BASIC_RESULTS = {
-    "formatString": "string",
-    "formatNumber": "string",
-    "formatCurrency": "string",
-    "formatDate": "string",
-    "pluralize": "string",
-    "@index": "number",
-    "openUrl": "void",
-    "and": "boolean",
-    "or": "boolean",
-    "not": "boolean",
-    # Validation results are also accepted in boolean expressions.
-    "required": "boolean",
-    "regex": "boolean",
-    "length": "boolean",
-    "numeric": "boolean",
-    "email": "boolean",
-}
-
-
-def _matches_result(value: Any, expected: str) -> bool:
-    name = value.get("@call") if isinstance(value, dict) else None
-    return not isinstance(name, str) or _BASIC_RESULTS.get(name, expected) == expected
-
-
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
         if "@call" in value:
@@ -430,12 +405,15 @@ def _validate_check_call(value: Any, catalog: str) -> None:
 
 
 # These Basic functions can never be the outermost condition of a check.
-NON_CONDITION_CALLS = (
+_STRING_CALLS = (
     "formatString",
     "formatNumber",
     "formatCurrency",
     "formatDate",
     "pluralize",
+)
+NON_CONDITION_CALLS = (
+    *_STRING_CALLS,
     "@index",
     "openUrl",
     "omochiNull",
@@ -524,6 +502,19 @@ def _non_condition_call(
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
+            if valid is not None and item.get("@call") == "omochiMergeObjects":
+                args = item.get("args")
+                if (
+                    isinstance(args, dict)
+                    and isinstance(args.get("objects"), list)
+                    and any(
+                        isinstance(part, dict)
+                        and isinstance(path := part.get("@path"), str)
+                        and _merge_path(path, at_root) == valid
+                        for part in args["objects"]
+                    )
+                ):
+                    return True
             if isinstance(path := item.get("@path"), str):
                 reads.add(_merge_path(path, at_root))
             else:

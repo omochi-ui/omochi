@@ -105,20 +105,21 @@ function validAction(action: unknown): boolean {
                 (key) => !key.startsWith('@') || key.startsWith('@@'),
               )),
         ))) &&
-    (!('userMessage' in event) ||
-      typeof event.userMessage === 'string' ||
-      expression(event.userMessage))
+    (!('userMessage' in event) || stringValue(event.userMessage))
   );
 }
 
 // Basic formatters and @index may supply arguments, but the outermost
 // call must return a boolean or validation result.
-const nonConditionCalls = new Set([
+const stringCalls = new Set([
   'formatString',
   'formatNumber',
   'formatCurrency',
   'formatDate',
   'pluralize',
+]);
+const nonConditionCalls = new Set([
+  ...stringCalls,
   '@index',
   'openUrl',
   'omochiNull',
@@ -214,6 +215,20 @@ function canMergeValidationResult(
   pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
+    if (
+      validPath !== undefined &&
+      record(value) &&
+      value['@call'] === 'omochiMergeObjects' &&
+      record(value.args) &&
+      Array.isArray(value.args.objects) &&
+      value.args.objects.some(
+        (part: unknown) =>
+          record(part) &&
+          typeof part['@path'] === 'string' &&
+          mergePath(part['@path'], atRoot) === validPath,
+      )
+    )
+      return false;
     if (record(value) && typeof value['@path'] === 'string')
       reads.add(mergePath(value['@path'], atRoot));
     else if (value && typeof value === 'object')
@@ -300,10 +315,15 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
         Object.entries(access).every(([k, v]) => {
           if (k === 'live')
             return v === 'off' || v === 'polite' || v === 'assertive';
-          if (k === 'hidden') return typeof v === 'boolean' || expression(v);
+          if (k === 'hidden')
+            return catalog === basicCatalog
+              ? booleanValue(v)
+              : typeof v === 'boolean' || expression(v);
           return (
             (k === 'label' || k === 'description') &&
-            (typeof v === 'string' || expression(v))
+            (catalog === basicCatalog
+              ? stringValue(v)
+              : typeof v === 'string' || expression(v))
           );
         }))) &&
     (!('@checks' in node) ||
@@ -374,16 +394,35 @@ const basicCatalog =
   'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 // A binding or call may supply the value at render time. Only literals
 // can be checked against the consuming Dynamic* type before publication.
-const stringValue = (v: unknown) => typeof v === 'string' || expression(v);
+// Paths and extension calls have no statically known Basic return type.
+function basicExpression(
+  v: unknown,
+  expected: 'string' | 'number' | 'boolean' | 'array',
+) {
+  if (!expression(v) || !record(v)) return false;
+  const name = v['@call'];
+  if (typeof name !== 'string') return true;
+  if (name === '@index') return expected === 'number';
+  if (stringCalls.has(name)) return expected === 'string';
+  if (booleanCalls.has(name) || validationCalls.has(name))
+    return expected === 'boolean';
+  return name !== 'openUrl';
+}
+
+const stringValue = (v: unknown) =>
+  typeof v === 'string' || basicExpression(v, 'string');
 const numberValue = (v: unknown) =>
-  (typeof v === 'number' && Number.isFinite(v)) || expression(v);
-const booleanValue = (v: unknown) => typeof v === 'boolean' || expression(v);
+  (typeof v === 'number' && Number.isFinite(v)) || basicExpression(v, 'number');
+const booleanValue = (v: unknown) =>
+  typeof v === 'boolean' || basicExpression(v, 'boolean');
 
 function validBasicArguments(name: string, args: Record<string, unknown>) {
   const v = args.value;
   const only = (...keys: string[]) =>
     Object.keys(args).every((key) => keys.includes(key));
   switch (name) {
+    case '@index':
+      return !('offset' in args) || numberValue(args.offset);
     case 'required':
       return only('value') && Object.hasOwn(args, 'value');
     case 'regex':
@@ -442,7 +481,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
         only('url') &&
         (typeof args.url === 'string'
           ? /^\S+$/u.test(args.url.trim())
-          : expression(args.url))
+          : basicExpression(args.url, 'string'))
       );
     case 'omochiMergeObjects':
       return only('objects') && Array.isArray(args.objects);
@@ -497,7 +536,7 @@ function validChildren(value: unknown) {
 
 // Basic applies date, time or date-time formats to literal bounds only.
 function validClockBound(value: unknown): boolean {
-  if (typeof value !== 'string') return expression(value);
+  if (typeof value !== 'string') return basicExpression(value, 'string');
   let time = value;
   if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
     const date = value.slice(0, 10);
@@ -622,7 +661,7 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
       );
     case 'ChoicePicker':
       return (
-        (expression(v) ||
+        (basicExpression(v, 'array') ||
           (Array.isArray(v) && everyItem(v, (x) => typeof x === 'string'))) &&
         optional('variant', 'multipleSelection', 'mutuallyExclusive') &&
         optional('displayStyle', 'checkbox', 'chips') &&
@@ -937,7 +976,18 @@ interface SurfaceSnapshot {
 
 // Duplicate shared references just as encoding and decoding the wire JSON does.
 function modelCopy(value: unknown, depth = 3): unknown {
-  if (!value || typeof value !== 'object') return value;
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    Number.isFinite(value)
+  )
+    return value;
+  if (
+    typeof value !== 'object' ||
+    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  )
+    throw new Error('non-JSON model value');
   if (depth >= 127) throw new Error('replay depth exceeded');
   if (Array.isArray(value)) {
     // Array.map also visits inherited indices. Keep holes out of the model.
@@ -948,6 +998,9 @@ function modelCopy(value: unknown, depth = 3): unknown {
     }
     return copy;
   }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype)
+    throw new Error('non-JSON model object');
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [k, modelCopy(v, depth + 1)]),
   );
@@ -984,13 +1037,16 @@ export class A2uiSnapshot {
       const surfaceId = message.createSurface.surfaceId;
       if (this.surfaces.has(surfaceId))
         throw new Error(`surface already exists: ${JSON.stringify(surfaceId)}`);
+      const data =
+        message.version === '1.0' && 'dataModel' in message.createSurface
+          ? modelCopy(message.createSurface.dataModel)
+          : undefined;
       const create = clone(message);
       const initial =
         create.version === '1.0' ? create.createSurface : undefined;
       const components = new Map(
         initial?.components?.map((node) => [node.id, node]),
       );
-      const data = modelCopy(initial?.dataModel);
       if (initial) {
         if (initial.catalogId === basicCatalog) validateBasicTree(components);
         delete initial.components;

@@ -164,6 +164,8 @@
           "component": "Button",
           "child": "item",
           "@checks": [
+            {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/details"}]}}}]}}},
+            {"condition": {"@call": "not", "args": {"value": {"@call": "required", "args": {"value": {"@call": "formatString", "args": {"value": "hi"}}}}}}},
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": false }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result/valid" } }, { "@path": "/result/info" }] } } },
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/result~1valid" } }, { "@path": "/result" }] } } },
@@ -185,6 +187,9 @@
     }
   },
   "invalidComponents": [
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": {"@call": "formatString", "args": {"value": "hi"}}},
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "not", "args": {"value": {"@call": "formatString", "args": {"value": "hi"}}}}}]},
+    {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/flag"}]}}}]}}}]},
     {"id": "root", "component": "TextField", "label": "Name", "value": "", "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "r"}, {"@path": "/r"}]}}}]},
     { "id": "appointment", "component": "DateTimeInput", "value": "", "min": "yesterday" },
     { "id": "appointment", "component": "DateTimeInput", "value": "", "max": "2026-02-29" },
