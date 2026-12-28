@@ -275,6 +275,15 @@ class WireTests(unittest.TestCase):
                 field = r.render(declaration)[1]["updateComponents"]["components"][0]
                 self.assertEqual(field["@checks"][0]["message"], "Name required")
 
+    def test_metadata_is_not_an_expression(self) -> None:
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        metadata = fixture("basic")["custom"]["props"]["@metadata"]
+        ui.text("Hello", metadata=metadata)
+        declaration = ui.build()
+        self.assertFalse(declaration.required_capabilities)
+        update = Reconciler(version="1.0").render(declaration)[1]["updateComponents"]
+        self.assertEqual(update["components"][0]["@metadata"], metadata)
+
     def test_basic_call_results_in_boolean_slots(self) -> None:
         def call(name: str, value: Any) -> dict[str, Any]:
             return {"call": name, "args": {"value": value}}
@@ -285,7 +294,7 @@ class WireTests(unittest.TestCase):
                 "CheckBox",
                 {"label": "Save", "value": value, "checks": [{"condition": condition}]},
             )
-            Reconciler(version="1.0").render(
+            Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0").render(
                 Declaration("main", BASIC_CATALOG.id, root, {})
             )
 
@@ -296,6 +305,11 @@ class WireTests(unittest.TestCase):
             render(True, call("not", text))
         with self.assertRaises(DeclarationError):
             render(text, valid)
+        merge = {"call": "omochiMergeObjects", "args": {"objects": []}}
+        render(True, call("required", merge))
+        for value, condition in [(merge, valid), (True, call("not", merge))]:
+            with self.assertRaises(DeclarationError):
+                render(value, condition)
 
     def test_dynamic_props_share_argument_encoding(self) -> None:
         class Pattern(StrEnum):
