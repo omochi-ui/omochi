@@ -68,6 +68,11 @@ function compareKeys(left: string, right: string): number {
   return left.length - right.length;
 }
 
+// JSON represents a missing array slot as null, unlike an out-of-bounds read.
+function arrayItem(rows: JsonValue[], index: number): JsonValue {
+  return Object.hasOwn(rows, index) ? rows[index]! : null;
+}
+
 function equal(
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -81,11 +86,10 @@ function equal(
   )
     return false;
   if (Array.isArray(left)) {
-    return (
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => equal(value, right[index]))
-    );
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++)
+      if (!equal(arrayItem(left, i), arrayItem(right, i))) return false;
+    return true;
   }
   if (Array.isArray(right)) return false;
   const keys = Object.keys(left);
@@ -108,7 +112,8 @@ function lookup(data: JsonObject, path: string): JsonValue | undefined {
   for (const segment of path.split('/').slice(1)) {
     const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
     if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(key))
-      value = value[Number(key)];
+      value =
+        Number(key) < value.length ? arrayItem(value, Number(key)) : undefined;
     else if (object(value) && Object.hasOwn(value, key)) value = value[key];
     else return undefined;
   }
@@ -609,23 +614,27 @@ function dataDiff(
     Array.isArray(before) &&
     Array.isArray(after) &&
     before.length === after.length
-  )
+  ) {
+    // The row scheduler and the diff must both visit previously empty slots.
+    const left = Array.from(before, (_, i) => arrayItem(before, i));
+    const right = Array.from(after, (_, i) => arrayItem(after, i));
     return orderRows(
-      before,
-      after,
+      left,
+      right,
       path,
       protectedParents,
-      before.flatMap((item, index) => {
+      left.flatMap((item, index) => {
+        const next = right[index]!;
         if (index > 10000) {
-          if (!equal(item, after[index]))
+          if (!equal(item, next))
             throw new DeclarationError('array index limit exceeded');
           return [];
         }
         const rowPath = `${path}/${index}`;
-        const next = after[index]!;
         return dataDiff(item, next, protectedParents, modern, rowPath);
       }),
     );
+  }
   const creating = before == null && protectedParents.has(path);
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};

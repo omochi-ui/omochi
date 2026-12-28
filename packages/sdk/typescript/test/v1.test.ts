@@ -761,6 +761,36 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
   }
 });
 
+test('1.0 reconciles array holes like explicit nulls at every index', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/1/name' } },
+  };
+  const row = { name: 'a', n: 1 };
+  const sparse: JsonValue[] = [];
+  sparse[1] = row;
+  for (const changeSibling of [false, true]) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({ ...declaration, data: { rows } });
+    render(sparse);
+    assert.deepEqual(render([null, row]), []);
+    assert.deepEqual(render(sparse), []);
+    const filled = [{ name: 'b' }, { ...row, n: changeSibling ? 2 : 1 }];
+    const patch = (path: string, value: JsonValue) => ({
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value },
+    });
+    assert.deepEqual(render(filled), [
+      patch('/rows/0', filled[0]!),
+      ...(changeSibling ? [patch('/rows/1/n', 2)] : []),
+    ]);
+    assert.deepEqual(render(filled), []);
+  }
+});
+
 test('1.0 only charges newly allocated array gaps', () => {
   const s = new A2uiSnapshot();
   let data: JsonValue = 1;
