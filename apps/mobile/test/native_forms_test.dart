@@ -1362,6 +1362,23 @@ void main() {
     });
   }
 
+  test('calendar and clock limits match the shared submission cases', () {
+    final cases = jsonDecode(
+      File('../../spec/fixtures/a2ui-v1/datetime-limits.json')
+          .readAsStringSync(),
+    ) as List;
+    for (final entry in cases.cast<Json>()) {
+      final clock = WallClock(
+        entry['value'],
+        enableDate: entry['mode'] != 'time',
+        time: entry['mode'] != 'date',
+        min: entry['min'],
+        max: entry['max'],
+      );
+      expect(clock.inRange, entry['valid'], reason: '$entry');
+    }
+  });
+
   test('crossed date limits leave no valid selection', () {
     final date = WallClock(
       '2026-12-22',
@@ -2882,11 +2899,70 @@ void _ownershipTests() {
     await tester.pumpAndSettle();
     replace({...component('field'), 'max': 50});
     await onlyCancel(tester);
+    update('/selection', 80);
+    await onlyCancel(tester);
     expect(slider().value, 50);
     slider().onChanged!(40);
     await tester.pumpAndSettle();
     await save(tester);
     expect(saved()['input']['selection'], 40);
+  });
+
+  testWidgets('a hidden constraint applies until the editor is rebound', (
+    tester,
+  ) async {
+    control(0, {'component': 'Slider', 'min': 0, 'max': 100});
+    data['other'] = 30;
+    component('root')['children'] = ['field', 'limit', 'save', 'cancel'];
+    final limit = {...component('field'), 'id': 'limit', 'max': 50};
+    components.add(limit);
+    await mount(tester);
+    final slider = tester.widget<modern.Slider>(
+      find.byType(modern.Slider).first,
+    );
+    slider.onChanged!(80);
+    await onlyCancel(tester);
+    replace({
+      ...component('root'),
+      'children': ['field', 'save', 'cancel'],
+    });
+    await onlyCancel(tester);
+    replace({
+      ...limit,
+      'value': {'@path': '/other'},
+    });
+    // Returning the hidden definition to its old path cannot resurrect
+    // a constraint that stopped owning this edit.
+    replace(limit);
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], 80);
+  });
+
+  testWidgets('a choice is checked as a whole after an item edit', (
+    tester,
+  ) async {
+    control(
+      ['a'],
+      {
+        'value': {'@path': '/selection/0'},
+      },
+    );
+    component('root')['children'] = ['field', 'choice', 'save', 'cancel'];
+    components.add({
+      'id': 'choice',
+      'component': 'ChoicePicker',
+      'value': {'@path': '/selection'},
+      'options': [
+        for (final value in ['a', 'b']) {'label': value, 'value': value},
+      ],
+    });
+    await mount(tester);
+    await edit(tester, value: 'x');
+    await onlyCancel(tester);
+    await edit(tester, value: 'b');
+    await save(tester);
+    expect(saved()['input'], ['b']);
   });
 
   testWidgets('reselecting drops obsolete choices but keeps available ones', (
@@ -2914,21 +2990,60 @@ void _ownershipTests() {
     expect(saved()['input'], ['a', 'c']);
   });
 
-  testWidgets('an id row is independent of other map keys', (tester) async {
-    data['orders'] = {'ja': '氏名', 'id': 'A'};
-    component('root')['children']['componentId'] = 'row';
-    component('field')['value'] = {'@path': '.'};
-    component('save')['action']['event']['context'] = {
-      'input': {'@path': '/orders'},
-    };
-    await mount(tester);
-    await edit(tester, index: 1, value: 'temporary');
-    await edit(tester, value: '名前');
-    update('/orders/id', 'B');
-    await tester.pumpAndSettle();
-    await save(tester);
-    expect(saved()['input'], {'ja': '名前', 'id': 'B'});
-  });
+  for (final (outside, hidden) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
+    testWidgets(
+      'an id row is independent of other map keys (outside=$outside, hidden=$hidden)',
+      (tester) async {
+        data['orders'] = {'ja': '氏名', 'id': 'A'};
+        if (outside) {
+          component('root').addAll({
+            'component': 'Column',
+            'children': ['inner', 'field', 'save'],
+          });
+          component('inner')['children'] = {
+            'path': '/orders',
+            'componentId': 'text',
+          };
+          components.add({
+            'id': 'text',
+            'component': 'Text',
+            'text': {'@path': '.'},
+          });
+        } else {
+          component('root')['children']['componentId'] = 'row';
+        }
+        component('field')['value'] = {'@path': outside ? '/orders/ja' : '.'};
+        component('save')['action']['event']['context'] = {
+          'input': {'@path': '/orders'},
+        };
+        await mount(tester);
+        if (!outside) await edit(tester, index: 1, value: 'temporary');
+        await edit(tester, value: '名前');
+        if (hidden) {
+          replace({
+            ...component('root'),
+            'children': ['field', 'save'],
+          });
+        }
+        update('/orders/id', 'B');
+        await tester.pumpAndSettle();
+        await save(tester);
+        expect(saved()['input'], {'ja': '名前', 'id': 'B'});
+        if (hidden) {
+          client.scope!.actions.clear();
+          await edit(tester, value: 'お名前');
+          update('/orders/id', 'C');
+          await tester.pumpAndSettle();
+          await save(tester);
+          expect(saved()['input'], {'ja': 'お名前', 'id': 'C'});
+        }
+      },
+    );
+  }
 
   for (final example in (fixture['cases'] as List).cast<Json>()) {
     testWidgets('nested ${example['name']}', (tester) async {

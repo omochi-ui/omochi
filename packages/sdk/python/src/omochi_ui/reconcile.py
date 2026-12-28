@@ -10,7 +10,7 @@ from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
 from .snapshot import _clone, _is_array_index
-from .v1 import IndexScope
+from .v1 import BASIC_V1, IndexScope
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -753,9 +753,22 @@ class Reconciler:
         )
         return messages
 
-    def has_component(self, surface_id: str, source: str) -> bool | None:
+    def has_component(
+        self, surface_id: str, source: str, event_name: str | None = None
+    ) -> bool | None:
         surface = self._surfaces.get(surface_id)
-        return source in surface.components if surface is not None else None
+        if surface is None:
+            return None
+        node = surface.components.get(source)
+        if node is None:
+            return False
+        if (
+            event_name is not None
+            and surface.catalog_id in (STANDARD_CATALOG, BASIC_V1)
+            and node["component"] == "Button"
+        ):
+            return bool(node["action"].get("event", {}).get("name") == event_name)
+        return True
 
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:

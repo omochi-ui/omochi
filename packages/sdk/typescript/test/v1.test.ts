@@ -288,6 +288,18 @@ test('validate the final props and detach them from later writes', () => {
   assert.deepEqual(props.accessibility, { hidden: { path: '/$local/hidden' } });
 });
 
+test('metadata never declares a merge capability', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  const metadata = fixture('basic').custom.props['@metadata'];
+  const options = { key: 'label', metadata };
+  ui.text('Hello', options);
+  const declaration = ui.build();
+  assert.deepEqual(declaration.requiredCapabilities, []);
+  const update = new Reconciler([], '1.0').render(declaration)[1]!
+    .updateComponents as { components: Record<string, JsonValue>[] };
+  assert.deepEqual(update.components[0]!['@metadata'], metadata);
+});
+
 test('merged check conditions preserve reference owners and require the merge capability', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const status = ui.local('status', { valid: true });
@@ -539,6 +551,20 @@ test('validate cycles after overlaying the full Basic batch', () => {
     surfaceId: 'main',
     components: [graph.initial[0], ...graph.reversed.toReversed()],
   });
+});
+
+test('non-JSON values do not advance initial or incremental delivery', () => {
+  const { declaration } = fixture('basic');
+  const r = new Reconciler([], '1.0');
+  const render = (a: unknown) => r.render({ ...declaration, data: { a } });
+  const invalid = () => render(new Date('2026-01-01'));
+  assert.throws(invalid, /non-JSON/);
+  const snapshot = new A2uiSnapshot();
+  const initial = render({});
+  assert.equal(initial.length, 3);
+  for (const message of initial) snapshot.apply(message);
+  assert.throws(invalid, /non-JSON/);
+  assert.deepEqual(render({}), []);
 });
 
 test('non-finite data never commits a local reset or its replay', () => {

@@ -262,7 +262,7 @@ impl<'a> Constraints<'a> {
     }
 
     // Literal objects in expression positions pass through the same encoder
-    // as bindings and calls. Reject required shapes it would reinterpret.
+    // as bindings and calls. Even optional fields can form an expression.
     fn literal_expression(&self) -> Result<bool> {
         if !self
             .wire_types()
@@ -276,15 +276,20 @@ impl<'a> Constraints<'a> {
             .flat_map(|s| s["required"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
             .collect();
-        let accepts = |name, shape| self.child(Position::Property(name)).kinds() & shape != 0;
-        if required.len() == 1 && required.contains("path") && accepts("path", STRING) {
+        let accepts = |name: &str, shape| {
+            (required.contains(name)
+                || self
+                    .layers
+                    .iter()
+                    .any(|s| s["properties"].get(name).is_some()))
+                && self.child(Position::Property(name)).kinds() & shape != 0
+        };
+        if required.iter().all(|key| *key == "path") && accepts("path", STRING) {
             bail!("ambiguous SDK key path: a single string path becomes a binding");
         }
-        if required.contains("call")
-            && required.contains("args")
-            && required
-                .iter()
-                .all(|key| matches!(*key, "call" | "args" | "returnType" | "catalogId"))
+        if required
+            .iter()
+            .all(|key| matches!(*key, "call" | "args" | "returnType" | "catalogId"))
             && accepts("call", STRING)
             && accepts("args", OBJECT)
         {
@@ -517,7 +522,14 @@ impl Type {
         let kind = explicit
             .or_else(|| expression.map(|_| "object"))
             .or_else(|| scope.layers.iter().find_map(|s| known_type(s)))
-            .or_else(|| (object_keywords && scope.kinds() == OBJECT).then_some("object"));
+            .or_else(|| {
+                (object_keywords
+                    && (scope.kinds() == OBJECT
+                        || scope
+                            .wire_types()
+                            .any(|w| matches!(w, WireType::DynamicValue))))
+                .then_some("object")
+            });
         match kind {
             Some("string") => Ok(Self::Named(["string", "str", "String"])),
             Some("number" | "integer") => Ok(Self::Named(["number", "float", "f64"])),
@@ -546,12 +558,27 @@ impl Type {
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
-                let declared = |name: &str| {
-                    required.contains(name) || schema["properties"].get(name).is_some()
-                };
-                for &(wire, sdk) in keys {
-                    if declared(wire) && declared(sdk) {
-                        bail!("ambiguous SDK key {sdk}");
+                // Check actual SDK names across the entire conjunction, including
+                // aliases introduced by expression conversion and literal unescaping.
+                let mut names = BTreeMap::new();
+                for layer in &scope.layers {
+                    let properties = layer["properties"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|p| p.keys().map(String::as_str));
+                    let required_keys = layer["required"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str);
+                    for wire in properties.chain(required_keys) {
+                        let sdk = sdk_key(wire);
+                        if names
+                            .insert(sdk.clone(), wire)
+                            .is_some_and(|old| old != wire)
+                        {
+                            bail!("ambiguous SDK key {sdk}");
+                        }
                     }
                 }
                 let mut fields = Vec::new();

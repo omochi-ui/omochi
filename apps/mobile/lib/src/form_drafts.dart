@@ -10,7 +10,6 @@ import 'wall_clock.dart';
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
 typedef _Editor = ({String component, String base});
-typedef _Editors = Map<String, Set<_Editor>>;
 
 typedef FormUpdate = ({
   Json data,
@@ -24,19 +23,72 @@ class _LiveForm {
   _LiveForm(this.form, this.state);
   String? form;
   DraftState state;
-  final editors = <String, Set<_Editor>>{};
+}
 
-  // A confirmation screen may hide the entire form. Keep the constraints
-  // of the last mounted editors until the path is edited or confirmed.
-  void remember(_Editors mounted, {String? edited}) {
-    editors.removeWhere(
-      (path, _) => path == edited || !state.changes.containsKey(path),
-    );
-    for (final entry in mounted.entries) {
-      if (entry.value.isNotEmpty && state.changes.containsKey(entry.key)) {
-        editors[entry.key] = entry.value;
+// The index belongs to the accepted model, even when the server has
+// confirmed its last edit. An action can read an unedited field, or a
+// single item of a constrained collection.
+final _bindings = Expando<_Bindings>();
+
+String? _target(Object? binding, String base) =>
+    binding is Map && binding['@path'] is String
+    ? canonicalPointer(
+        core.DataModel.resolvePath(binding['@path'] as String, base),
+      )
+    : null;
+
+String? _editorPath(String type, String base, Map props) =>
+    const {'Slider', 'ChoicePicker', 'DateTimeInput'}.contains(type) ||
+        type == 'TextField' && props['variant'] == 'number'
+    ? _target(props['value'], base)
+    : null;
+
+class _Bindings {
+  final editors = <String, Set<_Editor>>{};
+  final collections = <String>{};
+
+  // A confirmation screen may hide any subset of the editors. Keep
+  // constraints from earlier projections only while the edit survives.
+  void install(
+    core.SurfaceModel surface,
+    Iterable<String> edits, {
+    String? edited,
+  }) {
+    final model = surface.dataModel;
+    final previous = _bindings[model];
+    if (previous != null && edits.isNotEmpty) {
+      final pending = edits.toSet();
+      final rewritten = edited != null && pending.remove(edited);
+      final ancestors = <String>{};
+      for (var path in pending) {
+        while (path.isNotEmpty) {
+          path = path.substring(0, path.lastIndexOf('/'));
+          if (!ancestors.add(path)) break;
+        }
+      }
+      bool touches(String path) =>
+          ancestors.contains(path) || invalidatesDraft(pending, path);
+      for (final entry in previous.editors.entries) {
+        if (!touches(entry.key)) continue;
+        for (final editor in entry.value) {
+          final field = surface.componentsModel.get(editor.component);
+          if (field != null &&
+              model.hasPath(editor.base) &&
+              _editorPath(field.type, editor.base, field.properties) ==
+                  entry.key) {
+            (editors[entry.key] ??= {}).add(editor);
+          }
+        }
+      }
+      // Re-editing replaces the field's constraints, but the enclosing
+      // map still identifies its rows by key while that change is pending.
+      for (final path in previous.collections) {
+        if (touches(path) || rewritten && overlappingDraftPaths(edited, path)) {
+          collections.add(path);
+        }
       }
     }
+    _bindings[model] = this;
   }
 }
 
@@ -64,12 +116,14 @@ DraftBinding draftBinding(
   String path, {
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
+  Set<String>? collections,
 }) {
+  collections ??= _bindings[model]?.collections ?? const {};
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   var size = 0;
   final id = recordId(model.get('/id'));
-  if (id != null && isRecordPath('', owners)) {
+  if (id != null && isRecordPath('', owners, collections)) {
     final identity = jsonEncode([false, id]);
     size += identity.length;
     if (size <= 32768) rows['/'] = (snapshot: false, identity: identity);
@@ -84,7 +138,7 @@ DraftBinding draftBinding(
       prefix = '$prefix/$segment';
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      final key = row is Map && isRecordPath(prefix, owners)
+      final key = row is Map && isRecordPath(prefix, owners, collections)
           ? recordId(row['id'])
           : null;
       final template = owned.contains(prefix);
@@ -122,26 +176,18 @@ class FormDrafts {
   final _active = <String, _LiveForm>{};
   final _pending = <String, _Draft>{};
 
-  // Index only constrained editors on edited paths, resolving relative
-  // references in each editor's own template instance. Share the existing
-  // expansion walk instead of rescanning the graph for every action read.
-  _Editors _index(
-    core.SurfaceModel? surface,
-    Map<String, DraftChange> changes, {
+  // Resolve editors and template collection identities in the same walk
+  // that checks the expansion budget. Never rescan the tree per Action read.
+  _Bindings _index(
+    core.SurfaceModel? surface, {
     List? components,
     Object? data,
-    String? adding,
   }) {
-    final editors = <String, Set<_Editor>>{};
+    final bindings = _Bindings();
     void visit(String id, String type, String base, Map props) {
-      if (!_constrained(type, props)) return;
-      if (props['value'] case {'@path': final String binding}) {
-        final target = canonicalPointer(
-          core.DataModel.resolvePath(binding, base),
-        );
-        if (target == adding || changes.containsKey(target)) {
-          (editors[target] ??= {}).add((component: id, base: base));
-        }
+      final target = _editorPath(type, base, props);
+      if (target != null) {
+        (bindings.editors[target] ??= {}).add((component: id, base: base));
       }
     }
 
@@ -149,29 +195,26 @@ class FormDrafts {
       surface,
       components: components,
       data: data,
-      onInput: changes.isEmpty && adding == null ? null : visit,
+      onInput: visit,
+      onCollection: bindings.collections.add,
     );
-    return editors;
+    return bindings;
   }
 
-  bool _constrained(String type, Map props) =>
-      const {'Slider', 'ChoicePicker', 'DateTimeInput'}.contains(type) ||
-      type == 'TextField' && props['variant'] == 'number';
-
-  void Function()? planExpansion(
+  void Function(core.SurfaceModel) planExpansion(
     String id,
     core.SurfaceModel? surface, {
     List? components,
     Object? data,
   }) {
-    final active = surface == null ? null : _active[id];
-    final editors = _index(
-      surface,
-      active?.state.changes ?? const {},
-      components: components,
-      data: data,
-    );
-    return active == null ? null : () => active.remember(editors);
+    final bindings = _index(surface, components: components, data: data);
+    return (accepted) =>
+        bindings.install(accepted, _active[id]?.state.changes.keys ?? const []);
+  }
+
+  // A detached resolver continues to receive updates for the same form.
+  void rebind(core.DataModel previous, core.DataModel current) {
+    _bindings[current] = _bindings[previous];
   }
 
   // Include parent edges and their order. A field can keep its ID and
@@ -242,9 +285,11 @@ class FormDrafts {
         options: options,
         eligible:
             (!picker || options != null) &&
-            _matches(component.properties['value'], base, path),
+            _target(component.properties['value'], base) ==
+                canonicalPointer(path),
       ),
       owners: owners,
+      collections: _bindings[model]?.collections ?? const {},
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&
@@ -252,7 +297,7 @@ class FormDrafts {
     );
     // Check the final projection, including any removed owners, before
     // either the live data or the set of edits becomes observable.
-    final editors = _index(surface, plan.state.changes, data: plan.data);
+    final bindings = _index(surface, data: plan.data);
     core.batch(() {
       if (plan.rebuild) {
         model.set('/', plan.data);
@@ -260,7 +305,11 @@ class FormDrafts {
         model.set(path, value);
       }
       _accept(id, active, plan.state);
-      active.remember(editors, edited: canonicalPointer(path));
+      bindings.install(
+        surface,
+        plan.state.changes.keys,
+        edited: canonicalPointer(path),
+      );
       advanceDraftVersion(model);
     });
   }
@@ -281,14 +330,12 @@ class FormDrafts {
     List<DraftOwner> readers,
     String path,
   ) {
+    final model = surface.dataModel;
     final active = _active[id];
-    if (active == null) return true;
-    return active.state.canRead(
-      readers,
-      path,
-      (key, change) =>
-          _validInput(surface, surface.dataModel, key, change, active.editors),
-    );
+    if (active != null && !active.state.canRead(readers, path)) return false;
+    final bindings = _bindings[model];
+    return bindings == null ||
+        _validInput(surface, model, canonicalPointer(path), bindings);
   }
 
   FormUpdate? planComponents(
@@ -310,14 +357,6 @@ class FormDrafts {
     );
   }
 
-  bool _matches(Object? binding, String base, String path) =>
-      binding is Map &&
-      binding['@path'] is String &&
-      canonicalPointer(
-            core.DataModel.resolvePath(binding['@path'] as String, base),
-          ) ==
-          canonicalPointer(path);
-
   FormUpdate planUpdate(String id, core.DataModel model, Json body) {
     final active = _active[id];
     if (active == null && !hasDraftWatchers(model)) {
@@ -329,7 +368,11 @@ class FormDrafts {
     }
     // A picker can be open before the form has any committed local edits.
     final state = active?.state ?? DraftState(model.get('/'));
-    final plan = state.server(model, body);
+    final plan = state.server(
+      model,
+      body,
+      collections: _bindings[model]?.collections ?? const {},
+    );
     return (
       data: plan.data,
       invalidated: plan.invalidated,
@@ -367,6 +410,7 @@ class FormDrafts {
         source.base,
         path,
         owners: entry.value.owners,
+        collections: _bindings[surface.dataModel]?.collections,
         snapshots: snapshots,
       );
       final original = state.confirmed.get(path);
@@ -407,17 +451,17 @@ class FormDrafts {
 
   bool pending(String id) => _pending.containsKey(id);
 
-  ({Map<String, DraftChange> fields, _Editors editors}) _restorable(
+  ({Map<String, DraftChange> fields, _Bindings bindings}) _restorable(
     String id,
     core.SurfaceModel surface,
   ) {
     final draft = _pending[id];
     if (draft == null || draft.form == null || draft.form != _form(surface)) {
-      return (fields: {}, editors: {});
+      return (fields: {}, bindings: _Bindings());
     }
     Object? model = surface.dataModel.get('/');
     final result = <String, DraftChange>{};
-    _Editors editors = {};
+    var bindings = _Bindings();
     final snapshots = <String, DraftRow>{};
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
@@ -433,7 +477,7 @@ class FormDrafts {
         snapshots: snapshots,
       );
       if (component == null ||
-          !_matches(binding, change.source.base, entry.key) ||
+          _target(binding, change.source.base) != entry.key ||
           !current.present ||
           !sameDraftRows(current.rows, edit.binding.rows) ||
           !sameValue(surface.dataModel.get(entry.key), edit.original)) {
@@ -451,7 +495,7 @@ class FormDrafts {
           'path': entry.key,
           'value': change.value,
         });
-        editors = _index(surface, result, adding: entry.key, data: candidate);
+        bindings = _index(surface, data: candidate);
         model = candidate;
         result[entry.key] = change;
       } on FormatException {
@@ -471,13 +515,8 @@ class FormDrafts {
         final candidate = core.DataModel(model);
         try {
           for (final entry in result.entries) {
-            if (!_validInput(
-              surface,
-              candidate,
-              entry.key,
-              entry.value,
-              editors,
-            )) {
+            if (entry.value.incomplete ||
+                !_validInput(surface, candidate, entry.key, bindings)) {
               rejected.add(entry.key);
             }
           }
@@ -494,10 +533,10 @@ class FormDrafts {
         }, legacyNull: true);
       }
       if (result.isNotEmpty) {
-        editors = _index(surface, result, data: model);
+        bindings = _index(surface, data: model);
       }
     }
-    return (fields: result, editors: editors);
+    return (fields: result, bindings: bindings);
   }
 
   // The last writer can be an unconstrained alias of a date or number.
@@ -505,26 +544,25 @@ class FormDrafts {
     core.SurfaceModel surface,
     core.DataModel model,
     String path,
-    DraftChange edit,
-    _Editors editors,
+    _Bindings bindings,
   ) {
-    if (edit.incomplete) return false;
-    for (final editor in editors[path] ?? const <_Editor>{}) {
-      final component = surface.componentsModel.get(editor.component);
-      if (component == null ||
-          !model.hasPath(editor.base) ||
-          !_constrained(component.type, component.properties) ||
-          !_matches(component.properties['value'], editor.base, path)) {
+    for (final entry in bindings.editors.entries) {
+      final target = entry.key;
+      if (!overlappingDraftPaths(path, target) || !model.hasPath(target)) {
         continue;
       }
-      if (!_validEditor(
-        surface,
-        model,
-        component,
-        editor.base,
-        model.get(path),
-      )) {
-        return false;
+      for (final editor in entry.value) {
+        final component = surface.componentsModel.get(editor.component);
+        if (component == null) continue;
+        if (!_validEditor(
+          surface,
+          model,
+          component,
+          editor.base,
+          model.get(target),
+        )) {
+          return false;
+        }
       }
     }
     return true;
@@ -613,14 +651,14 @@ class FormDrafts {
 
   void decide(String id, core.SurfaceModel surface, {required bool restore}) {
     if (restore) {
-      final (:fields, :editors) = _restorable(id, surface);
+      final (:fields, :bindings) = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
       final model = surface.dataModel;
       final plan = DraftState(model.get('/')).restore(fields);
       core.batch(() {
         model.set('/', plan.data);
-        _active[id] = _LiveForm(_pending[id]!.form, plan.state)
-          ..remember(editors);
+        _active[id] = _LiveForm(_pending[id]!.form, plan.state);
+        bindings.install(surface, plan.state.changes.keys);
         advanceDraftVersion(model);
       });
     }

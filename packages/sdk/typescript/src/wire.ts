@@ -58,7 +58,10 @@ export class SurfaceWire {
       )
         throw new DeclarationError('unrepresentable data patch');
       try {
-        validateReplayDepth(value, 3 + (path === '/' ? 0 : parts.length));
+        validateReplayDepth(
+          value ?? null,
+          3 + (path === '/' ? 0 : parts.length),
+        );
       } catch (cause) {
         throw new DeclarationError(
           'unrepresentable data patch: ' + String(cause),

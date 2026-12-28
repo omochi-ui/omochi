@@ -367,23 +367,28 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
   assert.equal(state.temperature, 75);
 });
 
-test('a queued click on a removed button is stale only in the receive loop', async () => {
-  const state = { calls: [] as string[] };
-  const app = new App(state, undefined, undefined, '1.0');
-  const hit = app.action('hit', schema.string(), async (input, context) => {
-    await context.update((state) => {
-      state.calls.push(input);
+for (const replace of [false, true])
+  test(`a queued click on a ${replace ? 'reassigned' : 'removed'} button is stale only in the receive loop`, async () => {
+    const state = { calls: [] as string[] };
+    const app = new App(state, undefined, undefined, '1.0');
+    const hit = app.action('hit', schema.string(), async (input, context) => {
+      await context.update((state) => {
+        state.calls.push(input);
+      });
     });
+    const cancel = app.action('cancel', schema.string(), () => {
+      assert.fail('stale click was redirected');
+    });
+    for (const id of ['main', 'sibling'])
+      app.surface(id, (ui, state) => {
+        ui.text('Ready', { key: 'title' });
+        if (id === 'sibling' || !state.calls.length)
+          ui.button('Hit', hit.call(id), { key: 'go' });
+        else if (replace) ui.button('Cancel', cancel.call(id), { key: 'go' });
+      });
+    const [main, sibling] = readV1('basic').queuedClicks;
+    const runtime = app.build();
+    await runtime.start(messagesTransport([main, main, sibling]));
+    assert.deepEqual(state.calls, ['main', 'sibling']);
+    await assert.rejects(runtime.handle(main), ProtocolError);
   });
-  for (const id of ['main', 'sibling'])
-    app.surface(id, (ui, state) => {
-      ui.text('Ready', { key: 'title' });
-      if (id === 'sibling' || !state.calls.length)
-        ui.button('Hit', hit.call(id), { key: 'go' });
-    });
-  const [main, sibling] = readV1('basic').queuedClicks;
-  const runtime = app.build();
-  await runtime.start(messagesTransport([main, main, sibling]));
-  assert.deepEqual(state.calls, ['main', 'sibling']);
-  await assert.rejects(runtime.handle(main), ProtocolError);
-});

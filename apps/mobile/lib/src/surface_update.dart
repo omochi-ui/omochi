@@ -184,6 +184,7 @@ void validateExpansion(
   List? components,
   Object? data,
   void Function(String id, String type, String base, Map props)? onInput,
+  void Function(String path)? onCollection,
   int maxNodes = 10000,
 }) {
   final changes = <String, Map>{};
@@ -232,6 +233,7 @@ void validateExpansion(
           children['path'] as String,
           path,
         );
+        if (!checkingPrefix) onCollection?.call(canonicalPointer(base));
         // Only clone for forms whose graph actually reads a template.
         if (data != null) {
           candidate ??= core.DataModel(data);
