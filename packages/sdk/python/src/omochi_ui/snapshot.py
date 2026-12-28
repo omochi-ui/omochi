@@ -8,6 +8,8 @@ from typing import Any
 
 from ._xid import IDENTIFIER
 from .v1 import (
+    _STRING_CALLS,
+    _VALIDATION_CALLS,
     BASIC_V1,
     _merge_path,
     _non_condition_call,
@@ -37,8 +39,21 @@ def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
     return value
 
 
+def _basic_expression(value: Any, expected: str) -> bool:
+    if not _expression(value):
+        return False
+    name = value.get("@call")
+    if name == "@index":
+        return expected == "number"
+    if name in _STRING_CALLS:
+        return expected == "string"
+    if name in _VALIDATION_CALLS or name in ("and", "or", "not"):
+        return expected == "boolean"
+    return name != "openUrl"
+
+
 def _string(v: Any) -> bool:
-    return isinstance(v, str) or _expression(v)
+    return isinstance(v, str) or _basic_expression(v, "string")
 
 
 def _finite_number(v: Any) -> bool:
@@ -52,11 +67,11 @@ def _finite_number(v: Any) -> bool:
 
 
 def _number(v: Any) -> bool:
-    return _finite_number(v) or _expression(v)
+    return _finite_number(v) or _basic_expression(v, "number")
 
 
 def _boolean(v: Any) -> bool:
-    return isinstance(v, bool) or _expression(v)
+    return isinstance(v, bool) or _basic_expression(v, "boolean")
 
 
 _JS_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -67,6 +82,8 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
     value = args.get("value")
     keys = args.keys()
     match name:
+        case "@index":
+            return "offset" not in args or _number(args["offset"])
         case "required":
             return keys == {"value"}
         case "regex":
@@ -128,7 +145,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
             if isinstance(url, str):
                 # Match Web Core's trimmed, nonempty URI with no inner JS whitespace.
                 return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
-            return keys == {"url"} and _expression(url)
+            return keys == {"url"} and _basic_expression(url, "string")
         case "omochiMergeObjects":
             return keys == {"objects"} and isinstance(args["objects"], (list, tuple))
         case "and" | "or":
@@ -216,7 +233,7 @@ def _child_id(value: Any) -> bool:
 
 def _valid_clock_bound(value: Any) -> bool:
     if not isinstance(value, str):
-        return _expression(value)
+        return _basic_expression(value, "string")
     if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         try:
             date.fromisoformat(value[:10])
@@ -346,7 +363,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
         case "ChoicePicker":
             return (
                 (
-                    _expression(value)
+                    _basic_expression(value, "array")
                     or (
                         isinstance(value, (list, tuple))
                         and all(isinstance(x, str) for x in value)
@@ -566,7 +583,7 @@ def _expression(value: Any) -> bool:
             return False
         if "offset" in args:
             offset = args["offset"]
-            if not _number(offset):
+            if not (_finite_number(offset) or _expression(offset)):
                 return False
     return (
         isinstance(name, str)
@@ -605,10 +622,7 @@ def _valid_action(action: Any) -> bool:
             )
             for entry in event.get("context", {}).values()
         )
-        and (
-            isinstance(event.get("userMessage", ""), str)
-            or _expression(event["userMessage"])
-        )
+        and (_string(event.get("userMessage", "")))
     )
 
 
@@ -664,7 +678,9 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         or not access.keys() <= {"label", "description", "hidden", "live"}
         or access.get("live", "off") not in ("assertive", "polite", "off")
         or any(
-            not isinstance(access[k], bool if k == "hidden" else str)
+            not (_boolean if k == "hidden" else _string)(access[k])
+            if catalog == BASIC_V1
+            else not isinstance(access[k], bool if k == "hidden" else str)
             and not _expression(access[k])
             for k in access
             if k != "live"

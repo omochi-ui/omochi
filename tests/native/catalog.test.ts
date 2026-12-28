@@ -584,10 +584,67 @@ test(
     const profile = process.env.OMOCHI_NATIVE_PROFILE ?? 'debug';
     if (profile !== 'debug' && profile !== 'release')
       throw new Error('invalid native profile');
+    const common = (name: string) => ({
+      $ref: `https://a2ui.org/specification/v1_0/common_types.json#/$defs/${name}`,
+    });
+    const binding = {
+      type: 'object',
+      required: ['@path'],
+      properties: { '@path': { enum: ['/x'] } },
+    };
+    const fields = {
+      type: 'object',
+      properties: {
+        scalar: {
+          type: 'object',
+          required: ['args'],
+          properties: {
+            args: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+          },
+        },
+        info: {
+          type: 'object',
+          required: ['@@tag'],
+          properties: { '@@tag': { type: 'string' } },
+        },
+        summary: {
+          type: 'object',
+          required: ['@call', 'args'],
+          properties: {
+            '@call': { enum: ['summarize'] },
+            args: { properties: { subject: binding } },
+          },
+        },
+      },
+    };
     await writeFile(
       join(root, 'input.json'),
       JSON.stringify({
         components: {
+          Panel: {
+            properties: {
+              item: {
+                ...common('Action'),
+                properties: { event: { properties: { context: fields } } },
+              },
+              query: {
+                ...common('FunctionCall'),
+                properties: { args: fields },
+              },
+              targets: {
+                ...common('ChildList'),
+                type: 'array',
+                items: common('Child'),
+              },
+              target: {
+                anyOf: [
+                  { type: 'object', properties: { target: common('Child') } },
+                  { enum: [null] },
+                ],
+                required: ['target'],
+              },
+            },
+          },
           Edge: {
             properties: {
               empty: { allOf: [] },
@@ -623,7 +680,22 @@ test(
     await writeFile(
       join(root, 'usage.ts'),
       `
-import type { EdgeProps } from "./catalog.js";
+import type { EdgeProps, PanelProps } from "./catalog.js";
+const fields = { scalar: { args: 123 }, info: { '@tag': 'red' },
+  summary: {call:'summarize', args:{subject:{path:'/x'}}, returnType:'string'} } as const;
+const panel: PanelProps = {
+  item: {event:{name:'save', context:fields}},
+  query: {call:'lookup', args:fields, returnType:'string'},
+  targets:['entry'], target:null,
+};
+panel.target = {target:'entry'};
+// @ts-expect-error Object-only requirements still apply to objects.
+panel.target = {};
+// @ts-expect-error Wire escaping must not leak into SDK fields.
+panel.item = {event:{name:'save',context:{info:{'@@tag':'red'}}}};
+// @ts-expect-error The nested binding must honor the wire enum.
+panel.query = {...panel.query!,args:{summary:{call:'summarize',args:{subject:{path:'/y'}},returnType:'string'}}};
+
 const props: EdgeProps = { empty: {}, conditional: 42, array: [true], union: null };
 // @ts-expect-error An ignored conditional yields unknown, which requires narrowing.
 const value: string = props.conditional;

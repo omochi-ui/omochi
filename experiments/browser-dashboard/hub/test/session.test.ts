@@ -543,6 +543,55 @@ test('two selected sources authenticate, commit atomically and route full form m
   await assert.rejects(f.source.start(), { code: 'InvalidState' });
 });
 
+test('rejects only the mismatched action on a current surface lease', async (t) => {
+  const f = setup(t);
+  f.source.setServices([key(A)]);
+  await f.source.start();
+  await until(() => !!ready(f, A));
+  const stream = f.servers.get(A)!.latest.service()!;
+  const catalogId =
+    'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+  stream.push({
+    kind: 'message',
+    message: {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'edit',
+        catalogId,
+        components: [{ id: 'save', component: 'Text', text: 'Save' }],
+      },
+    },
+  });
+  const created = () =>
+    f.renders.findLast(
+      (event) => event.kind === 'update' && 'createSurface' in event.message,
+    );
+  await until(() => !!created());
+  const event = created();
+  assert(event?.kind === 'update' && event.lease);
+  const { id, surfaceId } = event.lease;
+  const save = {
+    name: 'save',
+    surfaceId,
+    sourceComponentId: 'save',
+    catalogId,
+    context: {},
+    timestamp: '2026-11-03T00:00:00Z',
+  };
+  for (const mismatch of [
+    { catalogId: 'urn:other' },
+    { sourceComponentId: 'missing' },
+  ]) {
+    await assert.rejects(
+      f.source.action(id, { version: '1.0', action: { ...save, ...mismatch } }),
+      { code: 'ScopeExpired' },
+    );
+  }
+  assert.equal(stream.sent.length, 0);
+  await f.source.action(id, { version: '1.0', action: save });
+  assert.equal(stream.sent.length, 1);
+});
+
 test('generation replacement and same-ID recreation expire old leases without touching another gateway', async (t) => {
   const f = setup(t);
   f.source.setServices([key(A), key(B)]);
