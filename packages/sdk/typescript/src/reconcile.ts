@@ -34,6 +34,8 @@ interface InputHistory {
   ranges: Map<string, Map<string, Set<number>>>;
   // Absolute bindings can outlive the template rows that supplied them.
   owners: Map<string, Map<string, Owner[]>>;
+  // Direct keys, including "id", name independent inputs or template rows.
+  collections: Set<string>;
 }
 
 function emptyInputs(): InputHistory {
@@ -42,6 +44,7 @@ function emptyInputs(): InputHistory {
     rows: new Set(),
     ranges: new Map(),
     owners: new Map(),
+    collections: new Set(['/inputs', '/$local']),
   };
 }
 
@@ -137,11 +140,21 @@ function indexedBelow(path: string, parent: string) {
   return isArrayIndex(path.slice(parent.length + 1).split('/', 1)[0]!);
 }
 
+function sameIdentity(
+  inputs: InputHistory,
+  path: string,
+  before: JsonValue | undefined,
+  after: JsonValue | undefined,
+) {
+  return inputs.collections.has(path) || equal(rowId(before), rowId(after));
+}
+
 function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
   inherited: Set<string>,
+  collections: Set<string>,
   history?: InputHistory,
 ) {
   const paths = new Set<string>();
@@ -256,6 +269,7 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
+      collections.add(prefix);
       const edge = {
         target,
         owners,
@@ -363,13 +377,20 @@ function protectInputs(
 ) {
   const inputs = emptyInputs();
   inputs.ranges = structuredClone(previous.inputs.ranges);
-  for (const [path, rows] of previous.inputs.owners)
+  // Rebuild this index from surviving occurrences and the two screens.
+  // An editor can still own a draft after its template is hidden.
+  for (const [path, rows] of previous.inputs.owners) {
     inputs.owners.set(path, new Map(rows));
+    for (const chain of rows.values())
+      for (const { row } of chain)
+        inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
+  }
   const old = inputPaths(
     previous.components,
     previous.scopes,
     previous.data,
     previous.inputs.rows,
+    inputs.collections,
     inputs,
   );
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
@@ -378,7 +399,13 @@ function protectInputs(
   for (const path of inputs.rows)
     if (equal(lookup(previous.data, path), lookup(data, path)))
       inherited.add(path);
-  const current = inputPaths(components, scopes, data, inherited);
+  const current = inputPaths(
+    components,
+    scopes,
+    data,
+    inherited,
+    inputs.collections,
+  );
   const reads = new Set([...current.paths, ...current.submitted]);
   const readParents = new Set<string>();
   const indices = new Map<string, Set<number>>();
@@ -501,7 +528,7 @@ function protectInputs(
       if (
         old == null &&
         object(next) &&
-        rowId(next) === undefined &&
+        sameIdentity(inputs, collection, old, next) &&
         !indexedBelow(row, collection) &&
         !requiresReplacement({}, next) &&
         Object.keys(next).some((key) => !isArrayIndex(key))
@@ -511,7 +538,7 @@ function protectInputs(
       if (
         Array.isArray(next) &&
         next.length === old.length &&
-        equal(rowId(lookup(previous.data, row)), rowId(lookup(data, row)))
+        sameIdentity(inputs, row, lookup(previous.data, row), lookup(data, row))
       ) {
         parents.add(collection);
         parents.add(row);
@@ -574,9 +601,9 @@ function finishInputs(
     if (!path.endsWith('/id')) continue;
     const parent = path.slice(0, -3);
     if (
-      rowId(lookup(before, parent)) !== undefined ||
-      typeof value === 'number' ||
-      typeof value === 'string'
+      !sameIdentity(inputs, parent, lookup(before, parent), {
+        id: value ?? null,
+      })
     )
       writes.add(parent);
   }
@@ -593,7 +620,12 @@ function finishInputs(
       if (submitsPath(writes, path)) paths.delete(path);
     }
   pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
-  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+  for (const paths of [
+    inputs.paths,
+    inputs.rows,
+    inputs.ranges,
+    inputs.collections,
+  ])
     for (const path of paths.keys()) charge(path);
   for (const chains of inputs.owners.values())
     for (const chain of chains.values())
@@ -618,13 +650,14 @@ function requiresReplacement(left: JsonObject, right: JsonObject) {
 function dataDiff(
   before: JsonValue | undefined,
   after: JsonValue,
-  protectedParents: Set<string>,
+  protection: ReturnType<typeof protectInputs>,
   modern: boolean,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
   // A record ID change invalidates all its drafts, including map rows.
-  if (protectedParents.has(path) && !equal(rowId(before), rowId(after)))
+  const { parents: protectedParents, inputs } = protection;
+  if (protectedParents.has(path) && !sameIdentity(inputs, path, before, after))
     throw new DeclarationError('edited row identity changed');
   // Keep array positions stable when patching siblings of a live input.
   if (
@@ -649,7 +682,7 @@ function dataDiff(
           return [];
         }
         const rowPath = `${path}/${index}`;
-        return dataDiff(item, next, protectedParents, modern, rowPath);
+        return dataDiff(item, next, protection, modern, rowPath);
       }),
     );
   }
@@ -681,7 +714,7 @@ function dataDiff(
       return dataDiff(
         Object.hasOwn(left, key) ? left[key] : undefined,
         right[key]!,
-        protectedParents,
+        protection,
         modern,
         childPath,
       );
@@ -761,7 +794,7 @@ export class Reconciler {
       const changes = dataDiff(
         previous.data,
         declaration.data,
-        protectedParents,
+        protection,
         this.version === '1.0',
       );
       if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
@@ -819,7 +852,12 @@ export class Reconciler {
         const { paths, rows, ranges } = surface.inputs;
         const sameRecord = (path: string) =>
           ['', ...ancestorsOf(path), path].every((key) =>
-            equal(rowId(lookup(surface.data, key)), rowId(lookup(data, key))),
+            sameIdentity(
+              surface.inputs,
+              key,
+              lookup(surface.data, key),
+              lookup(data, key),
+            ),
           );
         for (const group of [paths, rows, ranges])
           for (const path of group.keys()) {

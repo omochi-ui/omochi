@@ -1,6 +1,29 @@
 {
   "transitions": [
     {
+      "source": "confirm inputs", "loading": 1,
+      "before": { "inputs": { "name": "Initial" } },
+      "via": { "inputs": { "name": "Initial", "id": "" } },
+      "loadingPatches": [["/inputs/id", ""]],
+      "retry": { "inputs": { "name": "Initial" } },
+      "patches": [["/inputs/id", null]]
+    },
+    {
+      "source": "labels", "loading": 0,
+      "before": { "labels": { "ja": "氏名", "id": "A" } },
+      "retry": { "labels": { "ja": "氏名", "id": "B" } },
+      "patches": [["/labels/id", "B"]]
+    },
+    {
+      "source": "labels", "loading": 2,
+      "before": { "labels": { "ja": "氏名", "id": "A" } },
+      "via": { "labels": { "ja": "氏名", "id": "B" } },
+      "sync": { "labels": { "ja": "氏名", "id": "C" } },
+      "unsafe": { "labels": { "ja": "氏名", "id": "C", "optional": null } },
+      "retry": { "labels": { "ja": "氏名", "id": "C", "es": "Nombre" } },
+      "patches": [["/labels/es", "Nombre"]]
+    },
+    {
       "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": {}, "via": { "profile": { "status": "ready" } },
       "loadingPatches": [["/profile/status", "ready"]],
@@ -1222,6 +1245,14 @@
     }
   ],
   "views": {
+    "labels": {
+      "root": {
+        "key": "root", "component": "List", "props": {},
+        "slots": [{ "kind": "template", "path": "/children", "dataPath": "/labels", "nodes": [
+          { "key": "editor", "component": "TextField", "props": { "label": "Label", "value": { "path": "." } } }
+        ] }]
+      }
+    },
     "nestedGap": {
       "root": "sparseNestedRows",
       "afterRoot": {

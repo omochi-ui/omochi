@@ -56,6 +56,11 @@ class _InputHistory:
     ranges: dict[str, dict[str, set[int]]] = field(default_factory=dict)
     # Absolute bindings can outlive the template rows that supplied them.
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
+    # Direct keys, including "id", name independent inputs or template rows.
+    collections: set[str] = field(default_factory=set)
+
+    def same_identity(self, path: str, before: Any, after: Any) -> bool:
+        return path in self.collections or _json_equal(row_id(before), row_id(after))
 
     def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
@@ -151,6 +156,7 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
+    collections: set[str],
     history: _InputHistory | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
@@ -244,6 +250,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
+            collections.add(prefix)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
@@ -335,11 +342,21 @@ def _protect_inputs(
         ranges=deepcopy(previous.inputs.ranges),
         owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
     )
+    # Rebuild this index from surviving occurrences and the two screens.
+    # An editor can still own a draft after its template is hidden.
+    inputs.collections.update(("/inputs", "/$local"))
+    inputs.collections.update(
+        owner.row.rpartition("/")[0]
+        for chains in inputs.owners.values()
+        for chain in chains
+        for owner in chain
+    )
     paths, _, rows = _bindings(
         previous.components,
         previous.scopes,
         previous.data,
         previous.inputs.rows,
+        inputs.collections,
         inputs,
     )
     inputs.paths = previous.inputs.paths | paths
@@ -349,7 +366,9 @@ def _protect_inputs(
         for p in inputs.rows
         if _json_equal(_lookup(previous.data, p), _lookup(data, p))
     }
-    active, submitted, _ = _bindings(components, scopes, data, inherited)
+    active, submitted, _ = _bindings(
+        components, scopes, data, inherited, inputs.collections
+    )
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
@@ -471,7 +490,7 @@ def _protect_inputs(
             if (
                 old in (..., None)
                 and isinstance(new, dict)
-                and row_id(new) is ...
+                and inputs.same_identity(collection, old, new)
                 and not _indexed_below(row, collection)
                 and not _requires_replacement({}, new)
                 and any(not _is_array_index(key) for key in new)
@@ -482,8 +501,8 @@ def _protect_inputs(
             if (
                 isinstance(new, (list, tuple))
                 and len(old) == len(new)
-                and _json_equal(
-                    row_id(_lookup(previous.data, row)), row_id(_lookup(data, row))
+                and inputs.same_identity(
+                    row, _lookup(previous.data, row), _lookup(data, row)
                 )
             ):
                 parents.update((collection, row))
@@ -506,10 +525,7 @@ def _finish_inputs(
     for path, _, value in changes:
         if path.endswith("/id"):
             parent = path[:-3]
-            if (
-                row_id(_lookup(before, parent)) is not ...
-                or row_id({"id": value}) is not ...
-            ):
+            if not inputs.same_identity(parent, _lookup(before, parent), {"id": value}):
                 writes.add(parent)
     count = size = 0
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
@@ -520,7 +536,7 @@ def _finish_inputs(
                 else:
                     paths.remove(path)
     inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
-    for paths in (inputs.paths, inputs.rows, inputs.ranges):
+    for paths in (inputs.paths, inputs.rows, inputs.ranges, inputs.collections):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
@@ -548,12 +564,13 @@ def _requires_replacement(before: dict[str, Any], after: dict[str, Any]) -> bool
 
 
 def _data_diff(
-    before: Any, after: Any, protected: set[str], modern: bool, path: str = ""
+    before: Any, after: Any, protection: _InputProtection, modern: bool, path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     # A record ID change invalidates all its drafts, including map rows.
-    if path in protected and not _json_equal(row_id(before), row_id(after)):
+    protected = protection.parents
+    if path in protected and not protection.inputs.same_identity(path, before, after):
         raise DeclarationError("edited row identity changed")
     # Keep array positions stable when patching siblings of a live input.
     if (
@@ -569,7 +586,7 @@ def _data_diff(
                     raise DeclarationError("array index limit exceeded")
                 continue
             row_path = f"{path}/{index}"
-            patches.extend(_data_diff(left, right, protected, modern, row_path))
+            patches.extend(_data_diff(left, right, protection, modern, row_path))
         return order_rows(before, after, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
@@ -599,7 +616,7 @@ def _data_diff(
             else:
                 changes.extend(
                     _data_diff(
-                        before.get(key, ...), after[key], protected, modern, child_path
+                        before.get(key, ...), after[key], protection, modern, child_path
                     )
                 )
         return changes
@@ -612,7 +629,7 @@ class Reconciler:
     ):
         if version not in ("v0.9", "1.0"):
             raise ValueError("unsupported A2UI version")
-        self._version = version
+        self._version: WireVersion = version
         self.capabilities = capabilities or set()
         self._surfaces: dict[str, SurfaceSnapshot] = {}
 
@@ -676,7 +693,9 @@ class Reconciler:
             if self._version == "1.0":
                 protection = _protect_inputs(previous, components, scopes, data)
             protected = protection.parents
-            changes = _data_diff(previous.data, data, protected, self._version == "1.0")
+            changes = _data_diff(
+                previous.data, data, protection, self._version == "1.0"
+            )
             if self._version == "1.0":
                 _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
@@ -733,9 +752,10 @@ class Reconciler:
 
                 def same_record(path: str) -> bool:
                     return all(
-                        _json_equal(
-                            row_id(_lookup(surface.data, key)),
-                            row_id(_lookup(data, key)),
+                        history.same_identity(
+                            key,
+                            _lookup(surface.data, key),
+                            _lookup(data, key),
                         )
                         for key in _ancestors(path) | {"", path}
                     )

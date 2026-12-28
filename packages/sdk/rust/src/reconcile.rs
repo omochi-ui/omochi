@@ -29,6 +29,8 @@ struct InputHistory {
     ranges: SparseRanges,
     // Absolute bindings can outlive the template rows that supplied them.
     owners: BTreeMap<String, BTreeSet<Chain>>,
+    // Direct keys, including "id", name independent inputs or template rows.
+    collections: BTreeSet<String>,
 }
 
 impl InputHistory {
@@ -180,19 +182,18 @@ impl Reconciler {
             if self.version == WireVersion::V1 {
                 protection = protect_inputs(previous, &components, &scopes, &after)?;
             }
-            let protected = &protection.parents;
             let changes = data_diff(
                 Some(before),
                 &after,
                 "",
-                protected,
+                &protection,
                 self.version == WireVersion::V1,
             )?;
             if self.version == WireVersion::V1 {
                 finish_inputs(&mut protection.inputs, &changes, before)?;
             }
             for change in changes {
-                if protected.contains(&change.path) {
+                if protection.parents.contains(&change.path) {
                     return Err(Error::Declaration(
                         "replacement would reset an input".into(),
                     ));
@@ -279,14 +280,18 @@ impl Reconciler {
             if !json_equal(&surface.data, &data) {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
+                let inputs = &mut surface.inputs;
+                let collections = std::mem::take(&mut inputs.collections);
                 let same_record = |path: &str| {
                     path.match_indices('/')
                         .map(|(i, _)| &path[..i])
                         .chain([path])
                         .all(|key| {
-                            optional_equal(
-                                surface.data.pointer(key).and_then(row_id),
-                                data.pointer(key).and_then(row_id),
+                            same_identity(
+                                &collections,
+                                key,
+                                surface.data.pointer(key),
+                                data.pointer(key),
                             )
                         })
                 };
@@ -294,7 +299,6 @@ impl Reconciler {
                     same_record(path)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
-                let inputs = &mut surface.inputs;
                 inputs.paths.retain(same);
                 inputs.rows.retain(same);
                 inputs.ranges.retain(|key, _| {
@@ -311,6 +315,7 @@ impl Reconciler {
                         || (surface.data.pointer(&owner.row).is_some()
                             && data.pointer(&owner.row).is_none())
                 });
+                inputs.collections = collections;
             }
             surface.data = data;
         }
@@ -482,12 +487,24 @@ fn protect_inputs(
 ) -> Result<InputProtection> {
     let before = &previous.data;
     let mut inputs = previous.inputs.clone();
+    // Rebuild this index from surviving occurrences and the two screens.
+    // An editor can still own a draft after its template is hidden.
+    inputs.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
+    inputs.collections.extend(
+        inputs
+            .owners
+            .values()
+            .flatten()
+            .flatten()
+            .map(|owner| owner.row.rsplit_once('/').unwrap().0.to_owned()),
+    );
     let old = input_paths(
         &previous.components,
         &previous.scopes,
         before,
         &inputs.rows,
         &mut inputs.ranges,
+        &mut inputs.collections,
     )?;
     inputs.paths.extend(old.paths);
     inputs.rows.extend(old.created);
@@ -500,7 +517,14 @@ fn protect_inputs(
         .filter(|p| optional_equal(before.pointer(p), after.pointer(p)))
         .cloned()
         .collect();
-    let current = input_paths(components, scopes, after, &inherited, &mut BTreeMap::new())?;
+    let current = input_paths(
+        components,
+        scopes,
+        after,
+        &inherited,
+        &mut BTreeMap::new(),
+        &mut inputs.collections,
+    )?;
     let mut reads = current.paths;
     reads.extend(current.submitted);
     let read_parents: BTreeSet<_> = reads
@@ -678,7 +702,7 @@ fn protect_inputs(
                 && !indexed_below(row, collection)
                 && after
                     .pointer(collection)
-                    .filter(|v| row_id(v).is_none())
+                    .filter(|v| same_identity(&inputs.collections, collection, None, Some(v)))
                     .and_then(Value::as_object)
                     .is_some_and(|next| {
                         !requires_replacement(&JsonObject::new(), next)
@@ -694,9 +718,11 @@ fn protect_inputs(
                 .pointer(collection)
                 .and_then(Value::as_array)
                 .is_some_and(|new| new.len() == old.len())
-                && optional_equal(
-                    before.pointer(row).and_then(row_id),
-                    after.pointer(row).and_then(row_id),
+                && same_identity(
+                    &inputs.collections,
+                    row,
+                    before.pointer(row),
+                    after.pointer(row),
                 )
             {
                 parents.insert(collection.to_owned());
@@ -728,6 +754,9 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
     // A changed record ID retires hidden inputs on the whole record.
     for change in changes {
         if let Some(parent) = change.path.strip_suffix("/id") {
+            if inputs.collections.contains(parent) {
+                continue;
+            }
             if before.pointer(parent).and_then(row_id).is_some()
                 || change
                     .value
@@ -747,6 +776,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .paths
         .iter()
         .chain(&inputs.rows)
+        .chain(&inputs.collections)
         .chain(inputs.ranges.keys())
         .chain(
             inputs
@@ -779,6 +809,7 @@ fn input_paths(
     data: &Value,
     inherited: &BTreeSet<String>,
     ranges: &mut SparseRanges,
+    collections: &mut BTreeSet<String>,
 ) -> Result<Bindings> {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -893,6 +924,7 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
+            collections.insert(prefix.clone());
             let edge = Template {
                 template: id,
                 base: base.clone(),
@@ -948,6 +980,15 @@ fn row_id(row: &Value) -> Option<&Value> {
     row.get("id").filter(|id| id.is_number() || id.is_string())
 }
 
+fn same_identity(
+    collections: &BTreeSet<String>,
+    path: &str,
+    before: Option<&Value>,
+    after: Option<&Value>,
+) -> bool {
+    collections.contains(path) || optional_equal(before.and_then(row_id), after.and_then(row_id))
+}
+
 // A null patch deletes a field. Empty keys cannot be addressed by a pointer.
 fn requires_replacement(left: &JsonObject, right: &JsonObject) -> bool {
     !optional_equal(left.get(""), right.get(""))
@@ -960,14 +1001,17 @@ fn data_diff(
     before: Option<&Value>,
     after: &Value,
     path: &str,
-    protected: &BTreeSet<String>,
+    protection: &InputProtection,
     modern: bool,
 ) -> Result<Vec<Change>> {
     if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);
     }
     // A record ID change invalidates all its drafts, including map rows.
-    if protected.contains(path) && !optional_equal(before.and_then(row_id), row_id(after)) {
+    let protected = &protection.parents;
+    if protected.contains(path)
+        && !same_identity(&protection.inputs.collections, path, before, Some(after))
+    {
         return Err(Error::Declaration("edited row identity changed".into()));
     }
     // Keep array positions stable when patching siblings of a live input.
@@ -985,7 +1029,7 @@ fn data_diff(
                 continue;
             }
             let row_path = format!("{path}/{index}");
-            changes.extend(data_diff(Some(a), b, &row_path, protected, modern)?);
+            changes.extend(data_diff(Some(a), b, &row_path, protection, modern)?);
         }
         return row_order::order_rows(left, right, path, protected, changes);
     }
@@ -1029,7 +1073,7 @@ fn data_diff(
                     left.get(key),
                     value,
                     &child_path,
-                    protected,
+                    protection,
                     modern,
                 )?),
             }
