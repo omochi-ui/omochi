@@ -393,6 +393,11 @@ function protectInputs(
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
   // An editor can still own a draft after its template is hidden.
+  // A standalone editor can target a row without being owned by it.
+  for (const path of previous.inputs.paths)
+    for (const parent of ancestorsOf(path))
+      if (previous.inputs.collections.has(parent))
+        inputs.collections.add(parent);
   for (const [path, rows] of previous.inputs.owners) {
     inputs.owners.set(path, new Map(rows));
     for (const chain of rows.values())
@@ -536,44 +541,37 @@ function protectInputs(
     (owner) =>
       rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
   );
-  // A client can edit a field before the server first supplies it.
-  // Hiding that field still requires leaf writes on the same record.
-  function keepContainers(path: string) {
-    for (const row of [...ancestorsOf(path), path]) {
-      const collection = row.slice(0, row.lastIndexOf('/'));
-      const old = lookup(previous.data, collection);
-      const next = lookup(data, collection);
-      if (
-        object(next) &&
-        (object(old) || old == null) &&
-        sameIdentity(inputs, collection, old, next)
-      ) {
-        if (old == null && indexedBelow(row, collection))
-          throw new DeclarationError('draft parent may already be an array');
-        parents.add(collection);
-      }
-      if (!Array.isArray(old)) continue;
-      if (
-        Array.isArray(next) &&
-        next.length === old.length &&
-        sameIdentity(inputs, row, lookup(previous.data, row), lookup(data, row))
-      ) {
-        parents.add(collection);
-        parents.add(row);
-      }
+  // Without a read narrowing the sparse list to specific positions, its
+  // surviving ranges still need their outer container.
+  for (const collection of inputs.ranges.keys()) {
+    const ancestors = ancestorsOf(collection);
+    if (
+      !readParents.has(collection) &&
+      !submitsPath(reads, collection) &&
+      !ancestors.some((parent) => inputs.ranges.has(parent))
+    ) {
+      parents.add(collection);
+      for (const parent of ancestors) parents.add(parent);
     }
   }
+  // The range calculation covers provisional sparse positions. Reuse the
+  // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {
     if (
       readParents.has(path) ||
       submitsPath(reads, path) ||
-      !equal(lookup(previous.data, path), lookup(data, path)) ||
       !sameRecord(inputs, path, previous.data, data)
     )
       continue;
-    keepContainers(path);
-    for (const chain of inputs.owners.get(path)?.values() ?? [])
-      for (const owner of chain) keepContainers(owner.row);
+    if (
+      [...ancestorsOf(path), path].some((row) => {
+        if (!inputs.rows.has(row)) return false;
+        const position = arrayRow(row);
+        return position && inputs.ranges.has(position.collection);
+      })
+    )
+      continue;
+    protect(path);
   }
   return { parents, inputs };
 }
