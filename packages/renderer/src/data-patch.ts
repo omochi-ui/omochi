@@ -5,7 +5,6 @@ import {
   assertMessageSurfaceId,
   jsonBytes,
   parseSurfaceMessage,
-  validateReplayDepth,
   type JsonKeyPolicy,
   type V1Message,
   type RenderBudget,
@@ -60,7 +59,6 @@ export function applyDirectCreate<T extends ComponentApi>(
   if (!('createSurface' in parsed)) throw new SessionFault('RenderError');
   assertMessageSurfaceId(parsed);
   const { surfaceId, components, dataModel } = parsed.createSurface;
-  validateReplayDepth(dataModel);
   const release = budget?.reserve(jsonBytes(parsed));
   try {
     const batch = rendererBatch(parsed);
