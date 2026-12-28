@@ -595,6 +595,41 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   });
 });
 
+test('rejects non-JSON models before publishing a create or update', () => {
+  const { messages } = fixture('snapshot');
+  const snapshot = new A2uiSnapshot();
+  snapshot.apply(messages[0]);
+  const before = snapshot.messages();
+  for (const price of [
+    new Date(),
+    1n,
+    Infinity,
+    undefined,
+    Symbol(),
+    () => 0,
+    new Map(),
+  ]) {
+    const value = { nested: [price] };
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'main', path: '/price', value },
+      }),
+    );
+    assert.throws(() =>
+      snapshot.apply({
+        version: '1.0',
+        createSurface: {
+          ...messages[0].createSurface,
+          surfaceId: 'new',
+          dataModel: value,
+        },
+      }),
+    );
+    assert.deepEqual(snapshot.messages(), before);
+  }
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');
@@ -759,6 +794,36 @@ test('1.0 data updates include explicit deletion and replace arrays', () => {
         assert.deepEqual(model.value.profile, confirmed.profile);
       }
     }
+  }
+});
+
+test('1.0 reconciles array holes like explicit nulls at every index', () => {
+  const { declaration } = fixture('basic');
+  declaration.root = {
+    key: 'root',
+    component: 'TextField',
+    props: { label: 'Name', value: { path: '/rows/1/name' } },
+  };
+  const row = { name: 'a', n: 1 };
+  const sparse: JsonValue[] = [];
+  sparse[1] = row;
+  for (const changeSibling of [false, true]) {
+    const r = new Reconciler([], '1.0');
+    const render = (rows: JsonValue[]) =>
+      r.render({ ...declaration, data: { rows } });
+    render(sparse);
+    assert.deepEqual(render([null, row]), []);
+    assert.deepEqual(render(sparse), []);
+    const filled = [{ name: 'b' }, { ...row, n: changeSibling ? 2 : 1 }];
+    const patch = (path: string, value: JsonValue) => ({
+      version: '1.0',
+      updateDataModel: { surfaceId: 'main', path, value },
+    });
+    assert.deepEqual(render(filled), [
+      patch('/rows/0', filled[0]!),
+      ...(changeSibling ? [patch('/rows/1/n', 2)] : []),
+    ]);
+    assert.deepEqual(render(filled), []);
   }
 });
 
@@ -1079,7 +1144,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
     let previous = { ...fixture('basic').declaration, root, data: c.before };
     r.render(previous);
     for (let i = 0; i < c.loading; i++) {
-      previous = {
+      const loading = {
         ...previous,
         root: c.viaRoot ?? {
           key: 'root',
@@ -1088,6 +1153,14 @@ test('drafts survive loading screens and each intermediate row update', () => {
         },
         data: c.via ?? c.before,
       };
+      if (c.unsafeVia) {
+        assert.throws(
+          () => r.render({ ...loading, data: c.unsafeVia }),
+          DeclarationError,
+        );
+        assert.deepEqual(r.render(previous), []);
+      }
+      previous = loading;
       const middle = patches(r.render(previous));
       if (c.loadingPatches) assert.deepEqual(middle, c.loadingPatches);
     }

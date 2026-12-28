@@ -1,6 +1,29 @@
 {
   "transitions": [
     {
+      "source": "confirm inputs", "loading": 1,
+      "before": { "inputs": { "name": "Initial" } },
+      "via": { "inputs": { "name": "Initial", "id": "" } },
+      "loadingPatches": [["/inputs/id", ""]],
+      "retry": { "inputs": { "name": "Initial" } },
+      "patches": [["/inputs/id", null]]
+    },
+    {
+      "source": "labels", "loading": 0,
+      "before": { "labels": { "ja": "氏名", "id": "A" } },
+      "retry": { "labels": { "ja": "氏名", "id": "B" } },
+      "patches": [["/labels/id", "B"]]
+    },
+    {
+      "source": "labels", "loading": 2,
+      "before": { "labels": { "ja": "氏名", "id": "A" } },
+      "via": { "labels": { "ja": "氏名", "id": "B" } },
+      "sync": { "labels": { "ja": "氏名", "id": "C" } },
+      "unsafe": { "labels": { "ja": "氏名", "id": "C", "optional": null } },
+      "retry": { "labels": { "ja": "氏名", "id": "C", "es": "Nombre" } },
+      "patches": [["/labels/es", "Nombre"]]
+    },
+    {
       "source": "confirm profile", "loading": 1, "saveProfile": true,
       "before": {}, "via": { "profile": { "status": "ready" } },
       "loadingPatches": [["/profile/status", "ready"]],
@@ -27,6 +50,20 @@
       "patches": [["/profile/optional", "ready"]]
     },
     {
+      "source": "wholeItems", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "unsafe": { "profile": { "rows": [null, { "items": [null, null, null, { "sku": "X", "name": "X" }] }] } },
+      "retry": { "profile": { "rows": [], "optional": "ready" } },
+      "patches": [["/profile/optional", "ready"]]
+    },
+    {
+      "source": "wholeItems", "loading": 0,
+      "before": { "profile": { "rows": [] } },
+      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
+      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
+      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }]]]
+    },
+    {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
       "retry": { "profile": { "rows": [], "optional": null } },
@@ -40,6 +77,23 @@
       "loadingPatches": [["/rows/0/score", 2]],
       "retry": { "rows": [{ "name": "Amy", "score": 2 }] },
       "patches": []
+    },
+    {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 1,
+      "before": { "profile": { "rows": [] }, "other": [] },
+      "viaRoot": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "list", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/other", "nodes": [
+              { "key": "editor", "component": "TextField", "props": { "label": "Name", "value": { "path": "detail/name" } } }
+            ] }]
+          }
+        ] }]
+      },
+      "retry": { "profile": { "rows": [null, null, { "sku": "Tea" }] }, "other": [] },
+      "patches": [["/profile/rows", [null, null, { "sku": "Tea" }]]]
     },
     {
       "source": "confirm the parent of an edited gap field after closing a sparse list",
@@ -318,37 +372,31 @@
       "patches": [["/profile/status", "ok"]]
     },
     {
-      "source": "confirm profile",
-      "before": {
-        "profile": {
-          "name": "Initial"
-        }
-      },
-      "loading": 1,
-      "via": {
-        "profile": {
-          "name": "Initial",
-          "optional": null
-        }
-      },
-      "loadingPatches": [["/profile", { "name": "Initial", "optional": null }]],
-      "retry": {
-        "profile": {
-          "name": "Initial",
-          "optional": null,
-          "extra": null
-        }
-      },
-      "patches": [
-        [
-          "/profile",
-          {
-            "name": "Initial",
-            "optional": null,
-            "extra": null
-          }
-        ]
-      ]
+      "source": "confirm profile", "loading": 1, "saveProfile": true,
+      "before": { "profile": { "name": "Initial" } },
+      "unsafeVia": { "profile": { "name": "Initial", "optional": null } },
+      "via": { "profile": { "name": "Initial", "optional": "Added" } },
+      "loadingPatches": [["/profile/optional", "Added"]],
+      "retry": { "profile": { "name": "Initial", "optional": "Added" } },
+      "patches": []
+    },
+    {
+      "source": "confirm profile", "loading": 1,
+      "before": { "profile": { "name": "Initial" } },
+      "unsafeVia": { "profile": { "name": "Initial", "": "new" } },
+      "via": { "profile": { "name": "Confirmed", "optional": null } },
+      "loadingPatches": [["/profile", { "name": "Confirmed", "optional": null }]],
+      "retry": { "profile": { "name": "Confirmed", "optional": null } },
+      "patches": []
+    },
+    {
+      "source": "owned", "loading": 1,
+      "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
+      "unsafeVia": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "A" }] },
+      "via": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "B" }] },
+      "loadingPatches": [["/profile", { "selection": "", "optional": null }], ["/rows", [{ "id": "B" }]]],
+      "retry": { "profile": { "selection": "", "optional": null }, "rows": [{ "id": "B" }] },
+      "patches": []
     },
     {
       "source": "absolute",
@@ -1191,6 +1239,14 @@
     }
   ],
   "views": {
+    "labels": {
+      "root": {
+        "key": "root", "component": "List", "props": {},
+        "slots": [{ "kind": "template", "path": "/children", "dataPath": "/labels", "nodes": [
+          { "key": "editor", "component": "TextField", "props": { "label": "Label", "value": { "path": "." } } }
+        ] }]
+      }
+    },
     "nestedGap": {
       "root": "sparseNestedRows",
       "afterRoot": {
@@ -1206,6 +1262,16 @@
       "afterRoot": {
         "key": "root", "component": "Button",
         "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/items/0/name" } } } } },
+        "slots": [{ "kind": "single", "path": "/child", "nodes": [
+          { "key": "ok", "component": "Text", "props": { "text": "Save" } }
+        ] }]
+      }
+    },
+    "wholeItems": {
+      "root": "sparseNestedRows",
+      "afterRoot": {
+        "key": "root", "component": "Button",
+        "props": { "action": { "event": { "name": "save", "context": { "input": { "path": "/profile/rows/1/items" } } } } },
         "slots": [{ "kind": "single", "path": "/child", "nodes": [
           { "key": "ok", "component": "Text", "props": { "text": "Save" } }
         ] }]

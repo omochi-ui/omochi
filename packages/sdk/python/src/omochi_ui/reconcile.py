@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from .errors import CapabilityError, DeclarationError
+from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
 from .snapshot import _clone, _is_array_index
@@ -56,6 +57,21 @@ class _InputHistory:
     ranges: dict[str, dict[str, set[int]]] = field(default_factory=dict)
     # Absolute bindings can outlive the template rows that supplied them.
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
+    # Direct keys, including "id", name independent inputs or template rows.
+    collections: set[str] = field(default_factory=set)
+
+    def same_identity(self, path: str, before: Any, after: Any) -> bool:
+        return path in self.collections or _json_equal(row_id(before), row_id(after))
+
+    def same_record(
+        self, path: str, before: dict[str, Any], after: dict[str, Any]
+    ) -> bool:
+        if _lookup(before, path) is not ... and _lookup(after, path) is ...:
+            return False
+        return all(
+            self.same_identity(key, _lookup(before, key), _lookup(after, key))
+            for key in _ancestors(path) | {"", path}
+        )
 
     def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
@@ -65,6 +81,22 @@ class _InputHistory:
                 self.paths.discard(path)
             if path not in self.paths:
                 del self.owners[path]
+        # Only template occurrences at this endpoint mount the intervening
+        # rows. A standalone binding to the same field cannot keep them alive.
+        for collection, fields in list(self.ranges.items()):
+            for suffix, ends in list(fields.items()):
+                for index in ends.copy():
+                    row = f"{collection}/{index}"
+                    if not any(
+                        owner.row == row
+                        for chain in self.owners.get(row + suffix, ())
+                        for owner in chain
+                    ):
+                        ends.remove(index)
+                if not ends:
+                    del fields[suffix]
+            if not fields:
+                del self.ranges[collection]
 
 
 @dataclass(slots=True)
@@ -135,6 +167,7 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
+    collections: set[str],
     history: _InputHistory | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
@@ -228,6 +261,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
+            collections.add(prefix)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
@@ -276,13 +310,11 @@ def _nested_gaps(
     suffix: str,
     start: int,
     ranges: dict[str, dict[str, set[int]]],
-    indices: dict[str, set[int]],
+    requested: Callable[[str, int, int], set[int]],
 ) -> Iterator[tuple[str, str]]:
     # Match each sparse index against its original endpoint, but descend
     # only through prefixes the new screen actually reads.
     outer, _, end = source.rpartition("/")
-    if outer not in indices:
-        return
     field = source + suffix
     anchor = source
     rows = None
@@ -294,18 +326,17 @@ def _nested_gaps(
         if index not in ranges.get(collection, {}).get(rest, ()):
             continue
         if rows is None:
-            rows = [f"{outer}/{i}" for i in indices[outer] if start <= i < int(end)]
+            rows = [f"{outer}/{i}" for i in requested(outer, start, int(end))]
         # An outer gap has no server children. Inner gaps start at zero.
         literal = collection[len(anchor) :]
         nested = []
         for base in rows:
             parent = base + literal
-            for i in indices.get(parent, ()):
-                if i <= index:
-                    actual = f"{parent}/{i}"
-                    nested.append(actual)
-                    if i < index:
-                        yield actual, actual + rest
+            for i in requested(parent, 0, index + 1):
+                actual = f"{parent}/{i}"
+                nested.append(actual)
+                if i < index:
+                    yield actual, actual + rest
         if not nested:
             return
         rows = nested
@@ -322,11 +353,21 @@ def _protect_inputs(
         ranges=deepcopy(previous.inputs.ranges),
         owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
     )
+    # Rebuild this index from surviving occurrences and the two screens.
+    # An editor can still own a draft after its template is hidden.
+    inputs.collections.update(("/inputs", "/$local"))
+    inputs.collections.update(
+        owner.row.rpartition("/")[0]
+        for chains in inputs.owners.values()
+        for chain in chains
+        for owner in chain
+    )
     paths, _, rows = _bindings(
         previous.components,
         previous.scopes,
         previous.data,
         previous.inputs.rows,
+        inputs.collections,
         inputs,
     )
     inputs.paths = previous.inputs.paths | paths
@@ -336,7 +377,9 @@ def _protect_inputs(
         for p in inputs.rows
         if _json_equal(_lookup(previous.data, p), _lookup(data, p))
     }
-    active, submitted, _ = _bindings(components, scopes, data, inherited)
+    active, submitted, _ = _bindings(
+        components, scopes, data, inherited, inputs.collections
+    )
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
@@ -345,7 +388,17 @@ def _protect_inputs(
             indices.setdefault(position[0], set()).add(position[1])
 
     # Visit only addressed gaps or newly declared rows. One missing row
-    # represents the remainder of a submitted sparse range.
+    # represents the remainder of a submitted sparse range at each level.
+    def requested(collection: str, start: int, end: int) -> set[int]:
+        result = {i for i in indices.get(collection, ()) if start <= i < end}
+        if _submits_path(reads, collection):
+            after = _lookup(data, collection)
+            stop = len(after) if isinstance(after, (list, tuple)) else 0
+            result.update(range(start, min(stop, end)))
+            if max(start, stop) < end:
+                result.add(max(start, stop))
+        return result
+
     parents: set[str] = set()
     protected = {
         path
@@ -366,18 +419,10 @@ def _protect_inputs(
     for collection, fields in inputs.ranges.items():
         prior = _lookup(previous.data, collection)
         start = len(prior) if isinstance(prior, (list, tuple)) else 0
-        after = _lookup(data, collection)
-        whole = _submits_path(reads, collection)
         for suffix, ends in fields.items():
             end = max(ends)
-            requested = {i for i in indices.get(collection, set()) if start <= i < end}
-            if whole:
-                stop = len(after) if isinstance(after, (list, tuple)) else 0
-                requested.update(range(start, min(stop, end)))
-                if max(start, stop) < end:
-                    requested.add(max(start, stop))
             first = end
-            for i in requested:
+            for i in requested(collection, start, end):
                 row = f"{collection}/{i}"
                 if include(row, row + suffix):
                     first = min(first, i)
@@ -387,7 +432,7 @@ def _protect_inputs(
                 source = f"{collection}/{endpoint}"
                 needed = first < endpoint
                 for row, nested_field in _nested_gaps(
-                    source, suffix, start, inputs.ranges, indices
+                    source, suffix, start, inputs.ranges, requested
                 ):
                     if include(row, nested_field):
                         needed = True
@@ -444,22 +489,32 @@ def _protect_inputs(
             ):
                 raise DeclarationError("draft parent may already be an array")
             parents.add(parent)
-    inputs.prune_owners(rebound)
+    inputs.prune_owners(
+        lambda owner: (
+            rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
+        )
+    )
 
-    # Hidden inputs do not forbid a record change. For surviving records,
-    # prefer sibling writes wherever the new container can be built from leaves.
+    # Hidden inputs do not forbid a record change. An unchanged server
+    # field still needs its object ancestors, even on a loading screen.
     def keep_containers(path: str) -> None:
+        existing = _lookup(previous.data, path) is not ...
         for row in (*_ancestors(path), path):
             collection = row.rpartition("/")[0]
             old = _lookup(previous.data, collection)
             new = _lookup(data, collection)
             if (
-                old in (..., None)
-                and isinstance(new, dict)
-                and row_id(new) is ...
-                and not _indexed_below(row, collection)
-                and not _requires_replacement({}, new)
-                and any(not _is_array_index(key) for key in new)
+                isinstance(new, dict)
+                and inputs.same_identity(collection, old, new)
+                and (
+                    (existing and isinstance(old, dict))
+                    or (
+                        old in (..., None)
+                        and not _indexed_below(row, collection)
+                        and not _requires_replacement({}, new)
+                        and any(not _is_array_index(key) for key in new)
+                    )
+                )
             ):
                 parents.add(collection)
             if not isinstance(old, (list, tuple)):
@@ -467,14 +522,16 @@ def _protect_inputs(
             if (
                 isinstance(new, (list, tuple))
                 and len(old) == len(new)
-                and _json_equal(
-                    row_id(_lookup(previous.data, row)), row_id(_lookup(data, row))
+                and inputs.same_identity(
+                    row, _lookup(previous.data, row), _lookup(data, row)
                 )
             ):
                 parents.update((collection, row))
 
     for path in inputs.paths - protected:
-        if _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+        if _json_equal(
+            _lookup(previous.data, path), _lookup(data, path)
+        ) and inputs.same_record(path, previous.data, data):
             keep_containers(path)
             for chain in inputs.owners.get(path, ()):
                 for owner in chain:
@@ -491,10 +548,7 @@ def _finish_inputs(
     for path, _, value in changes:
         if path.endswith("/id"):
             parent = path[:-3]
-            if (
-                row_id(_lookup(before, parent)) is not ...
-                or row_id({"id": value}) is not ...
-            ):
+            if not inputs.same_identity(parent, _lookup(before, parent), {"id": value}):
                 writes.add(parent)
     count = size = 0
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
@@ -505,7 +559,7 @@ def _finish_inputs(
                 else:
                     paths.remove(path)
     inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
-    for paths in (inputs.paths, inputs.rows, inputs.ranges):
+    for paths in (inputs.paths, inputs.rows, inputs.ranges, inputs.collections):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
@@ -533,12 +587,13 @@ def _requires_replacement(before: dict[str, Any], after: dict[str, Any]) -> bool
 
 
 def _data_diff(
-    before: Any, after: Any, protected: set[str], path: str = ""
+    before: Any, after: Any, protection: _InputProtection, path: str = ""
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     # A record ID change invalidates all its drafts, including map rows.
-    if path in protected and not _json_equal(row_id(before), row_id(after)):
+    protected = protection.parents
+    if path in protected and not protection.inputs.same_identity(path, before, after):
         raise DeclarationError("edited row identity changed")
     # Keep array positions stable when patching siblings of a live input.
     if (
@@ -554,7 +609,7 @@ def _data_diff(
                     raise DeclarationError("array index limit exceeded")
                 continue
             row_path = f"{path}/{index}"
-            patches.extend(_data_diff(left, right, protected, row_path))
+            patches.extend(_data_diff(left, right, protection, row_path))
         return order_rows(before, after, path, protected, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
@@ -578,7 +633,7 @@ def _data_diff(
                 changes.append((child_path, False, None))
             else:
                 changes.extend(
-                    _data_diff(before.get(key, ...), after[key], protected, child_path)
+                    _data_diff(before.get(key, ...), after[key], protection, child_path)
                 )
         return changes
     return [(path or "/", True, deepcopy(after))]
@@ -590,19 +645,13 @@ class Reconciler:
     ):
         if version != "1.0":
             raise ValueError("unsupported A2UI version")
-        self._version = version
+        self._version: WireVersion = version
         self.capabilities = capabilities or set()
         self._surfaces: dict[str, SurfaceSnapshot] = {}
 
     def render(
         self, declaration: Declaration, sites: tuple[tuple[str, str, str], ...] = ()
     ) -> list[dict[str, Any]]:
-        missing = declaration.required_capabilities - self.capabilities
-        if missing:
-            raise CapabilityError(
-                f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
-            )
-
         surface_id = declaration.surface_id
         validate_declaration_surface_id(surface_id)
         # Validate before equality comparisons: Decimal("1") == 1 in Python.
@@ -612,6 +661,16 @@ class Reconciler:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
         components, scopes = flatten(declaration.root, declaration.catalog_id, sites)
+        missing = declaration.required_capabilities - self.capabilities
+        if MERGE_OBJECTS_CAPABILITY not in self.capabilities and any(
+            scope.needs_merge for scope in scopes.values()
+        ):
+            missing.add(MERGE_OBJECTS_CAPABILITY)
+        if missing:
+            raise CapabilityError(
+                f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
+            )
+
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         protection = _InputProtection()
@@ -645,7 +704,7 @@ class Reconciler:
                 messages.append(wire.components(changed))
             protection = _protect_inputs(previous, components, scopes, data)
             protected = protection.parents
-            changes = _data_diff(previous.data, data, protected)
+            changes = _data_diff(previous.data, data, protection)
             _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
@@ -699,15 +758,6 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
 
-                def same_record(path: str) -> bool:
-                    return all(
-                        _json_equal(
-                            row_id(_lookup(surface.data, key)),
-                            row_id(_lookup(data, key)),
-                        )
-                        for key in _ancestors(path) | {"", path}
-                    )
-
                 for paths in (history.paths, history.rows, history.ranges):
                     for path in list(paths):
                         old, new = _lookup(surface.data, path), _lookup(data, path)
@@ -717,7 +767,7 @@ class Reconciler:
                             and isinstance(new, (list, tuple))
                             and len(old) == len(new)
                         )
-                        if not same_record(path) or (
+                        if not history.same_record(path, surface.data, data) or (
                             not gaps and not _json_equal(old, new)
                         ):
                             if isinstance(paths, dict):
@@ -725,12 +775,6 @@ class Reconciler:
                             else:
                                 paths.remove(path)
                 history.prune_owners(
-                    lambda owner: (
-                        not same_record(owner.row)
-                        or (
-                            _lookup(surface.data, owner.row) is not ...
-                            and _lookup(data, owner.row) is ...
-                        )
-                    )
+                    lambda owner: not history.same_record(owner.row, surface.data, data)
                 )
             surface.data = deepcopy(data)

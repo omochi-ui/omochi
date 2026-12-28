@@ -279,12 +279,79 @@ class WireTests(unittest.TestCase):
             ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
             rule: Any = {"condition": condition, "message": Copy.MISSING}
             ui.text_field("name", label="Name", checks=[rule])
-            declaration = ui.build()
-            with self.assertRaises(CapabilityError):
-                Reconciler(version="1.0").render(declaration)
-            r = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
-            field = r.render(declaration)[1]["updateComponents"]["components"][0]
-            self.assertEqual(field["@checks"][0]["message"], "Name required")
+            built = ui.build()
+            root = Node(
+                "root", "TextField", {"label": "Name", "value": "", "checks": [rule]}
+            )
+            for declaration in (built, Declaration("main", BASIC_CATALOG.id, root, {})):
+                with self.assertRaises(CapabilityError):
+                    Reconciler(version="1.0").render(declaration)
+                r = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
+                field = r.render(declaration)[1]["updateComponents"]["components"][0]
+                self.assertEqual(field["@checks"][0]["message"], "Name required")
+
+    def test_basic_call_results_in_boolean_slots(self) -> None:
+        def call(name: str, value: Any) -> dict[str, Any]:
+            return {"call": name, "args": {"value": value}}
+
+        def render(value: Any, condition: Any) -> None:
+            root = Node(
+                "root",
+                "CheckBox",
+                {"label": "Save", "value": value, "checks": [{"condition": condition}]},
+            )
+            Reconciler(version="1.0").render(
+                Declaration("main", BASIC_CATALOG.id, root, {})
+            )
+
+        text = call("formatString", "hi")
+        valid = call("not", call("required", text))
+        render(True, valid)
+        with self.assertRaises(DeclarationError):
+            render(True, call("not", text))
+        with self.assertRaises(DeclarationError):
+            render(text, valid)
+
+    def test_dynamic_props_share_argument_encoding(self) -> None:
+        class Pattern(StrEnum):
+            LETTER = "a"
+
+        class Limit(IntEnum):
+            ONE = 1
+
+        ui = UI("main", BASIC_CATALOG, lambda *_: "unused")
+        flag = ui.local("flag", True)
+        hidden: Any = {
+            "call": "not",
+            "args": {"value": flag.value()},
+            "returnType": "boolean",
+        }
+        checks: Any = [
+            {
+                "condition": {
+                    "call": name,
+                    "args": {"value": "abc", key: value},
+                    "returnType": "validationResult",
+                }
+            }
+            for name, key, value in [
+                ("regex", "pattern", Pattern.LETTER),
+                ("length", "min", Limit.ONE),
+            ]
+        ]
+        ui.text_field(
+            "name", label="Name", checks=checks, accessibility={"hidden": hidden}
+        )
+        field = Reconciler(version="1.0").render(ui.build())[1]["updateComponents"][
+            "components"
+        ][0]
+        self.assertEqual(
+            field["@accessibility"]["hidden"]["args"]["value"],
+            {"@path": "/$local/flag"},
+        )
+        args = [rule["condition"]["args"] for rule in field["@checks"]]
+        self.assertIs(type(args[0]["pattern"]), str)
+        self.assertIs(type(args[1]["min"]), int)
 
     def test_raw_check_arguments_are_validated_before_reconciliation(self) -> None:
         args: dict[str, Any] = {"value": object()}
@@ -882,13 +949,18 @@ class WireTests(unittest.TestCase):
                 )
                 r.render(previous)
                 for i in range(c["loading"]):
-                    previous = replace(
+                    loading = replace(
                         previous,
                         root=node(c["viaRoot"])
                         if "viaRoot" in c
                         else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
                     )
+                    if "unsafeVia" in c:
+                        with self.assertRaises(DeclarationError):
+                            r.render(replace(loading, data=c["unsafeVia"]))
+                        self.assertEqual(r.render(previous), [])
+                    previous = loading
                     middle = patches(r.render(previous))
                     if "loadingPatches" in c:
                         self.assertEqual(middle, c["loadingPatches"])

@@ -9,12 +9,11 @@ import '../draft_state.dart';
 import '../messages.dart';
 import 'map_template.dart';
 
-class _OtherRow implements Exception {}
+class _BlockedInput implements Exception {}
 
 ComponentWidgetBuilder nativeButton(
   CatalogImplementation catalog,
   FormRead canRead,
-  bool Function(LayoutNode) canSubmit,
 ) => (context, node, props, buildChild) {
   final owner = node.context!;
   final action = owner.componentModel.properties['action'] as Map?;
@@ -22,33 +21,36 @@ ComponentWidgetBuilder nativeButton(
   final child = props.child('child');
   final label = child == null ? const SizedBox.shrink() : buildChild(child);
   final version = draftVersion(owner.surface.dataModel);
+  bool current() =>
+      !node.disposed &&
+      !owner.surface.isDisposed &&
+      context.mounted &&
+      draftVersion(owner.surface.dataModel) == version &&
+      identical(action, owner.componentModel.properties['action']);
+
   Future<void> submit() async {
-    if (draftVersion(owner.surface.dataModel) != version) return;
-    if (node.disposed || owner.surface.isDisposed) return;
-    if (event is! Map) {
-      props.action('action')?.call();
-      return;
-    }
+    if (!current()) return;
     try {
       final resolver = ActionInputFunction(
         owner.dataContext.withUserActivation(),
-        catalog.invoke,
+        (name, args, context) {
+          if (!current()) throw _BlockedInput();
+          return catalog.invoke(name, args, context);
+        },
         functions: catalog.functions.keys.toSet(),
         checkRead: (path) {
-          if (!canRead(node, path)) throw _OtherRow();
+          if (!canRead(node, path)) throw _BlockedInput();
         },
       );
+      if (event is! Map) {
+        await resolver.resolve(action!['functionCall']);
+        return;
+      }
       final input = await resolver.resolveFields(
         event['context'] as Map? ?? {},
       );
       final summary = await resolver.resolve(event['userMessage']);
-      if (node.disposed ||
-          owner.surface.isDisposed ||
-          !context.mounted ||
-          draftVersion(owner.surface.dataModel) != version ||
-          !identical(action, owner.componentModel.properties['action'])) {
-        return;
-      }
+      if (!current()) return;
       await owner.surface.dispatchAction({
         'event': {
           ...event,
@@ -59,7 +61,7 @@ ComponentWidgetBuilder nativeButton(
                 : ComponentProps.asString(summary),
         },
       }, node.componentId);
-    } on _OtherRow {
+    } on _BlockedInput {
       return;
     } catch (error) {
       if (!context.mounted || node.disposed || owner.surface.isDisposed) {
@@ -76,7 +78,7 @@ ComponentWidgetBuilder nativeButton(
     }
   }
 
-  final onPressed = props.isValid && canSubmit(node) ? submit : null;
+  final onPressed = props.isValid ? submit : null;
   return switch (props.string('variant')) {
     'primary' => FilledButton(onPressed: onPressed, child: label),
     'borderless' => TextButton(onPressed: onPressed, child: label),

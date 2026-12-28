@@ -359,9 +359,17 @@ try {
     const show = (root, data) =>
       rec.render({ ...declaration, root, data }).forEach(send);
     show(profile.root, c.before);
-    await waitFor("document.querySelector('input')?.value === ''");
+    await waitFor(
+      valueAt(0) + ' === ' + JSON.stringify(c.before.profile?.name ?? ''),
+    );
     await enter(0, 'Edited');
-    show({ key: 'root', component: 'Text', props: { text: 'Loading' } }, c.via);
+    const loading = {
+      key: 'root',
+      component: 'Text',
+      props: { text: 'Loading' },
+    };
+    if (c.unsafeVia) assert.throws(() => show(loading, c.unsafeVia));
+    show(loading, c.via);
     await waitFor("document.body.innerText.includes('Loading')");
     show(views[profile.afterRoot], c.retry);
     await waitFor("document.querySelector('button')?.innerText === 'Save'");
@@ -371,7 +379,7 @@ try {
       sent.slice(first).find((m) => m.action?.name === 'save');
     for (let i = 0; i < 100 && !saved(); i++) await Bun.sleep(20);
     assert.deepEqual(saved()?.action.context.input.contact, [
-      { name: 'Edited', status: 'ready' },
+      { ...c.retry.profile, name: 'Edited' },
     ]);
   }
 

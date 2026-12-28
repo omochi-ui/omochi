@@ -42,6 +42,28 @@ Future<void> _mount(WidgetTester tester, HubSession hub) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _pickTime(
+  WidgetTester tester, {
+  required int hour,
+  required int minute,
+  bool date = false,
+}) async {
+  await tester.tap(
+    find.byIcon(date ? modern.Icons.calendar_today : modern.Icons.access_time),
+  );
+  await tester.pumpAndSettle();
+  if (date) {
+    final calendar = tester.element(find.byType(modern.DatePickerDialog));
+    await tester.tap(
+      find.text(modern.MaterialLocalizations.of(calendar).okButtonLabel),
+    );
+    await tester.pumpAndSettle();
+  }
+  final clock = tester.element(find.byType(modern.TimePickerDialog));
+  Navigator.of(clock).pop(modern.TimeOfDay(hour: hour, minute: minute));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('draft ownership', _ownershipTests);
   for (final (nested, change) in [
@@ -1246,30 +1268,6 @@ void main() {
     );
   }
 
-  Future<void> pickTime(
-    WidgetTester tester, {
-    required int hour,
-    required int minute,
-    bool date = false,
-  }) async {
-    await tester.tap(
-      find.byIcon(
-        date ? modern.Icons.calendar_today : modern.Icons.access_time,
-      ),
-    );
-    await tester.pumpAndSettle();
-    if (date) {
-      final calendar = tester.element(find.byType(modern.DatePickerDialog));
-      await tester.tap(
-        find.text(modern.MaterialLocalizations.of(calendar).okButtonLabel),
-      );
-      await tester.pumpAndSettle();
-    }
-    final clock = tester.element(find.byType(modern.TimePickerDialog));
-    Navigator.of(clock).pop(modern.TimeOfDay(hour: hour, minute: minute));
-    await tester.pumpAndSettle();
-  }
-
   for (final (key, change) in [
     ('a', 'same'),
     ('a/~', 'same'),
@@ -1342,7 +1340,7 @@ void main() {
 
       replay(false);
       await _mount(tester, hub);
-      await pickTime(tester, hour: 17, minute: 0);
+      await _pickTime(tester, hour: 17, minute: 0);
       expect(hub.contextForSurface(counterId).dataModel.get(path), edited);
       await tester.pumpWidget(const SizedBox());
       client.onRetract(channelOf(counterId));
@@ -1424,7 +1422,7 @@ void main() {
 
       replay(false);
       await _mount(tester, hub);
-      await pickTime(tester, hour: 17, minute: 0, date: true);
+      await _pickTime(tester, hour: 17, minute: 0, date: true);
       await tester.pumpWidget(const SizedBox());
       client.onRetract(channelOf(counterId));
       replay(true);
@@ -1446,7 +1444,7 @@ void main() {
         },
       });
       await tester.pumpAndSettle();
-      await pickTime(tester, hour: 12, minute: 0, date: true);
+      await _pickTime(tester, hour: 12, minute: 0, date: true);
       expect(model.get('/time'), '2026-12-22T12:00:00Z');
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
@@ -1563,7 +1561,7 @@ void main() {
         ),
       );
       await _mount(tester, hub);
-      await pickTime(tester, hour: hour, minute: minute, date: date);
+      await _pickTime(tester, hour: hour, minute: minute, date: date);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(
@@ -1652,7 +1650,7 @@ void main() {
       replay(false);
       await _mount(tester, hub);
       final early = change == 'raise min';
-      await pickTime(tester, hour: early ? 8 : 17, minute: early ? 30 : 0);
+      await _pickTime(tester, hour: early ? 8 : 17, minute: early ? 30 : 0);
       expect(
         hub.contextForSurface(counterId).dataModel.get('/time'),
         original.replaceRange(0, 5, early ? '08:30' : '17:00'),
@@ -2701,6 +2699,149 @@ void _ownershipTests() {
     });
   }
 
+  void control(Object selection, Json props) {
+    data['selection'] = selection;
+    component('root').addAll({
+      'component': 'Column',
+      'children': ['field', 'save', 'cancel'],
+    });
+    component('field').addAll(props);
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/selection'},
+    };
+    components.addAll([
+      buttonComponent('cancel', 'cancelLabel', 'cancel'),
+      textComponent('cancelLabel', 'Cancel'),
+    ]);
+  }
+
+  Future<void> onlyCancel(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(client.scope!.actions, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(client.scope!.actions.single['action']['name'], 'cancel');
+    client.scope!.actions.clear();
+  }
+
+  testWidgets(
+    'revalidate a selected instant and allow clearing an empty range',
+    (tester) async {
+      const day = '2026-12-21';
+      data['start'] = '${day}T12:00:00Z';
+      control('${day}T12:30:00Z', {
+        'component': 'DateTimeInput',
+        'enableDate': true,
+        'enableTime': true,
+        'min': {'@path': '/start'},
+        'max': '${day}T15:00:00Z',
+      });
+      await mount(tester);
+      await _pickTime(tester, hour: 13, minute: 30, date: true);
+      for (final hour in [14, 16]) {
+        update('/start', '${day}T$hour:00:00Z');
+        await onlyCancel(tester);
+      }
+      update('/start', '${day}T13:30:00Z');
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], '${day}T13:30:00Z');
+      client.scope!.actions.clear();
+      update('/start', '${day}T16:00:00Z');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(modern.Icons.clear));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved()['input'], '');
+    },
+  );
+
+  testWidgets('a cleared time keeps its seconds and zone only for its owner', (
+    tester,
+  ) async {
+    control('2026-12-21T14:20:35+09:00', {
+      'component': 'DateTimeInput',
+      'enableDate': true,
+      'enableTime': true,
+      'min': '2026-12-21',
+      'max': '2026-12-21T07:00:00Z',
+    });
+    await mount(tester);
+    for (final reset in [false, true]) {
+      await tester.tap(find.byIcon(modern.Icons.clear));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(modern.Icons.clear), findsNothing);
+      if (reset) update('/selection', '');
+      await _pickTime(tester, hour: 15, minute: 30, date: true);
+      await save(tester);
+      expect(
+        saved()['input'],
+        reset ? '2026-12-21T07:00:00' : '2026-12-21T15:30:35+09:00',
+      );
+      client.scope!.actions.clear();
+    }
+  });
+
+  testWidgets('a slider bound change also blocks a whole-form read', (
+    tester,
+  ) async {
+    control(0, {'component': 'Slider', 'min': 0, 'max': 100});
+    component('save')['action']['event']['context']['input'] = {'@path': '/'};
+    await mount(tester);
+    modern.Slider slider() => tester.widget(find.byType(modern.Slider));
+    slider().onChanged!(80);
+    await tester.pumpAndSettle();
+    replace({...component('field'), 'max': 50});
+    await onlyCancel(tester);
+    expect(slider().value, 50);
+    slider().onChanged!(40);
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input']['selection'], 40);
+  });
+
+  testWidgets('reselecting drops obsolete choices but keeps available ones', (
+    tester,
+  ) async {
+    List<Json> options(String second) => [
+      for (final value in ['a', second]) {'label': value, 'value': value},
+    ];
+    control(
+      ['a'],
+      {
+        'component': 'ChoicePicker',
+        'variant': 'multipleSelection',
+        'options': options('b'),
+      },
+    );
+    await mount(tester);
+    await tester.tap(find.text('b'));
+    await tester.pumpAndSettle();
+    replace({...component('field'), 'options': options('c')});
+    await onlyCancel(tester);
+    await tester.tap(find.text('c'));
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], ['a', 'c']);
+  });
+
+  testWidgets('an id row is independent of other map keys', (tester) async {
+    data['orders'] = {'ja': '氏名', 'id': 'A'};
+    component('root')['children']['componentId'] = 'row';
+    component('field')['value'] = {'@path': '.'};
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/orders'},
+    };
+    await mount(tester);
+    await edit(tester, index: 1, value: 'temporary');
+    await edit(tester, value: '名前');
+    update('/orders/id', 'B');
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], {'ja': '名前', 'id': 'B'});
+  });
+
   for (final example in (fixture['cases'] as List).cast<Json>()) {
     testWidgets('nested ${example['name']}', (tester) async {
       final input = fixture['edit'] as Json;
@@ -2913,14 +3054,12 @@ void _ownershipTests() {
   testWidgets('a numeric field can be submitted only when complete', (
     tester,
   ) async {
-    data['selection'] = '2';
-    component('field')['variant'] = 'number';
+    control('2', {'variant': 'number'});
     await mount(tester);
     for (final value in ['-', '1.', '-.']) {
       await edit(tester, value: value);
       expect(displayed(tester), value);
-      await save(tester);
-      expect(client.scope!.actions, isEmpty);
+      await onlyCancel(tester);
     }
     await edit(tester, value: '-.5');
     await save(tester);
@@ -3230,12 +3369,22 @@ void _ownershipTests() {
     });
   }
 
-  for (final base in [r'/$local', r'/$local/order', '']) {
+  for (final base in [
+    r'/$local',
+    r'/$local/order',
+    '/inputs',
+    '/inputs/order',
+    '',
+  ]) {
     testWidgets('record ID at $base', (tester) async {
       final record = {'id': 'A', 'note': 'before'};
       data = switch (base) {
         '' => record,
         r'/$local' => {r'$local': record},
+        '/inputs' => {'inputs': record},
+        '/inputs/order' => {
+          'inputs': {'order': record},
+        },
         _ => {
           r'$local': {'order': record},
         },
@@ -3249,7 +3398,8 @@ void _ownershipTests() {
       update('$base/id', 'B');
       await tester.pumpAndSettle();
       await save(tester);
-      expect(saved()['input'], base == r'/$local' ? 'for A' : 'before');
+      final independent = base == r'/$local' || base == '/inputs';
+      expect(saved()['input'], independent ? 'for A' : 'before');
     });
   }
 }

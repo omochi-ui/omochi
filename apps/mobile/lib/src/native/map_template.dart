@@ -50,6 +50,12 @@ ComponentProps guardFormBinding(
     ...props,
     'value': core.WritableBinding<Object?>(binding.value, (value) {
       try {
+        // The catalog toggles from the original list, including options
+        // removed by an update. Keep only choices still shown in this row.
+        if (node.type == 'ChoicePicker' && value is List) {
+          final available = choiceValues(props.list('options'));
+          value = value.where(available.contains).toList();
+        }
         onEdit(node, path, value);
       } on FormatException catch (error) {
         // Use the same error path as a rejected DataModel.set.

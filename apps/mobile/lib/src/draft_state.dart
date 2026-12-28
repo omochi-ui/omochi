@@ -62,6 +62,19 @@ bool sameValue(Object? a, Object? b) {
 Object? recordId(Object? value) =>
     value is num || value is String ? value : null;
 
+// An "id" key can name a form field or a map row (e.g. the language
+// Indonesian). Only an ID on the record itself identifies its siblings.
+bool isRecordPath(String path, Iterable<DraftOwner> owners) =>
+    path != r'/$local' &&
+    path != '/inputs' &&
+    !owners.any((owner) => owner.collection == path);
+
+Set<String> choiceValues(Object? options) => {
+  if (options is List)
+    for (final option in options)
+      if (option case {'value': final String value}) value,
+};
+
 // A changed ID identifies the entire record. If an anonymous row becomes
 // indistinguishable from a sibling, a positional swap cannot be ruled out.
 Set<String> _invalidated(
@@ -69,10 +82,11 @@ Set<String> _invalidated(
   core.DataModel after,
   core.DataModel live,
   String path,
+  Iterable<DraftOwner> owners,
 ) {
   final changedId =
-      path != r'/$local/id' &&
       path.endsWith('/id') &&
+      isRecordPath(_parent(path), owners) &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
@@ -83,6 +97,14 @@ Set<String> _invalidated(
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
+    // A local child write may have created a list where the first server
+    // child creates a map, or vice versa. Never reinterpret its row keys.
+    final local = live.get(prefix);
+    if ((rows is Map && local is List || rows is List && local is Map) &&
+        after.hasPath(path)) {
+      invalidated.add(prefix);
+      break;
+    }
     prefix = '$prefix/$segment';
     if (rows is! List || rows.length < 2) continue;
     final row = after.get(prefix);
@@ -108,7 +130,6 @@ class DraftState {
   DraftState._(this.confirmed, this.changes);
   final core.DataModel confirmed;
   final Map<String, DraftChange> changes;
-  late final bool complete = !changes.values.any((edit) => edit.incomplete);
 
   static const maxFields = 10000;
   static const maxSize = 4 * 1024 * 1024;
@@ -196,7 +217,7 @@ class DraftState {
       while (true) {
         final id = '$record/id';
         if (!_covers(target, id) &&
-            id != r'/$local/id' &&
+            isRecordPath(record, owners) &&
             recordId(confirmed.get(id)) != recordId(live.get(id))) {
           final provider = _nearest(id, changes.containsKey);
           if (provider != null) result[id] = provider;
@@ -244,6 +265,7 @@ class DraftState {
     Map<String, DraftChange> edits,
     core.DataModel server,
     core.DataModel projection,
+    core.DataModel? previous,
     Map<String, List<String>> dependents,
   ) {
     final pending = <String>[];
@@ -251,7 +273,11 @@ class DraftState {
     final ends = <String, int?>{};
     for (final entry in edits.entries) {
       for (final owner in entry.value.owners) {
-        if (!projection.hasPath(owner.row)) {
+        // A later index can keep a slot present after its last child is
+        // rolled back. A row that was already a gap can still own edits.
+        if (!projection.hasPath(owner.row) ||
+            projection.get(owner.row) == null &&
+                previous?.get(owner.row) != null) {
           pending.add(entry.key);
         } else if (!server.hasPath(owner.row)) {
           (readers[owner.row] ??= []).add(entry.key);
@@ -303,6 +329,7 @@ class DraftState {
     core.DataModel server,
     Map<String, DraftChange> edits,
     Json? data, {
+    core.DataModel? previous,
     String changedPath = '',
     Set<String> invalidated = const {},
   }) {
@@ -322,7 +349,7 @@ class DraftState {
         // A child edit can create its owning row. Recheck the projected
         // rows after any rollback, including rows created by removed edits.
         final count = edits.length;
-        _dropMissingOwners(edits, server, projection, dependents);
+        _dropMissingOwners(edits, server, projection, previous, dependents);
         if (edits.length == count) {
           data = Map<String, dynamic>.from(projection.get('/') as Map);
         }
@@ -413,8 +440,8 @@ class DraftState {
       eligible: source.eligible,
     );
     final changedId =
-        path != r'/$local/id' &&
         path.endsWith('/id') &&
+        isRecordPath(_parent(path), owners) &&
         recordId(live.get(path)) != recordId(value);
     var rebuild = value == null;
     // A choice picker can replace a complete collection. Compare only the
@@ -478,17 +505,22 @@ class DraftState {
       confirmed,
       edits,
       rebuild || reverted ? null : data,
+      previous: live,
       changedPath: path,
     );
   }
 
   // A different instance must not submit a shared field as its own. An
   // action outside the template can still collect the entire form.
-  bool canRead(List<DraftOwner> readers, String pointer) {
-    if (readers.isEmpty) return true;
+  bool canRead(
+    List<DraftOwner> readers,
+    String pointer,
+    bool Function(String path, DraftChange change) valid,
+  ) {
     final path = canonicalPointer(pointer);
     for (final entry in changes.entries) {
       if (!_covers(path, entry.key) && !_covers(entry.key, path)) continue;
+      if (!valid(entry.key, entry.value)) return false;
       for (final (index, owner) in entry.value.owners.indexed) {
         if (index >= readers.length) break;
         final reader = readers[index];
@@ -503,7 +535,7 @@ class DraftState {
     return true;
   }
 
-  DraftPlan? components(List<Json> components) {
+  DraftPlan? components(core.DataModel live, List<Json> components) {
     final paths = <String, String>{
       for (final component in components)
         if (component['children'] case {'path': final String path})
@@ -526,14 +558,21 @@ class DraftState {
     });
     return edits.length == changes.length
         ? null
-        : _plan(confirmed, edits, null);
+        : _plan(confirmed, edits, null, previous: live);
   }
 
   DraftPlan server(core.DataModel live, Json body) {
-    final data = patchedModel(live.get('/'), body);
+    // Only the confirmed model can determine whether a server write is legal.
+    final data = patchedModel(confirmed.get('/'), body);
     final path = canonicalPointer(body['path'] as String? ?? '/');
-    final server = core.DataModel(patchedModel(confirmed.get('/'), body));
-    final invalidated = _invalidated(confirmed, server, live, path);
+    final server = core.DataModel(data);
+    final owners = changes.values
+        .expand((change) => change.owners)
+        .followedBy(
+          _versions[live]?.watchers.values.expand((owners) => owners) ??
+              const [],
+        );
+    final invalidated = _invalidated(confirmed, server, live, path, owners);
     final edits = Map.of(changes);
     var rebuild = false;
     for (final entry in changes.entries) {
@@ -556,14 +595,26 @@ class DraftState {
         final replacements = invalidated.where((row) => _covers(key, row));
         if (replacements.isEmpty) continue;
         final value = core.DataModel({'v': change.value});
-        for (final row in replacements) {
-          value.set('/v${row.substring(key.length)}', server.get(row));
+        final Object? merged;
+        try {
+          for (final row in replacements) {
+            value.set('/v${row.substring(key.length)}', server.get(row));
+          }
+          merged = value.get('/v');
+        } on core.A2uiDataError {
+          // A local scalar or array cannot always accept the descendant.
+          // Discard just that ancestor and reapply the surviving edits.
+          edits.remove(key);
+          rebuild = true;
+          continue;
+        } finally {
+          value.dispose();
         }
         _put(
           edits,
           server,
           key,
-          value.get('/v'),
+          merged,
           change.source,
           change.owners,
           change.dependencies,
@@ -572,10 +623,18 @@ class DraftState {
         rebuild = true;
       }
     }
+    // Reuse a direct patch only when no surviving edit needs a rebase.
+    Json? projected;
+    if (edits.isEmpty) {
+      projected = data;
+    } else if (!rebuild) {
+      projected = patchedModel(live.get('/'), body);
+    }
     return _plan(
       server,
       edits,
-      rebuild ? null : data,
+      projected,
+      previous: live,
       changedPath: path,
       invalidated: invalidated,
     );
@@ -584,7 +643,7 @@ class DraftState {
 
 class _DraftVersion {
   final number = core.signal(0);
-  final watchers = <void Function(Set<String>)>{};
+  final watchers = <void Function(Set<String>), List<DraftOwner>>{};
 }
 
 final _versions = Expando<_DraftVersion>();
@@ -596,9 +655,10 @@ bool hasDraftWatchers(core.DataModel model) =>
 
 void Function() watchDraftVersion(
   core.DataModel model,
+  List<DraftOwner> owners,
   void Function(Set<String> invalidated) check,
 ) {
-  final watchers = _version(model).watchers..add(check);
+  final watchers = _version(model).watchers..[check] = owners;
   return () => watchers.remove(check);
 }
 
@@ -609,7 +669,7 @@ void advanceDraftVersion(
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
-  for (final check in version.watchers) {
+  for (final check in version.watchers.keys) {
     check(invalidated);
   }
 }

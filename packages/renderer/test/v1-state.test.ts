@@ -883,7 +883,10 @@ test('only an omitted @index offset defaults to zero in the clicked row', async 
           button('absolute', { offset: { '@path': '/offset' } }),
           button('relative', { offset: { '@path': 'offset' } }),
           button('nested', {
-            offset: { '@call': 'not', args: { value: false } },
+            offset: {
+              '@call': '@index',
+              args: { offset: { '@path': 'offset' } },
+            },
           }),
           text,
         ],
@@ -929,6 +932,7 @@ test('only an omitted @index offset defaults to zero in the clicked row', async 
     expect(sent).toHaveLength(1);
     expect(errors.at(-1)).toContain('@index');
   }
+  surface.dataModel.set('/rows/1/offset', false);
   await bind('nested')();
   expect(sent).toHaveLength(1);
   expect(errors).toHaveLength(3 + invalid.length);
@@ -950,7 +954,7 @@ test('only an omitted @index offset defaults to zero in the clicked row', async 
   }
 });
 
-test('userMessage stringifies a call result without changing typed row inputs', async (t) => {
+test('a string-returning userMessage leaves typed row inputs unchanged', async (t) => {
   const sent: unknown[] = [];
   const renderer = createA2uiRenderer({
     catalogs: [catalog],
@@ -979,7 +983,11 @@ test('userMessage stringifies a call result without changing typed row inputs', 
             component: 'Button',
             child: 'label',
             action: {
-              event: { name: id, userMessage: input, context: { input } },
+              event: {
+                name: id,
+                userMessage: { '@call': 'formatString', args: { value: id } },
+                context: { input },
+              },
             },
           })),
           text,
@@ -1001,7 +1009,7 @@ test('userMessage stringifies a call result without changing typed row inputs', 
     expect(sent.at(-1)).toMatchObject({
       action: {
         name: id,
-        userMessage: String(value),
+        userMessage: id,
         context: { input: value },
       },
     });
@@ -1648,7 +1656,7 @@ for (const example of ownership.cases) {
       { version, updateDataModel: { surfaceId: 'main', ...example.server } },
     ]);
     expect(model.get('/selection')).toBe(example.display);
-    expect(drafts.ready).toBe(example.display !== edit.value);
+    expect(clock.isIncomplete).toBe(example.display === edit.value);
     clock.incomplete(false);
     if (example.display !== edit.value) {
       await stale();
@@ -1776,13 +1784,17 @@ test('the server only invalidates the changed record and trims cancelled local t
   }
 });
 
-for (const restore of [true, false]) {
-  test(`project owned drafts and pending fields after ${restore ? 'rollback' : 'confirmation'}`, (t) => {
+for (const [path, original, restore] of [
+  ['/choices/0', ['Red'], true],
+  ['/choices/0/name', [null], true],
+  ['/choices/0/name', [], false],
+] as const) {
+  test(`project owned drafts and pending fields after ${restore ? 'rollback' : 'confirmation'} of ${path}`, (t) => {
     const renderer = setup();
     t.after(() => renderer.close());
     const dataModel = {
       groups: [{ id: 'A' }],
-      choices: restore ? ['Red'] : [],
+      choices: [...original],
       selection: 'base',
     };
     renderer.apply([
@@ -1805,7 +1817,6 @@ for (const restore of [true, false]) {
       t.after(drafts.bindEditor(context, owners));
       return { context, owners };
     };
-    const path = restore ? '/choices/0' : '/choices/0/name';
     editor('/groups').context.set(path, 'Blue');
     const { context, owners } = editor('/choices');
     context.set('/selection', 'for Blue');
@@ -1820,10 +1831,10 @@ for (const restore of [true, false]) {
       { version, updateDataModel: { surfaceId: 'main', ...update } },
     ]);
     expect(model.get('/choices')).toEqual(
-      restore ? ['Red'] : [{ name: 'Blue' }],
+      restore ? original : [{ name: 'Blue' }],
     );
     expect(model.get('/selection')).toBe(restore ? 'base' : 'for Blue');
-    expect(drafts.ready).toBe(restore);
+    expect(clock.isIncomplete).toBe(!restore);
     expect(drafts.size).toBe(restore ? 0 : 1);
   });
 }

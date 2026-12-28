@@ -1,5 +1,49 @@
 [
   {
+    "name": "a confirmed child supersedes only the incompatible parent draft",
+    "initial": {},
+    "steps": [
+      {
+        "edit": { "path": "/note", "value": "Tea" },
+        "confirmed": {},
+        "display": { "note": "Tea" },
+        "input": { "note": "Tea" }
+      },
+      {
+        "edit": { "path": "/profile", "value": "old" },
+        "confirmed": {},
+        "display": { "note": "Tea", "profile": "old" },
+        "input": { "note": "Tea", "profile": "old" }
+      },
+      {
+        "server": { "path": "/profile/name", "value": "Alice" },
+        "confirmed": { "profile": { "name": "Alice" } },
+        "display": { "note": "Tea", "profile": { "name": "Alice" } },
+        "input": { "note": "Tea", "profile": { "name": "Alice" } },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
+    "name": "an input named id is independent of its siblings",
+    "initial": { "inputs": { "id": "A" } },
+    "steps": [
+      {
+        "edit": { "path": "/inputs/name", "value": "Tea" },
+        "confirmed": { "inputs": { "id": "A" } },
+        "display": { "inputs": { "id": "A", "name": "Tea" } },
+        "input": { "inputs": { "id": "A", "name": "Tea" } }
+      },
+      {
+        "server": { "path": "/inputs/id", "value": "B" },
+        "confirmed": { "inputs": { "id": "B" } },
+        "display": { "inputs": { "id": "B", "name": "Tea" } },
+        "input": { "inputs": { "id": "B", "name": "Tea" } },
+        "draftCount": 1
+      }
+    ]
+  },
+  {
     "name": "a child cancels a parent edit without releasing another field",
     "initial": { "rows": ["A"] },
     "steps": [

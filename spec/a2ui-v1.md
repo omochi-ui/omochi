@@ -188,12 +188,18 @@ after the snapshot sequence. Each must leave the snapshot unchanged.
 Each live Surface owns its last accepted server model and a bounded set of
 local edits. A new instance starts empty, even under a reused ID. Edits
 never enter server replay. Render, validate and resolve an Action from the
-same projection. Suppress sends while applying changes, for incomplete
-input and for stale asynchronous results. A transport acknowledgement does
+same projection. Suppress sends while applying changes and discard stale
+asynchronous results. Before sending, check the fields read by the Action,
+including reads through a parent object, interpolation or a function argument.
+Block an incomplete edit or a value outside the current Slider range, date
+or time limits, or ChoicePicker options. Allow independent actions such as
+Cancel. When selecting again, retain only options still offered. A transport acknowledgement does
 not confirm values. Never replay Actions on reconnect.
 
 Use decoded pointer segments. A server write wins at and below its actual
-path even for an equal value. Merge a descendant write into both the
+path even for an equal value. Validate the write against the confirmed
+model first. Discard a parent draft whose shape prevents applying an
+accepted descendant write. Otherwise merge the write into both the
 confirmed and edited parent, retaining list length edits. Drop differences
 that disappear. Deletion removes local-only containers but preserves
 server siblings and explicit nulls. Replacing a root clears all drafts.
@@ -254,13 +260,19 @@ A different row cannot submit a shared draft as its own. A form may still
 submit a collection containing each row's own fields. On reconnect require
 the same key or position and the entire confirmed row, even with an ID.
 
-Only string and number IDs identify records. The direct /$local/id key
-is independent of its siblings, unlike /id and /$local/order/id.
+Only string and number IDs identify records. In a template collection,
+`id` is a map key. The direct `/inputs/id` and `/$local/id` keys are also
+independent of their siblings. Ordinary records still use `/id` or a nested
+identifier such as `/$local/order/id`. When a row returns to a vacant slot,
+discard dependent edits even if the array still contains a null at that index.
 Compare array holes as null. Remove unused local trailing slots on
 rollback, preserving server nulls and the indices of remaining edits.
 
 SDKs must protect possible input paths across data-preserving screen
-changes, including intermediate screens with no form. Consider rows that
+changes, including intermediate screens with no form. On the same record,
+reject an ancestor replacement required by an explicit null or empty key
+if it would reset an otherwise unchanged input. Release a protected range
+when its last owning template switches collections. Consider rows that
 local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily
 collapse distinct anonymous rows, and reject unsafe transitions before

@@ -15,6 +15,7 @@ import {
   createElement,
   useContext,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   type CSSProperties,
@@ -54,6 +55,8 @@ function BasicView({
   context,
   captureEdit,
   clockValue,
+  previousClock,
+  radioGroup,
   clockMin,
   clockMax,
 }: {
@@ -61,12 +64,35 @@ function BasicView({
   context: ComponentContext;
   captureEdit?: (event: Event) => void;
   clockValue?: string;
+  previousClock?: ReturnType<typeof parseClock>;
+  radioGroup?: string;
   clockMin?: unknown;
   clockMax?: unknown;
 }) {
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
+  // Lit also renders when a filter changes without a React update.
+  // Scope the group to the mounted occurrence, even for non-ASCII row keys.
+  useLayoutEffect(() => {
+    if (!radioGroup || !host.current) return;
+    const element = host.current as HTMLElement & {
+      addController(c: { hostUpdated(): void }): void;
+      removeController(c: { hostUpdated(): void }): void;
+    };
+    const controller = {
+      hostUpdated() {
+        for (const radio of element.querySelectorAll<HTMLInputElement>(
+          'input[type=radio]',
+        )) {
+          if (radio.name !== radioGroup) radio.name = radioGroup;
+        }
+      },
+    };
+    element.addController(controller);
+    controller.hostUpdated();
+    return () => element.removeController(controller);
+  }, [radioGroup]);
   // Lit compares HH:mm and the date separately. A server reset that only
   // changes the hidden seconds must also replace incomplete local edits.
   const resetClock = useRef(false);
@@ -85,14 +111,16 @@ function BasicView({
       const date = element.querySelector<HTMLInputElement>('input[type=date]');
       const time = element.querySelector<HTMLInputElement>('input[type=time]');
       const day = resetClock.current ? clock?.date : date?.value;
-      if (clock) {
+      const source = clock ?? previousClock;
+      if (source) {
         for (const side of ['min', 'max'] as const) {
           const raw = side === 'min' ? clockMin : clockMax;
-          const bound = clockLimit(raw, clock);
+          const bound = clockLimit(raw, source);
           // Even assigning an unchanged limit resets Chromium's digit buffer.
           const dateLimit = bound?.date ?? calendarDate(raw) ?? '';
           const timeLimit =
-            bound && (!date || !bound.date || bound.date === day)
+            bound &&
+            (!date || !bound.date || bound.date === (day || source.date))
               ? bound.time
               : '';
           if (date && date[side] !== dateLimit) date[side] = dateLimit;
@@ -107,7 +135,7 @@ function BasicView({
     return () => {
       active = false;
     };
-  }, [context, clockValue, clockMin, clockMax]);
+  }, [context, clockValue, previousClock, clockMin, clockMax]);
   if (
     typeof customElements !== 'undefined' &&
     !customElements.get(implementation.tagName)
@@ -274,12 +302,15 @@ function TemplateRow({
   return <DraftRows.Provider value={owners}>{children}</DraftRows.Provider>;
 }
 
-function useDraftEditor(context: ComponentContext) {
+function useDraftEditor(
+  context: ComponentContext,
+  choices?: ReadonlySet<string>,
+) {
   const owners = useContext(DraftRows);
   const data = context.dataContext;
   useLayoutEffect(
-    () => draftsFor(data.dataModel).bindEditor(data, owners),
-    [data, owners],
+    () => draftsFor(data.dataModel).bindEditor(data, owners, choices),
+    [data, owners, choices],
   );
   return owners;
 }
@@ -290,8 +321,9 @@ function useDraftField(
   context: ComponentContext,
   mode: string,
   value: unknown,
+  choices?: ReadonlySet<string>,
 ) {
-  const owners = useDraftEditor(context);
+  const owners = useDraftEditor(context, choices);
   const path = context.componentModel.properties.value?.['@path'];
   const { dataContext } = context;
   const model = dataContext.dataModel;
@@ -312,7 +344,7 @@ function useDraftField(
     typeof path === 'string' ? target : null,
     mode,
   ]);
-  return { fieldState, binding };
+  return { fieldState, binding, bound: typeof path === 'string' };
 }
 
 function DraftEditor({
@@ -461,26 +493,67 @@ export function createV1Catalog(policy: ImagePolicy) {
       ),
     ),
   );
-  for (const api of [
-    v1.A2uiChoicePicker,
-    v1.A2uiCheckBox,
-    v1.A2uiSlider,
-  ] as const) {
-    views.set(
-      api.name,
-      createComponentImplementation(api, ({ context }) => (
-        <DraftEditor implementation={api} context={context} />
-      )),
-    );
-  }
+  views.set(
+    'CheckBox',
+    createComponentImplementation(v1.A2uiCheckBox, ({ context }) => (
+      <DraftEditor implementation={v1.A2uiCheckBox} context={context} />
+    )),
+  );
+  views.set(
+    'Slider',
+    createComponentImplementation(v1.A2uiSlider, ({ props, context }) => {
+      const { fieldState, bound } = useDraftField(
+        context,
+        'slider',
+        props.value,
+      );
+      const { value, min = 0, max } = props;
+      useLayoutEffect(() => {
+        fieldState.setInvalid(bound && (value < min || value > max));
+      }, [fieldState, bound, value, min, max]);
+      return <BasicView implementation={v1.A2uiSlider} context={context} />;
+    }),
+  );
+  views.set(
+    'ChoicePicker',
+    createComponentImplementation(v1.A2uiChoicePicker, ({ props, context }) => {
+      const group = useId();
+      const choices = useMemo(
+        () => new Set(props.options.map((option) => option.value)),
+        [props.options],
+      );
+      const { fieldState, bound } = useDraftField(
+        context,
+        'choice',
+        props.value,
+        choices,
+      );
+      const { value, variant } = props;
+      useLayoutEffect(() => {
+        fieldState.setInvalid(
+          bound &&
+            Array.isArray(value) &&
+            ((variant !== 'multipleSelection' && value.length > 1) ||
+              value.some((item) => !choices.has(item))),
+        );
+      }, [fieldState, bound, value, variant, choices]);
+      return (
+        <BasicView
+          implementation={v1.A2uiChoicePicker}
+          context={context}
+          radioGroup={group}
+        />
+      );
+    }),
+  );
   views.set(
     'DateTimeInput',
     createComponentImplementation(
       v1.A2uiDateTimeInput,
       ({ props, context }) => {
         const clock = parseClock(props.value);
-        const cleared = useRef<string | undefined>(undefined);
-        const { fieldState, binding } = useDraftField(
+        const cleared = useRef<ReturnType<typeof parseClock>>(undefined);
+        const { fieldState, binding, bound } = useDraftField(
           context,
           props.enableDate ? (props.enableTime ? 'datetime' : 'date') : 'time',
           props.value,
@@ -493,12 +566,25 @@ export function createV1Catalog(policy: ImagePolicy) {
         }, [props.value]);
 
         useLayoutEffect(() => {
-          fieldState.setEmptyRange(
-            !!props.enableTime &&
-              typeof props.value === 'string' &&
-              limitClock(props.value, props.min, props.max) === emptyRange,
+          const { value, min, max } = props;
+          const first = calendarDate(min) ?? parseClock(min)?.date;
+          const last = calendarDate(max) ?? parseClock(max)?.date;
+          fieldState.setInvalid(
+            bound &&
+              typeof value === 'string' &&
+              value !== '' &&
+              (props.enableTime
+                ? limitClock(value, min, max) !== value
+                : !!((first && value < first) || (last && value > last))),
           );
-        }, [fieldState, props.enableTime, props.value, props.min, props.max]);
+        }, [
+          fieldState,
+          bound,
+          props.enableTime,
+          props.value,
+          props.min,
+          props.max,
+        ]);
 
         function editClock(event: Event) {
           const field = event.target;
@@ -533,7 +619,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           ) {
             if (event.type === 'change') event.stopPropagation();
             fieldState.incomplete(false);
-            if (!props.enableDate && clock) cleared.current = clock.suffix;
+            if (clock) cleared.current = clock;
             if (props.value !== '') props.setValue?.('');
             return;
           }
@@ -568,9 +654,9 @@ export function createV1Catalog(policy: ImagePolicy) {
             fieldState.incomplete(incomplete, edited);
             return;
           }
-          const day = date ? date + (clock?.separator ?? 'T') : '';
-          const suffix =
-            clock?.suffix ?? (date ? ':00' : (cleared.current ?? ''));
+          const source = clock ?? cleared.current;
+          const day = date ? date + (source?.separator ?? 'T') : '';
+          const suffix = source?.suffix ?? (date ? ':00' : '');
           const value = day + time.slice(0, 5) + suffix;
           const next = limitClock(value, props.min, props.max);
           if (
@@ -596,6 +682,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             implementation={v1.A2uiDateTimeInput}
             context={context}
             captureEdit={editClock}
+            previousClock={cleared.current}
             clockMin={props.min}
             clockMax={props.max}
             clockValue={

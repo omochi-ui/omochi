@@ -1869,35 +1869,19 @@ mod tests {
     }
 
     #[test]
-    fn nested_expression_constraints_follow_the_encoder() {
-        let binding =
-            json!({"type":"object","required":["@path"],"properties":{"@path":{"enum":["/x"]}}});
-        let record =
-            |args: Value| json!({"type":"object","required":["args"],"properties":{"args":args}});
-        let fields = json!({"type":"object","properties":{
-            "input": binding,
-            "scalar": record(json!({"anyOf":[{"type":"string"},{"type":"number"}]})),
-            "bound": record(binding.clone()),
-            "summary": {"type":"object","required":["@call","args"],"properties":{
-                "@call":{"enum":["summarize"]},
-                "args":{"properties":{"subject":binding}}
-            }}
-        }});
-        for (common, props) in [
-            ("Action", json!({"event":{"properties":{"context":fields}}})),
-            ("FunctionCall", json!({"args":fields})),
-        ] {
-            let schema = json!({"allOf":[common_ref(common),{"type":"object","properties":props}]});
-            let property = Property::analyze("item".into(), schema, false, false).unwrap();
-            let output = property.kind.render(Language::Ts);
-            for expected in [
-                r#""input"?: { "path": "/x" }"#,
-                r#""scalar"?: { "args": string | number }"#,
-                r#""bound"?: { "args": { "path": "/x" } }"#,
-                r#""summary"?: { "call": "summarize"; "args": { "subject"?: { "path": "/x" } } }"#,
-            ] {
-                assert!(output.contains(expected), "{output}");
+    fn ambiguous_literal_arguments_cannot_be_round_tripped() {
+        for (name, kind) in [("path", "string"), ("call", "string")] {
+            let mut file =
+                json!({"type":"object","required":[name],"properties":{name:{"type":kind}}});
+            if name == "call" {
+                file["required"] = json!(["call", "args"]);
+                file["properties"]["args"] = json!({"type":"object"});
             }
+            let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
+            let error = Property::analyze("item".into(), schema, false, false)
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("ambiguous SDK key"));
         }
     }
 

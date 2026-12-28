@@ -8,23 +8,16 @@ import '../surface_update.dart';
 import '../wall_clock.dart';
 import 'map_template.dart';
 
-WallClock _clock(ComponentProps props) => WallClock(
-  props.string('value') ?? '',
-  enableDate: props.boolean('enableDate') == true,
-  time: props.boolean('enableTime') == true,
-  min: props.string('min'),
-  max: props.string('max'),
-);
+typedef _BindingWatch = ({bool Function() current, void Function() stop});
 
 /// The standard builder combines the selected hour and day in the device
 /// zone. Read TimeOfDay directly so the original wall time and offset survive.
 class WallTimeInput extends StatefulWidget {
-  // Replacing the binding or its value invalidates a picker already open.
   WallTimeInput(this.props, this.node)
     : super(
         key: ValueKey((
+          node.dataPath,
           props.writable('value')?.path,
-          props.string('value'),
           props.boolean('enableDate'),
           props.boolean('enableTime'),
         )),
@@ -38,15 +31,51 @@ class WallTimeInput extends StatefulWidget {
 
 class _WallTimeInputState extends State<WallTimeInput> {
   Route<Object?>? _picker;
+  ({String value, _BindingWatch owner})? _cleared;
+
+  // Clearing commits an empty string. Keep the old wall time as a picker
+  // default, including its hidden seconds and zone, only for this owner.
+  WallClock get _clock {
+    final props = widget.props;
+    final current = props.string('value') ?? '';
+    final prior = _cleared;
+    return WallClock(
+      current.isEmpty && prior != null && prior.owner.current()
+          ? prior.value
+          : current,
+      enableDate: props.boolean('enableDate') == true,
+      time: props.boolean('enableTime') == true,
+      min: props.string('min'),
+      max: props.string('max'),
+    );
+  }
 
   @override
-  void dispose() {
+  void didUpdateWidget(WallTimeInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.props.value('value') != widget.props.value('value')) {
+      _dismiss();
+    }
+    if (widget.props.value('value') != '' ||
+        _cleared?.owner.current() == false) {
+      _cleared?.owner.stop();
+      _cleared = null;
+    }
+  }
+
+  void _dismiss() {
     final route = _picker;
     if (route != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (route.isActive) route.navigator?.removeRoute(route);
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _dismiss();
+    _cleared?.owner.stop();
     super.dispose();
   }
 
@@ -65,14 +94,10 @@ class _WallTimeInputState extends State<WallTimeInput> {
     }
   }
 
-  Future<void> _pick() async {
-    if (_picker != null || widget.node.disposed) return;
+  _BindingWatch _watch(String path, Object? expected) {
     final owner = widget.node.context!;
     final surface = owner.surface;
-    final binding = widget.props.writable('value');
-    if (binding == null || surface.isDisposed) return;
     final model = surface.dataModel;
-    final path = owner.dataContext.resolvePath(binding.path);
     final base = owner.dataContext.resolvePath('.');
     final owners = draftOwners(owner.dataContext);
     final initial = draftBinding(model, base, path, owners: owners);
@@ -83,7 +108,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
           surface.isDisposed ||
           widget.node.disposed ||
           !identical(owner, widget.node.context) ||
-          model.get(path) != binding.value) {
+          model.get(path) != expected) {
         return false;
       }
       if (initial.rows == null) return true;
@@ -92,18 +117,38 @@ class _WallTimeInputState extends State<WallTimeInput> {
           sameDraftRows(next.rows, initial.rows);
     }
 
-    final clock = _clock(widget.props);
-    if (clock.hasEmptyRange) return;
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
     final watched = {canonicalPointer(path), ...?initial.rows?.keys};
-    final stopWatching = watchDraftVersion(model, (invalidated) {
+    final stopWatching = watchDraftVersion(model, owners, (invalidated) {
       stale =
           initial.rows == null ||
           watched.any((key) => invalidatesDraft(invalidated, key)) ||
           !stillCurrent();
     });
+    return (current: stillCurrent, stop: stopWatching);
+  }
+
+  Future<void> _edit({bool clear = false}) async {
+    if (_picker != null || widget.node.disposed) return;
+    final owner = widget.node.context!;
+    final surface = owner.surface;
+    final binding = widget.props.writable('value');
+    if (binding == null || surface.isDisposed) return;
+    final path = owner.dataContext.resolvePath(binding.path);
+    if (surface.dataModel.get(path) != binding.value) return;
+    _BindingWatch? watch;
     try {
+      if (clear) {
+        final value = widget.props.string('value') ?? '';
+        binding.set('');
+        _cleared?.owner.stop();
+        _cleared = (value: value, owner: _watch(path, ''));
+        return;
+      }
+      final clock = _clock;
+      if (clock.hasEmptyRange) return;
+      watch = _watch(path, binding.value);
       final current = clock.initial ?? DateTime.now();
       var day = current;
       if (clock.date) {
@@ -123,7 +168,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
                 : today,
           ),
         );
-        if (selected == null || !stillCurrent()) return;
+        if (selected == null || !watch.current()) return;
         day = selected;
       }
       TimeOfDay? time;
@@ -131,10 +176,9 @@ class _WallTimeInputState extends State<WallTimeInput> {
         time = await _show<TimeOfDay>(
           TimePickerDialog(initialTime: TimeOfDay.fromDateTime(current)),
         );
-        if (time == null || !stillCurrent()) return;
+        if (time == null || !watch.current()) return;
       }
-      final value = _clock(widget.props)
-          .combine(day, time?.hour ?? 0, time?.minute ?? 0);
+      final value = _clock.combine(day, time?.hour ?? 0, time?.minute ?? 0);
       if (value != null) widget.props.writable('value')?.set(value);
     } on core.A2uiDataError catch (error) {
       await surface.dispatchError(
@@ -146,17 +190,18 @@ class _WallTimeInputState extends State<WallTimeInput> {
         ),
       );
     } finally {
-      stopWatching();
+      watch?.stop();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final props = widget.props;
-    final clock = _clock(props);
-    final moment = clock.initial;
+    final clock = _clock;
+    final moment = props.string('value') == '' ? null : clock.initial;
     final labels = MaterialLocalizations.of(context);
-    final enabled = props.writable('value') != null && !clock.hasEmptyRange;
+    final writable = props.writable('value') != null;
+    final enabled = writable && !clock.hasEmptyRange;
     final text = moment == null
         ? props.string('value') ?? ''
         : [
@@ -172,7 +217,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
     return LimitedBox(
       maxWidth: MediaQuery.maybeSizeOf(context)?.width ?? 400,
       child: InkWell(
-        onTap: enabled ? _pick : null,
+        onTap: enabled ? _edit : null,
         child: InputDecorator(
           isEmpty: text.isEmpty,
           decoration: InputDecoration(
@@ -185,8 +230,22 @@ class _WallTimeInputState extends State<WallTimeInput> {
             ].firstOrNull,
             errorText: props.validationErrors.firstOrNull,
             border: const OutlineInputBorder(),
-            suffixIcon: Icon(
-              clock.date ? Icons.calendar_today : Icons.access_time,
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (writable && text.isNotEmpty)
+                  IconButton(
+                    tooltip: labels.clearButtonTooltip,
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => _edit(clear: true),
+                  ),
+                SizedBox.square(
+                  dimension: 48,
+                  child: Icon(
+                    clock.date ? Icons.calendar_today : Icons.access_time,
+                  ),
+                ),
+              ],
             ),
           ),
           child: Text(text),

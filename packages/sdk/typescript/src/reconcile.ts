@@ -34,6 +34,8 @@ interface InputHistory {
   ranges: Map<string, Map<string, Set<number>>>;
   // Absolute bindings can outlive the template rows that supplied them.
   owners: Map<string, Map<string, Owner[]>>;
+  // Direct keys, including "id", name independent inputs or template rows.
+  collections: Set<string>;
 }
 
 function emptyInputs(): InputHistory {
@@ -42,6 +44,7 @@ function emptyInputs(): InputHistory {
     rows: new Set(),
     ranges: new Map(),
     owners: new Map(),
+    collections: new Set(['/inputs', '/$local']),
   };
 }
 
@@ -68,6 +71,11 @@ function compareKeys(left: string, right: string): number {
   return left.length - right.length;
 }
 
+// JSON represents a missing array slot as null, unlike an out-of-bounds read.
+function arrayItem(rows: JsonValue[], index: number): JsonValue {
+  return Object.hasOwn(rows, index) ? rows[index]! : null;
+}
+
 function equal(
   left: JsonValue | undefined,
   right: JsonValue | undefined,
@@ -81,11 +89,10 @@ function equal(
   )
     return false;
   if (Array.isArray(left)) {
-    return (
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => equal(value, right[index]))
-    );
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++)
+      if (!equal(arrayItem(left, i), arrayItem(right, i))) return false;
+    return true;
   }
   if (Array.isArray(right)) return false;
   const keys = Object.keys(left);
@@ -108,7 +115,8 @@ function lookup(data: JsonObject, path: string): JsonValue | undefined {
   for (const segment of path.split('/').slice(1)) {
     const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
     if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(key))
-      value = value[Number(key)];
+      value =
+        Number(key) < value.length ? arrayItem(value, Number(key)) : undefined;
     else if (object(value) && Object.hasOwn(value, key)) value = value[key];
     else return undefined;
   }
@@ -132,11 +140,34 @@ function indexedBelow(path: string, parent: string) {
   return isArrayIndex(path.slice(parent.length + 1).split('/', 1)[0]!);
 }
 
+function sameIdentity(
+  inputs: InputHistory,
+  path: string,
+  before: JsonValue | undefined,
+  after: JsonValue | undefined,
+) {
+  return inputs.collections.has(path) || equal(rowId(before), rowId(after));
+}
+
+function sameRecord(
+  inputs: InputHistory,
+  path: string,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  if (lookup(before, path) !== undefined && lookup(after, path) === undefined)
+    return false;
+  return ['', ...ancestorsOf(path), path].every((key) =>
+    sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
+  );
+}
+
 function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
   inherited: Set<string>,
+  collections: Set<string>,
   history?: InputHistory,
 ) {
   const paths = new Set<string>();
@@ -251,6 +282,7 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
+      collections.add(prefix);
       const edge = {
         target,
         owners,
@@ -316,11 +348,9 @@ function* nestedGaps(
   suffix: string,
   start: number,
   ranges: InputHistory['ranges'],
-  indices: Map<string, Set<number>>,
+  requested: (collection: string, start: number, end: number) => Set<number>,
 ): Generator<[string, string]> {
   const outer = arrayRow(source)!;
-  const requested = indices.get(outer.collection);
-  if (!requested) return;
   const field = source + suffix;
   let anchor = source;
   let rows: string[] | undefined;
@@ -330,16 +360,15 @@ function* nestedGaps(
     const rest = field.slice(row.length);
     if (!inner || !ranges.get(inner.collection)?.get(rest)?.has(inner.index))
       continue;
-    rows ??= [...requested]
-      .filter((i) => i >= start && i < outer.index)
-      .map((i) => outer.collection + '/' + i);
+    rows ??= [...requested(outer.collection, start, outer.index)].map(
+      (i) => outer.collection + '/' + i,
+    );
     // An outer gap has no server children. Inner gaps start at zero.
     const literal = inner.collection.slice(anchor.length);
     const nested: string[] = [];
     for (const base of rows) {
       const parent = base + literal;
-      for (const i of indices.get(parent) ?? []) {
-        if (i > inner.index) continue;
+      for (const i of requested(parent, 0, inner.index + 1)) {
         const actual = parent + '/' + i;
         nested.push(actual);
         if (i < inner.index) yield [actual, actual + rest];
@@ -361,13 +390,20 @@ function protectInputs(
 ) {
   const inputs = emptyInputs();
   inputs.ranges = structuredClone(previous.inputs.ranges);
-  for (const [path, rows] of previous.inputs.owners)
+  // Rebuild this index from surviving occurrences and the two screens.
+  // An editor can still own a draft after its template is hidden.
+  for (const [path, rows] of previous.inputs.owners) {
     inputs.owners.set(path, new Map(rows));
+    for (const chain of rows.values())
+      for (const { row } of chain)
+        inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
+  }
   const old = inputPaths(
     previous.components,
     previous.scopes,
     previous.data,
     previous.inputs.rows,
+    inputs.collections,
     inputs,
   );
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
@@ -376,7 +412,13 @@ function protectInputs(
   for (const path of inputs.rows)
     if (equal(lookup(previous.data, path), lookup(data, path)))
       inherited.add(path);
-  const current = inputPaths(components, scopes, data, inherited);
+  const current = inputPaths(
+    components,
+    scopes,
+    data,
+    inherited,
+    inputs.collections,
+  );
   const reads = new Set([...current.paths, ...current.submitted]);
   const readParents = new Set<string>();
   const indices = new Map<string, Set<number>>();
@@ -428,26 +470,29 @@ function protectInputs(
     }
     return false;
   }
+  function requested(collection: string, start: number, end: number) {
+    const result = new Set<number>();
+    for (const i of indices.get(collection) ?? [])
+      if (i >= start && i < end) result.add(i);
+    if (submitsPath(reads, collection)) {
+      const next = lookup(data, collection);
+      const stop = Array.isArray(next) ? next.length : 0;
+      for (let i = start; i < Math.min(stop, end); i++) result.add(i);
+      // One missing row represents the remaining range at each level.
+      if (Math.max(start, stop) < end) result.add(Math.max(start, stop));
+    }
+    return result;
+  }
   for (const [collection, fields] of inputs.ranges) {
     const rows = lookup(previous.data, collection);
     const start = Array.isArray(rows) ? rows.length : 0;
-    const next = lookup(data, collection);
-    const whole = submitsPath(reads, collection);
     for (const [suffix, ends] of fields) {
       const end = Math.max(...ends);
       let first = end;
-      const includeIndex = (index: number) => {
+      for (const index of requested(collection, start, end)) {
         const row = collection + '/' + index;
         if (include(row, row + suffix)) first = Math.min(first, index);
-      };
-      if (whole) {
-        const stop = Array.isArray(next) ? next.length : 0;
-        for (let i = start; i < Math.min(stop, end); i++) includeIndex(i);
-        // The first missing row intersects every remaining range.
-        if (Math.max(start, stop) < end) includeIndex(Math.max(start, stop));
       }
-      for (const index of indices.get(collection) ?? [])
-        if (index >= start && index < end) includeIndex(index);
       // The first protected gap intersects every relevant range.
       // Check each endpoint's owners once, not once per gap.
       for (const endpoint of ends) {
@@ -458,7 +503,7 @@ function protectInputs(
           suffix,
           start,
           inputs.ranges,
-          indices,
+          requested,
         ))
           if (include(row, field)) needed = true;
         if (needed) protectOwners(source + suffix, source);
@@ -485,28 +530,34 @@ function protectInputs(
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
-  pruneOwners(inputs, rebound);
-  // Hidden inputs do not forbid a record change. For surviving records,
-  // prefer sibling writes wherever the new container can be built from leaves.
+  pruneOwners(
+    inputs,
+    (owner) =>
+      rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
+  );
+  // Hidden inputs do not forbid a record change. An unchanged server
+  // field still needs its object ancestors, even on a loading screen.
   function keepContainers(path: string) {
+    const existing = lookup(previous.data, path) !== undefined;
     for (const row of [...ancestorsOf(path), path]) {
       const collection = row.slice(0, row.lastIndexOf('/'));
       const old = lookup(previous.data, collection);
       const next = lookup(data, collection);
       if (
-        old == null &&
         object(next) &&
-        rowId(next) === undefined &&
-        !indexedBelow(row, collection) &&
-        !requiresReplacement({}, next) &&
-        Object.keys(next).some((key) => !isArrayIndex(key))
+        sameIdentity(inputs, collection, old, next) &&
+        ((existing && object(old)) ||
+          (old == null &&
+            !indexedBelow(row, collection) &&
+            !requiresReplacement({}, next) &&
+            Object.keys(next).some((key) => !isArrayIndex(key))))
       )
         parents.add(collection);
       if (!Array.isArray(old)) continue;
       if (
         Array.isArray(next) &&
         next.length === old.length &&
-        equal(rowId(lookup(previous.data, row)), rowId(lookup(data, row)))
+        sameIdentity(inputs, row, lookup(previous.data, row), lookup(data, row))
       ) {
         parents.add(collection);
         parents.add(row);
@@ -517,7 +568,8 @@ function protectInputs(
     if (
       readParents.has(path) ||
       submitsPath(reads, path) ||
-      !equal(lookup(previous.data, path), lookup(data, path))
+      !equal(lookup(previous.data, path), lookup(data, path)) ||
+      !sameRecord(inputs, path, previous.data, data)
     )
       continue;
     keepContainers(path);
@@ -536,6 +588,24 @@ function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
   }
+  // A standalone binding to the same endpoint cannot mount the gap rows.
+  for (const [collection, fields] of inputs.ranges) {
+    for (const [suffix, ends] of fields) {
+      for (const index of ends) {
+        const row = collection + '/' + index;
+        const chains = inputs.owners.get(row + suffix);
+        if (
+          !chains ||
+          ![...chains.values()].some((chain) =>
+            chain.some((owner) => owner.row === row),
+          )
+        )
+          ends.delete(index);
+      }
+      if (!ends.size) fields.delete(suffix);
+    }
+    if (!fields.size) inputs.ranges.delete(collection);
+  }
 }
 
 // A screen change alone retires nothing. Prune only paths overwritten by
@@ -551,9 +621,9 @@ function finishInputs(
     if (!path.endsWith('/id')) continue;
     const parent = path.slice(0, -3);
     if (
-      rowId(lookup(before, parent)) !== undefined ||
-      typeof value === 'number' ||
-      typeof value === 'string'
+      !sameIdentity(inputs, parent, lookup(before, parent), {
+        id: value ?? null,
+      })
     )
       writes.add(parent);
   }
@@ -570,7 +640,12 @@ function finishInputs(
       if (submitsPath(writes, path)) paths.delete(path);
     }
   pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
-  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+  for (const paths of [
+    inputs.paths,
+    inputs.rows,
+    inputs.ranges,
+    inputs.collections,
+  ])
     for (const path of paths.keys()) charge(path);
   for (const chains of inputs.owners.values())
     for (const chain of chains.values())
@@ -595,12 +670,13 @@ function requiresReplacement(left: JsonObject, right: JsonObject) {
 function dataDiff(
   before: JsonValue | undefined,
   after: JsonValue,
-  protectedParents: Set<string>,
+  protection: ReturnType<typeof protectInputs>,
   path = '',
 ): DataChange[] {
   if (equal(before, after)) return [];
   // A record ID change invalidates all its drafts, including map rows.
-  if (protectedParents.has(path) && !equal(rowId(before), rowId(after)))
+  const { parents: protectedParents, inputs } = protection;
+  if (protectedParents.has(path) && !sameIdentity(inputs, path, before, after))
     throw new DeclarationError('edited row identity changed');
   // Keep array positions stable when patching siblings of a live input.
   if (
@@ -608,23 +684,27 @@ function dataDiff(
     Array.isArray(before) &&
     Array.isArray(after) &&
     before.length === after.length
-  )
+  ) {
+    // The row scheduler and the diff must both visit previously empty slots.
+    const left = Array.from(before, (_, i) => arrayItem(before, i));
+    const right = Array.from(after, (_, i) => arrayItem(after, i));
     return orderRows(
-      before,
-      after,
+      left,
+      right,
       path,
       protectedParents,
-      before.flatMap((item, index) => {
+      left.flatMap((item, index) => {
+        const next = right[index]!;
         if (index > 10000) {
-          if (!equal(item, after[index]))
+          if (!equal(item, next))
             throw new DeclarationError('array index limit exceeded');
           return [];
         }
         const rowPath = `${path}/${index}`;
-        const next = after[index]!;
-        return dataDiff(item, next, protectedParents, rowPath);
+        return dataDiff(item, next, protection, rowPath);
       }),
     );
+  }
   const creating = before == null && protectedParents.has(path);
   if (object(after) && (creating || object(before))) {
     const left = before ?? {};
@@ -648,7 +728,7 @@ function dataDiff(
       return dataDiff(
         Object.hasOwn(left, key) ? left[key] : undefined,
         right[key]!,
-        protectedParents,
+        protection,
         childPath,
       );
     });
@@ -724,11 +804,7 @@ export class Reconciler {
       );
       inputs = protection.inputs;
       const protectedParents = protection.parents;
-      const changes = dataDiff(
-        previous.data,
-        declaration.data,
-        protectedParents,
-      );
+      const changes = dataDiff(previous.data, declaration.data, protection);
       finishInputs(inputs, changes, previous.data);
       for (const change of changes) {
         if (protectedParents.has(change.path))
@@ -782,10 +858,6 @@ export class Reconciler {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
         const { paths, rows, ranges } = surface.inputs;
-        const sameRecord = (path: string) =>
-          ['', ...ancestorsOf(path), path].every((key) =>
-            equal(rowId(lookup(surface.data, key)), rowId(lookup(data, key))),
-          );
         for (const group of [paths, rows, ranges])
           for (const path of group.keys()) {
             const old = lookup(surface.data, path),
@@ -795,15 +867,15 @@ export class Reconciler {
               Array.isArray(old) &&
               Array.isArray(next) &&
               old.length === next.length;
-            if (!sameRecord(path) || (!gaps && !equal(old, next)))
+            if (
+              !sameRecord(surface.inputs, path, surface.data, data) ||
+              (!gaps && !equal(old, next))
+            )
               group.delete(path);
           }
         pruneOwners(
           surface.inputs,
-          ({ row }) =>
-            !sameRecord(row) ||
-            (lookup(surface.data, row) !== undefined &&
-              lookup(data, row) === undefined),
+          ({ row }) => !sameRecord(surface.inputs, row, surface.data, data),
         );
       }
       surface.data = clone(data);

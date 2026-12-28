@@ -277,14 +277,27 @@ pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
     }
     Ok(())
 }
+fn basic_expression(value: &Value, expected: &str) -> bool {
+    expression(value)
+        && match value["@call"].as_str() {
+            Some("@index") => expected == "number",
+            Some(name) if string_call(name) => expected == "string",
+            Some(name) if validation_call(name) || matches!(name, "not" | "and" | "or") => {
+                expected == "boolean"
+            }
+            Some("openUrl") => false,
+            _ => true,
+        }
+}
+
 fn string_value(value: &Value) -> bool {
-    value.is_string() || expression(value)
+    value.is_string() || basic_expression(value, "string")
 }
 fn number_value(value: &Value) -> bool {
-    value.is_number() || expression(value)
+    value.is_number() || basic_expression(value, "number")
 }
 fn boolean_value(value: &Value) -> bool {
-    value.is_boolean() || expression(value)
+    value.is_boolean() || basic_expression(value, "boolean")
 }
 
 fn valid_basic_arguments(args: &Value, name: &str) -> bool {
@@ -294,6 +307,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
             .is_some_and(|args| args.keys().all(|k| keys.contains(&k.as_str())))
     };
     match name {
+        "@index" => args.get("offset").is_none_or(number_value),
         "required" => only(&["value"]) && args.get("value").is_some(),
         "regex" => {
             only(&["value", "pattern"])
@@ -346,7 +360,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
             // Match Web Core's trim and whitespace test (ECMAScript WhiteSpace).
             let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
             only(&["url"])
-                && (expression(&args["url"])
+                && (basic_expression(&args["url"], "string")
                     || args["url"].as_str().is_some_and(|s| {
                         let url = s.trim_matches(space);
                         !url.is_empty() && !url.contains(space)
@@ -386,7 +400,7 @@ fn valid_clock_bound(value: &Value) -> bool {
         regex::Regex::new(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$").unwrap()
     });
     let Some(text) = value.as_str() else {
-        return expression(value);
+        return basic_expression(value, "string");
     };
     let Some(parts) = DATE.captures(text) else {
         return TIME.is_match(text);
@@ -514,7 +528,7 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
                 })
         }),
         "ChoicePicker" => {
-            (expression(value)
+            (basic_expression(value, "array")
                 || value
                     .as_array()
                     .is_some_and(|items| items.iter().all(Value::is_string)))
@@ -624,9 +638,7 @@ fn valid_action(action: &Value) -> bool {
                 })
             })
         })
-        && event
-            .get("userMessage")
-            .is_none_or(|v| v.is_string() || expression(v))
+        && event.get("userMessage").is_none_or(string_value)
 }
 
 fn valid_basic(node: &Value) -> bool {
@@ -677,18 +689,15 @@ fn valid_basic(node: &Value) -> bool {
         && (kind != "Button" || valid_action(&node["action"]))
 }
 
-fn non_condition_scalar(name: &str) -> bool {
+fn string_call(name: &str) -> bool {
     matches!(
         name,
-        "formatString"
-            | "formatNumber"
-            | "formatCurrency"
-            | "formatDate"
-            | "pluralize"
-            | "@index"
-            | "openUrl"
-            | "omochiNull"
+        "formatString" | "formatNumber" | "formatCurrency" | "formatDate" | "pluralize"
     )
+}
+
+fn non_condition_scalar(name: &str) -> bool {
+    string_call(name) || matches!(name, "@index" | "openUrl" | "omochiNull")
 }
 
 fn validation_call(name: &str) -> bool {
@@ -798,6 +807,19 @@ fn invalid_condition(
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(object) => {
+                if item["@call"] == "omochiMergeObjects"
+                    && valid.as_ref().is_some_and(|valid| {
+                        item["args"]["objects"].as_array().is_some_and(|parts| {
+                            parts.iter().any(|part| {
+                                part["@path"]
+                                    .as_str()
+                                    .is_some_and(|path| &merge_path(path, at_root) == valid)
+                            })
+                        })
+                    })
+                {
+                    return true;
+                }
                 if let Some(path) = item["@path"].as_str() {
                     reads.insert(merge_path(path, at_root));
                 } else {
@@ -875,6 +897,8 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !access.as_object().is_some_and(|fields| {
                 fields.iter().all(|(k, v)| match k.as_str() {
                     "live" => matches!(v.as_str(), Some("off" | "assertive" | "polite")),
+                    "label" | "description" if catalog == BASIC_V1 => string_value(v),
+                    "hidden" if catalog == BASIC_V1 => boolean_value(v),
                     "label" | "description" => v.is_string() || expression(v),
                     "hidden" => v.is_boolean() || expression(v),
                     _ => false,

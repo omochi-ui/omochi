@@ -2330,7 +2330,7 @@
     ]
   },
   {
-    "name": "escaped or unrelated interpolation releases a closed editor",
+    "name": "escaped or unrelated interpolation permits a record change after the editor closes",
     "binding": "/profile/name",
     "afterRoot": {
       "key": "root",
@@ -2373,6 +2373,7 @@
     },
     "after": {
       "profile": {
+        "id": "new",
         "name": "Alice",
         "optional": null
       }
@@ -2415,6 +2416,7 @@
           "surfaceId": "main",
           "path": "/profile",
           "value": {
+            "id": "new",
             "name": "Alice",
             "optional": null
           }

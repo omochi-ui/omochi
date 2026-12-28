@@ -13,6 +13,7 @@ import {
   validateCatalog,
   parseSurfaceMessage,
   validateReplayDepth,
+  type ClientMessage,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
 import {
@@ -114,6 +115,18 @@ export class BoundedSnapshot {
   ) {}
   get byteSize(): number {
     return this.bytes;
+  }
+
+  acceptsClient(id: string, message: ClientMessage): boolean {
+    const surface = this.surfaces.get(id);
+    if (!surface || surface.create.version !== message.version) return false;
+    if (!('action' in message)) return true;
+    const { catalogId, sourceComponentId } = message.action;
+    return (
+      (catalogId === undefined ||
+        catalogId === surface.create.createSurface.catalogId) &&
+      surface.components.has(sourceComponentId)
+    );
   }
 
   version(id: string) {

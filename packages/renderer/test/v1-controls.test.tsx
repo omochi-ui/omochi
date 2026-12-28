@@ -450,6 +450,109 @@ test('native media elements participate in weighted rows and columns', (t) => {
   }
 });
 
+const choices = (...values: string[]) =>
+  values.map((value) => ({ value, label: value.toUpperCase() }));
+
+test('a slider draft must fit its new range at submit time', async (t) => {
+  const slider = { component: 'Slider', min: 0, max: 100 };
+  const view = fieldView(10, slider);
+  t.after(view.dispose);
+  const edit = async (value: string) => {
+    await view.settle();
+    flushSync(() => {
+      const input = view.container.querySelector('input')!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.settle();
+  };
+  await edit('80');
+  await view.submit(80);
+  view.replace([
+    { ...slider, id: 'when', max: 50, value: { '@path': '/$local/book' } },
+  ]);
+  await view.settle();
+  await view.submit(80, true);
+  await edit('40');
+  await view.submit(40);
+});
+
+test('reselecting drops removed options before updating the draft', async (t) => {
+  const picker = {
+    component: 'ChoicePicker',
+    variant: 'multipleSelection',
+    options: choices('a', 'b'),
+  };
+  const view = fieldView([], picker);
+  t.after(view.dispose);
+  const select = async () => {
+    await view.settle();
+    flushSync(() => view.container.querySelectorAll('input')[1]!.click());
+    await view.settle();
+  };
+  await select();
+  await view.submit(['b']);
+  view.replace([
+    {
+      ...picker,
+      id: 'when',
+      options: choices('a', 'c'),
+      value: { '@path': '/$local/book' },
+    },
+  ]);
+  await view.settle();
+  await view.submit(['b'], true);
+  await select();
+  await view.submit(['c']);
+});
+
+test('radio groups distinguish non-ASCII template keys', async (t) => {
+  const view = render(
+    [
+      template('root', 'pick', '/cities'),
+      {
+        id: 'pick',
+        component: 'ChoicePicker',
+        variant: 'mutuallyExclusive',
+        options: choices('a', 'b'),
+        value: { '@path': 'choice' },
+      },
+    ],
+    { cities: { 東京: { choice: [] }, 大阪: { choice: [] } } },
+  );
+  t.after(view.dispose);
+  const radios = () => [
+    ...view.container.querySelectorAll<HTMLInputElement>('input[type=radio]'),
+  ];
+  await view.settle();
+  const names = radios().map((input) => input.name);
+  expect(new Set(names).size).toBe(2);
+  for (const index of [0, 3]) {
+    flushSync(() => radios()[index]!.click());
+    await view.settle();
+  }
+  expect(radios().map((input) => input.name)).toEqual(names);
+  expect(radios().map((input) => input.checked)).toEqual([
+    true,
+    false,
+    false,
+    true,
+  ]);
+  expect(view.model.get('/cities')).toEqual({
+    東京: { choice: ['a'] },
+    大阪: { choice: ['b'] },
+  });
+});
+
+test('a map key named id does not replace the collection', async (t) => {
+  const view = editableRows({ items: { ja: '氏名', id: 'A' } }, { path: '.' });
+  t.after(view.dispose);
+  await view.edit(0, '名前');
+  view.update('/items/id', 'B');
+  await view.save(0, '名前');
+  await view.save(1, 'B');
+});
+
 function clockView(
   value: string,
   options: Record<string, unknown> = {},
@@ -468,7 +571,7 @@ function clockView(
 }
 
 function fieldView(
-  value: string,
+  value: unknown,
   options: { component: string; [key: string]: unknown },
   data: Record<string, unknown> = {},
 ) {
@@ -520,8 +623,8 @@ function fieldView(
       });
       await settle();
     },
-    async submit(expected: string, blocked = false) {
-      expect(view.model.get(path)).toBe(expected);
+    async submit(expected: unknown, blocked = false) {
+      expect(view.model.get(path)).toEqual(expected);
       const count = view.sent.length;
       view.container.querySelector('button')!.click();
       await Promise.resolve();
@@ -1063,6 +1166,21 @@ test('a date with no time inside mixed limits restores both fields', async (t) =
   }
 });
 
+test('clearing and restoring both date and time preserves the displayed offset and seconds', async (t) => {
+  const view = clockView('2026-12-21T14:20:35+09:00', {
+    max: '2026-12-21T07:00:00Z',
+  });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.change('date', '');
+  await view.submit('');
+  await view.change('date', '2026-12-21');
+  expect(view.field('time').max).toBe('16:00');
+  await view.change('time', '15:30');
+  await view.submit('2026-12-21T15:30:35+09:00');
+});
+
 test('only daily limits can wrap around midnight', async (t) => {
   const initial = '2026-12-21T13:20:00Z';
   for (const day of ['', '2026-12-21T']) {
@@ -1075,9 +1193,24 @@ test('only daily limits can wrap around midnight', async (t) => {
     await view.settle();
     await view.change('time', '13:30');
     const draft = '2026-12-21T13:30:00Z';
+    view.replace([
+      { id: 'root', component: 'Column', children: ['when', 'save', 'cancel'] },
+      {
+        id: 'cancel',
+        component: 'Button',
+        child: 'label',
+        action: { event: { name: 'cancel' } },
+      },
+    ]);
+    view.update('/start', day + '14:00:00Z');
+    await view.settle();
+    await view.submit(draft, true);
     view.update('/start', day + '16:00:00Z');
     await view.settle();
     if (day) {
+      view.container.querySelectorAll('button')[1]!.click();
+      await Promise.resolve();
+      expect(view.sent).toMatchObject([{ action: { name: 'cancel' } }]);
       await view.submit(draft, true);
       view.update('/start', day + '12:00:00Z');
       await view.settle();

@@ -2,6 +2,7 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:material_ui/material_ui.dart' as modern;
 import 'package:omochi_mobile/src/app.dart';
 import 'package:omochi_mobile/src/hub_session.dart';
 import 'package:omochi_mobile/src/models.dart';
@@ -21,6 +22,82 @@ Json _message(List<Json> components) => {
 };
 
 void main() {
+  Future<List<Uri>> mount(
+    WidgetTester tester,
+    Object url,
+    Json companion,
+  ) async {
+    final launched = <Uri>[];
+    final hub = HubSession(
+      launchLink: (uri) async {
+        launched.add(uri);
+        return true;
+      },
+    );
+    addTearDown(hub.dispose);
+    hub.receive(
+      _message([
+        {
+          'id': 'root',
+          'component': 'Column',
+          'children': ['button', companion['id']],
+        },
+        {
+          'id': 'button',
+          'component': 'Button',
+          'child': 'label',
+          'action': {
+            'functionCall': {
+              '@call': 'openUrl',
+              'args': {'url': url},
+            },
+          },
+        },
+        textComponent('label', 'Open'),
+        companion,
+      ]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: A2uiSurface(surface: hub.contextForSurface(counterId)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return launched;
+  }
+
+  testWidgets(
+    'a local function action checks the inputs read by its formatter',
+    (tester) async {
+      final launched = await mount(
+        tester,
+        {
+          '@call': 'formatString',
+          'args': {'value': r'https://example.com/${/amount}'},
+        },
+        {
+          'id': 'amount',
+          'component': 'TextField',
+          'variant': 'number',
+          'label': 'Amount',
+          'value': {'@path': '/amount'},
+        },
+      );
+      for (final amount in ['-', '-2']) {
+        await tester.enterText(find.byType(modern.TextField), amount);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        expect(launched, [
+          if (amount == '-2') Uri.parse('https://example.com/-2'),
+        ]);
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final url in [
     'https://example.com/docs',
     'javascript:alert',
@@ -31,50 +108,14 @@ void main() {
     testWidgets('Button and Markdown require an explicit safe link tap $url', (
       tester,
     ) async {
-      final launched = <Uri>[];
-      final hub = HubSession(
-        launchLink: (uri) async {
-          launched.add(uri);
-          return true;
+      final launched = await mount(tester, url, {
+        'id': 'md',
+        'component': 'Text',
+        'text': '[Manual]($url)',
+        '@metadata': {
+          'extensions': {'omochiMarkdown': true},
         },
-      );
-      hub.receive(
-        _message([
-          {
-            'id': 'root',
-            'component': 'Column',
-            'children': ['button', 'md'],
-          },
-          {
-            'id': 'button',
-            'component': 'Button',
-            'child': 'label',
-            'action': {
-              'functionCall': {
-                '@call': 'openUrl',
-                'args': {'url': url},
-              },
-            },
-          },
-          {'id': 'label', 'component': 'Text', 'text': 'Open'},
-          {
-            'id': 'md',
-            'component': 'Text',
-            'text': '[Manual]($url)',
-            '@metadata': {
-              'extensions': {'omochiMarkdown': true},
-            },
-          },
-        ]),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: A2uiSurface(surface: hub.contextForSurface(counterId)),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      });
       expect(launched, isEmpty);
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
@@ -90,7 +131,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(launched, [...expected, ...expected]);
       await tester.pumpWidget(const SizedBox());
-      hub.dispose();
     });
   }
 

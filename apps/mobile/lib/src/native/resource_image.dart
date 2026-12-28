@@ -35,7 +35,6 @@ List<CatalogImplementation> nativeCatalogs(
   required NativeModalRegistry modals,
   required FormEdit onEdit,
   required FormRead canRead,
-  required bool Function(LayoutNode) canSubmit,
   required bool Function(String) canPlay,
   required GatewayImageRequest Function(String, String) media,
 }) {
@@ -44,7 +43,7 @@ List<CatalogImplementation> nativeCatalogs(
 
   CatalogImplementation adapt(CatalogImplementation base) {
     final overrides = <String, ComponentWidgetBuilder>{
-      'Button': nativeButton(base, canRead, canSubmit),
+      'Button': nativeButton(base, canRead),
       'Column': nativeColumn,
       'Row': nativeRow,
       'Modal': modals.builder,
