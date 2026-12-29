@@ -156,12 +156,19 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     // itself must return a boolean or validation result regardless of IR hints.
     if value["call"] == "@index"
         || catalog == BASIC_V1
-            && matches!(
-                value["call"].as_str(),
+            && match value["call"].as_str() {
                 Some(
-                    "formatString" | "formatNumber" | "formatCurrency" | "formatDate" | "pluralize"
-                )
-            )
+                    "formatString" | "formatNumber" | "formatCurrency" | "formatDate" | "pluralize",
+                ) => true,
+                Some(
+                    "and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email"
+                    | "omochiMergeObjects",
+                ) => false,
+                _ => matches!(
+                    value["returnType"].as_str(),
+                    Some("string" | "number" | "array")
+                ),
+            }
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),

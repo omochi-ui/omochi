@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Generic, Literal, Required, TypedDict, TypeVar
 
+from .expression import Expr
 from .references import ReadBinding
 
 DataBinding = TypedDict("DataBinding", {"path": str})
@@ -39,7 +40,11 @@ class ValidationResult(_ValidationStatus, total=False):
 
 class CheckRule(TypedDict, total=False):
     condition: Required[
-        DataBinding | ReadBinding[bool | _ValidationStatus] | FunctionCall | _CheckCall
+        DataBinding
+        | ReadBinding[bool | _ValidationStatus]
+        | Expr[bool | _ValidationStatus]
+        | FunctionCall
+        | _CheckCall
     ]
     message: str
 

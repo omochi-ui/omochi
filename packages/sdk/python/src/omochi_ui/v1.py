@@ -367,30 +367,22 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         pending.extend(scope.children)
 
 
-_BASIC_RESULTS = {
-    "formatString": "string",
-    "formatNumber": "string",
-    "formatCurrency": "string",
-    "formatDate": "string",
-    "pluralize": "string",
-    "@index": "number",
-    "openUrl": "void",
-    "omochiMergeObjects": "object",
-    "and": "boolean",
-    "or": "boolean",
-    "not": "boolean",
-    # Validation results are also accepted in boolean expressions.
-    "required": "boolean",
-    "regex": "boolean",
-    "length": "boolean",
-    "numeric": "boolean",
-    "email": "boolean",
-}
+_CONDITION_CALLS = (
+    "and",
+    "or",
+    "not",
+    "required",
+    "regex",
+    "length",
+    "numeric",
+    "email",
+    "omochiMergeObjects",
+)
 
 
-def _matches_result(value: Any, expected: str) -> bool:
-    name = value.get("@call") if isinstance(value, dict) else None
-    return not isinstance(name, str) or _BASIC_RESULTS.get(name, expected) == expected
+def _boolean_operand(value: Any) -> bool:
+    # Omochi's merge extension must supply a validation result.
+    return not isinstance(value, dict) or value.get("@call") != "omochiMergeObjects"
 
 
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
@@ -417,7 +409,7 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
                 [args.get("value")] if value["@call"] == "not" else args.get("values")
             )
             if not isinstance(operands, list) or not all(
-                _matches_result(item, "boolean") for item in operands
+                _boolean_operand(item) for item in operands
             ):
                 raise DeclarationError("invalid boolean operand")
         for item in value.values():
@@ -435,8 +427,18 @@ def _validate_check_call(value: Any, catalog: str) -> None:
     call = value.get("call")
     if call == "@index" or (
         catalog == BASIC_V1
-        and call
-        in ("formatString", "formatNumber", "formatCurrency", "formatDate", "pluralize")
+        and (
+            call
+            in (
+                "formatString",
+                "formatNumber",
+                "formatCurrency",
+                "formatDate",
+                "pluralize",
+            )
+            or call not in _CONDITION_CALLS
+            and value.get("returnType") in ("string", "number", "array")
+        )
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -515,7 +517,7 @@ def properties(
             if (
                 catalog == BASIC_V1
                 and (site == "CheckBox.value" or path.endswith(".hidden"))
-                and not _matches_result(encoded, "boolean")
+                and not _boolean_operand(encoded)
             ):
                 raise DeclarationError("invalid boolean property")
             _validate_calls(encoded, catalog, scope)
