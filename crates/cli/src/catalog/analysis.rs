@@ -267,9 +267,9 @@ impl<'a> Constraints<'a> {
     // Test a possible object against every conjunction, keeping each union's
     // requirements together. Projecting each key separately would allow a
     // path from one alternative and a missing title from another.
-    fn admits_shape(&self, fields: &[(&str, Option<Kinds>)]) -> bool {
-        self.kinds() & OBJECT != 0
-            && self.layers.iter().all(|layer| {
+    fn generated_shapes(&self, fields: &[(&str, Option<Kinds>)]) -> BTreeSet<u8> {
+        if self.kinds() & OBJECT == 0
+            || !self.layers.iter().all(|layer| {
                 layer["required"]
                     .as_array()
                     .into_iter()
@@ -285,11 +285,43 @@ impl<'a> Constraints<'a> {
                         })
                     })
             })
-            && self.alternatives.iter().all(|(_, branches)| {
-                branches
-                    .iter()
-                    .any(|(_, branch)| branch.admits_shape(fields))
-            })
+        {
+            return BTreeSet::new();
+        }
+        // Track only the generated subset of the encoder's four possible keys.
+        // Conjunctions combine subsets, alternatives keep them separate.
+        let mut mask = 0;
+        for (i, (name, _)) in fields.iter().enumerate() {
+            if self.layers.iter().any(|s| {
+                s["properties"].get(*name).is_some()
+                    || s["required"]
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().any(|k| k == name))
+                    || s["additionalProperties"].is_object()
+            }) {
+                mask |= 1 << i;
+            }
+        }
+        let mut masks = BTreeSet::from([mask]);
+        for (_, branches) in &self.alternatives {
+            let options: BTreeSet<_> = branches
+                .iter()
+                .flat_map(|(_, b)| b.generated_shapes(fields))
+                .collect();
+            masks = masks
+                .iter()
+                .flat_map(|a| options.iter().map(move |b| a | b))
+                .collect();
+            if masks.is_empty() {
+                break;
+            }
+        }
+        masks
+    }
+
+    fn admits_shape(&self, fields: &[(&str, Option<Kinds>)]) -> bool {
+        self.generated_shapes(fields)
+            .contains(&((1 << fields.len()) - 1))
     }
 
     fn literal_expression(&self) -> Result<bool> {
@@ -299,32 +331,20 @@ impl<'a> Constraints<'a> {
         {
             return Ok(false);
         }
-        // Only generated keys participate, including typed dictionary entries.
-        let generated = |name: &str| {
-            self.layers.iter().any(|s| {
-                s["properties"].get(name).is_some()
-                    || s["required"]
-                        .as_array()
-                        .is_some_and(|keys| keys.iter().any(|k| k == name))
-                    || s["additionalProperties"].is_object()
-            })
-        };
-        if generated("path") && self.admits_shape(&[("path", Some(STRING))]) {
+        if self.admits_shape(&[("path", Some(STRING))]) {
             bail!("ambiguous SDK key path: a single string path becomes a binding");
         }
-        if generated("call") && generated("args") {
-            let mut fields = vec![("call", Some(STRING)), ("args", Some(OBJECT))];
-            for bits in 0..4 {
-                fields.truncate(2);
-                for (i, name) in ["returnType", "catalogId"].iter().enumerate() {
-                    if bits & (1 << i) != 0 {
-                        // The encoder checks only the presence of these keys.
-                        fields.push((name, None));
-                    }
+        let mut fields = vec![("call", Some(STRING)), ("args", Some(OBJECT))];
+        for bits in 0..4 {
+            fields.truncate(2);
+            for (i, name) in ["returnType", "catalogId"].iter().enumerate() {
+                if bits & (1 << i) != 0 {
+                    // The encoder checks only the presence of these keys.
+                    fields.push((name, None));
                 }
-                if self.admits_shape(&fields) {
-                    bail!("ambiguous SDK key call: call and args become a function");
-                }
+            }
+            if self.admits_shape(&fields) {
+                bail!("ambiguous SDK key call: call and args become a function");
             }
         }
         Ok(true)
