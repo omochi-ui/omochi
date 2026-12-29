@@ -151,6 +151,9 @@
     {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
+      "viaRoot": {"key":"root","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/3/sku"}}},
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [null, { "items": [null, {}, null, { "name": "done", "sku": "Tea" }] }, null, { "sku": "Tea" }] } },
       "retry": { "profile": {
         "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
         "optional": null

@@ -326,7 +326,7 @@ def _nested_gaps(
     requested: Callable[[str, int, int], set[int]],
 ) -> Iterator[tuple[str, str]]:
     # Match each sparse index against its original endpoint, but descend
-    # only through prefixes the new screen actually reads.
+    # only through selected prefixes, never a product of sparse indices.
     outer, _, end = source.rpartition("/")
     field = source + suffix
     anchor = source
@@ -339,7 +339,7 @@ def _nested_gaps(
         if index not in ranges.get(collection, {}).get(rest, ()):
             continue
         if rows is None:
-            rows = [f"{outer}/{i}" for i in requested(outer, start, int(end))]
+            rows = [f"{outer}/{i}" for i in requested(outer, start, int(end) + 1)]
         # An outer gap has no server children. Inner gaps start at zero.
         literal = collection[len(anchor) :]
         nested = []
@@ -538,6 +538,12 @@ def _protect_inputs(
                 return True
         return False
 
+    def populated(collection: str, start: int, end: int) -> set[int]:
+        rows = _lookup(data, collection)
+        if not isinstance(rows, (list, tuple)):
+            return set()
+        return {i for i in range(start, min(end, len(rows))) if rows[i] is not None}
+
     # A read of a sibling cannot confirm a sparse input. Recheck surviving
     # occurrences after pruning redirects. Explicit vacant slots outside
     # the read are holes, while an omitted field on a live row may be edited.
@@ -555,14 +561,19 @@ def _protect_inputs(
                     after[first] is None or _lookup(after[first], suffix) is not ...
                 ):
                     first += 1
-            if first >= last:
-                continue
-            parents.add(collection)
-            parents.update(_ancestors(collection))
             for end in ends:
-                if first < end:
-                    source = f"{collection}/{end}"
-                    protect_owners(source + suffix, source)
+                source = f"{collection}/{end}"
+                # A confirmed endpoint says nothing about its nested gaps.
+                if first >= end and not any(
+                    _lookup(data, field) is ...
+                    for _, field in _nested_gaps(
+                        source, suffix, start, inputs.ranges, populated
+                    )
+                ):
+                    continue
+                parents.add(collection)
+                parents.update(_ancestors(collection))
+                protect_owners(source + suffix, source)
 
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.

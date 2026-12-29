@@ -398,6 +398,7 @@ class HubSession extends ChangeNotifier {
               create ? null : existing,
               components: body['components'],
               data: root,
+              invalidated: update?.invalidated ?? const {},
             );
           } on ExpansionExceeded {
             if (scope == null) rethrow;

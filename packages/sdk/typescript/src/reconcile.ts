@@ -361,7 +361,7 @@ function arrayRow(path: string) {
 }
 
 // Match each sparse index against its original endpoint, but descend
-// only through prefixes the new screen actually reads.
+// only through selected prefixes, never a product of sparse indices.
 function* nestedGaps(
   source: string,
   suffix: string,
@@ -379,7 +379,7 @@ function* nestedGaps(
     const rest = field.slice(row.length);
     if (!inner || !ranges.get(inner.collection)?.get(rest)?.has(inner.index))
       continue;
-    rows ??= [...requested(outer.collection, start, outer.index)].map(
+    rows ??= [...requested(outer.collection, start, outer.index + 1)].map(
       (i) => outer.collection + '/' + i,
     );
     // An outer gap has no server children. Inner gaps start at zero.
@@ -583,6 +583,14 @@ function protectInputs(
       );
     });
   }
+  function populated(collection: string, start: number, end: number) {
+    const rows = lookup(data, collection);
+    const result = new Set<number>();
+    if (Array.isArray(rows))
+      for (let i = start; i < Math.min(end, rows.length); i++)
+        if (arrayItem(rows, i) !== null) result.add(i);
+    return result;
+  }
   // A sibling read cannot confirm a sparse input. Only actual fields
   // and explicit vacant slots outside the read can close a gap.
   for (const [collection, fields] of inputs.ranges) {
@@ -600,12 +608,27 @@ function protectInputs(
           first++;
         }
       }
-      if (first >= last) continue;
-      parents.add(collection);
-      for (const parent of ancestorsOf(collection)) parents.add(parent);
       for (const end of ends) {
-        if (first >= end) continue;
         const source = collection + '/' + end;
+        // A confirmed endpoint says nothing about its nested gaps.
+        let needed = first < end;
+        if (!needed) {
+          for (const [, field] of nestedGaps(
+            source,
+            suffix,
+            start,
+            inputs.ranges,
+            populated,
+          )) {
+            if (lookup(data, field) === undefined) {
+              needed = true;
+              break;
+            }
+          }
+        }
+        if (!needed) continue;
+        parents.add(collection);
+        for (const parent of ancestorsOf(collection)) parents.add(parent);
         protectOwners(source + suffix, source);
       }
     }

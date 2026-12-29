@@ -54,10 +54,37 @@ class _Bindings {
     core.SurfaceModel surface,
     Iterable<String> edits, {
     String? edited,
+    Set<String> invalidated = const {},
   }) {
     final model = surface.dataModel;
     final previous = _bindings[model];
     if (previous != null) {
+      bool live(String base) =>
+          base == '/' ||
+          model.hasPath(base) &&
+              !invalidatesDraft(invalidated, canonicalPointer(base));
+
+      bool retained(TemplateScope? scope, {bool pendingRule = false}) {
+        for (var owner = scope; owner != null; owner = owner.parent) {
+          if (!live(owner.base)) return false;
+          final children = surface.componentsModel
+              .get(owner.id)
+              ?.properties['children'];
+          if (children is Map && children['path'] is String) {
+            final path = core.DataModel.resolvePath(
+              children['path'] as String,
+              owner.base,
+            );
+            if (canonicalPointer(path) != owner.collection) return false;
+          } else if (!pendingRule) {
+            // Static children end the collection registration. A hidden
+            // field still constrains its edit until a row or binding changes.
+            return false;
+          }
+        }
+        return true;
+      }
+
       final pending = edits.toSet();
       if (edited != null) pending.remove(edited);
       final ancestors = <String>{};
@@ -74,8 +101,8 @@ class _Bindings {
         for (final editor in entry.value) {
           final field = surface.componentsModel.get(editor.component);
           if (field != null &&
-              model.hasPath(editor.base) &&
-              (editor.scope?.retained(surface) ?? true) &&
+              live(editor.base) &&
+              retained(editor.scope, pendingRule: true) &&
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
@@ -83,9 +110,7 @@ class _Bindings {
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
-      templates.addAll(
-        previous.templates.where((scope) => scope.retained(surface)),
-      );
+      templates.addAll(previous.templates.where(retained));
     }
     _bindings[model] = this;
   }
@@ -216,10 +241,14 @@ class FormDrafts {
     core.SurfaceModel? surface, {
     List? components,
     Object? data,
+    Set<String> invalidated = const {},
   }) {
     final bindings = _index(surface, components: components, data: data);
-    return (accepted) =>
-        bindings.install(accepted, _active[id]?.state.changes.keys ?? const []);
+    return (accepted) => bindings.install(
+      accepted,
+      _active[id]?.state.changes.keys ?? const [],
+      invalidated: invalidated,
+    );
   }
 
   // A detached resolver continues to receive updates for the same form.

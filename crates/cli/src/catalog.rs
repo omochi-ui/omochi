@@ -1894,6 +1894,10 @@ mod tests {
             json!({"type":"object","required":["call"],"properties":{"call":{"type":"string"}},"additionalProperties":{"type":"object"}}),
             json!({"type":"object","properties":{"@path":{"enum":["/abc"]}},"additionalProperties":false}),
             json!({"type":"object","properties":{"@call":{"enum":["fetch"]},"args":{"type":"object"}},"additionalProperties":false}),
+            json!({"allOf":[
+                {"anyOf":[{"type":"object","required":["call"],"properties":{"call":{"type":"string"}}},{"type":"string"}]},
+                {"anyOf":[{"type":"object","required":["args","returnType"],"properties":{"args":{"type":"object"},"returnType":{"type":"number"}}},{"type":"string"}]}
+            ]}),
             json!({"type":"object","required":["call","args","returnType","catalogId"],"properties":{"call":{"type":"string"},"args":{"type":"object"},"returnType":{"type":"number"},"catalogId":{"enum":[null]}},"additionalProperties":false}),
         ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
