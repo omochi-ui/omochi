@@ -189,6 +189,7 @@ function canMerge(
   atRoot = false,
   collections?: ReadonlySet<string>,
   together?: (a: string, b: string) => boolean,
+  forbidden?: Set<string>,
 ): boolean {
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
@@ -239,6 +240,7 @@ function canMerge(
   // Nested operands require objects without contributing their keys to
   // this merge. The outer valid field may itself come from a path.
   const objects = new Set(paths.keys());
+  const blocked = new Set<string>();
   pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
@@ -248,6 +250,12 @@ function canMerge(
       record(value.args) &&
       Array.isArray(value.args.objects)
     ) {
+      // A nested merge has its own keys, but shares this binding scope.
+      if (
+        validation &&
+        !canMerge(value.args, false, atRoot, collections, together, blocked)
+      )
+        return false;
       for (const part of value.args.objects)
         if (record(part) && typeof part['@path'] === 'string')
           objects.add(mergePath(part['@path'], atRoot));
@@ -304,11 +312,22 @@ function canMerge(
       }
     }
   }
+  const provider = forced.get('valid');
+  if (forbidden) {
+    for (const [path, count] of paths)
+      if (
+        count > 1 ||
+        keys.has('valid') ||
+        (provider !== undefined && provider !== path)
+      )
+        forbidden.add(path);
+  }
+  if (provider !== undefined && blocked.has(provider)) return false;
   return (
     !validation ||
     extension ||
     keys.has('valid') ||
-    [...paths.values()].includes(1)
+    [...paths].some(([path, count]) => count === 1 && !blocked.has(path))
   );
 }
 
@@ -438,13 +457,23 @@ function basicExpression(
   if (!expression(v) || !record(v)) return false;
   const name = v['@call'];
   if (typeof name !== 'string') return true;
+  // DynamicString and DynamicBoolean allow coercion of non-void results.
+  if (name === 'openUrl') return false;
+  if (
+    expected === 'string' ||
+    (expected === 'boolean' && name !== 'omochiMergeObjects')
+  )
+    return true;
   if (name === '@index') return expected === 'number';
-  if (stringCalls.has(name)) return expected === 'string';
-  if (booleanCalls.has(name) || validationCalls.has(name))
-    return expected === 'boolean';
+  if (
+    stringCalls.has(name) ||
+    booleanCalls.has(name) ||
+    validationCalls.has(name)
+  )
+    return false;
   if (name === 'omochiMergeObjects')
     return expected === 'boolean' && canMerge(v.args, true);
-  return name !== 'openUrl';
+  return true;
 }
 
 const stringValue = (v: unknown) =>

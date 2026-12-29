@@ -83,6 +83,9 @@ class Reconciler:
                 if self._version == "1.0"
                 else deepcopy(declaration.data)
             )
+            if self._version == "1.0":
+                for local in declaration.locals.values():
+                    _clone(local["initial"], 5, finite=True)
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)

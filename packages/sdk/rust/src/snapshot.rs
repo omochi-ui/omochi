@@ -253,15 +253,20 @@ pub(crate) fn depth(value: &Value, n: usize) -> Result<()> {
 fn basic_expression(value: &Value, expected: &str) -> bool {
     expression(value)
         && match value["@call"].as_str() {
-            Some("@index") => expected == "number",
-            Some(name) if string_call(name) => expected == "string",
-            Some(name) if validation_call(name) || matches!(name, "not" | "and" | "or") => {
-                expected == "boolean"
-            }
+            Some("openUrl") => false,
+            _ if expected == "string" => true,
             Some("omochiMergeObjects") => {
                 expected == "boolean" && !non_condition_call(value, false)
             }
-            Some("openUrl") => false,
+            _ if expected == "boolean" => true,
+            Some("@index") => expected == "number",
+            Some(name)
+                if string_call(name)
+                    || validation_call(name)
+                    || matches!(name, "not" | "and" | "or") =>
+            {
+                false
+            }
             _ => true,
         }
 }
@@ -343,7 +348,8 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                     }))
         }
         "omochiMergeObjects" => {
-            only(&["objects"]) && !invalid_merge(args, false, false, &HashSet::new(), |_, _| false)
+            only(&["objects"])
+                && !invalid_merge(args, false, false, &HashSet::new(), &|_, _| false, None)
         }
         "and" | "or" => {
             only(&["values"])
@@ -724,7 +730,14 @@ fn invalid_condition(
             .as_str()
             .is_some_and(non_condition_scalar);
     }
-    invalid_merge(&condition["args"], true, at_root, collections, together)
+    invalid_merge(
+        &condition["args"],
+        true,
+        at_root,
+        collections,
+        &together,
+        None,
+    )
 }
 
 fn invalid_merge(
@@ -732,7 +745,8 @@ fn invalid_merge(
     validation: bool,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
-    together: impl Fn(&[String], &[String]) -> bool,
+    together: &dyn Fn(&[String], &[String]) -> bool,
+    forbidden: Option<&mut HashSet<Vec<String>>>,
 ) -> bool {
     let Some(parts) = args["objects"].as_array() else {
         return true;
@@ -792,6 +806,7 @@ fn invalid_merge(
     }
     // Every operand is resolved recursively, including call arguments.
     let mut reads = HashSet::new();
+    let mut blocked = HashSet::new();
     let mut objects: HashSet<_> = paths.keys().cloned().collect();
     pending.push(&args["objects"]);
     while let Some(item) = pending.pop() {
@@ -800,6 +815,18 @@ fn invalid_merge(
                 if item["@call"] == "omochiMergeObjects"
                     && let Some(parts) = item["args"]["objects"].as_array()
                 {
+                    if validation
+                        && invalid_merge(
+                            &item["args"],
+                            false,
+                            at_root,
+                            collections,
+                            together,
+                            Some(&mut blocked),
+                        )
+                    {
+                        return true;
+                    }
                     objects.extend(
                         parts
                             .iter()
@@ -871,7 +898,24 @@ fn invalid_merge(
             }
         }
     }
-    validation && !extension && !keys.contains("valid") && !paths.values().any(|count| *count == 1)
+    let provider = forced.get("valid");
+    if let Some(forbidden) = forbidden {
+        for (path, count) in &paths {
+            if *count > 1
+                || keys.contains("valid")
+                || provider.is_some_and(|p| *p != path.as_slice())
+            {
+                forbidden.insert(path.clone());
+            }
+        }
+    }
+    provider.is_some_and(|p| blocked.contains(*p))
+        || validation
+            && !extension
+            && !keys.contains("valid")
+            && !paths
+                .iter()
+                .any(|(path, count)| *count == 1 && !blocked.contains(path))
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {

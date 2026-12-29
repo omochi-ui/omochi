@@ -695,8 +695,15 @@ class WireTests(unittest.TestCase):
 
         with self.assertRaises(DeclarationError):
             render([float("inf")], 0)
+        d.data = {"x": 0}
         for m in render(1, 0):
             snapshot.apply(m)
+        d.data["x"] = 1
+        with self.assertRaises(DeclarationError):
+            render(float("nan"), 0)
+        (patch,) = render(2, 0)
+        self.assertEqual(patch["updateDataModel"]["path"], "/x")
+        snapshot.apply(patch)
         replay = snapshot.messages()
         for initial in (
             float("inf"),
