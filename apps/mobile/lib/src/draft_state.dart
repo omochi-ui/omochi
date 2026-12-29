@@ -439,6 +439,7 @@ class DraftState {
     DraftSource source, {
     List<DraftOwner> owners = const [],
     Set<String> collections = const {},
+    Iterable<String> boundRows = const [],
     bool incomplete = false,
   }) {
     final path = canonicalPointer(pointer);
@@ -459,12 +460,11 @@ class DraftState {
     // A choice picker can replace a complete collection. Compare only the
     // actual owning rows, including those whose editors are not mounted.
     core.DataModel? replacement;
-    bool replaced(DraftOwner owner) {
-      if (!_covers(path, owner.row)) return false;
+    bool replaced(String base) {
+      if (!_covers(path, base)) return false;
       final next = replacement ??= core.DataModel({'v': value});
-      final row = '/v${owner.row.substring(path.length)}';
-      return !next.hasPath(row) ||
-          !sameValue(live.get(owner.row), next.get(row));
+      final row = '/v${base.substring(path.length)}';
+      return !next.hasPath(row) || !sameValue(live.get(base), next.get(row));
     }
 
     for (final entry in changes.entries) {
@@ -480,11 +480,12 @@ class DraftState {
       }
       if (_covers(path, key) ||
           changedId && change.dependencies.containsKey(path) ||
-          change.owners.any(replaced)) {
+          change.owners.any((owner) => replaced(owner.row))) {
         edits.remove(key);
         if (key != path) rebuild = true;
       }
     }
+    final invalidated = boundRows.where(replaced).toSet();
     replacement?.dispose();
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[path];
@@ -519,6 +520,7 @@ class DraftState {
       rebuild || reverted ? null : data,
       previous: live,
       changedPath: path,
+      invalidated: invalidated,
     );
   }
 

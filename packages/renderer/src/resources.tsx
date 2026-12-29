@@ -72,6 +72,32 @@ function BasicView({
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
+  // Lit resolves its own display props independently of React. Coerce
+  // only that snapshot, leaving the model and the input setter typed.
+  useLayoutEffect(() => {
+    const keys =
+      implementation === v1.A2uiTextField
+        ? ['value', 'label', 'placeholder']
+        : implementation === v1.A2uiImage
+          ? ['description']
+          : undefined;
+    if (!keys || !host.current) return;
+    const element = host.current as HTMLElement & {
+      controller?: { props: Record<string, unknown> };
+      addController(c: { hostUpdate(): void }): void;
+      removeController(c: { hostUpdate(): void }): void;
+    };
+    const controller = {
+      hostUpdate() {
+        const props = element.controller?.props;
+        if (!props) return;
+        for (const key of keys)
+          if (key in props) props[key] = displayText(props[key]);
+      },
+    };
+    element.addController(controller);
+    return () => element.removeController(controller);
+  }, [implementation]);
   // Lit also renders when a filter changes without a React update.
   // Scope the group to the mounted occurrence, even for non-ASCII row keys.
   useLayoutEffect(() => {

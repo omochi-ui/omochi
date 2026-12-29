@@ -79,6 +79,23 @@ fn expression(value: &Value, scope: &mut IndexScope, on_press: bool) -> Value {
                         .collect(),
                 );
             }
+            if scope.project_hints
+                && value["call"] == "omochiMergeObjects"
+                && let Some(sources) = value["args"]["objects"].as_array()
+            {
+                // Include guaranteed keys at their own merge, retaining all argument reads.
+                for source in sources {
+                    if source.as_object().is_some_and(is_call)
+                        && source["call"].as_str().is_some_and(extension)
+                        && source["returnType"] == "validationResult"
+                    {
+                        result["args"]["objects"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"valid":true}));
+                    }
+                }
+            }
             if let Some(id) = obj.get("catalogId") {
                 result["catalogId"] = id.clone();
             }
@@ -113,6 +130,8 @@ pub(crate) struct IndexScope {
     pub(crate) templates: Vec<(String, String)>,
     rejects_root_check: bool,
     pub(crate) hinted_checks: Vec<Value>,
+    project_hints: bool,
+    providers: usize,
 }
 
 fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Result<()> {
@@ -184,17 +203,19 @@ enum Role {
     Condition,
     Boolean,
     Source,
+    Object,
     Valid,
     Length,
 }
 
-// Check IR hints before encoding. Report only providers hidden by encoding.
-fn validate_hints(
-    value: &Value,
-    catalog: &str,
-    scope: &mut IndexScope,
-    role: Role,
-) -> Result<bool> {
+fn extension(name: &str) -> bool {
+    !crate::snapshot::validation_call(name)
+        && !crate::snapshot::non_condition_scalar(name)
+        && !matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
+}
+
+// Distinguish arbitrary object sources from validation result sources.
+fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Role) -> Result<()> {
     use Role::*;
     let Some(obj) = value.as_object() else {
         if let Some(items) = value.as_array() {
@@ -202,7 +223,7 @@ fn validate_hints(
                 validate_hints(item, catalog, scope, Input)?;
             }
         }
-        return Ok(false);
+        return Ok(());
     };
     if !is_call(obj) {
         for (key, item) in obj {
@@ -217,7 +238,7 @@ fn validate_hints(
                 },
             )?;
         }
-        return Ok(false);
+        return Ok(());
     }
     let name = value["call"].as_str().unwrap();
     let args = value["args"].as_object().unwrap();
@@ -231,34 +252,34 @@ fn validate_hints(
         for item in args.values() {
             validate_hints(item, catalog, scope, Input)?;
         }
-        return Ok(false);
+        return Ok(());
     }
     if name == "omochiMergeObjects"
-        && matches!(role, Condition | Boolean | Source)
         && let Some(items) = args.get("objects").and_then(Value::as_array)
     {
-        // Count through shallow merges only. A nested condition owns its own keys.
-        let mut supplies = false;
+        let before = scope.providers;
         for source in items {
-            if validate_hints(source, catalog, scope, Source)? {
-                if supplies {
-                    return Err(Error::Declaration(
-                        "duplicate valid in check condition".into(),
-                    ));
-                }
-                supplies = true;
-            }
+            validate_hints(
+                source,
+                catalog,
+                scope,
+                if matches!(role, Condition | Boolean | Source) {
+                    Source
+                } else {
+                    Object
+                },
+            )?;
         }
-        if supplies && role != Source {
-            // Model the guaranteed key only in path analysis. Keep the call's reads.
-            let mut condition = expression(value, &mut IndexScope::default(), false);
-            condition["args"]["objects"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"valid":true}));
-            scope.hinted_checks.push(condition);
+        if scope.providers != before && matches!(role, Condition | Boolean) {
+            let mut projection = IndexScope {
+                project_hints: true,
+                ..Default::default()
+            };
+            scope
+                .hinted_checks
+                .push(expression(value, &mut projection, false));
         }
-        return Ok(supplies);
+        return Ok(());
     }
     for (key, item) in args {
         let expected = match (name, key.as_str()) {
@@ -274,18 +295,15 @@ fn validate_hints(
         };
         validate_hints(item, catalog, scope, expected)?;
     }
-    if crate::snapshot::validation_call(name)
-        || crate::snapshot::non_condition_scalar(name)
-        || matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
-    {
-        return Ok(false);
+    if !extension(name) {
+        return Ok(());
     }
     if matches!(
-        (role, hint),
+        (&role, hint),
         (
-            Condition | Source | Valid,
+            Condition | Source | Object | Valid,
             Some("string" | "number" | "array")
-        ) | (Source, Some("boolean"))
+        ) | (Source | Object, Some("boolean"))
             | (Valid, Some("object" | "validationResult"))
             | (
                 Length,
@@ -294,7 +312,10 @@ fn validate_hints(
     ) {
         return Err(Error::Declaration("invalid function return type".into()));
     }
-    Ok(hint == Some("validationResult"))
+    if matches!(role, Source | Object) && hint == Some("validationResult") {
+        scope.providers += 1;
+    }
+    Ok(())
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {

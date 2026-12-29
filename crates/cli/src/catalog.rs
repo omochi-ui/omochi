@@ -1141,8 +1141,11 @@ fn select_conversions<'a>(
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
         let array = containers && kind == analysis::ARRAY;
-        if let Some(common) = selected.get(&array) {
-            if common != &sites {
+        // Identical child conversion paths can still disagree about whether
+        // the child has a template index. Compare before dropping a branch.
+        let template = kind & analysis::OBJECT != 0 && inline_template(&candidate, path, &sites);
+        if let Some((common, indexed)) = selected.get(&array) {
+            if common != &sites || *indexed != template {
                 bail!("{path}: ambiguous {keyword} wire roles");
             }
             continue;
@@ -1161,7 +1164,7 @@ fn select_conversions<'a>(
                 }
             }
         }
-        selected.insert(array, sites);
+        selected.insert(array, (sites, template));
         combined.extend_from_slice(added);
     }
     Ok((combined.len() > layers.len()).then_some(combined))
@@ -1205,6 +1208,19 @@ fn validate_wire_positions(schema: &Value, path: &str) -> Result<()> {
     Ok(())
 }
 
+fn inline_template(layers: &[&Value], path: &str, sites: &Sites) -> bool {
+    sites.get(&format!("{path}.componentId")) == Some(&"child")
+        && ["componentId", "path"]
+            .iter()
+            .all(|key| analysis::requires(layers, key))
+        && Constraints::new(&child_constraints(
+            layers,
+            analysis::Position::Property("path"),
+        ))
+        .kinds()
+            == analysis::STRING
+}
+
 fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     let mut properties = BTreeSet::new();
     let mut items = Vec::new();
@@ -1246,18 +1262,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     // reference. A static child array still has no index of its own.
     let item = format!("{path}.*");
     let component = format!("{path}.componentId");
-    if out.get(&item) == Some(&"child")
-        && out.get(&component) == Some(&"child")
-        && ["componentId", "path"]
-            .iter()
-            .all(|key| analysis::requires(layers, key))
-        && Constraints::new(&child_constraints(
-            layers,
-            analysis::Position::Property("path"),
-        ))
-        .kinds()
-            == analysis::STRING
-    {
+    if out.get(&item) == Some(&"child") && inline_template(layers, path, out) {
         add_site(out, path.to_owned(), "children")?;
         out.remove(&item);
         out.remove(&component);
@@ -1697,6 +1702,18 @@ mod tests {
                 wire_sites(&json!({keyword:branches}), "value", &mut sites).unwrap();
                 assert_eq!(sites, Sites::from([("value".into(), "children")]));
             }
+            let reference = json!({"type":"object","properties":{"componentId":child},"required":["componentId"],"additionalProperties":false});
+            for branches in [
+                json!([array, reference, object]),
+                json!([object, array, reference]),
+                json!([array, {keyword:[reference,object]}]),
+            ] {
+                let result = wire_sites(&json!({keyword:branches}), "value", &mut Sites::new());
+                assert!(
+                    result.is_err(),
+                    "template scope depends on the order of {keyword}"
+                );
+            }
             let ambiguous =
                 json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
             assert!(wire_sites(&ambiguous, "value", &mut Sites::new()).is_err());
@@ -1907,6 +1924,19 @@ mod tests {
             assert!(error.to_string().contains("ambiguous SDK key"));
         }
 
+        let call = common_ref("FunctionCall");
+        let binding = common_ref("DataBinding");
+        for branches in [json!([binding, call]), json!([call, binding])] {
+            let schema = json!({"anyOf":branches,"properties":{"args":{"type":"object","properties":{"file":{"type":"object","required":["path"],"properties":{"path":{"type":"string"}},"additionalProperties":false}}}}});
+            let error = Property::analyze("payload".into(), schema, false, false)
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("ambiguous SDK key path"),
+                "{error:#}"
+            );
+        }
+
         let mut schema = common_ref("DynamicValue");
         schema["properties"] = json!({"@path":{"type":"string"},"@@path":{"type":"string"}});
         let error = Property::analyze("value".into(), schema, false, false)
@@ -1924,6 +1954,24 @@ mod tests {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             Property::analyze("item".into(), schema, false, false).unwrap();
         }
+    }
+
+    #[test]
+    fn adjacent_fields_use_keys_required_by_every_object_branch() {
+        let mut schema = common_ref("DynamicValue");
+        schema["anyOf"] = json!([{"type":"string"},{"type":"object","required":["@call","args"]}]);
+        schema["properties"] =
+            json!({"@call":{"type":"string","enum":["getTitle"]},"args":{"type":"object"}});
+        let code = ty(&schema, Language::Ts).unwrap();
+        assert!(
+            code.contains("getTitle") && !code.contains("@call"),
+            "{code}"
+        );
+        schema["anyOf"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"object","required":["other"]}));
+        assert!(ty(&schema, Language::Ts).is_err());
     }
 
     #[test]

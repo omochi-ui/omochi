@@ -2946,7 +2946,7 @@ void _ownershipTests() {
     expect(saved()['input'], 20);
   });
 
-  for (final change in ['field', 'template', 'row']) {
+  for (final change in ['field', 'template', 'row', 'choice', 'detached']) {
     final row = change != 'field';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
@@ -2961,6 +2961,19 @@ void _ownershipTests() {
         ];
         final limit = {...component('field'), 'id': 'limit', 'max': 50};
         components.add(limit);
+        if (change == 'choice') {
+          data['orders'] = ['A'];
+          components.add({
+            'id': 'choice',
+            'component': 'ChoicePicker',
+            'variant': 'mutuallyExclusive',
+            'value': {'@path': '/orders'},
+            'options': [
+              for (final v in ['A', 'B']) {'label': v, 'value': v},
+            ],
+          });
+        }
+        if (change == 'detached') components.addAll(_layers((_) => '/rows'));
         if (row) {
           component('inner')['children'] = {
             'componentId': 'limit',
@@ -2975,10 +2988,30 @@ void _ownershipTests() {
         await onlyCancel(tester);
         replace({
           ...component('root'),
-          'children': ['field', 'save', 'cancel'],
+          'children': [
+            'field',
+            if (change == 'choice') 'choice',
+            if (change == 'detached') 'layer0',
+            'save',
+            'cancel',
+          ],
         });
         await onlyCancel(tester);
-        if (change == 'row') {
+        if (change == 'choice') {
+          await tester.tap(find.text('B'));
+          await tester.pumpAndSettle();
+          expect(hub.contextForSurface(counterId).dataModel.get('/orders'), [
+            'B',
+          ]);
+        } else if (change == 'detached') {
+          await tester.pumpWidget(const SizedBox());
+          update('/rows', [0, 1]);
+          expect(hub.overLimit(counterId), isTrue);
+          update('/orders/0/id', 'B');
+          update('/rows', []);
+          expect(hub.overLimit(counterId), isFalse);
+          await _mount(tester, hub);
+        } else if (change == 'row') {
           update('/orders/0/id', 'B');
         } else if (row) {
           replace({...component('inner'), 'children': <String>[]});

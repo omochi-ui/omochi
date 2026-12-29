@@ -996,32 +996,45 @@ class SurfaceDrafts {
           )
         : new Set<string>();
     const remount = invalidated.size > 0 || affected !== update;
-    invalidated.add(affected);
-    function invalidates(path: string) {
+    // Only edits captured inside the old template still own its map keys
+    // after a static replacement. Later standalone edits see a record ID.
+    function affectedFor(owners: Owners) {
+      return affected !== update &&
+        owners.some(({ row }) => parentPath(row) === affected)
+        ? update
+        : affected;
+    }
+    function invalidates(path: string, target: string) {
       for (;;) {
-        if (invalidated.has(path)) return true;
+        if (path === target || invalidated.has(path)) return true;
         if (!path) return false;
         path = parentPath(path);
       }
     }
-    const expired = (path: string, { owners, localIds }: Ownership) =>
-      invalidates(path) ||
-      owners.some(({ row }) => invalidates(row)) ||
-      localIds.has(update);
+    const lostRow = (owners: Owners, target = affectedFor(owners)) =>
+      owners.some(({ row }) => invalidates(row, target));
+    const expired = (path: string, { owners, localIds }: Ownership) => {
+      const target = affectedFor(owners);
+      return (
+        invalidates(path, target) ||
+        lostRow(owners, target) ||
+        localIds.has(update)
+      );
+    };
     const fields = new Set(
       [...this.fields].filter((field) => expired(field.path, field)),
     );
     const edits = new Map(this.edits);
-    dropEditors(edits, (editor) =>
-      editor.owners.some(({ row }) => invalidates(row)),
-    );
+    dropEditors(edits, (editor) => lostRow(editor.owners));
     for (const [key, draft] of edits) {
       if (expired(key, draft)) {
         edits.delete(key);
       } else {
         // Apply authoritative descendants to the parent itself, without
         // folding later edits or their ownership into that parent.
-        const replacements = [...invalidated].filter((row) => covers(key, row));
+        const replacements = [...invalidated, affectedFor(draft.owners)].filter(
+          (row) => covers(key, row),
+        );
         if (!replacements.length) continue;
         const patched = overlay(after, [[key, draft]], replacements);
         edits.set(key, { ...draft, value: lookup(patched, key) });

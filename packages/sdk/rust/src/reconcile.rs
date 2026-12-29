@@ -618,8 +618,10 @@ fn protect_inputs(
     let protect_owners = |inputs: &InputHistory,
                           parents: &mut BTreeSet<String>,
                           path: &str,
-                          source: Option<&str>|
-     -> Result<()> {
+                          source: Option<&str>,
+                          hidden: bool|
+     -> Result<bool> {
+        let mut retained = false;
         for chain in inputs.owners.get(path).into_iter().flatten() {
             // The addressed gap replaces the endpoint row. Keep outer owners.
             let owners = if let Some(row) = source {
@@ -631,10 +633,21 @@ fn protect_inputs(
                 chain.as_slice()
             };
             if chain.iter().any(rebound) {
+                if hidden {
+                    continue;
+                }
                 return Err(Error::Declaration(
                     "replacement would rebind an input".into(),
                 ));
             }
+            if hidden
+                && owners
+                    .iter()
+                    .any(|owner| !same_record(&inputs.collections, &owner.row, before, after))
+            {
+                continue;
+            }
+            retained = true;
             for owner in owners {
                 let row = &owner.row;
                 parents.insert(row.clone());
@@ -645,10 +658,10 @@ fn protect_inputs(
                 );
             }
         }
-        Ok(())
+        Ok(retained)
     };
     for (path, source) in gap_sources {
-        protect_owners(&inputs, &mut parents, &path, Some(&source))?;
+        protect_owners(&inputs, &mut parents, &path, Some(&source), false)?;
     }
     let protect =
         |inputs: &InputHistory, parents: &mut BTreeSet<String>, path: &str| -> Result<()> {
@@ -658,7 +671,7 @@ fn protect_inputs(
                 return Ok(());
             }
             parents.insert(String::new());
-            protect_owners(inputs, parents, path, None)?;
+            protect_owners(inputs, parents, path, None, false)?;
             for (i, _) in path.match_indices('/').skip(1) {
                 let parent = &path[..i];
                 if indexed_below(path, parent)
@@ -676,11 +689,9 @@ fn protect_inputs(
     for path in &candidates {
         protect(&inputs, &mut parents, path)?;
     }
-    inputs.prune_owners(|owner, collections| {
-        rebound(owner) || !same_record(collections, &owner.row, before, after)
-    });
+
     // A confirmed outer row can contain its own sparse collection.
-    let covered_by_range = |path: &str| {
+    let covered_by_range = |inputs: &InputHistory, path: &str| {
         path.match_indices('/')
             .skip(1)
             .map(|(i, _)| &path[..i])
@@ -718,7 +729,10 @@ fn protect_inputs(
     // A sibling read cannot confirm a sparse input. Only actual fields
     // and explicit vacant slots outside the read can close a gap.
     for (collection, fields) in &inputs.ranges {
-        if submits_path(&reads, collection) || covered_by_range(collection) {
+        if submits_path(&reads, collection)
+            || covered_by_range(&inputs, collection)
+            || !same_record(&inputs.collections, collection, before, after)
+        {
             continue;
         }
         let start = before
@@ -732,7 +746,7 @@ fn protect_inputs(
         for (suffix, ends) in fields {
             let last = *ends.last().unwrap();
             let mut first = start;
-            while first < last
+            while first <= last
                 && rows
                     .and_then(|a| a.get(first))
                     .is_some_and(|row| row.is_null() || row.pointer(suffix).is_some())
@@ -742,8 +756,9 @@ fn protect_inputs(
             for &end in ends {
                 let source = format!("{collection}/{end}");
                 let field = format!("{source}{suffix}");
-                // A confirmed endpoint says nothing about its nested gaps.
-                let mut needed = first < end;
+                // The endpoint can change identity independently of earlier rows.
+                let mut needed = first < end
+                    || (first == end && same_record(&inputs.collections, &source, before, after));
                 if !needed {
                     nested_gaps(
                         &source,
@@ -756,7 +771,7 @@ fn protect_inputs(
                         },
                     );
                 }
-                if !needed {
+                if !needed || !protect_owners(&inputs, &mut parents, &field, Some(&source), true)? {
                     continue;
                 }
                 parents.insert(collection.clone());
@@ -766,17 +781,19 @@ fn protect_inputs(
                         .skip(1)
                         .map(|(i, _)| collection[..i].to_owned()),
                 );
-                protect_owners(&inputs, &mut parents, &field, Some(&source))?;
             }
         }
     }
+    inputs.prune_owners(|owner, collections| {
+        rebound(owner) || !same_record(collections, &owner.row, before, after)
+    });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
     for path in inputs.paths.difference(&candidates) {
         if !same_record(&inputs.collections, path, before, after) {
             continue;
         }
-        if covered_by_range(path) {
+        if covered_by_range(&inputs, path) {
             continue;
         }
         protect(&inputs, &mut parents, path)?;

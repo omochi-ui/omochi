@@ -11,6 +11,7 @@ from .v1 import (
     _STRING_CALLS,
     _VALIDATION_CALLS,
     BASIC_V1,
+    _boolean_operands,
     _invalid_merge,
     _merge_path,
     _MountTest,
@@ -783,14 +784,8 @@ def _validate_scoped_calls(
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
-            args = value.get("args", {})
-            if name == "not":
-                operand(args["value"])
-            elif name in ("and", "or"):
-                for item in args["values"]:
-                    operand(item)
-            elif name in ("formatNumber", "formatCurrency"):
-                operand(args.get("grouping"))
+            for item in _boolean_operands(name, value.get("args")):
+                operand(item)
             for item in value.values():
                 visit(item)
         elif isinstance(value, (list, tuple)):
