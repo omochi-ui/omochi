@@ -193,15 +193,41 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
+// Check extension hints before expression() strips returnType. Only a
+// shallow merge contributes keys to this particular validation result.
+#[derive(PartialEq)]
+enum CheckRole {
+    Condition,
+    Source,
+    Valid,
+}
+
+fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
+    use CheckRole::*;
+    if !value.as_object().is_some_and(is_call) {
+        return role == Source && invalid_check_hint(&value["valid"], Valid);
+    }
+    match value["call"].as_str() {
+        Some("omochiMergeObjects") => {
+            role == Valid
+                || value["args"]["objects"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| invalid_check_hint(item, Source)))
+        }
+        Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
+        _ => match value["returnType"].as_str() {
+            Some("string" | "number" | "array") => true,
+            Some("boolean") => role == Source,
+            Some("object" | "validationResult") => role == Valid,
+            _ => false,
+        },
+    }
+}
+
 fn validate_check_call(value: &Value, catalog: &str, incompatible_hint: bool) -> Result<()> {
     if value["@call"] == "@index"
         || catalog == BASIC_V1
-            && (crate::snapshot::non_condition_call(value, false)
-                || incompatible_hint
-                    && value["@call"].as_str().is_some_and(|name| {
-                        !crate::snapshot::validation_call(name)
-                            && !matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
-                    }))
+            && (crate::snapshot::non_condition_call(value, false) || incompatible_hint)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -302,11 +328,7 @@ fn encode(
                 "void call outside Action.functionCall".into(),
             ));
         }
-        let incompatible_hint = matches!(
-            value["returnType"].as_str(),
-            Some("string" | "number" | "array")
-        );
-        *value = expression(
+        let encoded = expression(
             value,
             scope,
             (catalog == BASIC_V1 && site == "Button.action.event.context.*")
@@ -314,15 +336,20 @@ fn encode(
                 || in_action(".event.userMessage"),
         );
         if path == "value" {
-            scope.binding = value["@path"].as_str().map(str::to_owned);
+            scope.binding = encoded["@path"].as_str().map(str::to_owned);
         }
         if path == "@checks.*.condition"
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
-            validate_check_call(value, catalog, incompatible_hint)?;
+            validate_check_call(
+                &encoded,
+                catalog,
+                invalid_check_hint(value, CheckRole::Condition),
+            )?;
             scope.rejects_root_check |=
-                catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, true);
+                catalog == BASIC_V1 && crate::snapshot::non_condition_call(&encoded, true);
         }
+        *value = encoded;
         return validate_calls(value, catalog, scope);
     }
     let child_list = kind == Some("children")

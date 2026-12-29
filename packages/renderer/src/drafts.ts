@@ -416,6 +416,7 @@ function invalidatedBranches(
   after: unknown,
   live: DataModel,
   writing: boolean,
+  collections: ReadonlySet<string>,
 ) {
   const rows = new Set<string>();
   let prefix = '';
@@ -442,7 +443,9 @@ function invalidatedBranches(
       !next ||
       typeof next !== 'object' ||
       Array.isArray(next) ||
-      ('id' in next && recordId(next.id) !== undefined) ||
+      (!dictionary(prefix, collections) &&
+        'id' in next &&
+        recordId(next.id) !== undefined) ||
       equal(before.get(prefix), next)
     )
       continue;
@@ -599,8 +602,14 @@ class SurfaceDrafts {
     for (;;) {
       const projection = overlay(base, edits);
       const before = edits.size;
-      function expired({ owners, localIds }: Ownership) {
-        for (const id of localIds)
+      function expired({
+        owners,
+        localIds,
+      }: {
+        owners: Owners;
+        localIds?: ReadonlySet<string>;
+      }) {
+        for (const id of localIds ?? [])
           if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
             return true;
         return owners.some(({ row }) => {
@@ -617,6 +626,7 @@ class SurfaceDrafts {
       }
       for (const [key, draft] of edits) if (expired(draft)) edits.delete(key);
       if (edits.size !== before) continue;
+      dropEditors(edits, expired);
       for (const field of this.fields) if (expired(field)) reset.add(field);
       return projection;
     }
@@ -630,7 +640,7 @@ class SurfaceDrafts {
     const changes = new Map(
       components.map((component) => [component.id, component]),
     );
-    const reassigned = ({ owners }: { owners: Owners }) =>
+    const reassigned = ({ owners }: { owners: Owners }, retireStatic = false) =>
       owners.some(({ template, binding }, index) => {
         const next = changes.get(template)?.children;
         if (
@@ -639,7 +649,9 @@ class SurfaceDrafts {
           !('path' in next) ||
           typeof next.path !== 'string'
         )
-          return false;
+          // A static replacement hides existing row edits but ends the
+          // collection registration for future standalone edits.
+          return retireStatic && changes.has(template);
         const base = new DataContext(this.model, owners[index - 1]?.row ?? '/');
         return (
           pointer(base.resolvePath(next.path)) !==
@@ -648,7 +660,7 @@ class SurfaceDrafts {
       });
     const retired: string[] = [];
     for (const [key, scope] of this.templateScopes)
-      if (reassigned(scope)) retired.push(key);
+      if (reassigned(scope, true)) retired.push(key);
     const edits = new Map(this.edits);
     function rebound(
       model: DataModel,
@@ -965,15 +977,23 @@ class SurfaceDrafts {
     if (confirmed.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
+    const collections = this.collections();
     const affected = update.endsWith('/id')
-      ? affectedIdPath(update, old, this.model, value, this.collections())
+      ? affectedIdPath(update, old, this.model, value, collections)
       : update;
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
     const invalidated =
       update && (this.base || this.fields.size)
-        ? invalidatedBranches(old, update, after, this.model, value !== null)
+        ? invalidatedBranches(
+            old,
+            update,
+            after,
+            this.model,
+            value !== null,
+            collections,
+          )
         : new Set<string>();
     const remount = invalidated.size > 0 || affected !== update;
     invalidated.add(affected);

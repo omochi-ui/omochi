@@ -144,7 +144,7 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
-def _lookup(data: dict[str, Any], path: str) -> Any:
+def _lookup(data: Any, path: str) -> Any:
     value: Any = data
     for segment in path.split("/")[1:]:
         key = segment.replace("~1", "/").replace("~0", "~")
@@ -538,16 +538,31 @@ def _protect_inputs(
                 return True
         return False
 
-    # A screen without a read of the sparse list cannot narrow the set of
-    # possible gap edits. Keep its container until the last owner expires.
-    for collection in inputs.ranges:
-        if (
-            collection not in read_parents
-            and not _submits_path(reads, collection)
-            and not covered_by_range(collection)
-        ):
+    # A read of a sibling cannot confirm a sparse input. Recheck surviving
+    # occurrences after pruning redirects. Explicit vacant slots outside
+    # the read are holes, while an omitted field on a live row may be edited.
+    for collection, fields in inputs.ranges.items():
+        if _submits_path(reads, collection) or covered_by_range(collection):
+            continue
+        prior = _lookup(previous.data, collection)
+        start = len(prior) if isinstance(prior, (list, tuple)) else 0
+        after = _lookup(data, collection)
+        for suffix, ends in fields.items():
+            first = start
+            last = max(ends)
+            if collection in read_parents and isinstance(after, (list, tuple)):
+                while first < min(len(after), last) and (
+                    after[first] is None or _lookup(after[first], suffix) is not ...
+                ):
+                    first += 1
+            if first >= last:
+                continue
             parents.add(collection)
             parents.update(_ancestors(collection))
+            for end in ends:
+                if first < end:
+                    source = f"{collection}/{end}"
+                    protect_owners(source + suffix, source)
 
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.

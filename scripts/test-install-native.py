@@ -6,10 +6,25 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def remove_executable(path: Path) -> None:
+    # Windows can briefly retain the executable mapping after wait() returns.
+    # Retry only a sharing violation and let persistent locks fail the check.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError as exc:
+            if exc.winerror != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def main():
@@ -73,6 +88,7 @@ def main():
         finally:
             child.terminate()
             child.wait(timeout=10)
+            remove_executable(prefix / "omochi-ui.exe")
     print("Default and custom Windows installation and default hub runtime passed")
 
 

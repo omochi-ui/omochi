@@ -180,6 +180,37 @@ Iterable<String> mapTemplateSegments(Map rows) => rows.keys
     .where((entry) => _renderRow(entry.$1, entry.$2))
     .map((entry) => _segment(entry.$2));
 
+/// The same template can expand under several parents or rows.
+class TemplateScope {
+  const TemplateScope(this.parent, this.id, this.base, this.collection);
+  final TemplateScope? parent;
+  final String id;
+  final String base;
+  final String collection;
+
+  bool retained(core.SurfaceModel surface) {
+    final children = surface.componentsModel.get(id)?.properties['children'];
+    return children is Map &&
+        children['path'] is String &&
+        (base == '/' || surface.dataModel.hasPath(base)) &&
+        canonicalPointer(
+              core.DataModel.resolvePath(children['path'] as String, base),
+            ) ==
+            collection &&
+        (parent?.retained(surface) ?? true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TemplateScope &&
+      id == other.id &&
+      base == other.base &&
+      collection == other.collection &&
+      parent == other.parent;
+  @override
+  int get hashCode => Object.hash(id, base, collection, parent);
+}
+
 /// Count instances, including repeated references and every template row,
 /// before passing a candidate to Core's resolver or the object-list adapter.
 /// Only the active branch is a cycle: shared children remain legal.
@@ -187,14 +218,20 @@ void validateExpansion(
   core.SurfaceModel? surface, {
   List? components,
   Object? data,
-  void Function(String id, String type, String base, Map props)? onInput,
-  void Function(String id, String resolved, Map<String, String> bindings)?
-  onCollection,
+  void Function(
+    String id,
+    String type,
+    String base,
+    Map props,
+    TemplateScope? scope,
+  )?
+  onInput,
+  void Function(TemplateScope scope)? onCollection,
   int maxNodes = 10000,
 }) {
   final changes = <String, Map>{};
   final ancestors = <String>{};
-  final bindings = <String, String>{};
+  TemplateScope? scope;
   core.DataModel? candidate;
   var remaining = maxNodes;
   var checkingPrefix = false;
@@ -222,6 +259,7 @@ void validateExpansion(
           component?.type ?? changed!['component'] as String,
           path,
           props,
+          scope,
         );
       }
       for (final key in const ['child', 'trigger', 'content']) {
@@ -241,9 +279,16 @@ void validateExpansion(
         final template = children['componentId'] as String;
         final reference = children['path'] as String;
         final base = core.DataModel.resolvePath(reference, path);
+        final parent = scope;
         if (rendered && !checkingPrefix) {
-          bindings[id] = reference;
-          onCollection?.call(id, canonicalPointer(base), bindings);
+          final current = TemplateScope(
+            parent,
+            id,
+            path,
+            canonicalPointer(base),
+          );
+          scope = current;
+          onCollection?.call(current);
         }
         // Only clone for forms whose graph actually reads a template.
         if (data != null) {
@@ -264,7 +309,7 @@ void validateExpansion(
           }
           rendered = parentRendered;
         }
-        bindings.remove(id);
+        scope = parent;
       }
     }
     ancestors.remove(id);

@@ -13,7 +13,9 @@ from .v1 import (
     BASIC_V1,
     _invalid_merge,
     _merge_path,
+    _MountTest,
     _non_condition_call,
+    _Path,
     _valid_pattern,
     valid_metadata,
 )
@@ -50,6 +52,10 @@ def _basic_expression(value: Any, expected: str) -> bool:
         return True
     if name == "@index":
         return expected == "number"
+    if expected == "length" and name in _STRING_CALLS:
+        return True
+    if name == "omochiNull":
+        return False
     if (
         name in _STRING_CALLS
         or name in _VALIDATION_CALLS
@@ -104,7 +110,10 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "length":
             return (
                 {"value"} < keys <= {"value", "min", "max"}
-                and (_string(value) or isinstance(value, (list, tuple)))
+                and (
+                    isinstance(value, (str, list, tuple))
+                    or _basic_expression(value, "length")
+                )
                 and all(
                     k not in args
                     or (_finite_number(args[k]) and args[k] >= 0 and args[k] % 1 == 0)
@@ -748,18 +757,53 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
-def _uses_index(node: dict[str, Any]) -> bool:
-    # Context keys can be named @call. Only their values are expressions.
+def _validate_scoped_calls(
+    node: dict[str, Any],
+    *,
+    at_root: bool = False,
+    collections: set[_Path] | None = None,
+    together: _MountTest | None = None,
+) -> None:
+    # Revisit boolean consumers once the enclosing template paths are known.
     context = node.get("action", {}).get("event", {}).get("context")
 
-    def has_index(value: Any) -> bool:
-        if isinstance(value, dict):
-            return (value is not context and value.get("@call") == "@index") or any(
-                has_index(v) for v in value.values()
+    def operand(value: Any) -> None:
+        if (
+            isinstance(value, dict)
+            and value.get("@call") == "omochiMergeObjects"
+            and _non_condition_call(
+                value, at_root=at_root, collections=collections or (), together=together
             )
-        return isinstance(value, (list, tuple)) and any(has_index(v) for v in value)
+        ):
+            raise ValueError("invalid check condition")
 
-    return any(has_index(v) for k, v in node.items() if k != "@metadata")
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            name = value.get("@call") if value is not context else None
+            if at_root and name == "@index":
+                raise ValueError("@index outside a template")
+            args = value.get("args", {})
+            if name == "not":
+                operand(args["value"])
+            elif name in ("and", "or"):
+                for item in args["values"]:
+                    operand(item)
+            elif name in ("formatNumber", "formatCurrency"):
+                operand(args.get("grouping"))
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                visit(item)
+
+    if node["component"] == "CheckBox":
+        operand(node.get("value"))
+    operand(node.get("@accessibility", {}).get("hidden"))
+    for check in node.get("@checks", ()):
+        operand(check["condition"])
+    for name, value in node.items():
+        if name != "@metadata":
+            visit(value)
 
 
 def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
@@ -782,21 +826,20 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
     owners: dict[str, set[tuple[str, ...]]] = {"root": set()}
     parents: dict[str, list[tuple[str, tuple[str, ...] | None]]] = {}
 
-    def together(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
-        # Walk only when two collections force the same key. Memoize by
-        # component and encountered path, never enumerate all mount chains.
-        pending = [(key, 0)]
+    def together(groups: list[set[tuple[str, ...]]]) -> bool:
+        # Memoize by component and unsatisfied groups, not every mount chain.
+        pending = [(key, tuple(range(len(groups))))]
         seen = set()
         while pending:
-            child, mask = pending.pop()
-            if (child, mask) in seen:
+            child, remaining = pending.pop()
+            if (child, remaining) in seen:
                 continue
-            seen.add((child, mask))
+            seen.add((child, remaining))
             for parent, path in parents.get(child, ()):
-                found = mask | (1 if path == a else 0) | (2 if path == b else 0)
-                if found == 3:
+                rest = tuple(i for i in remaining if path not in groups[i])
+                if not rest:
                     return True
-                pending.append((parent, found))
+                pending.append((parent, rest))
         return False
 
     for key in reversed(list(graph.static_order())):
@@ -804,20 +847,11 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             continue
         node = nodes[key]
         at_root = key in roots
-        if at_root and _uses_index(node):
-            raise ValueError("@index outside a template")
         collections = owners.pop(key)
-        if any(
-            (at_root and _non_condition_call(c["condition"], at_root=True))
-            or (
-                collections
-                and _non_condition_call(
-                    c["condition"], collections=collections, together=together
-                )
-            )
-            for c in node.get("@checks", ())
-        ):
-            raise ValueError("invalid check condition")
+        if at_root:
+            _validate_scoped_calls(node, at_root=True)
+        if collections:
+            _validate_scoped_calls(node, collections=collections, together=together)
         for child in ordinary[key]:
             if at_root:
                 roots.add(child)

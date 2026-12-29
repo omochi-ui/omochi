@@ -110,7 +110,7 @@ function object(value: JsonValue | undefined): value is JsonObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function lookup(data: JsonObject, path: string): JsonValue | undefined {
+function lookup(data: JsonValue, path: string): JsonValue | undefined {
   let value: JsonValue | undefined = data;
   for (const segment of path.split('/').slice(1)) {
     const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
@@ -583,17 +583,31 @@ function protectInputs(
       );
     });
   }
-  // Without a read narrowing the sparse list to specific positions, its
-  // surviving ranges still need their outer container.
-  for (const collection of inputs.ranges.keys()) {
-    const ancestors = ancestorsOf(collection);
-    if (
-      !readParents.has(collection) &&
-      !submitsPath(reads, collection) &&
-      !coveredByRange(collection)
-    ) {
+  // A sibling read cannot confirm a sparse input. Only actual fields
+  // and explicit vacant slots outside the read can close a gap.
+  for (const [collection, fields] of inputs.ranges) {
+    if (submitsPath(reads, collection) || coveredByRange(collection)) continue;
+    const prior = lookup(previous.data, collection);
+    const start = Array.isArray(prior) ? prior.length : 0;
+    const after = lookup(data, collection);
+    for (const [suffix, ends] of fields) {
+      let first = start;
+      const last = Math.max(...ends);
+      if (readParents.has(collection) && Array.isArray(after)) {
+        while (first < Math.min(after.length, last)) {
+          const row = arrayItem(after, first);
+          if (row !== null && lookup(row, suffix) === undefined) break;
+          first++;
+        }
+      }
+      if (first >= last) continue;
       parents.add(collection);
-      for (const parent of ancestors) parents.add(parent);
+      for (const parent of ancestorsOf(collection)) parents.add(parent);
+      for (const end of ends) {
+        if (first >= end) continue;
+        const source = collection + '/' + end;
+        protectOwners(source + suffix, source);
+      }
     }
   }
   // The range calculation covers provisional sparse positions. Reuse the

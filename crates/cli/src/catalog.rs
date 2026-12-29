@@ -1248,13 +1248,9 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
     let component = format!("{path}.componentId");
     if out.get(&item) == Some(&"child")
         && out.get(&component) == Some(&"child")
-        && layers.iter().any(|s| {
-            s["required"].as_array().is_some_and(|required| {
-                ["componentId", "path"]
-                    .iter()
-                    .all(|key| required.iter().any(|k| k == key))
-            })
-        })
+        && ["componentId", "path"]
+            .iter()
+            .all(|key| analysis::requires(layers, key))
         && Constraints::new(&child_constraints(
             layers,
             analysis::Position::Property("path"),
@@ -1692,6 +1688,7 @@ mod tests {
         for keyword in ["oneOf", "anyOf"] {
             for branches in [
                 json!([array, object]),
+                json!([array, {"type":"object","properties":object["properties"],"allOf":[{"required":["componentId"]},{"required":["path"]}]}]),
                 json!([object, array]),
                 json!([object, {"type":"boolean"}, array]),
                 json!([{"enum":[true, false]}, array, object]),
@@ -1896,6 +1893,8 @@ mod tests {
             json!({"type":"object","additionalProperties":{"type":"string"}}),
             json!({"type":"object","required":["call"],"properties":{"call":{"type":"string"}},"additionalProperties":{"type":"object"}}),
             json!({"type":"object","properties":{"@path":{"enum":["/abc"]}},"additionalProperties":false}),
+            json!({"type":"object","properties":{"@call":{"enum":["fetch"]},"args":{"type":"object"}},"additionalProperties":false}),
+            json!({"type":"object","required":["call","args","returnType","catalogId"],"properties":{"call":{"type":"string"},"args":{"type":"object"},"returnType":{"type":"number"},"catalogId":{"enum":[null]}},"additionalProperties":false}),
         ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             let error = Property::analyze("item".into(), schema, false, false)

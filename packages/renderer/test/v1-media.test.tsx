@@ -196,7 +196,7 @@ test('direct 1.0 never calls the host resolver for media or Markdown', (t) => {
   expect(view.container.querySelectorAll('canvas')).toHaveLength(2);
 });
 
-test('dynamic Text only converts primitives and leaves sibling views mounted', (t) => {
+test('dynamic Text renders compact JSON and leaves sibling views mounted', (t) => {
   const view = renderMedia('native');
   t.after(view.dispose);
   const audio = view.container.querySelector('audio');
@@ -208,7 +208,7 @@ test('dynamic Text only converts primitives and leaves sibling views mounted', (
   ]) {
     view.changeLabel(value);
     expect(view.container.textContent).not.toContain('Ready');
-    expect(view.container.textContent).not.toContain('Tea');
+    expect(view.container.textContent).toContain(JSON.stringify(value));
     expect(view.container.textContent).not.toContain('[object Object]');
     expect(view.container.querySelector('audio')).toBe(audio);
   }
@@ -238,7 +238,7 @@ test('nonprimitive audio descriptions and labels do not unmount siblings', (t) =
   expect(audio?.getAttribute('aria-label')).toBe('Description');
   view.changeLabel({ label: 'invalid' }, '/description');
   expect(view.container.querySelector('audio')).toBe(audio);
-  expect(audio?.hasAttribute('aria-label')).toBe(false);
+  expect(audio?.getAttribute('aria-label')).toBe('{"label":"invalid"}');
   expect(view.container.textContent).not.toContain('Description');
   expect(view.container.textContent).toContain('Ready');
 });

@@ -152,6 +152,10 @@ impl Reconciler {
             } else {
                 &declaration.catalog_id
             });
+            for local in declaration.locals.values() {
+                crate::snapshot::depth(&local.initial, 5)
+                    .map_err(|e| Error::Declaration(e.to_string()))?;
+            }
             for (_, node) in &component_values {
                 let node = Value::Object(node.clone());
                 crate::snapshot::depth(&node, 4).map_err(|e| Error::Declaration(e.to_string()))?;
@@ -697,19 +701,49 @@ fn protect_inputs(
                         .all(|chain| chain.iter().any(|owner| owner.row == row))
             })
     };
-    // Without a read narrowing a sparse list, keep its outer container
-    // until the last owner of the range expires.
-    for collection in inputs.ranges.keys() {
-        let ancestors = collection
-            .match_indices('/')
-            .skip(1)
-            .map(|(i, _)| &collection[..i]);
-        if !read_parents.contains(collection.as_str())
-            && !submits_path(&reads, collection)
-            && !covered_by_range(collection)
-        {
+    // A sibling read cannot confirm a sparse input. Only actual fields
+    // and explicit vacant slots outside the read can close a gap.
+    for (collection, fields) in &inputs.ranges {
+        if submits_path(&reads, collection) || covered_by_range(collection) {
+            continue;
+        }
+        let start = before
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let rows = after
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .filter(|_| read_parents.contains(collection.as_str()));
+        for (suffix, ends) in fields {
+            let last = *ends.last().unwrap();
+            let mut first = start;
+            while first < last
+                && rows
+                    .and_then(|a| a.get(first))
+                    .is_some_and(|row| row.is_null() || row.pointer(suffix).is_some())
+            {
+                first += 1;
+            }
+            if first >= last {
+                continue;
+            }
             parents.insert(collection.clone());
-            parents.extend(ancestors.map(str::to_owned));
+            parents.extend(
+                collection
+                    .match_indices('/')
+                    .skip(1)
+                    .map(|(i, _)| collection[..i].to_owned()),
+            );
+            for end in ends.range(first + 1..) {
+                let source = format!("{collection}/{end}");
+                protect_owners(
+                    &inputs,
+                    &mut parents,
+                    &format!("{source}{suffix}"),
+                    Some(&source),
+                )?;
+            }
         }
     }
     // The range calculation covers provisional sparse positions. Reuse the

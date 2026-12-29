@@ -118,7 +118,8 @@ Set<String> _invalidated(
     if (rows is! List || rows.length < 2) continue;
     final row = after.get(prefix);
     if (row is! Map ||
-        recordId(row['id']) != null ||
+        (isRecordPath(prefix, owners, collections) &&
+            recordId(row['id']) != null) ||
         sameValue(before.get(prefix), row)) {
       continue;
     }

@@ -121,7 +121,7 @@ class WireTests(unittest.TestCase):
         declaration = Declaration(
             ir["surfaceId"], ir["catalogId"], node(ir["root"]), ir["data"], ir["locals"]
         )
-        reconciler = Reconciler(version="1.0")
+        reconciler = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
         self.assertEqual(reconciler.render(declaration), basic["initialMessages"])
         invalid = fixture("invalid")
         field = next(c["root"] for c in fixture("catalog") if "patterns" in c)
