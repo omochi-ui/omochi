@@ -44,15 +44,21 @@ def _basic_expression(value: Any, expected: str) -> bool:
     if not _expression(value):
         return False
     name = value.get("@call")
+    if name == "openUrl":
+        return False
+    if expected == "string" or (expected == "boolean" and name != "omochiMergeObjects"):
+        return True
     if name == "@index":
         return expected == "number"
-    if name in _STRING_CALLS:
-        return expected == "string"
-    if name in _VALIDATION_CALLS or name in ("and", "or", "not"):
-        return expected == "boolean"
+    if (
+        name in _STRING_CALLS
+        or name in _VALIDATION_CALLS
+        or name in ("and", "or", "not")
+    ):
+        return False
     if name == "omochiMergeObjects":
         return expected == "boolean" and not _non_condition_call(value)
-    return name != "openUrl"
+    return True
 
 
 def _string(v: Any) -> bool:

@@ -22,7 +22,7 @@
                 "variant": "h2",
                 "accessibility": {
                   "live": "polite",
-                  "hidden": false
+                  "hidden": {"call": "@index", "args": {}, "returnType": "number"}
                 }
               }
             }
@@ -44,7 +44,7 @@
         },
         "@accessibility": {
           "live": "polite",
-          "hidden": false
+          "hidden": {"@call": "@index", "args": {}}
         }
       },
       {
@@ -92,7 +92,7 @@
             "condition": {
               "call": "not",
               "args": {
-                "value": false
+                "value": {"call": "formatString", "args": {"value": "false"}, "returnType": "string"}
               },
               "returnType": "boolean"
             }
@@ -128,7 +128,7 @@
             "condition": {
               "@call": "not",
               "args": {
-                "value": false
+                "value": {"@call": "formatString", "args": {"value": "false"}}
               }
             }
           }
@@ -201,7 +201,7 @@
       "component": "CheckBox",
       "props": {
         "label": "OK",
-        "value": false
+        "value": {"call": "formatString", "args": {"value": "false"}, "returnType": "string"}
       }
     },
     "expected": [
@@ -209,7 +209,7 @@
         "component": "CheckBox",
         "id": "root",
         "label": "OK",
-        "value": false
+        "value": {"@call": "formatString", "args": {"value": "false"}}
       }
     ]
   },
