@@ -234,20 +234,13 @@ function validateCheckCall(
     record(value) &&
     (value['@call'] === '@index' ||
       (catalog === BASIC_V1 &&
-        isNonConditionCall(
-          value['@call'],
-          value.args,
-          false,
-          undefined,
-          undefined,
-          hint,
-        )))
+        isNonConditionCall(value['@call'], value.args, { hint })))
   )
     throw new DeclarationError('invalid check condition return type');
   if (
     catalog === BASIC_V1 &&
     record(value) &&
-    isNonConditionCall(value['@call'], value.args, true)
+    isNonConditionCall(value['@call'], value.args, { atRoot: true })
   )
     scope.rejectsRootCheck = true;
 }
@@ -367,22 +360,17 @@ export function properties(
         value,
         catalog === BASIC_V1 && path === 'children.componentId',
       );
-    if (kind === 'children') {
-      if (Array.isArray(value)) return value.map((item) => child(item));
-      if (
-        value &&
-        typeof value === 'object' &&
-        typeof value.componentId === 'string'
-      )
-        return { ...value, componentId: child(value.componentId, true) };
-    }
+    if (kind === 'children' && Array.isArray(value))
+      return value.map((item) => child(item));
     if (Array.isArray(value))
       return value.map((item) => encode(path + '.*', item));
     if (value && typeof value === 'object')
       return Object.fromEntries(
         definedEntries(value).map(([key, item]) => [
           key,
-          encode(fieldPath(path, key), item),
+          kind === 'children' && key === 'componentId'
+            ? child(item, true)
+            : encode(fieldPath(path, key), item),
         ]),
       );
     return value;
