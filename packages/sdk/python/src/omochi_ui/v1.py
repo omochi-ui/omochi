@@ -396,19 +396,35 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-def _validate_check_call(value: Any, catalog: str, hint: Any) -> None:
+# Check extension hints before expression() strips returnType. Only a
+# shallow merge contributes keys to this particular validation result.
+def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
+    if not isinstance(value, dict):
+        return False
+    if not _is_call(value):
+        return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
+    if value["call"] == "omochiMergeObjects":
+        items = value["args"].get("objects")
+        return role == "valid" or (
+            isinstance(items, list)
+            and any(_invalid_check_hint(item, "source") for item in items)
+        )
+    if value["call"] in (*_VALIDATION_CALLS, "and", "or", "not"):
+        return False
+    hint = value.get("returnType")
+    return (
+        hint in ("string", "number", "array")
+        or (role == "source" and hint == "boolean")
+        or (role == "valid" and hint in ("object", "validationResult"))
+    )
+
+
+def _validate_check_call(value: Any, catalog: str, source: Any) -> None:
     if not isinstance(value, dict):
         return
     if value.get("@call") == "@index" or (
         catalog == BASIC_V1
-        and (
-            _non_condition_call(value)
-            or (
-                hint in ("string", "number", "array")
-                and value.get("@call")
-                not in (*_VALIDATION_CALLS, "not", "and", "or", "omochiMergeObjects")
-            )
-        )
+        and (_non_condition_call(value) or _invalid_check_hint(source))
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -709,7 +725,7 @@ def properties(
                 _validate_check_call(
                     encoded,
                     catalog,
-                    value.get("returnType") if isinstance(value, dict) else None,
+                    value,
                 )
                 if (
                     catalog == BASIC_V1

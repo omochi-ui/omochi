@@ -7,7 +7,7 @@ run.call({"temperature": "wrong"})  # error: wrong value type
 
 def view(ui: UI, state: State) -> None:
     local = ui.local("name", "text")
-    ui.text("Hello", accessibility={"hidden": local.bind()})  # error: needs a boolean
+    ui.text("Hello", accessibility={"hidden": local.value()})  # error: needs a boolean
     ui.component(
         "Video", key="video", url="clip.mp4", description="Clip"
     )  # error: only AudioPlayer accepts a media description
