@@ -1965,7 +1965,7 @@
       "component": "CheckBox", "slots": [],
       "props": {
         "label": "OK", "value": true,
-        "checks": [{ "condition": {"call":"omochiMergeObjects","args":{"objects":[{"call":"extension","args":{},"returnType":"validationResult"},{"valid":true}]}} }]
+        "checks": [{ "condition": {"call":"omochiMergeObjects","args":{"objects":[{"call":"extension","args":{},"returnType":"validationResult"},{"path":"/r"},{"note":{"path":"/r/valid"}}]}} }]
       }
     },
     {
