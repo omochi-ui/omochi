@@ -2897,36 +2897,57 @@ void _ownershipTests() {
     expect(saved()['input'], 20);
   });
 
-  testWidgets('a hidden constraint applies until the editor is rebound', (
-    tester,
-  ) async {
-    control(0, {'component': 'Slider', 'min': 0, 'max': 100});
-    data['other'] = 30;
-    component('root')['children'] = ['field', 'limit', 'save', 'cancel'];
-    final limit = {...component('field'), 'id': 'limit', 'max': 50};
-    components.add(limit);
-    await mount(tester);
-    final slider = tester.widget<modern.Slider>(
-      find.byType(modern.Slider).first,
+  for (final row in [true, false]) {
+    testWidgets(
+      'a hidden constraint applies until the editor is rebound (row=$row)',
+      (tester) async {
+        control(0, {'component': 'Slider', 'min': 0, 'max': 100});
+        data['other'] = 30;
+        component('root')['children'] = [
+          'field',
+          if (row) 'inner' else 'limit',
+          'save',
+          'cancel',
+        ];
+        final limit = {...component('field'), 'id': 'limit', 'max': 50};
+        components.add(limit);
+        if (row) {
+          component('inner')['children'] = {
+            'componentId': 'limit',
+            'path': '/orders',
+          };
+        }
+        await mount(tester);
+        final slider = tester.widget<modern.Slider>(
+          find.byType(modern.Slider).first,
+        );
+        slider.onChanged!(80);
+        await onlyCancel(tester);
+        replace({
+          ...component('root'),
+          'children': ['field', 'save', 'cancel'],
+        });
+        await onlyCancel(tester);
+        if (row) {
+          replace({
+            ...component('inner'),
+            'children': {'componentId': 'limit', 'path': '/otherRows'},
+          });
+        } else {
+          replace({
+            ...limit,
+            'value': {'@path': '/other'},
+          });
+          // Returning the hidden definition to its old path cannot resurrect
+          // a constraint that stopped owning this edit.
+          replace(limit);
+        }
+        await tester.pumpAndSettle();
+        await save(tester);
+        expect(saved()['input'], 80);
+      },
     );
-    slider.onChanged!(80);
-    await onlyCancel(tester);
-    replace({
-      ...component('root'),
-      'children': ['field', 'save', 'cancel'],
-    });
-    await onlyCancel(tester);
-    replace({
-      ...limit,
-      'value': {'@path': '/other'},
-    });
-    // Returning the hidden definition to its old path cannot resurrect
-    // a constraint that stopped owning this edit.
-    replace(limit);
-    await tester.pumpAndSettle();
-    await save(tester);
-    expect(saved()['input'], 80);
-  });
+  }
 
   test(
     'dropping a restored selection can make another exceed the node budget',
@@ -3054,29 +3075,83 @@ void _ownershipTests() {
     expect(saved()['input'], ['a']);
   });
 
+  testWidgets('a repeated map key does not identify an anonymous array row', (
+    tester,
+  ) async {
+    control('', {
+      'value': {'@path': '/orders/0/ja'},
+    });
+    data['orders'] = [
+      {'id': 'common', 'ja': 'A'},
+      {'id': 'common', 'ja': 'B'},
+    ];
+    component('root')['children'] = ['list', 'field', 'save'];
+    components.addAll([
+      {
+        'id': 'list',
+        'component': 'List',
+        'children': {'path': '/orders', 'componentId': 'inner'},
+      },
+      {
+        'id': 'text',
+        'component': 'Text',
+        'text': {'@path': '.'},
+      },
+    ]);
+    component('inner')['children'] = {'path': '.', 'componentId': 'text'};
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/orders/0/ja'},
+    };
+    await mount(tester);
+    await edit(tester);
+    expect(displayed(tester), 'for A');
+    update('/orders/1/ja', 'A');
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], 'A');
+  });
+
   void checkMapOwnership(
     String scenario, {
     bool outside = true,
     bool hidden = false,
     bool hideFirst = false,
     bool hideBoth = false,
+    bool shared = false,
     String? rebind,
   }) {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final nested = rebind == "outer";
+        final nested = shared || rebind == "outer";
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           component('root').addAll({
             'component': 'Column',
-            'children': [nested ? 'outer' : 'inner', 'field', 'save'],
+            'children': [
+              nested ? 'outer' : 'inner',
+              if (shared) 'second',
+              'field',
+              'save',
+            ],
           });
           if (nested) {
             data['groups'] = [
               {'orders': data.remove('orders')},
             ];
             data['other'] = [];
+            if (shared) {
+              data['other'] = [
+                {
+                  'orders': {'en': 'Name'},
+                },
+              ];
+              components.add({
+                'id': 'second',
+                'component': 'List',
+                'children': {'path': '/other', 'componentId': 'inner'},
+              });
+            }
             components.add({
               'id': 'outer',
               'component': 'List',
@@ -3123,7 +3198,7 @@ void _ownershipTests() {
         if (hidden) {
           replace({
             ...component('root'),
-            'children': ['field', 'save'],
+            'children': [if (shared) 'second', 'field', 'save'],
           });
         }
         if (hideFirst) {
@@ -3152,6 +3227,12 @@ void _ownershipTests() {
   checkMapOwnership('row', outside: false);
   checkMapOwnership('outside');
   checkMapOwnership('hide', hidden: true);
+  checkMapOwnership(
+    'shared child',
+    shared: true,
+    hidden: true,
+    hideFirst: true,
+  );
   checkMapOwnership('hide first', hidden: true, hideFirst: true);
   checkMapOwnership('hide both', hidden: true, hideFirst: true, hideBoth: true);
   checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
