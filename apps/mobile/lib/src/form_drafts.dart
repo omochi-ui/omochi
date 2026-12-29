@@ -51,11 +51,20 @@ class _Bindings {
   // A hidden editor can constrain an edit made outside its owning row.
   late final rows = {
     for (final group in editors.values)
-      for (final editor in group)
+      for (final editor in group) ...{
         if (editor.base != '/') canonicalPointer(editor.base),
-    for (final scope in templates)
-      if (scope.base != '/') canonicalPointer(scope.base),
+        ..._ownerRows(editor.scope),
+      },
+    for (final scope in templates) ..._ownerRows(scope),
   };
+
+  // A nested absolute collection still belongs to its enclosing rows,
+  // even after a static replacement has retired the collection itself.
+  Iterable<String> _ownerRows(TemplateScope? scope) sync* {
+    for (var owner = scope; owner != null; owner = owner.parent) {
+      if (owner.base != '/') yield canonicalPointer(owner.base);
+    }
+  }
 
   // A confirmation screen may hide any subset of the editors. Keep
   // constraints from earlier projections only while the edit survives.
