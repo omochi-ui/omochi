@@ -468,6 +468,7 @@ function NativeResource({
 }
 
 function displayText(value: unknown): string {
+  if (value !== null && typeof value === 'object') return JSON.stringify(value);
   return typeof value === 'string' ||
     typeof value === 'number' ||
     typeof value === 'boolean'
