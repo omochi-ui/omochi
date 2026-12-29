@@ -1714,6 +1714,7 @@ mod tests {
             ] {
                 let mut sites = Sites::new();
                 wire_sites(&json!({keyword:branches}), "value", &mut sites).unwrap();
+                assert_eq!(sites, Sites::from([("value".into(), "children")]));
             }
             let ambiguous =
                 json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
