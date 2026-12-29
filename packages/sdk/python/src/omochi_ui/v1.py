@@ -397,19 +397,35 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-def _validate_check_call(value: Any, catalog: str, hint: Any) -> None:
+# Check extension hints before expression() strips returnType. Only a
+# shallow merge contributes keys to this particular validation result.
+def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
+    if not isinstance(value, dict):
+        return False
+    if not _is_call(value):
+        return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
+    if value["call"] == "omochiMergeObjects":
+        items = value["args"].get("objects")
+        return role == "valid" or (
+            isinstance(items, list)
+            and any(_invalid_check_hint(item, "source") for item in items)
+        )
+    if value["call"] in (*_VALIDATION_CALLS, "and", "or", "not"):
+        return False
+    hint = value.get("returnType")
+    return (
+        hint in ("string", "number", "array")
+        or (role == "source" and hint == "boolean")
+        or (role == "valid" and hint in ("object", "validationResult"))
+    )
+
+
+def _validate_check_call(value: Any, catalog: str, source: Any) -> None:
     if not isinstance(value, dict):
         return
     if value.get("@call") == "@index" or (
         catalog == BASIC_V1
-        and (
-            _non_condition_call(value)
-            or (
-                hint in ("string", "number", "array")
-                and value.get("@call")
-                not in (*_VALIDATION_CALLS, "not", "and", "or", "omochiMergeObjects")
-            )
-        )
+        and (_non_condition_call(value) or _invalid_check_hint(source))
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -455,12 +471,16 @@ def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
     return (".",) if path == "." else (".", *parts)
 
 
+_Path = tuple[str, ...]
+_MountTest = Callable[[list[set[_Path]]], bool]
+
+
 def _non_condition_call(
     condition: dict[str, Any],
     *,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
-    together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
+    together: _MountTest | None = None,
 ) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
         return condition.get("@call") in NON_CONDITION_CALLS
@@ -480,8 +500,9 @@ def _invalid_merge(
     validation: bool = False,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
-    together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
-    forbidden: set[tuple[str, ...]] | None = None,
+    together: _MountTest | None = None,
+    forbidden: set[_Path] | None = None,
+    excluded_by: dict[_Path, set[_Path]] | None = None,
     shared_reads: set[tuple[str, ...]] | None = None,
 ) -> bool:
     # Each nested merge owns its keys. Only the check result needs valid.
@@ -535,7 +556,8 @@ def _invalid_merge(
     # Every operand is resolved recursively, including call arguments.
     reads: set[tuple[str, ...]] = set() if shared_reads is None else shared_reads
     nested: list[Any] = []
-    blocked: set[tuple[str, ...]] = set()
+    blocked: set[_Path] = set()
+    exclusions: dict[_Path, set[_Path]] = {}
     objects = set(paths)
     if shared_reads is None:
         pending.append(operands)
@@ -568,6 +590,7 @@ def _invalid_merge(
             collections=collections,
             together=together,
             forbidden=blocked,
+            excluded_by=exclusions,
             shared_reads=reads,
         ):
             return True
@@ -611,13 +634,15 @@ def _invalid_merge(
             # Independent mounts of a shared child need not have both keys.
             providers = conditional.setdefault(key, {})
             if any(
-                other != parent and together is not None and together(source, prior)
+                other != parent
+                and together is not None
+                and together([{source}, {prior}])
                 for prior, other in providers.items()
             ):
                 return True
             providers[source] = parent
     provider = forced.get("valid")
-    if forbidden is not None:
+    if forbidden is not None and excluded_by is not None:
         for operand, count in paths.items():
             if (
                 count > 1
@@ -625,16 +650,22 @@ def _invalid_merge(
                 or (provider is not None and provider != operand)
             ):
                 forbidden.add(operand)
-    if provider in blocked:
-        return True
-    return (
-        validation
-        and not extension
-        and "valid" not in keys
-        and not any(
-            count == 1 and operand not in blocked for operand, count in paths.items()
-        )
-    )
+            for mount, owner in conditional.get("valid", {}).items():
+                if owner != operand:
+                    excluded_by.setdefault(operand, set()).add(mount)
+    if provider is not None:
+        return provider in blocked or provider in exclusions
+    if not validation or extension or "valid" in keys:
+        return False
+    # One mount chain must exclude every remaining provider.
+    groups: list[set[_Path]] = []
+    for operand, count in paths.items():
+        if count != 1 or operand in blocked:
+            continue
+        if operand not in exclusions:
+            return False
+        groups.append(exclusions[operand])
+    return not groups or (together is not None and together(groups))
 
 
 def properties(
@@ -710,7 +741,7 @@ def properties(
                 _validate_check_call(
                     encoded,
                     catalog,
-                    value.get("returnType") if isinstance(value, dict) else None,
+                    value,
                 )
                 if (
                     catalog == BASIC_V1
