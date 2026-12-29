@@ -257,6 +257,12 @@ def main() -> None:
                                                     "$ref": "common_types.json#/$defs/Child"
                                                 },
                                                 "path": {"type": "string"},
+                                                "extra": {
+                                                    "$ref": "common_types.json#/$defs/Child"
+                                                },
+                                                "caption": {
+                                                    "$ref": "common_types.json#/$defs/DataBinding"
+                                                },
                                             },
                                             "required": ["componentId", "path"],
                                         },
@@ -390,7 +396,7 @@ other.component("RequiredOnly",key="c", metadata="display", catalogId="private",
 other.component("Target",key="d", target="x61",another="x61")
 from catalog import ProductProps, MixedProps
 product: ProductProps = {"@accessibility":{"label":"Hi"}, "binding":{"path":"/input"},
-    "plain":"a", "caption":{"path":"/title"}, "groups":[["a"], {"componentId":"a","path":"a"}],
+    "plain":"a", "caption":{"path":"/title"}, "groups":[["a"], {"componentId":"a","path":"a","extra":"a","caption":{"path":"/title"}}],
     "@metadata":{"extensions":{"sample":True}}, "@catalogId":TESTCATALOG.id, "targets":[False, "a"],
     "interaction":{"event":{"name":"go","context":{"@call":"@index","input":{"path":"/state"}}, "userMessage":{"path":"/name"}}}}
 other.component("Product",key="e", **product)
@@ -413,7 +419,7 @@ assert encoded["@metadata"] == {"extensions":{"sample":True}}
 assert encoded["@catalogId"] == TESTCATALOG.id
 assert encoded["targets"] == [False, "x61"]
 assert encoded["plain"] == "a" and encoded["caption"] == {"@path":"/title"}
-assert encoded["groups"] == [["x61"], {"componentId":"x61","path":"a"}]
+assert encoded["groups"] == [["x61"], {"componentId":"x61","path":"a","extra":"x61","caption":{"@path":"/title"}}]
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.errors import DeclarationError
 row = Node("row", "Product", {"rank":{"call":"@index","args":{}}})

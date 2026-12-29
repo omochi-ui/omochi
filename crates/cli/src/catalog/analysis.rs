@@ -30,7 +30,7 @@ const BOOLEAN: Kinds = 16;
 pub(super) const ALL: Kinds = OBJECT | ARRAY | STRING | NUMBER | BOOLEAN;
 
 // One description drives both the SDK key names and the encoder's traversal.
-// A whole-value converter (children, fields or expression) owns its descendants.
+// Only fields and expression consume an entire object.
 #[derive(Clone, Copy)]
 pub(super) enum WireType {
     Child,
@@ -694,12 +694,17 @@ impl Property {
                     && parent != "literal"
                     && !(matches!(parent, "expression" | "fields") && *role == "expression")
                 {
-                    if parent == "children"
-                        && *role == "child"
-                        && matches!(&site[at + 1..], "*" | "componentId")
-                    {
-                        inherited.insert(site.clone());
-                        continue;
+                    if parent == "children" {
+                        // The template owns componentId and array entries. Other
+                        // object properties still follow their declared sites.
+                        let suffix = &site[at + 1..];
+                        if !matches!(suffix.split('.').next(), Some("*" | "componentId")) {
+                            continue;
+                        }
+                        if *role == "child" && matches!(suffix, "*" | "componentId") {
+                            inherited.insert(site.clone());
+                            continue;
+                        }
                     }
                     bail!(
                         "{site}: {role} conversion is shadowed by {parent} at {}",
