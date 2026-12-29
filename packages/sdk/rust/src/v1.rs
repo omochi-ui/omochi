@@ -70,6 +70,7 @@ pub(crate) struct IndexScope {
     capabilities_only: bool,
     uses_index: bool,
     rejects_root_check: bool,
+    pub(crate) hinted_checks: Vec<Value>,
     children: Vec<String>,
     templates: Vec<String>,
 }
@@ -147,13 +148,18 @@ enum Role {
     Length,
 }
 
-// Check IR hints before encoding. Return whether this source supplies valid.
-fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
+// Check IR hints before encoding. Report only providers hidden by encoding.
+fn validate_hints(
+    value: &Value,
+    catalog: &str,
+    scope: &mut IndexScope,
+    role: Role,
+) -> Result<bool> {
     use Role::*;
     let Some(obj) = value.as_object() else {
         if let Some(items) = value.as_array() {
             for item in items {
-                validate_hints(item, catalog, Input)?;
+                validate_hints(item, catalog, scope, Input)?;
             }
         }
         return Ok(false);
@@ -163,6 +169,7 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
             validate_hints(
                 item,
                 catalog,
+                scope,
                 if role == Source && key == "valid" {
                     Valid
                 } else {
@@ -170,7 +177,7 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
                 },
             )?;
         }
-        return Ok(role == Source && obj.contains_key("valid"));
+        return Ok(false);
     }
     let name = value["call"].as_str().unwrap();
     let args = value["args"].as_object().unwrap();
@@ -182,7 +189,7 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
     }
     if catalog != BASIC_V1 {
         for item in args.values() {
-            validate_hints(item, catalog, Input)?;
+            validate_hints(item, catalog, scope, Input)?;
         }
         return Ok(false);
     }
@@ -193,7 +200,7 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
         // Count through shallow merges only. A nested condition owns its own keys.
         let mut supplies = false;
         for source in items {
-            if validate_hints(source, catalog, Source)? {
+            if validate_hints(source, catalog, scope, Source)? {
                 if supplies {
                     return Err(Error::Declaration(
                         "duplicate valid in check condition".into(),
@@ -202,13 +209,22 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
                 supplies = true;
             }
         }
+        if supplies && role != Source {
+            // Model the guaranteed key only in path analysis. Keep the call's reads.
+            let mut condition = expression(value, &mut IndexScope::default());
+            condition["args"]["objects"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"valid":true}));
+            scope.hinted_checks.push(condition);
+        }
         return Ok(supplies);
     }
     for (key, item) in args {
         let expected = match (name, key.as_str()) {
             ("and" | "or", "values") if item.is_array() => {
                 for operand in item.as_array().unwrap() {
-                    validate_hints(operand, catalog, Boolean)?;
+                    validate_hints(operand, catalog, scope, Boolean)?;
                 }
                 continue;
             }
@@ -216,12 +232,10 @@ fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
             ("length", "value") => Length,
             _ => Input,
         };
-        validate_hints(item, catalog, expected)?;
+        validate_hints(item, catalog, scope, expected)?;
     }
-    if crate::snapshot::validation_call(name) {
-        return Ok(true);
-    }
-    if crate::snapshot::non_condition_scalar(name)
+    if crate::snapshot::validation_call(name)
+        || crate::snapshot::non_condition_scalar(name)
         || matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
     {
         return Ok(false);
@@ -270,7 +284,7 @@ fn encode(
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
                 if !scope.capabilities_only {
-                    validate_hints(argument, catalog, Role::Input)?;
+                    validate_hints(argument, catalog, scope, Role::Input)?;
                 }
                 *argument = expression(argument, scope);
                 if !scope.capabilities_only {
@@ -352,7 +366,7 @@ fn encode(
         } else {
             Role::Input
         };
-        validate_hints(value, catalog, role)?;
+        validate_hints(value, catalog, scope, role)?;
         let encoded = expression(value, scope);
         if check {
             validate_check_call(&encoded, catalog)?;

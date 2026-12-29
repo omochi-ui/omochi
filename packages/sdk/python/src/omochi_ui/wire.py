@@ -185,7 +185,16 @@ def flatten(
         v1.validate_index_scopes(scopes)
         if catalog_id in (STANDARD_CATALOG, v1.BASIC_V1):
             try:
-                _validate_basic_tree(result)
+                _validate_basic_tree(
+                    result,
+                    {
+                        key: scope.hinted_checks
+                        for key, scope in scopes.items()
+                        if scope.hinted_checks
+                    },
+                )
+                for scope in scopes.values():
+                    scope.hinted_checks.clear()
             except ValueError as error:
                 raise DeclarationError(str(error)) from error
     return result, scopes
