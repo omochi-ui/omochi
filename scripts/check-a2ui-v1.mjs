@@ -149,8 +149,7 @@ function visit(value, schema, activated = false) {
       activated,
       activated && ref === 'FunctionCall',
     );
-  if (ref === 'CheckRule')
-    return validateCalls(value.condition, { $ref: '#/$defs/DynamicBoolean' });
+  if (ref === 'CheckRule') return validateCalls(value.condition, schema);
   if (ref === 'Action') activated = true;
   if (ref) return visit(value, common.$defs[ref], activated);
   for (const part of schema.allOf ?? schema.oneOf ?? [])
@@ -165,7 +164,18 @@ function visit(value, schema, activated = false) {
 
 function returnTypes(schema) {
   const ref = schema?.$ref?.split('/').pop();
-  if (ref === 'DynamicValue' || ref === 'FunctionCall') return;
+  // CheckRule is strict. DynamicString and DynamicBoolean coerce the
+  // resolved result, even in a function argument.
+  if (ref === 'CheckRule') return ['boolean', 'validationResult'];
+  if (
+    [
+      'DynamicValue',
+      'FunctionCall',
+      'DynamicString',
+      'DynamicBoolean',
+    ].includes(ref)
+  )
+    return;
   const variants = (common.$defs[ref] ?? schema)?.oneOf;
   if (!variants) return;
   const types = variants.flatMap((part) => part.type ?? []);
@@ -290,13 +300,19 @@ for (const node of [
   { component: 'Text', text: 'T', '@checks': [{ condition: enabled }] },
 ])
   assert.throws(() => checkComponent(node), /unevaluated properties/);
+assert.throws(() => checkComponent(checked(call)), /invalid return type/);
 for (const node of [
-  checked(call),
+  { component: 'Text', text: { '@call': '@index' } },
+  { component: 'Text', text: negate(false) },
   checked(negate(call)),
   box(call),
   checked({ '@call': 'and', args: { values: [true, call] } }),
 ])
-  assert.throws(() => checkComponent(node), /invalid return type/);
+  checkComponent(node);
+assert.throws(
+  () => checkComponent({ component: 'Slider', value: call, max: 10 }),
+  /invalid return type/,
+);
 assert.throws(
   () => checkComponent(checked(required(open))),
   /requires user activation/,
