@@ -1604,6 +1604,7 @@
     },
     {
       "component": "TextField",
+      "slots": [],
       "props": {
         "value": ""
       }
@@ -1913,6 +1914,7 @@
     },
     {
       "component": "Text",
+      "slots": [],
       "props": {
         "text": "Test",
         "accessibility": {
@@ -1955,6 +1957,20 @@
       "props": {
         "label": "OK", "value": true,
         "checks": [{ "condition": { "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" }] } } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" } }] } } }]
       }
     },
     {

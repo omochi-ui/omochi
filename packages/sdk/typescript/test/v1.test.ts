@@ -98,7 +98,7 @@ test('1.0 reconciles a complete declaration and rejects duplicate keys atomicall
     declaration: Declaration;
     initialMessages: JsonValue[];
   };
-  const r = new Reconciler([], '1.0');
+  const r = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0');
   assert.deepEqual(r.render(declaration), initialMessages);
   const invalid = fixture('invalid');
   const field = fixture('catalog').find(
