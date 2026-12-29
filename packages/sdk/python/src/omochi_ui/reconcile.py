@@ -569,17 +569,19 @@ def _protect_inputs(
             last = max(ends)
             if collection in read_parents and isinstance(after, (list, tuple)):
                 while first < min(len(after), last + 1) and (
-                    after[first] is None or _lookup(after[first], suffix) is not ...
+                    after[first] is None
+                    or _lookup(after[first], suffix) is not ...
+                    or not inputs.same_identity(
+                        f"{collection}/{first}", ..., after[first]
+                    )
                 ):
                     first += 1
             for end in ends:
                 source = f"{collection}/{end}"
-                # The endpoint can change identity independently of earlier rows.
-                missing = first < end or (
-                    first == end and inputs.same_record(source, previous.data, data)
-                )
-                if not missing and not any(
+                # Each new row, including the endpoint, has its own identity.
+                if first > end and not any(
                     _lookup(data, field) is ...
+                    and inputs.same_record(field, previous.data, data)
                     for _, field in _nested_gaps(
                         source, suffix, start, inputs.ranges, populated
                     )

@@ -464,7 +464,12 @@ function protectInputs(
     );
   };
   const parents = new Set<string>();
-  function protectOwners(path: string, source?: string, hidden = false) {
+  function protectOwners(
+    path: string,
+    source?: string,
+    mode: 'visible' | 'hidden' = 'visible',
+  ) {
+    const hidden = mode === 'hidden';
     let retained = false;
     for (const chain of inputs.owners.get(path)?.values() ?? []) {
       const endpoint =
@@ -612,16 +617,19 @@ function protectInputs(
       if (readParents.has(collection) && Array.isArray(after)) {
         while (first < Math.min(after.length, last + 1)) {
           const row = arrayItem(after, first);
-          if (row !== null && lookup(row, suffix) === undefined) break;
+          if (
+            row !== null &&
+            lookup(row, suffix) === undefined &&
+            sameIdentity(inputs, collection + '/' + first, undefined, row)
+          )
+            break;
           first++;
         }
       }
       for (const end of ends) {
         const source = collection + '/' + end;
-        // The endpoint can change identity independently of earlier rows.
-        let needed =
-          first < end ||
-          (first === end && sameRecord(inputs, source, previous.data, data));
+        // Each new row, including the endpoint, has its own identity.
+        let needed = first <= end;
         if (!needed) {
           for (const [, field] of nestedGaps(
             source,
@@ -630,13 +638,17 @@ function protectInputs(
             inputs.ranges,
             populated,
           )) {
-            if (lookup(data, field) === undefined) {
+            if (
+              lookup(data, field) === undefined &&
+              sameRecord(inputs, field, previous.data, data)
+            ) {
               needed = true;
               break;
             }
           }
         }
-        if (!needed || !protectOwners(source + suffix, source, true)) continue;
+        if (!needed || !protectOwners(source + suffix, source, 'hidden'))
+          continue;
         parents.add(collection);
         for (const parent of ancestorsOf(collection)) parents.add(parent);
       }

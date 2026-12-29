@@ -432,7 +432,14 @@ fn encode(
                 ..Default::default()
             };
             let projected = expression(value, &mut projection, false);
-            scope.hinted_checks.push(if check_result { projected } else { json!({"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"expression":projected}]}})});
+            scope.hinted_checks.push(if check_result {
+                projected
+            } else {
+                json!({
+                    "@call": "omochiMergeObjects",
+                    "args": {"objects": [{"valid": true, "expression": projected}]}
+                })
+            });
         }
         let encoded = expression(
             value,
