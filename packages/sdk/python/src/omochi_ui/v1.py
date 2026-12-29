@@ -346,6 +346,7 @@ class IndexScope:
     binding: str | None = None
     submitted: list[str] = field(default_factory=list)
     rejects_root_check: bool = False
+    hinted_checks: list[dict[str, Any]] = field(default_factory=list)
     needs_merge: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[tuple[str, str]] = field(default_factory=list)
@@ -409,11 +410,13 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 _Role = Literal["value", "action", "condition", "boolean", "source", "valid", "length"]
 
 
-def _validate_hints(value: Any, catalog: str, role: _Role = "value") -> bool:
-    """Check IR hints before encoding. Return whether this source supplies valid."""
+def _validate_hints(
+    value: Any, catalog: str, scope: IndexScope, role: _Role = "value"
+) -> bool:
+    """Check IR hints before encoding. Report only providers hidden by encoding."""
     if isinstance(value, list):
         for item in value:
-            _validate_hints(item, catalog)
+            _validate_hints(item, catalog, scope)
     if not isinstance(value, dict):
         return False
     if not _is_call(value):
@@ -421,9 +424,10 @@ def _validate_hints(value: Any, catalog: str, role: _Role = "value") -> bool:
             _validate_hints(
                 item,
                 catalog,
+                scope,
                 "valid" if role == "source" and key == "valid" else "value",
             )
-        return role == "source" and "valid" in value
+        return False
 
     name, args, hint = value["call"], value["args"], value.get("returnType")
     if role != "action" and (
@@ -432,35 +436,49 @@ def _validate_hints(value: Any, catalog: str, role: _Role = "value") -> bool:
         raise DeclarationError("void call outside Action.functionCall")
     if catalog != BASIC_V1:
         for item in args.values():
-            _validate_hints(item, catalog)
+            _validate_hints(item, catalog, scope)
         return False
 
     if name == "omochiMergeObjects" and role in ("condition", "boolean", "source"):
         # Count through shallow merges only. A nested condition owns its own keys.
         items = args.get("objects")
         if isinstance(items, list):
-            providers = sum(_validate_hints(item, catalog, "source") for item in items)
+            providers = sum(
+                _validate_hints(item, catalog, scope, "source") for item in items
+            )
             if providers > 1:
                 raise DeclarationError("duplicate valid in check condition")
+            if providers and role != "source":
+                # Model the key guaranteed by the hint for path analysis only.
+                # Preserve the original call and all reads in its arguments.
+                condition = expression(value)
+                condition["args"]["objects"].append({"valid": True})
+                scope.hinted_checks.append(condition)
             return providers == 1
 
     for key, item in args.items():
         if name in ("and", "or") and key == "values" and isinstance(item, list):
             for operand in item:
-                _validate_hints(operand, catalog, "boolean")
+                _validate_hints(operand, catalog, scope, "boolean")
         elif (name == "not" and key == "value") or (
             name in ("formatNumber", "formatCurrency") and key == "grouping"
         ):
-            _validate_hints(item, catalog, "boolean")
+            _validate_hints(item, catalog, scope, "boolean")
         else:
             _validate_hints(
                 item,
                 catalog,
+                scope,
                 "length" if name == "length" and key == "value" else "value",
             )
-    if name in _VALIDATION_CALLS:
-        return True
-    if name in (*NON_CONDITION_CALLS, "and", "or", "not", "omochiMergeObjects"):
+    if name in (
+        *_VALIDATION_CALLS,
+        *NON_CONDITION_CALLS,
+        "and",
+        "or",
+        "not",
+        "omochiMergeObjects",
+    ):
         return False
     if (
         (
@@ -766,7 +784,7 @@ def properties(
             value = encode_input(value)
             if not capabilities_only:
                 for item in value.values():
-                    _validate_hints(item, catalog)
+                    _validate_hints(item, catalog, scope)
             result = {
                 k: expression(v, scope, not capabilities_only) for k, v in value.items()
             }
@@ -810,7 +828,7 @@ def properties(
                 "accessibility.hidden",
             ):
                 role = "boolean"
-            _validate_hints(value, catalog, role)
+            _validate_hints(value, catalog, scope, role)
             on_press = (
                 (catalog == BASIC_V1 and site == "Button.action.event.context.*")
                 or action
