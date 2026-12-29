@@ -149,26 +149,36 @@ function sameIdentity(
   return inputs.collections.has(path) || equal(rowId(before), rowId(after));
 }
 
+function removedRow(
+  inputs: InputHistory,
+  path: string,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  return ancestorsOf(path).some((key) => {
+    if (lookup(before, key) === undefined || lookup(after, key) !== undefined)
+      return false;
+    const parent = key.slice(0, key.lastIndexOf('/'));
+    return (
+      inputs.collections.has(parent) || Array.isArray(lookup(before, parent))
+    );
+  });
+}
+
 function sameRecord(
   inputs: InputHistory,
   path: string,
   before: JsonObject,
   after: JsonObject,
 ) {
-  return ['', ...ancestorsOf(path), path].every((key) => {
-    const old = lookup(before, key);
-    const next = lookup(after, key);
-    if (old !== undefined && next === undefined) {
-      const parent = key.slice(0, key.lastIndexOf('/'));
-      if (
-        key === path ||
-        inputs.collections.has(parent) ||
-        Array.isArray(lookup(before, parent))
-      )
-        return false;
-    }
-    return sameIdentity(inputs, key, old, next);
-  });
+  if (
+    (lookup(before, path) !== undefined && lookup(after, path) === undefined) ||
+    removedRow(inputs, path, before, after)
+  )
+    return false;
+  return ['', ...ancestorsOf(path), path].every((key) =>
+    sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
+  );
 }
 
 function inputPaths(
@@ -527,7 +537,11 @@ function protectInputs(
     }
   }
   function protect(path: string) {
-    if (!equal(lookup(previous.data, path), lookup(data, path))) return;
+    if (
+      !equal(lookup(previous.data, path), lookup(data, path)) ||
+      removedRow(inputs, path, previous.data, data)
+    )
+      return;
     parents.add('');
     protectOwners(path);
     for (const parent of ancestorsOf(path)) {

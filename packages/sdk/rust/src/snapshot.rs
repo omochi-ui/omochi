@@ -767,13 +767,18 @@ fn invalid_condition(
     )
 }
 
+struct MergeBindings<'a> {
+    reads: &'a HashSet<Vec<String>>,
+    forbidden: &'a mut HashSet<Vec<String>>,
+}
+
 fn invalid_merge(
     args: &Value,
     validation: bool,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
     together: &dyn Fn(&[String], &[String]) -> bool,
-    forbidden: Option<&mut HashSet<Vec<String>>>,
+    shared: Option<MergeBindings<'_>>,
 ) -> bool {
     let Some(parts) = args["objects"].as_array() else {
         return true;
@@ -833,26 +838,20 @@ fn invalid_merge(
     }
     // Every operand is resolved recursively, including call arguments.
     let mut reads = HashSet::new();
+    let mut nested = Vec::new();
     let mut blocked = HashSet::new();
     let mut objects: HashSet<_> = paths.keys().cloned().collect();
-    pending.push(&args["objects"]);
+    if shared.is_none() {
+        pending.push(&args["objects"]);
+    }
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(object) => {
                 if item["@call"] == "omochiMergeObjects"
                     && let Some(parts) = item["args"]["objects"].as_array()
                 {
-                    if validation
-                        && invalid_merge(
-                            &item["args"],
-                            false,
-                            at_root,
-                            collections,
-                            together,
-                            Some(&mut blocked),
-                        )
-                    {
-                        return true;
+                    if validation {
+                        nested.push(&item["args"]);
                     }
                     objects.extend(
                         parts
@@ -873,6 +872,22 @@ fn invalid_merge(
     }
     if valid.as_ref().is_some_and(|path| objects.contains(path)) {
         return true;
+    }
+    let reads = shared.as_ref().map_or(&reads, |s| s.reads);
+    for child in nested {
+        if invalid_merge(
+            child,
+            false,
+            at_root,
+            collections,
+            together,
+            Some(MergeBindings {
+                reads,
+                forbidden: &mut blocked,
+            }),
+        ) {
+            return true;
+        }
     }
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
@@ -926,13 +941,13 @@ fn invalid_merge(
         }
     }
     let provider = forced.get("valid");
-    if let Some(forbidden) = forbidden {
+    if let Some(bindings) = shared {
         for (path, count) in &paths {
             if *count > 1
                 || keys.contains("valid")
                 || provider.is_some_and(|p| *p != path.as_slice())
             {
-                forbidden.insert(path.clone());
+                bindings.forbidden.insert(path.clone());
             }
         }
     }

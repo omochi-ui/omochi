@@ -45,14 +45,18 @@ String? _editorPath(String type, String base, Map props) =>
 
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
-  final templates = <String, ({String path, Set<String> resolved})>{};
+  final templates =
+      <String, List<({String resolved, Map<String, String> bindings})>>{};
   late final collections = {
-    for (final template in templates.values) ...template.resolved,
+    for (final sources in templates.values)
+      for (final source in sources) source.resolved,
   };
 
-  void collection(String id, String path, String resolved) {
-    final template = templates[id] ??= (path: path, resolved: <String>{});
-    template.resolved.add(resolved);
+  void collection(String id, String resolved, Map<String, String> bindings) {
+    (templates[id] ??= []).add((
+      resolved: resolved,
+      bindings: Map.of(bindings),
+    ));
   }
 
   // A confirmation screen may hide any subset of the editors. Keep
@@ -92,11 +96,16 @@ class _Bindings {
       // without inputs. A new path replaces only that template's references.
       for (final entry in previous.templates.entries) {
         if (templates.containsKey(entry.key)) continue;
-        final children = surface.componentsModel
-            .get(entry.key)
-            ?.properties['children'];
-        if (children is Map && children['path'] == entry.value.path) {
-          templates[entry.key] = entry.value;
+        for (final source in entry.value) {
+          // A hidden inner list can outlive a redirect of its outer list.
+          if (source.bindings.entries.every((binding) {
+            final children = surface.componentsModel
+                .get(binding.key)
+                ?.properties['children'];
+            return children is Map && children['path'] == binding.value;
+          })) {
+            (templates[entry.key] ??= []).add(source);
+          }
         }
       }
     }
@@ -610,6 +619,7 @@ class FormDrafts {
         );
         return value is List &&
             (props['variant'] == 'multipleSelection' || value.length <= 1) &&
+            value.toSet().length == value.length &&
             value.every(options.contains);
       }
       final min = context.resolveDynamicValue(props['min']);

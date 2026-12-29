@@ -190,6 +190,10 @@ after the snapshot sequence. Each must leave the snapshot unchanged.
 
 ## Renderer drafts
 
+A ChoicePicker selection contains distinct values from the current options.
+Block submission of a duplicate selection, including when another editor
+writes an individual array element. Preserve the draft for correction.
+
 Each live Surface owns its last accepted server model and a bounded set of
 local edits. A new instance starts empty, even under a reused ID. Edits
 never enter server replay. Render, validate and resolve an Action from the
