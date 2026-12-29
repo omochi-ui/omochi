@@ -111,6 +111,12 @@ abstract class AppMessages {
   /// **'This link cannot be opened.'**
   String get linkUnavailable;
 
+  /// No description provided for @correctSlider.
+  ///
+  /// In en, this message translates to:
+  /// **'{value} is out of range. Use {limit}'**
+  String correctSlider(Object limit, Object value);
+
   /// No description provided for @reviewDraft.
   ///
   /// In en, this message translates to:
