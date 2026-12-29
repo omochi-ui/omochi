@@ -1049,6 +1049,7 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
 // Revisit boolean consumers once the enclosing template paths are known.
 fn validate_scoped_calls(
     node: &Map<String, Value>,
+    hinted_checks: &[Value],
     at_root: bool,
     collections: &MountGroup,
     together: impl Fn(&[MountGroup]) -> bool,
@@ -1057,7 +1058,8 @@ fn validate_scoped_calls(
         value["@call"] == "omochiMergeObjects"
             && invalid_condition(value, at_root, collections, &together)
     };
-    if (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))
+    if hinted_checks.iter().any(invalid)
+        || (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))
         || node
             .get("@accessibility")
             .is_some_and(|v| invalid(&v["hidden"]))
@@ -1110,6 +1112,7 @@ fn validate_scoped_calls(
 // sites, including definitions that could become reachable in a later update.
 pub(crate) fn validate_basic_tree<'a>(
     nodes: impl Iterator<Item = &'a Map<String, Value>>,
+    hinted_checks: impl Fn(&str) -> &'a [Value],
 ) -> std::result::Result<(), &'static str> {
     let nodes: HashMap<_, _> = nodes
         .map(|node| (node["id"].as_str().unwrap(), node))
@@ -1175,10 +1178,10 @@ pub(crate) fn validate_basic_tree<'a>(
             false
         };
         if at_root {
-            validate_scoped_calls(node, true, &HashSet::new(), |_| false)?;
+            validate_scoped_calls(node, hinted_checks(id), true, &HashSet::new(), |_| false)?;
         }
         if !collections.is_empty() {
-            validate_scoped_calls(node, false, &collections, together)?;
+            validate_scoped_calls(node, hinted_checks(id), false, &collections, together)?;
         }
         for child in ordinary_children(node) {
             if at_root {
@@ -1242,6 +1245,7 @@ fn validate_nodes(
                 .map(|(_, node)| node)
                 .chain(nodes)
                 .filter_map(Value::as_object),
+            |_| &[],
         )
         .map_err(|reason| Error::Protocol(reason.into()))?;
     }

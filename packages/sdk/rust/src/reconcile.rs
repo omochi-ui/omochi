@@ -54,12 +54,12 @@ impl Reconciler {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
+        let mut scopes = BTreeMap::new();
         if self.version == WireVersion::V1 {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
-            let scopes =
-                crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
+            scopes = crate::v1::encode_tree(&mut declaration.root, &declaration.catalog_id, sites)?;
             if scopes.values().any(|scope| scope.needs_merge) {
                 declaration
                     .required_capabilities
@@ -94,8 +94,10 @@ impl Reconciler {
                 }
             }
             if catalog == crate::v1::BASIC_V1 {
-                crate::snapshot::validate_basic_tree(components.values())
-                    .map_err(|reason| Error::Declaration(reason.into()))?;
+                crate::snapshot::validate_basic_tree(components.values(), |id| {
+                    &scopes[id].hinted_checks
+                })
+                .map_err(|reason| Error::Declaration(reason.into()))?;
             }
         }
         let mut previous = self.surfaces.get(&surface_id).cloned();

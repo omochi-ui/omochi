@@ -759,6 +759,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
 
 def _validate_scoped_calls(
     node: dict[str, Any],
+    hinted_checks: list[dict[str, Any]] | None,
     *,
     at_root: bool = False,
     collections: set[_Path] | None = None,
@@ -796,6 +797,8 @@ def _validate_scoped_calls(
             for item in value:
                 visit(item)
 
+    for condition in hinted_checks or ():
+        operand(condition)
     if node["component"] == "CheckBox":
         operand(node.get("value"))
     operand(node.get("@accessibility", {}).get("hidden"))
@@ -806,7 +809,10 @@ def _validate_scoped_calls(
             visit(value)
 
 
-def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
+def _validate_basic_tree(
+    nodes: dict[str, dict[str, Any]],
+    hinted_checks: dict[str, list[dict[str, Any]]] | None = None,
+) -> None:
     # Include template edges and unmounted definitions in cycle detection.
     graph: TopologicalSorter[str] = TopologicalSorter()
     ordinary: dict[str, list[str]] = {}
@@ -846,12 +852,15 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
         if key not in nodes or key not in owners:
             continue
         node = nodes[key]
+        hints = hinted_checks.get(key) if hinted_checks else None
         at_root = key in roots
         collections = owners.pop(key)
         if at_root:
-            _validate_scoped_calls(node, at_root=True)
+            _validate_scoped_calls(node, hints, at_root=True)
         if collections:
-            _validate_scoped_calls(node, collections=collections, together=together)
+            _validate_scoped_calls(
+                node, hints, collections=collections, together=together
+            )
         for child in ordinary[key]:
             if at_root:
                 roots.add(child)

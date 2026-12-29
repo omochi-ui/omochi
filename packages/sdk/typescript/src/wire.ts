@@ -195,7 +195,8 @@ export function flatten(
   if (modern) v1.validateIndexScopes(scopes);
   if (modern && [BASIC_CATALOG.id, v1.BASIC_V1].includes(catalogId)) {
     try {
-      validateBasicTree(result);
+      validateBasicTree(result, (id) => scopes.get(id)?.hintedChecks);
+      for (const scope of scopes.values()) delete scope.hintedChecks;
     } catch (cause) {
       throw new DeclarationError(String(cause));
     }
