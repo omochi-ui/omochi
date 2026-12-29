@@ -181,16 +181,21 @@ function mergePath(path: string, atRoot: boolean): string {
   return parts.length && path !== '.' ? './' + parts.join('/') : '.';
 }
 
+type CheckScope = {
+  atRoot?: boolean;
+  collections?: ReadonlySet<string>;
+  together?: (a: string, b: string) => boolean;
+};
+
 // Check each shallow merge independently. Only a merge consumed as a
 // validation result needs to supply a boolean valid property.
 function canMerge(
   args: unknown,
   validation: boolean,
-  atRoot = false,
-  collections?: ReadonlySet<string>,
-  together?: (a: string, b: string) => boolean,
-  forbidden?: Set<string>,
+  scope: CheckScope = {},
+  shared?: { reads: Set<string>; forbidden: Set<string> },
 ): boolean {
+  const { atRoot = false, collections, together } = scope;
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
@@ -236,12 +241,13 @@ function canMerge(
   }
   if (validPath === '') return false;
   // Every operand is resolved recursively, including call arguments.
-  const reads = new Set<string>();
+  const reads = shared?.reads ?? new Set<string>();
+  const nested: unknown[] = [];
   // Nested operands require objects without contributing their keys to
   // this merge. The outer valid field may itself come from a path.
   const objects = new Set(paths.keys());
   const blocked = new Set<string>();
-  pending.push(args.objects);
+  if (!shared) pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
     if (
@@ -250,12 +256,7 @@ function canMerge(
       record(value.args) &&
       Array.isArray(value.args.objects)
     ) {
-      // A nested merge has its own keys, but shares this binding scope.
-      if (
-        validation &&
-        !canMerge(value.args, false, atRoot, collections, together, blocked)
-      )
-        return false;
+      if (validation) nested.push(value.args);
       for (const part of value.args.objects)
         if (record(part) && typeof part['@path'] === 'string')
           objects.add(mergePath(part['@path'], atRoot));
@@ -266,6 +267,10 @@ function canMerge(
       for (const item of Object.values(value)) pending.push(item);
   }
   if (validPath !== undefined && objects.has(validPath)) return false;
+  // A sibling read can force an operand to contribute a key inside any merge.
+  for (const child of nested)
+    if (!canMerge(child, false, scope, { reads, forbidden: blocked }))
+      return false;
   // Every descendant read forces an ancestor operand to contribute its
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
@@ -313,14 +318,14 @@ function canMerge(
     }
   }
   const provider = forced.get('valid');
-  if (forbidden) {
+  if (shared) {
     for (const [path, count] of paths)
       if (
         count > 1 ||
         keys.has('valid') ||
         (provider !== undefined && provider !== path)
       )
-        forbidden.add(path);
+        shared.forbidden.add(path);
   }
   if (provider !== undefined && blocked.has(provider)) return false;
   return (
@@ -334,11 +339,9 @@ function canMerge(
 export function isNonConditionCall(
   name: unknown,
   args?: unknown,
-  atRoot = false,
-  collections?: ReadonlySet<string>,
-  together?: (a: string, b: string) => boolean,
-  hint?: unknown,
+  scope: CheckScope & { hint?: unknown } = {},
 ): boolean {
+  const { hint } = scope;
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
@@ -346,8 +349,7 @@ export function isNonConditionCall(
         !validationCalls.has(name) &&
         name !== 'omochiMergeObjects' &&
         (hint === 'string' || hint === 'number' || hint === 'array')) ||
-      (name === 'omochiMergeObjects' &&
-        !canMerge(args, true, atRoot, collections, together)))
+      (name === 'omochiMergeObjects' && !canMerge(args, true, scope)))
   );
 }
 
@@ -924,15 +926,14 @@ export function validateBasicTree(
       for (const { condition } of node['@checks'])
         if (
           (atRoot &&
-            isNonConditionCall(condition['@call'], condition.args, true)) ||
+            isNonConditionCall(condition['@call'], condition.args, {
+              atRoot: true,
+            })) ||
           (collections.size > 0 &&
-            isNonConditionCall(
-              condition['@call'],
-              condition.args,
-              false,
+            isNonConditionCall(condition['@call'], condition.args, {
               collections,
               together,
-            ))
+            }))
         )
           throw new Error('invalid check condition');
     basicChildren(node, (child, path) => {

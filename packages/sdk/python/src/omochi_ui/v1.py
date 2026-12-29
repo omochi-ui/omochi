@@ -481,6 +481,7 @@ def _invalid_merge(
     collections: Collection[tuple[str, ...]] = (),
     together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
     forbidden: set[tuple[str, ...]] | None = None,
+    shared_reads: set[tuple[str, ...]] | None = None,
 ) -> bool:
     # Each nested merge owns its keys. Only the check result needs valid.
     if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
@@ -531,23 +532,19 @@ def _invalid_merge(
     if valid == ("/",):
         return True
     # Every operand is resolved recursively, including call arguments.
-    reads: set[tuple[str, ...]] = set()
+    reads: set[tuple[str, ...]] = set() if shared_reads is None else shared_reads
+    nested: list[Any] = []
     blocked: set[tuple[str, ...]] = set()
     objects = set(paths)
-    pending.append(operands)
+    if shared_reads is None:
+        pending.append(operands)
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
             if item.get("@call") == "omochiMergeObjects":
                 args = item.get("args")
-                if validation and _invalid_merge(
-                    args,
-                    at_root=at_root,
-                    collections=collections,
-                    together=together,
-                    forbidden=blocked,
-                ):
-                    return True
+                if validation:
+                    nested.append(args)
                 if isinstance(args, dict) and isinstance(args.get("objects"), list):
                     for part in args["objects"]:
                         if isinstance(part, dict) and isinstance(
@@ -562,6 +559,17 @@ def _invalid_merge(
             pending.extend(item)
     if valid in objects:
         return True
+    # A sibling read can force a key inside any of these merges.
+    for child in nested:
+        if _invalid_merge(
+            child,
+            at_root=at_root,
+            collections=collections,
+            together=together,
+            forbidden=blocked,
+            shared_reads=reads,
+        ):
+            return True
     # Descendant reads require keys in each ancestor operand. An operand
     # contributes a key only once, even when multiple paths require it.
     forced: dict[str, tuple[str, ...]] = {}

@@ -190,6 +190,7 @@
     }
   },
   "invalidComponents": [
+    {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"@path": "/s"}]}}, "y": {"@path": "/s/valid"}}]}}}]},
     {"id":"pick","component":"CheckBox","label":"Pick","value":{"@call":"omochiMergeObjects","args":{"objects":[]}}},
     {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]},
     {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"x":1},{"x":2}]}}}]}}}]},

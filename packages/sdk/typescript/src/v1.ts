@@ -236,20 +236,13 @@ function validateCheckCall(
     record(value) &&
     (value['@call'] === '@index' ||
       (catalog === BASIC_V1 &&
-        isNonConditionCall(
-          value['@call'],
-          value.args,
-          false,
-          undefined,
-          undefined,
-          hint,
-        )))
+        isNonConditionCall(value['@call'], value.args, { hint })))
   )
     throw new DeclarationError('invalid check condition return type');
   if (
     catalog === BASIC_V1 &&
     record(value) &&
-    isNonConditionCall(value['@call'], value.args, true)
+    isNonConditionCall(value['@call'], value.args, { atRoot: true })
   )
     scope.rejectsRootCheck = true;
 }
