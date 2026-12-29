@@ -27,6 +27,16 @@
       "patches": [["/profile/extra", "safe"]]
     },
     {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1,
+      "before": {"profile": {"rows": []}},
+      "viaRoot": {"key": "root", "component": "TextField", "props": {"label": "SKU", "value": {"path": "/profile/rows/2/sku"}}},
+      "error": "replacement would reset an input",
+      "unsafeVia": {"profile": {"rows": [null, {}, {"sku": "Tea"}]}},
+      "retry": {"profile": {"rows": [null, {"name": "Edited"}, {"sku": "Tea"}]}},
+      "patches": [["/profile/rows", [null, {"name": "Edited"}, {"sku": "Tea"}]]]
+    },
+    {
       "source": "localName",
       "loading": 1,
       "before": {"rows": [{"id": "A"}]},
@@ -1385,7 +1395,7 @@
   ],
   "views": {
     "unfilledName": {"root": {"key": "root", "component": "TextField", "props": {"label": "root", "value": {"path": "/rows/1/name"}}}, "afterRoot": {"key":"root","component":"Button","props":{"action":{"event":{"name":"save","context":{"input":{"path":"/rows"}}}}},"slots":[{"kind":"single","path":"/child","nodes":[{"key":"ok","component":"Text","props":{"text":"Save"}}]}]}},
-    "groupSku": {"root": {"key": "root", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/groups", "nodes": [{"key": "row", "component": "Column", "props": {}, "slots": [{"kind": "list", "path": "/children", "nodes": [{"key": "sku", "component": "TextField", "props": {"label": "sku", "value": {"path": "/rows/3/sku"}}}, {"key": "list", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/rows", "nodes": [{"key": "name", "component": "TextField", "props": {"label": "name", "value": {"path": "name"}}}]}]}]}]}]}]}},
+    "groupSku": {"root": {"key": "root", "component": "Column", "props": {}, "slots": [{"kind": "list", "path": "/children", "nodes": [{"key": "sku", "component": "TextField", "props": {"label": "sku", "value": {"path": "/rows/3/sku"}}}, {"key": "groups", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/groups", "nodes": [{"key": "list", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/rows", "nodes": [{"key": "name", "component": "TextField", "props": {"label": "name", "value": {"path": "name"}}}]}]}]}]}]}]}},
     "localName": {"root": {"key": "root", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/rows", "nodes": [{"key": "name", "component": "TextField", "props": {"label": "name", "value": {"path": "/$local/name"}}}]}]}},
     "externalLabel": {
       "root": {
