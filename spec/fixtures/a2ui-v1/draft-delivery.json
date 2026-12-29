@@ -30,11 +30,13 @@
       "source": "retain a direct input in the gap when a sparse append is confirmed",
       "loading": 1,
       "before": {"profile": {"rows": []}},
-      "viaRoot": {"key": "root", "component": "TextField", "props": {"label": "SKU", "value": {"path": "/profile/rows/2/sku"}}},
+      "viaRoot": "skuOnly",
       "error": "replacement would reset an input",
-      "unsafeVia": {"profile": {"rows": [null, {}, {"sku": "Tea"}]}},
-      "retry": {"profile": {"rows": [null, {"name": "Edited"}, {"sku": "Tea"}]}},
-      "patches": [["/profile/rows", [null, {"name": "Edited"}, {"sku": "Tea"}]]]
+      "unsafeVia": {"profile": {"rows": [null, {}, {"id": "T", "sku": "Tea"}]}},
+      "unsafeRoot": "skuOnly",
+      "unsafe": {"profile": {"rows": [null, null, {"sku": "Tea"}]}},
+      "retry": {"profile": {"rows": [null, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]}},
+      "patches": [["/profile/rows", [null, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]]]
     },
     {
       "source": "localName",
@@ -144,9 +146,9 @@
       "source": "wholeItems", "loading": 0,
       "before": { "profile": { "rows": [] } },
       "error": "replacement would reset an input",
-      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }] } },
-      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }] } },
-      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }]]]
+      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }] } },
+      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }] } },
+      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }]]]
     },
     {
       "source": "outsideGaps", "loading": 1,
@@ -447,7 +449,7 @@
             null,
             null,
             {
-              "sku": "Tea"
+              "sku": "Tea", "detail": {"name": "Tea"}
             }
           ]
         }
@@ -462,7 +464,7 @@
               }
             },
             {
-              "sku": "Tea"
+              "sku": "Tea", "detail": {"name": "Tea"}
             }
           ]
         }
@@ -478,7 +480,7 @@
               }
             },
             {
-              "sku": "Tea"
+              "sku": "Tea", "detail": {"name": "Tea"}
             }
           ]
         ]

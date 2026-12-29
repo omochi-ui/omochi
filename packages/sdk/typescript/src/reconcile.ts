@@ -464,21 +464,32 @@ function protectInputs(
     );
   };
   const parents = new Set<string>();
-  function protectOwners(path: string, source?: string) {
+  function protectOwners(path: string, source?: string, hidden = false) {
+    let retained = false;
     for (const chain of inputs.owners.get(path)?.values() ?? []) {
       const endpoint =
         source === undefined
           ? chain.length
           : chain.findIndex((owner) => owner.row === source);
       if (endpoint < 0) continue;
-      if (chain.some(rebound))
+      if (chain.some(rebound)) {
+        if (hidden) continue;
         throw new DeclarationError('replacement would rebind an input');
+      }
       // The addressed gap replaces the endpoint row. Keep outer owners.
-      for (const { row } of chain.slice(0, endpoint)) {
+      const outer = chain.slice(0, endpoint);
+      if (
+        hidden &&
+        outer.some(({ row }) => !sameRecord(inputs, row, previous.data, data))
+      )
+        continue;
+      retained = true;
+      for (const { row } of outer) {
         parents.add(row);
         for (const parent of ancestorsOf(row)) parents.add(parent);
       }
     }
+    return retained;
   }
   const candidates = new Set(inputs.paths);
   function include(row: string, field: string) {
@@ -556,11 +567,7 @@ function protectInputs(
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
-  pruneOwners(
-    inputs,
-    (owner) =>
-      rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
-  );
+
   // Only provisional outer rows are represented by an enclosing range.
   // A confirmed row can contain an independent sparse collection.
   function coveredByRange(path: string) {
@@ -590,7 +597,12 @@ function protectInputs(
   // A sibling read cannot confirm a sparse input. Only actual fields
   // and explicit vacant slots outside the read can close a gap.
   for (const [collection, fields] of inputs.ranges) {
-    if (submitsPath(reads, collection) || coveredByRange(collection)) continue;
+    if (
+      submitsPath(reads, collection) ||
+      coveredByRange(collection) ||
+      !sameRecord(inputs, collection, previous.data, data)
+    )
+      continue;
     const prior = lookup(previous.data, collection);
     const start = Array.isArray(prior) ? prior.length : 0;
     const after = lookup(data, collection);
@@ -598,7 +610,7 @@ function protectInputs(
       let first = start;
       const last = Math.max(...ends);
       if (readParents.has(collection) && Array.isArray(after)) {
-        while (first < Math.min(after.length, last)) {
+        while (first < Math.min(after.length, last + 1)) {
           const row = arrayItem(after, first);
           if (row !== null && lookup(row, suffix) === undefined) break;
           first++;
@@ -606,8 +618,10 @@ function protectInputs(
       }
       for (const end of ends) {
         const source = collection + '/' + end;
-        // A confirmed endpoint says nothing about its nested gaps.
-        let needed = first < end;
+        // The endpoint can change identity independently of earlier rows.
+        let needed =
+          first < end ||
+          (first === end && sameRecord(inputs, source, previous.data, data));
         if (!needed) {
           for (const [, field] of nestedGaps(
             source,
@@ -622,13 +636,17 @@ function protectInputs(
             }
           }
         }
-        if (!needed) continue;
+        if (!needed || !protectOwners(source + suffix, source, true)) continue;
         parents.add(collection);
         for (const parent of ancestorsOf(collection)) parents.add(parent);
-        protectOwners(source + suffix, source);
       }
     }
   }
+  pruneOwners(
+    inputs,
+    (owner) =>
+      rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
+  );
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {

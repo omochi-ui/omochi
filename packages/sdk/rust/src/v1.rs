@@ -275,7 +275,9 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
                 project_hints: true,
                 ..Default::default()
             };
-            scope.hinted_checks.push(expression(value, &mut projection, false));
+            scope
+                .hinted_checks
+                .push(expression(value, &mut projection, false));
         }
         return Ok(());
     }

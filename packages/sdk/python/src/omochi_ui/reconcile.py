@@ -476,7 +476,10 @@ def _protect_inputs(
             )
         )
 
-    def protect_owners(path: str, source: str | None = None) -> None:
+    def protect_owners(
+        path: str, source: str | None = None, *, hidden: bool = False
+    ) -> bool:
+        retained = False
         for chain in inputs.owners.get(path, ()):
             outer = chain
             if source is not None:
@@ -487,11 +490,20 @@ def _protect_inputs(
                     continue
                 outer = chain[:endpoint]
             if any(map(rebound, chain)):
+                if hidden:
+                    continue
                 raise DeclarationError("replacement would rebind an input")
+            if hidden and any(
+                not inputs.same_record(owner.row, previous.data, data)
+                for owner in outer
+            ):
+                continue
+            retained = True
             # The addressed gap replaces the endpoint row. Keep outer owners.
             for owner in outer:
                 parents.add(owner.row)
                 parents.update(_ancestors(owner.row))
+        return retained
 
     for endpoint_path, source in gap_sources:
         protect_owners(endpoint_path, source)
@@ -514,11 +526,6 @@ def _protect_inputs(
 
     for path in protected:
         protect(path)
-    inputs.prune_owners(
-        lambda owner: (
-            rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
-        )
-    )
 
     def covered_by_range(path: str) -> bool:
         # A range represents only its own relative template fields.
@@ -545,10 +552,14 @@ def _protect_inputs(
         return {i for i in range(start, min(end, len(rows))) if rows[i] is not None}
 
     # A read of a sibling cannot confirm a sparse input. Recheck surviving
-    # occurrences after pruning redirects. Explicit vacant slots outside
+    # occurrences before retiring endpoints. Explicit vacant slots outside
     # the read are holes, while an omitted field on a live row may be edited.
     for collection, fields in inputs.ranges.items():
-        if _submits_path(reads, collection) or covered_by_range(collection):
+        if (
+            _submits_path(reads, collection)
+            or covered_by_range(collection)
+            or not inputs.same_record(collection, previous.data, data)
+        ):
             continue
         prior = _lookup(previous.data, collection)
         start = len(prior) if isinstance(prior, (list, tuple)) else 0
@@ -557,24 +568,32 @@ def _protect_inputs(
             first = start
             last = max(ends)
             if collection in read_parents and isinstance(after, (list, tuple)):
-                while first < min(len(after), last) and (
+                while first < min(len(after), last + 1) and (
                     after[first] is None or _lookup(after[first], suffix) is not ...
                 ):
                     first += 1
             for end in ends:
                 source = f"{collection}/{end}"
-                # A confirmed endpoint says nothing about its nested gaps.
-                if first >= end and not any(
+                # The endpoint can change identity independently of earlier rows.
+                missing = first < end or (
+                    first == end and inputs.same_record(source, previous.data, data)
+                )
+                if not missing and not any(
                     _lookup(data, field) is ...
                     for _, field in _nested_gaps(
                         source, suffix, start, inputs.ranges, populated
                     )
                 ):
                     continue
-                parents.add(collection)
-                parents.update(_ancestors(collection))
-                protect_owners(source + suffix, source)
+                if protect_owners(source + suffix, source, hidden=True):
+                    parents.add(collection)
+                    parents.update(_ancestors(collection))
 
+    inputs.prune_owners(
+        lambda owner: (
+            rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
+        )
+    )
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.
     for path in inputs.paths - protected:
