@@ -42,12 +42,20 @@ impl Template {
         &self,
         defs: &HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
+        pending_rule: bool,
     ) -> bool {
-        (self.scope.is_empty() || model.and_then(|root| root.pointer(&self.scope)).is_some())
-            && defs
-                .get(&self.component)
-                .and_then(|def| def.fields["children"]["path"].as_str())
-                .is_some_and(|binding| absolute(&self.scope, binding) == self.path)
+        if !self.scope.is_empty() && model.and_then(|root| root.pointer(&self.scope)).is_none() {
+            return false;
+        }
+        // Static children retire the collection. A pending edit still
+        // needs its hidden field's rule until the template is rebound.
+        match defs
+            .get(&self.component)
+            .and_then(|def| def.fields["children"]["path"].as_str())
+        {
+            Some(binding) => absolute(&self.scope, binding) == self.path,
+            None => pending_rule,
+        }
     }
 }
 
@@ -194,7 +202,11 @@ impl Drafts {
         // A hidden inner list still depends on every enclosing template.
         // A static replacement no longer identifies a collection.
         collections.retain(|_, sources| {
-            sources.retain(|chain| chain.iter().all(|source| source.retained(defs, model)));
+            sources.retain(|chain| {
+                chain
+                    .iter()
+                    .all(|source| source.retained(defs, model, false))
+            });
             !sources.is_empty()
         });
         for chain in mounted {
@@ -256,7 +268,9 @@ impl Drafts {
             } = &binding;
             if self.rules.contains(&binding)
                 || !self.touches(path)
-                || !templates.iter().all(|owner| owner.retained(defs, model))
+                || !templates
+                    .iter()
+                    .all(|owner| owner.retained(defs, model, true))
                 || model.and_then(|root| root.pointer(scope)).is_none()
             {
                 continue;

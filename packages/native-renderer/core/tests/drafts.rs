@@ -751,6 +751,12 @@ fn external_edits_follow_the_owning_template_paths() {
         ))
         .unwrap();
     assert!(!panel.can_activate("main", "save"));
+    panel
+        .apply(&update(
+            json!({"id":"rows","component":"List","children":[]}),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
     panel.apply(&update(json!({"id":"rows","component":"List","children":{"path":"/other","componentId":"fields"}}))).unwrap();
     assert_eq!(
         panel.action("main", "save").unwrap()["action"]["context"]["input"],
