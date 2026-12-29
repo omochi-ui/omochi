@@ -431,7 +431,7 @@ impl<'a> Template<'a> {
 }
 
 // Match each sparse index against its original endpoint, but descend
-// only through prefixes the new screen actually reads.
+// only through selected prefixes, never a product of sparse indices.
 fn nested_gaps(
     source: &str,
     field: &str,
@@ -463,7 +463,7 @@ fn nested_gaps(
             continue;
         }
         let rows = rows.get_or_insert_with(|| {
-            requested(outer, start, end)
+            requested(outer, start, end + 1)
                 .into_iter()
                 .map(|i| format!("{outer}/{i}"))
                 .collect()
@@ -746,6 +746,15 @@ fn protect_inputs(
                         .all(|chain| chain.iter().any(|owner| owner.row == row))
             })
     };
+    let populated = |collection: &str, start: usize, end: usize| {
+        let rows = after
+            .pointer(collection)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        (start..end.min(rows.len()))
+            .filter(|&i| !rows[i].is_null())
+            .collect()
+    };
     // A sibling read cannot confirm a sparse input. Only actual fields
     // and explicit vacant slots outside the read can close a gap.
     for (collection, fields) in &inputs.ranges {
@@ -770,24 +779,34 @@ fn protect_inputs(
             {
                 first += 1;
             }
-            if first >= last {
-                continue;
-            }
-            parents.insert(collection.clone());
-            parents.extend(
-                collection
-                    .match_indices('/')
-                    .skip(1)
-                    .map(|(i, _)| collection[..i].to_owned()),
-            );
-            for end in ends.range(first + 1..) {
+            for &end in ends {
                 let source = format!("{collection}/{end}");
-                protect_owners(
-                    &inputs,
-                    &mut parents,
-                    &format!("{source}{suffix}"),
-                    Some(&source),
-                )?;
+                let field = format!("{source}{suffix}");
+                // A confirmed endpoint says nothing about its nested gaps.
+                let mut needed = first < end;
+                if !needed {
+                    nested_gaps(
+                        &source,
+                        &field,
+                        start,
+                        &inputs.ranges,
+                        populated,
+                        |_, path| {
+                            needed |= after.pointer(&path).is_none();
+                        },
+                    );
+                }
+                if !needed {
+                    continue;
+                }
+                parents.insert(collection.clone());
+                parents.extend(
+                    collection
+                        .match_indices('/')
+                        .skip(1)
+                        .map(|(i, _)| collection[..i].to_owned()),
+                );
+                protect_owners(&inputs, &mut parents, &field, Some(&source))?;
             }
         }
     }
