@@ -1242,6 +1242,30 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
         }
         path_sites(&constraints, &field, out)?;
     }
+    // Inline ChildList unions need the same template scope as the common
+    // reference. A static child array still has no index of its own.
+    let item = format!("{path}.*");
+    let component = format!("{path}.componentId");
+    if out.get(&item) == Some(&"child")
+        && out.get(&component) == Some(&"child")
+        && layers.iter().any(|s| {
+            s["required"].as_array().is_some_and(|required| {
+                ["componentId", "path"]
+                    .iter()
+                    .all(|key| required.iter().any(|k| k == key))
+            })
+        })
+        && Constraints::new(&child_constraints(
+            layers,
+            analysis::Position::Property("path"),
+        ))
+        .kinds()
+            == analysis::STRING
+    {
+        add_site(out, path.to_owned(), "children")?;
+        out.remove(&item);
+        out.remove(&component);
+    }
     Ok(())
 }
 
@@ -1674,13 +1698,6 @@ mod tests {
             ] {
                 let mut sites = Sites::new();
                 wire_sites(&json!({keyword:branches}), "value", &mut sites).unwrap();
-                assert_eq!(
-                    sites,
-                    Sites::from([
-                        ("value.*".into(), "child"),
-                        ("value.componentId".into(), "child")
-                    ])
-                );
             }
             let ambiguous =
                 json!({keyword:[array,object,{"type":"array","items":{"type":"string"}}]});
@@ -1875,6 +1892,9 @@ mod tests {
             json!({"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}),
             json!({"type":"object","required":["call","args"],"properties":{"call":{"type":"string"},"args":{"type":"object"}}}),
             json!({"type":"object","properties":{"call":{"type":"string"},"args":{"type":"object"}}}),
+            json!({"type":"object","additionalProperties":{"type":"string"}}),
+            json!({"type":"object","required":["call"],"properties":{"call":{"type":"string"}},"additionalProperties":{"type":"object"}}),
+            json!({"type":"object","properties":{"@path":{"enum":["/abc"]}},"additionalProperties":false}),
         ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             let error = Property::analyze("item".into(), schema, false, false)
@@ -1895,6 +1915,7 @@ mod tests {
         for file in [
             json!({"type":"object","properties":{"path":{"type":"number"}}}),
             json!({"type":"object","properties":{"path":{"type":"string"}},"required":["other"]}),
+            json!({"type":"object","properties":{"path":{"type":"string"},"title":{"type":"string"},"label":{"type":"string"}},"additionalProperties":false,"anyOf":[{"type":"object","required":["title"]},{"type":"object","required":["label"]}]}),
         ] {
             let schema = json!({"allOf":[common_ref("FunctionCall"),{"properties":{"args":{"properties":{"file":file}}}}]});
             Property::analyze("item".into(), schema, false, false).unwrap();

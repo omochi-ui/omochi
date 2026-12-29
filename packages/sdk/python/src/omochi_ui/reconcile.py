@@ -66,12 +66,19 @@ class _InputHistory:
     def same_record(
         self, path: str, before: dict[str, Any], after: dict[str, Any]
     ) -> bool:
-        if _lookup(before, path) is not ... and _lookup(after, path) is ...:
-            return False
-        return all(
-            self.same_identity(key, _lookup(before, key), _lookup(after, key))
-            for key in _ancestors(path) | {"", path}
-        )
+        for key in _ancestors(path) | {"", path}:
+            old, new = _lookup(before, key), _lookup(after, key)
+            if old is not ... and new is ...:
+                parent = key.rpartition("/")[0]
+                if (
+                    key == path
+                    or parent in self.collections
+                    or isinstance(_lookup(before, parent), list)
+                ):
+                    return False
+            if not self.same_identity(key, old, new):
+                return False
+        return True
 
     def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
@@ -348,6 +355,7 @@ def _protect_inputs(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
+    resets: set[str],
 ) -> _InputProtection:
     inputs = _InputHistory(
         ranges=deepcopy(previous.inputs.ranges),
@@ -375,6 +383,8 @@ def _protect_inputs(
     )
     inputs.paths = previous.inputs.paths | paths
     inputs.rows = previous.inputs.rows | rows
+    if resets:
+        _retire_writes(inputs, resets)
     inherited = {
         p
         for p in inputs.rows
@@ -503,13 +513,22 @@ def _protect_inputs(
     )
 
     def covered_by_range(path: str) -> bool:
-        # A confirmed outer row can contain its own sparse collection.
-        return any(
-            row in inputs.rows
-            and (position := _array_row(row)) is not None
-            and position[0] in inputs.ranges
-            for row in _ancestors(path) | {path}
-        )
+        # A range represents only its own relative template fields.
+        for row in _ancestors(path) | {path}:
+            if row not in inputs.rows or (position := _array_row(row)) is None:
+                continue
+            collection, index = position
+            if collection not in inputs.ranges:
+                continue
+            if path not in inputs.owners or (
+                index in inputs.ranges[collection].get(path[len(row) :], ())
+                and all(
+                    any(o.row == row for o in chain)
+                    for chain in inputs.owners.get(path, ())
+                )
+            ):
+                return True
+        return False
 
     # A screen without a read of the sparse list cannot narrow the set of
     # possible gap edits. Keep its container until the last owner expires.
@@ -533,6 +552,17 @@ def _protect_inputs(
     return _InputProtection(parents, inputs)
 
 
+def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
+    for paths in (inputs.paths, inputs.rows, inputs.ranges):
+        for path in list(paths):
+            if _submits_path(writes, path):
+                if isinstance(paths, dict):
+                    del paths[path]
+                else:
+                    paths.remove(path)
+    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
+
+
 def _finish_inputs(
     inputs: _InputHistory, changes: list[tuple[str, bool, Any]], before: dict[str, Any]
 ) -> None:
@@ -545,14 +575,7 @@ def _finish_inputs(
             if not inputs.same_identity(parent, _lookup(before, parent), {"id": value}):
                 writes.add(parent)
     count = size = 0
-    for paths in (inputs.paths, inputs.rows, inputs.ranges):
-        for path in list(paths):
-            if _submits_path(writes, path):
-                if isinstance(paths, dict):
-                    del paths[path]
-                else:
-                    paths.remove(path)
-    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
+    _retire_writes(inputs, writes)
     for paths in (inputs.paths, inputs.rows, inputs.ranges, inputs.collections):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
@@ -651,6 +674,8 @@ class Reconciler:
         # Validate before equality comparisons: Decimal("1") == 1 in Python.
         try:
             data = _clone(declaration.data, 3, finite=True)
+            for local in declaration.locals.values():
+                _clone(local["initial"], 5, finite=True)
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
@@ -696,14 +721,7 @@ class Reconciler:
             ]
             if changed:
                 messages.append(wire.components(changed))
-            protection = _protect_inputs(previous, components, scopes, data)
-            protected = protection.parents
-            changes = _data_diff(previous.data, data, protection)
-            _finish_inputs(protection.inputs, changes, previous.data)
-            for path, has_value, value in changes:
-                if path in protected:
-                    raise DeclarationError("replacement would reset an input")
-                messages.append(wire.data(path, has_value, value))
+            local_updates = []
             resets: set[str] = set()
             for key in sorted(previous.locals.keys() | declaration.locals.keys()):
                 before = previous.locals.get(key)
@@ -714,16 +732,23 @@ class Reconciler:
                     or ("resetKey" in before) != ("resetKey" in after)
                     or not _json_equal(before.get("resetKey"), after.get("resetKey"))
                 ):
-                    messages.append(wire.data(path, True, deepcopy(after["initial"])))
+                    local_updates.append(
+                        wire.data(path, True, deepcopy(after["initial"]))
+                    )
                 elif after is None:
-                    messages.append(wire.data(path, False, None))
+                    local_updates.append(wire.data(path, False, None))
                 else:
                     continue
                 resets.add(path)
-            if resets:
-                protection.inputs.prune_owners(
-                    lambda owner: _submits_path(resets, owner.row)
-                )
+            protection = _protect_inputs(previous, components, scopes, data, resets)
+            protected = protection.parents
+            changes = _data_diff(previous.data, data, protection)
+            _finish_inputs(protection.inputs, changes, previous.data)
+            for path, has_value, value in changes:
+                if path in protected:
+                    raise DeclarationError("replacement would reset an input")
+                messages.append(wire.data(path, has_value, value))
+            messages.extend(local_updates)
 
         self._surfaces[surface_id] = SurfaceSnapshot(
             catalog_id=declaration.catalog_id,
@@ -748,9 +773,11 @@ class Reconciler:
         node = surface.components.get(source)
         if node is None:
             return False
-        if surface.catalog_id == STANDARD_CATALOG and node["component"] == "Button":
-            return bool(node["action"].get("event", {}).get("name") == event_name)
-        return True
+        if surface.catalog_id != STANDARD_CATALOG:
+            return True
+        return node["component"] == "Button" and bool(
+            node["action"].get("event", {}).get("name") == event_name
+        )
 
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:

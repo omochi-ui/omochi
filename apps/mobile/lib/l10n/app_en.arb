@@ -2,6 +2,7 @@
   "@@locale": "en",
   "expansionExceeded": "This screen has too many items to display. It will reopen when the number of items decreases.",
   "linkUnavailable": "This link cannot be opened.",
+  "correctSlider": "{value} is out of range. Use {limit}",
   "reviewDraft": "Reconnected. Input values were reset. Review before sending.",
   "waitingForForm": "Waiting for the form and its values…",
   "discardDraft": "Discard edits",

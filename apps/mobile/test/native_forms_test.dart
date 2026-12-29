@@ -27,6 +27,17 @@ Json _create(List<Json> components, {Json data = const {}}) => {
   },
 };
 
+// Two rows at every level would exceed the 10,000-node limit.
+List<Json> _layers(String Function(int) path) => [
+  for (var i = 0; i < 13; i++)
+    {
+      'id': 'layer$i',
+      'component': 'Column',
+      'children': {'componentId': 'layer${i + 1}', 'path': path(i)},
+    },
+  textComponent('layer13', 'Selected'),
+];
+
 Future<void> _mount(WidgetTester tester, HubSession hub) async {
   expect(hub.error, isNull);
   await tester.pumpWidget(
@@ -1947,7 +1958,7 @@ void main() {
           {
             'id': 'root',
             'component': 'Column',
-            'children': ['picker', 'level0'],
+            'children': ['picker', 'layer0'],
           },
           {
             'id': 'picker',
@@ -1959,14 +1970,7 @@ void main() {
             ],
             'value': {'@path': '/picks'},
           },
-          // One selection renders a short chain. Two would exceed 10,000.
-          for (var i = 0; i < 13; i++)
-            {
-              'id': 'level$i',
-              'component': 'Column',
-              'children': {'componentId': 'level${i + 1}', 'path': '/picks'},
-            },
-          {'id': 'level13', 'component': 'Text', 'text': 'Selected'},
+          ..._layers((_) => '/picks'),
         ],
         data: {
           'picks': ['a'],
@@ -2309,16 +2313,7 @@ void main() {
                   'component': 'Column',
                   'children': {'componentId': 'layer0', 'path': '/groups'},
                 },
-                for (var i = 0; i < 13; i++)
-                  {
-                    'id': 'layer$i',
-                    'component': 'Column',
-                    'children': {
-                      'componentId': 'layer${i + 1}',
-                      'path': '/picks',
-                    },
-                  },
-                {'id': 'layer13', 'component': 'Text', 'text': 'Selected'},
+                ..._layers((_) => '/picks'),
               ],
 
               {
@@ -2913,18 +2908,42 @@ void _ownershipTests() {
     control(0, {'component': 'Slider', 'min': 0, 'max': 100});
     component('save')['action']['event']['context']['input'] = {'@path': '/'};
     await mount(tester);
-    modern.Slider slider() => tester.widget(find.byType(modern.Slider));
-    slider().onChanged!(80);
+    final slider = find.byType(modern.Slider);
+    Future<void> tapMax() =>
+        tester.tapAt(tester.getRect(slider).centerRight - const Offset(1, 0));
+    await tapMax();
     await tester.pumpAndSettle();
     replace({...component('field'), 'max': 50});
     await onlyCancel(tester);
     update('/selection', 80);
     await onlyCancel(tester);
-    expect(slider().value, 50);
-    slider().onChanged!(40);
+    expect(tester.widget<modern.Slider>(slider).value, 50);
+    expect(find.text('80 is out of range. Use 50'), findsOneWidget);
+    await tapMax();
     await tester.pumpAndSettle();
     await save(tester);
-    expect(saved()['input']['selection'], 40);
+    expect(saved()['input']['selection'], 50);
+    expect(find.textContaining('out of range'), findsNothing);
+  });
+
+  testWidgets('an empty map key cannot register a slider on its parent', (
+    tester,
+  ) async {
+    data['orders'] = {'ja': 20, '': 0};
+    component('root')['children']['componentId'] = 'row';
+    component('field').addAll({
+      'component': 'Slider',
+      'value': {'@path': '.'},
+      'min': 0,
+      'max': 100,
+    });
+    component('save')['action']['event']['context'] = {
+      'input': {'@path': '/orders/ja'},
+    };
+    await mount(tester);
+    expect(find.byType(modern.Slider), findsOneWidget);
+    await save(tester);
+    expect(saved()['input'], 20);
   });
 
   testWidgets('a hidden constraint applies until the editor is rebound', (
@@ -2957,6 +2976,67 @@ void _ownershipTests() {
     await save(tester);
     expect(saved()['input'], 80);
   });
+
+  test(
+    'dropping a restored selection can make another exceed the node budget',
+    () {
+      const first = '2026-01-01';
+      const last = '2026-01-02';
+      final fields = <Json>[
+        {
+          'id': 'root',
+          'component': 'Column',
+          'children': ['memo', 'a', 'b', 'date', 'layer0'],
+        },
+        {...component('field'), 'id': 'memo'},
+        for (final id in ['a', 'b'])
+          {
+            'id': id,
+            'component': 'ChoicePicker',
+            'variant': 'multipleSelection',
+            'value': {'@path': '/$id'},
+            'options': [
+              for (final day in [first, last]) {'value': day, 'label': day},
+            ],
+          },
+        {
+          'id': 'date',
+          'component': 'DateTimeInput',
+          'enableDate': true,
+          'value': {'@path': '/a/0'},
+          'max': {'@path': '/limit'},
+        },
+        ..._layers((i) => i.isEven ? '/a' : '/b'),
+      ];
+      data.addAll({
+        'a': [first, last],
+        'b': [first],
+        'limit': last,
+      });
+      client.onMessage(_create(fields, data: data));
+      final surface = hub.contextForSurface(counterId);
+      final drafts = FormDrafts();
+      void write(String id, String path, Object value) => drafts.edit(
+        counterId,
+        surface,
+        surface.componentsModel.get(id)!,
+        path,
+        '/',
+        value,
+      );
+      write('a', '/a', [last]);
+      write('b', '/b', [first, last]);
+      write('memo', '/selection', 'unsaved');
+      drafts.retract(counterId, surface);
+      surface.dataModel.set('/', {...data, 'limit': first});
+      expect(drafts.canRestore(counterId, surface), isTrue);
+      expect(drafts.skipped(counterId, surface), ['/a', '/b']);
+      drafts.decide(counterId, surface, restore: true);
+      expect(surface.dataModel.get('/selection'), 'unsaved');
+      expect(surface.dataModel.get('/a'), [first, last]);
+      expect(surface.dataModel.get('/b'), [first]);
+    },
+  );
 
   testWidgets('a choice is checked as a whole after an item edit', (
     tester,
@@ -3007,17 +3087,36 @@ void _ownershipTests() {
     await tester.pumpAndSettle();
     await save(tester);
     expect(saved()['input'], ['a', 'c']);
+    client.scope!.actions.clear();
+    replace({
+      ...component('field'),
+      'variant': 'mutuallyExclusive',
+      'options': options('c').take(1).toList(),
+    });
+    await onlyCancel(tester);
+    await tester.tap(find.text('a'));
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(saved()['input'], ['a']);
   });
 
-  for (final (outside, hidden, hideFirst) in [
-    (false, false, false),
-    (true, false, false),
-    (true, true, false),
-    (true, true, true),
+  for (final scenario in [
+    'row',
+    'outside',
+    'hide',
+    'hide first',
+    'hide both',
+    'rebind',
   ]) {
     testWidgets(
-      'an id row is independent of other map keys (outside=$outside, hidden=$hidden, hideFirst=$hideFirst)',
+      'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
+        final outside = scenario != 'row';
+        final hidden = scenario.startsWith('hide');
+        final hideFirst =
+            scenario == 'hide first' ||
+            scenario == 'hide both' ||
+            scenario == 'rebind';
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           component('root').addAll({
@@ -3043,6 +3142,20 @@ void _ownershipTests() {
         await mount(tester);
         if (!outside) await edit(tester, index: 1, value: 'temporary');
         if (!hideFirst) await edit(tester, value: '名前');
+        if (scenario == 'hide both') {
+          replace({
+            ...component('root'),
+            'children': ['save'],
+          });
+          update('/progress', 1);
+          await tester.pumpAndSettle();
+        }
+        if (scenario == 'rebind') {
+          replace({
+            ...component('inner'),
+            'children': {'path': '/other', 'componentId': 'text'},
+          });
+        }
         if (hidden) {
           replace({
             ...component('root'),
@@ -3056,7 +3169,10 @@ void _ownershipTests() {
         update('/orders/id', 'B');
         await tester.pumpAndSettle();
         await save(tester);
-        expect(saved()['input'], {'ja': '名前', 'id': 'B'});
+        expect(saved()['input'], {
+          'ja': scenario == 'rebind' ? '氏名' : '名前',
+          'id': 'B',
+        });
         if (hidden) {
           client.scope!.actions.clear();
           await edit(tester, value: 'お名前');
@@ -3068,6 +3184,72 @@ void _ownershipTests() {
       },
     );
   }
+
+  for (final (change, id, note) in [
+    ('replacement', 'B', 'new'),
+    ('reused ID', 'A', 'old'),
+    ('same value', 'B', 'old'),
+    ('unrelated', 'A', 'old!!'),
+  ]) {
+    testWidgets('check row ownership before the next frame ($change)', (
+      tester,
+    ) async {
+      data['orders'][0]['note'] = 'old';
+      component('root')['children']['componentId'] = 'row';
+      component('field')['value'] = {'@path': 'note'};
+      component('save')['action']['event']['context'] = {
+        'input': {'@path': '.'},
+      };
+      await mount(tester);
+      await tester.showKeyboard(find.byType(modern.TextField));
+      if (change == 'unrelated') {
+        update('/progress', 1);
+      } else {
+        update('/orders/0', {'id': id, 'note': note});
+      }
+      tester.testTextInput.enterText('old!');
+      tester.testTextInput.enterText('old!!');
+      await tester.pumpAndSettle();
+      expect(displayed(tester), note);
+      await save(tester);
+      expect(saved()['input'], {'id': id, 'note': note});
+      await edit(tester, value: 'fresh');
+      expect(displayed(tester), 'fresh');
+    });
+  }
+
+  testWidgets(
+    'a standalone edit needs an unchanged confirmed map row on reconnect',
+    (tester) async {
+      control('', {
+        'value': {'@path': '/orders/a/note'},
+      });
+      data['orders'] = {
+        'a': {'id': 7, 'name': 'A', 'note': ''},
+      };
+      component('root')['children'] = ['inner', 'field', 'save'];
+      component('inner')['children'] = {
+        'path': '/orders',
+        'componentId': 'label',
+      };
+      await mount(tester);
+      await edit(tester);
+      await tester.pumpWidget(const SizedBox());
+      client.onRetract(channelOf(counterId));
+      client.scope = TestScope('second');
+      data['orders']['a']['name'] = 'B';
+      client.onMessage(_create(components, data: data));
+      expect(hub.canRestore(counterId), isFalse);
+      expect(hub.skippedDrafts(counterId), ['/orders/a/note']);
+      update('/orders/a/name', 'A');
+      expect(hub.canRestore(counterId), isTrue);
+      hub.reviewInput(counterId, restore: true);
+      expect(
+        hub.contextForSurface(counterId).dataModel.get('/orders/a/note'),
+        'for A',
+      );
+    },
+  );
 
   for (final example in (fixture['cases'] as List).cast<Json>()) {
     testWidgets('nested ${example['name']}', (tester) async {

@@ -367,8 +367,8 @@ test('1.0 App preserves version across startup, rejects cross-version actions an
   assert.equal(state.temperature, 75);
 });
 
-for (const replace of [false, true])
-  test(`a queued click on a ${replace ? 'reassigned' : 'removed'} button is stale only in the receive loop`, async () => {
+for (const replace of ['removed', 'reassigned', 'text'])
+  test(`a queued click is stale only in the receive loop (replacement: ${replace})`, async () => {
     const state = { calls: [] as string[] };
     const app = new App(state, undefined, undefined, '1.0');
     const hit = app.action('hit', schema.string(), async (input, context) => {
@@ -384,11 +384,14 @@ for (const replace of [false, true])
         ui.text('Ready', { key: 'title' });
         if (id === 'sibling' || !state.calls.length)
           ui.button('Hit', hit.call(id), { key: 'go' });
-        else if (replace) ui.button('Cancel', cancel.call(id), { key: 'go' });
+        else if (replace === 'text') ui.text('Done', { key: 'go' });
+        else if (replace === 'reassigned')
+          ui.button('Cancel', cancel.call(id), { key: 'go' });
       });
     const [main, sibling] = readV1('basic').queuedClicks;
     const runtime = app.build();
-    await runtime.start(messagesTransport([main, main, sibling]));
+    const unknown = { ...main, action: { ...main.action, name: 'unknown' } };
+    await runtime.start(messagesTransport([unknown, main, main, sibling]));
     assert.deepEqual(state.calls, ['main', 'sibling']);
     await assert.rejects(runtime.handle(main), ProtocolError);
   });

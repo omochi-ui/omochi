@@ -25,6 +25,7 @@ import 'map_template.dart';
 import 'modal.dart';
 import 'platform_media.dart';
 import 'row.dart';
+import 'slider.dart';
 import 'surface_interaction.dart';
 
 List<CatalogImplementation> nativeCatalogs(
@@ -265,7 +266,11 @@ List<CatalogImplementation> nativeCatalogs(
                 }
               }
               props = guardFormBinding(node, props, onEdit);
-              final clock = component.name == 'DateTimeInput';
+              final input = switch (component.name) {
+                'DateTimeInput' => WallTimeInput(props, node),
+                'Slider' => outOfRangeSlider(context, props, node),
+                _ => null,
+              };
               final custom = overrides[component.name];
               final body = custom != null
                   ? custom(context, node, props, buildChild)
@@ -276,14 +281,9 @@ List<CatalogImplementation> nativeCatalogs(
                       ],
                       child: modern.Material(
                         type: modern.MaterialType.transparency,
-                        child: clock
-                            ? WallTimeInput(props, node)
-                            : component.builder(
-                                context,
-                                node,
-                                props,
-                                buildChild,
-                              ),
+                        child:
+                            input ??
+                            component.builder(context, node, props, buildChild),
                       ),
                     );
               // Guard each child of a layout independently so a player can

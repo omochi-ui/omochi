@@ -45,8 +45,15 @@ String? _editorPath(String type, String base, Map props) =>
 
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
-  final collections = <String>{};
-  final targets = <String>{};
+  final templates = <String, ({String path, Set<String> resolved})>{};
+  late final collections = {
+    for (final template in templates.values) ...template.resolved,
+  };
+
+  void collection(String id, String path, String resolved) {
+    final template = templates[id] ??= (path: path, resolved: <String>{});
+    template.resolved.add(resolved);
+  }
 
   // A confirmation screen may hide any subset of the editors. Keep
   // constraints from earlier projections only while the edit survives.
@@ -61,16 +68,12 @@ class _Bindings {
       final pending = edits.toSet();
       if (edited != null) pending.remove(edited);
       final ancestors = <String>{};
-      void includeAncestors(Iterable<String> paths) {
-        for (var path in paths) {
-          while (path.isNotEmpty) {
-            path = path.substring(0, path.lastIndexOf('/'));
-            if (!ancestors.add(path)) break;
-          }
+      for (var path in pending) {
+        while (path.isNotEmpty) {
+          path = path.substring(0, path.lastIndexOf('/'));
+          if (!ancestors.add(path)) break;
         }
       }
-
-      includeAncestors(pending);
       bool touches(String path) =>
           ancestors.contains(path) || invalidatesDraft(pending, path);
       for (final entry in previous.editors.entries) {
@@ -85,10 +88,17 @@ class _Bindings {
           }
         }
       }
-      // A standalone editor still addresses a map key when the list
-      // disappears before the first edit, or between two edits.
-      includeAncestors(targets);
-      collections.addAll(previous.collections.where(touches));
+      // A hidden template still describes a collection, even on a screen
+      // without inputs. A new path replaces only that template's references.
+      for (final entry in previous.templates.entries) {
+        if (templates.containsKey(entry.key)) continue;
+        final children = surface.componentsModel
+            .get(entry.key)
+            ?.properties['children'];
+        if (children is Map && children['path'] == entry.value.path) {
+          templates[entry.key] = entry.value;
+        }
+      }
     }
     _bindings[model] = this;
   }
@@ -137,6 +147,7 @@ DraftBinding draftBinding(
     var prefix = '';
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);
+      final collection = parent is List || collections.contains(prefix);
       prefix = '$prefix/$segment';
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
@@ -147,13 +158,13 @@ DraftBinding draftBinding(
       if (template && !model.hasPath(prefix)) {
         return (rows: null, present: present);
       }
-      if (parent is! List && !template && key == null) {
+      if (!collection && !template && key == null) {
         continue;
       }
       // A scalar is the entire row. Rolling back an edit from another
       // list can replace it without a server write to this collection.
       final snapshot =
-          (parent is List || template) &&
+          (collection || template) &&
           (snapshots != null || row is! Map && row is! List);
       if (size > 32768) continue;
       final shared = snapshot ? snapshots : null;
@@ -187,9 +198,6 @@ class FormDrafts {
   }) {
     final bindings = _Bindings();
     void visit(String id, String type, String base, Map props) {
-      if (_target(props['value'], base) case final path?) {
-        bindings.targets.add(path);
-      }
       final target = _editorPath(type, base, props);
       if (target != null) {
         (bindings.editors[target] ??= {}).add((component: id, base: base));
@@ -201,7 +209,7 @@ class FormDrafts {
       components: components,
       data: data,
       onInput: visit,
-      onCollection: bindings.collections.add,
+      onCollection: bindings.collection,
     );
     return bindings;
   }
@@ -464,7 +472,6 @@ class FormDrafts {
     if (draft == null || draft.form == null || draft.form != _form(surface)) {
       return (fields: {}, bindings: _Bindings());
     }
-    Object? model = surface.dataModel.get('/');
     final result = <String, DraftChange>{};
     var bindings = _Bindings();
     final snapshots = <String, DraftRow>{};
@@ -494,23 +501,26 @@ class FormDrafts {
           continue;
         }
       }
-      // New surrounding data can make a previously safe edit over-expand.
-      try {
-        final candidate = patchedModel(model, {
-          'path': entry.key,
-          'value': change.value,
-        });
-        bindings = _index(surface, data: candidate);
-        model = candidate;
-        result[entry.key] = change;
-      } on FormatException {
-        continue;
-      }
+      result[entry.key] = change;
     }
-    // A bound can itself be a restored input. Check the complete model
-    // and recheck dependencies after dropping a field. Each pass removes
-    // at least one of the (at most 32) edits or finishes.
+    // Dropping an edit can grow a collection. Replay from the server on
+    // every pass so each remaining edit must still fit the expansion budget.
+    // Each pass removes at least one of the (at most 32) edits or finishes.
     while (result.isNotEmpty) {
+      Object? model = surface.dataModel.get('/');
+      result.removeWhere((path, change) {
+        try {
+          final candidate = patchedModel(model, {
+            'path': path,
+            'value': change.value,
+          });
+          bindings = _index(surface, data: candidate);
+          model = candidate;
+          return false;
+        } on FormatException {
+          return true;
+        }
+      });
       final rejected = <String>{
         for (final entry in result.entries)
           if (!entry.value.dependencies.values.every(result.containsKey))
@@ -532,13 +542,6 @@ class FormDrafts {
       if (rejected.isEmpty) break;
       for (final path in rejected) {
         result.remove(path);
-        model = patchedModel(model, {
-          'path': path,
-          'value': draft.edits[path]!.original,
-        }, preserveNull: true);
-      }
-      if (result.isNotEmpty) {
-        bindings = _index(surface, data: model);
       }
     }
     return (fields: result, bindings: bindings);

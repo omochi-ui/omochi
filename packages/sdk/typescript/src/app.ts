@@ -236,9 +236,6 @@ export class Runtime<
     source?: ActionSource,
     received = false,
   ): Promise<A2UIMessage[]> {
-    const action = this.actions.get(name);
-    if (!action)
-      throw new ProtocolError(`unknown action: ${JSON.stringify(name)}`);
     return this.enqueue(async () => {
       if (source) {
         const { surfaceId, sourceComponentId } = source;
@@ -262,6 +259,9 @@ export class Runtime<
           throw new ProtocolError('unknown action source');
         }
       }
+      const action = this.actions.get(name);
+      if (!action)
+        throw new ProtocolError(`unknown action: ${JSON.stringify(name)}`);
       const messages: A2UIMessage[] = [];
       let updates: Promise<void> = Promise.resolve();
       let active = true;

@@ -316,10 +316,10 @@ class WireTests(unittest.TestCase):
         text = call("formatString", "hi")
         valid = call("not", call("required", text))
         render(True, valid)
+        render(text, call("not", text))
+        render(True, {**call("customValidator", "ok"), "returnType": "boolean"})
         with self.assertRaises(DeclarationError):
-            render(True, call("not", text))
-        with self.assertRaises(DeclarationError):
-            render(text, valid)
+            render(True, text)
         merge = {"call": "omochiMergeObjects", "args": {"objects": []}}
         render(True, call("required", merge))
         for value, condition in [(merge, valid), (True, call("not", merge))]:
@@ -710,8 +710,15 @@ class WireTests(unittest.TestCase):
 
         with self.assertRaises(DeclarationError):
             render([float("inf")], 0)
+        d.data = {"x": 0}
         for m in render(1, 0):
             snapshot.apply(m)
+        d.data["x"] = 1
+        with self.assertRaises(DeclarationError):
+            render(float("nan"), 0)
+        (patch,) = render(2, 0)
+        self.assertEqual(patch["updateDataModel"]["path"], "/x")
+        snapshot.apply(patch)
         replay = snapshot.messages()
         for initial in (
             float("inf"),
@@ -966,7 +973,11 @@ class WireTests(unittest.TestCase):
                 r = Reconciler(version="1.0")
                 source = sources[c["source"]]
                 previous = Declaration(
-                    "main", BASIC_CATALOG.id, node(source["root"]), c["before"]
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(source["root"]),
+                    c["before"],
+                    locals=c.get("locals", {}),
                 )
                 r.render(previous)
                 for i in range(c["loading"]):
@@ -976,6 +987,7 @@ class WireTests(unittest.TestCase):
                         if "viaRoot" in c
                         else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
+                        locals=c.get("viaLocals", previous.locals),
                     )
                     if "unsafeVia" in c:
                         reject(r, replace(loading, data=c["unsafeVia"]), c["error"])

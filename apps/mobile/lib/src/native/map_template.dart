@@ -2,6 +2,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 
 import '../draft_state.dart';
+import '../form_drafts.dart';
 import '../surface_update.dart';
 
 typedef LayoutNode = core.ComponentNode<ComponentImplementation>;
@@ -37,18 +38,59 @@ List<DraftOwner> draftOwners(core.DataContext context) {
 typedef FormEdit = void Function(LayoutNode node, String path, Object? value);
 typedef FormRead = bool Function(LayoutNode node, String path);
 
+final _bindingWatches = Expando<void Function()>();
+
 ComponentProps guardFormBinding(
   LayoutNode node,
   ComponentProps props,
   FormEdit onEdit,
 ) {
+  final previous = _bindingWatches[node];
+  previous?.call();
   final binding = props.writable('value');
   if (binding == null) return props;
   final context = node.context!;
   final path = context.dataContext.resolvePath(binding.path);
+  final model = context.surface.dataModel;
+  final owners = draftOwners(context.dataContext);
+  DraftBinding capture() =>
+      draftBinding(model, node.dataPath, path, owners: owners);
+  final initial = capture();
+  // A replacement can reuse both the row ID and the displayed value.
+  // Observe each accepted patch until this binding is rendered again.
+  final watched = {canonicalPointer(path), ...?initial.rows?.keys};
+  var stale = false;
+  if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
+  _bindingWatches[node] = watchDraftVersion(model, owners, (invalidated) {
+    if (invalidated.isNotEmpty &&
+        watched.any((key) => invalidatesDraft(invalidated, key))) {
+      stale = true;
+    }
+  });
+  var version = draftVersion(model);
+  var expected = binding.value;
+  final single =
+      node.type == 'ChoicePicker' &&
+      props.string('variant') != 'multipleSelection';
+  final display = single && expected is List && expected.length > 1
+      ? const <String>[]
+      : expected;
   return ComponentProps({
     ...props,
-    'value': core.WritableBinding<Object?>(binding.value, (value) {
+    'value': core.WritableBinding<Object?>(display, (value) {
+      // A platform edit can arrive after a patch but before the next frame.
+      if (stale || node.disposed || context.surface.isDisposed) return;
+      if (draftVersion(model) != version) {
+        final target = context.surface.componentsModel
+            .get(node.componentId)
+            ?.properties['value'];
+        if (target is! Map ||
+            target['@path'] != binding.path ||
+            !sameValue(model.get(path), expected) ||
+            !sameDraftRows(initial.rows, capture().rows)) {
+          return;
+        }
+      }
       try {
         // The catalog toggles from the original list, including options
         // removed by an update. Keep only choices still shown in this row.
@@ -57,6 +99,9 @@ ComponentProps guardFormBinding(
           value = value.where(available.contains).toList();
         }
         onEdit(node, path, value);
+        // More than one keystroke can belong to the same frame.
+        version = draftVersion(model);
+        expected = value;
       } on FormatException catch (error) {
         // Use the same error path as a rejected DataModel.set.
         throw core.A2uiDataError(error.message, path: path);

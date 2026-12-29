@@ -35,6 +35,13 @@ struct InputHistory {
 }
 
 impl InputHistory {
+    fn retire_writes(&mut self, writes: &BTreeSet<String>) {
+        self.paths.retain(|p| !submits_path(writes, p));
+        self.rows.retain(|p| !submits_path(writes, p));
+        self.ranges.retain(|p, _| !submits_path(writes, p));
+        self.prune_owners(|owner, _| submits_path(writes, &owner.row));
+    }
+
     // A path can still be written by another row or a standalone editor.
     fn prune_owners(&mut self, expired: impl Fn(&Owner, &BTreeSet<String>) -> bool) {
         self.owners.retain(|path, chains| {
@@ -182,18 +189,7 @@ impl Reconciler {
             if !changed.is_empty() {
                 messages.push(wire.components(changed));
             }
-            let before = &previous.data;
-            protection = protect_inputs(previous, &components, &scopes, &after)?;
-            let changes = data_diff(Some(before), &after, "", &protection)?;
-            finish_inputs(&mut protection.inputs, &changes, before)?;
-            for change in changes {
-                if protection.parents.contains(&change.path) {
-                    return Err(Error::Declaration(
-                        "replacement would reset an input".into(),
-                    ));
-                }
-                messages.push(wire.data(&change.path, change.value)?);
-            }
+            let mut local_updates = Vec::new();
             let local_keys: BTreeSet<_> = previous
                 .locals
                 .keys()
@@ -211,14 +207,22 @@ impl Reconciler {
                     continue;
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
-                messages.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
+                local_updates.push(wire.data(&path, after.map(|local| local.initial.clone()))?);
                 resets.insert(path);
             }
-            if !resets.is_empty() {
-                protection
-                    .inputs
-                    .prune_owners(|owner, _| submits_path(&resets, &owner.row));
+            let before = &previous.data;
+            protection = protect_inputs(previous, &components, &scopes, &after, &resets)?;
+            let changes = data_diff(Some(before), &after, "", &protection)?;
+            finish_inputs(&mut protection.inputs, &changes, before)?;
+            for change in changes {
+                if protection.parents.contains(&change.path) {
+                    return Err(Error::Declaration(
+                        "replacement would reset an input".into(),
+                    ));
+                }
+                messages.push(wire.data(&change.path, change.value)?);
             }
+            messages.extend(local_updates);
         } else {
             let values: Vec<_> = component_values
                 .iter()
@@ -264,8 +268,7 @@ impl Reconciler {
         let surface = self.surfaces.get(surface_id)?;
         Some(surface.components.get(source).is_some_and(|node| {
             surface.catalog_id != crate::STANDARD_CATALOG
-                || node["component"] != "Button"
-                || node["action"]["event"]["name"] == name
+                || (node["component"] == "Button" && node["action"]["event"]["name"] == name)
         }))
     }
 
@@ -442,6 +445,7 @@ fn protect_inputs(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
     after: &Value,
+    resets: &BTreeSet<String>,
 ) -> Result<InputProtection> {
     let before = &previous.data;
     let mut inputs = previous.inputs.clone();
@@ -476,6 +480,9 @@ fn protect_inputs(
     inputs.rows.extend(old.created);
     for (path, owners) in old.owners {
         inputs.owners.entry(path).or_default().extend(owners);
+    }
+    if !resets.is_empty() {
+        inputs.retire_writes(resets);
     }
     let inherited = inputs
         .rows
@@ -668,9 +675,24 @@ fn protect_inputs(
             .map(|(i, _)| &path[..i])
             .chain([path])
             .any(|row| {
-                inputs.rows.contains(row)
-                    && array_row(row)
-                        .is_some_and(|(collection, _)| inputs.ranges.contains_key(collection))
+                let Some((collection, index)) = array_row(row) else {
+                    return false;
+                };
+                let Some(fields) = inputs.ranges.get(collection) else {
+                    return false;
+                };
+                if !inputs.rows.contains(row) {
+                    return false;
+                }
+                let Some(chains) = inputs.owners.get(path) else {
+                    return true;
+                };
+                fields
+                    .get(&path[row.len()..])
+                    .is_some_and(|ends| ends.contains(&index))
+                    && chains
+                        .iter()
+                        .all(|chain| chain.iter().any(|owner| owner.row == row))
             })
     };
     // Without a read narrowing a sparse list, keep its outer container
@@ -722,10 +744,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
             }
         }
     }
-    inputs.paths.retain(|p| !submits_path(&writes, p));
-    inputs.rows.retain(|p| !submits_path(&writes, p));
-    inputs.ranges.retain(|p, _| !submits_path(&writes, p));
-    inputs.prune_owners(|owner, _| submits_path(&writes, &owner.row));
+    inputs.retire_writes(&writes);
     let mut size = 0;
     for (i, key) in inputs
         .paths
@@ -945,13 +964,23 @@ fn same_identity(
 }
 
 fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
-    if before.pointer(path).is_some() && after.pointer(path).is_none() {
-        return false;
-    }
     path.match_indices('/')
         .map(|(i, _)| &path[..i])
         .chain([path])
-        .all(|key| same_identity(collections, key, before.pointer(key), after.pointer(key)))
+        .all(|key| {
+            let old = before.pointer(key);
+            let new = after.pointer(key);
+            if old.is_some()
+                && new.is_none()
+                && let Some((parent, _)) = key.rsplit_once('/')
+                && (key == path
+                    || collections.contains(parent)
+                    || before.pointer(parent).is_some_and(Value::is_array))
+            {
+                return false;
+            }
+            same_identity(collections, key, old, new)
+        })
 }
 
 // A null patch deletes a field. Empty keys cannot be addressed by a pointer.

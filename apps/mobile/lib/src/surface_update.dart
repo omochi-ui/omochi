@@ -170,11 +170,15 @@ String _segment(String key) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 // Map keys have a display order independent of their spelling. Core trims
 // a trailing slash, so an empty key cannot form a writable row.
+bool _renderRow(int index, String key) =>
+    index < core.maxDynamicChildListSize && key.isNotEmpty;
+
 Iterable<String> mapTemplateSegments(Map rows) => rows.keys
     .cast<String>()
     .take(core.maxDynamicChildListSize)
-    .where((key) => key.isNotEmpty)
-    .map(_segment);
+    .indexed
+    .where((entry) => _renderRow(entry.$1, entry.$2))
+    .map((entry) => _segment(entry.$2));
 
 /// Count instances, including repeated references and every template row,
 /// before passing a candidate to Core's resolver or the object-list adapter.
@@ -184,7 +188,7 @@ void validateExpansion(
   List? components,
   Object? data,
   void Function(String id, String type, String base, Map props)? onInput,
-  void Function(String path)? onCollection,
+  void Function(String id, String path, String resolved)? onCollection,
   int maxNodes = 10000,
 }) {
   final changes = <String, Map>{};
@@ -192,6 +196,7 @@ void validateExpansion(
   core.DataModel? candidate;
   var remaining = maxNodes;
   var checkingPrefix = false;
+  var rendered = true;
   void visit(String id, String path) {
     if (--remaining < 0) throw const ExpansionExceeded();
     if (ancestors.length > 50 || !ancestors.add(id)) {
@@ -206,7 +211,10 @@ void validateExpansion(
     if (props != null) {
       // Only the final graph defines bindings. Intermediate prefixes are
       // visited below solely to check the expansion budget.
-      if (!checkingPrefix && onInput != null && props['value'] is Map) {
+      if (rendered &&
+          !checkingPrefix &&
+          onInput != null &&
+          props['value'] is Map) {
         onInput(
           id,
           component?.type ?? changed!['component'] as String,
@@ -229,11 +237,11 @@ void validateExpansion(
         }
       } else if (children is Map) {
         final template = children['componentId'] as String;
-        final base = core.DataModel.resolvePath(
-          children['path'] as String,
-          path,
-        );
-        if (!checkingPrefix) onCollection?.call(canonicalPointer(base));
+        final reference = children['path'] as String;
+        final base = core.DataModel.resolvePath(reference, path);
+        if (rendered && !checkingPrefix) {
+          onCollection?.call(id, reference, canonicalPointer(base));
+        }
         // Only clone for forms whose graph actually reads a template.
         if (data != null) {
           candidate ??= core.DataModel(data);
@@ -244,10 +252,14 @@ void validateExpansion(
             visit(template, core.DataModel.resolvePath('$i', base));
           }
         } else if (rows is Map) {
-          for (final key in rows.keys.cast<String>()) {
-            final segment = _segment(key);
-            visit(template, '${base == '/' ? '' : base}/$segment');
+          // Count every branch against the budget, but only register
+          // bindings for rows the object-list adapter can actually render.
+          final parentRendered = rendered;
+          for (final (index, key) in rows.keys.cast<String>().indexed) {
+            rendered = parentRendered && _renderRow(index, key);
+            visit(template, '${base == '/' ? '' : base}/${_segment(key)}');
           }
+          rendered = parentRendered;
         }
       }
     }
@@ -295,11 +307,11 @@ void validateExpansion(
 
 // Core's patch semantics differ for object deletion and sparse arrays. Build a
 // replacement root without writing into the renderer's live data on failure.
-Json patchedModel(Object? current, Json body, {bool preserveNull = false}) {
+Json patchedModel(Object? current, Json body) {
   final path = body['path'] ?? '/';
   final value = body['value'];
   // Local restoration can restore a present null. A wire null deletes a key.
-  final deleting = value == null && !preserveNull;
+  final deleting = value == null;
   if (!body.containsKey('value') ||
       path is! String ||
       path.isNotEmpty && !path.startsWith('/') ||

@@ -1,6 +1,52 @@
 {
   "transitions": [
     {
+      "source": "unfilledName",
+      "loading": 0,
+      "before": {"rows": [{}, {"x": 2}]},
+      "retry": {"rows": [{}]},
+      "patches": [["/rows", [{}]]]
+    },
+    {
+      "source": "groupSku",
+      "loading": 1,
+      "before": {"groups": {"a": {"id": "A"}}, "rows": []},
+      "error": "unrepresentable data patch",
+      "unsafeVia": {"groups": {"a": {"id": "A", "note": null}}, "rows": []},
+      "retry": {"groups": {"a": {"id": "A", "note": "safe"}}, "rows": []},
+      "patches": [["/groups/a/note", "safe"]]
+    },
+    {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1,
+      "before": {"profile": {"rows": []}},
+      "viaRoot": {"key": "root", "component": "TextField", "props": {"label": "root", "value": {"path": "/profile/rows/0/other"}}},
+      "error": "unrepresentable data patch",
+      "unsafeVia": {"profile": {"rows": [], "extra": null}},
+      "retry": {"profile": {"rows": [], "extra": "safe"}},
+      "patches": [["/profile/extra", "safe"]]
+    },
+    {
+      "source": "localName",
+      "loading": 1,
+      "before": {"rows": [{"id": "A"}]},
+      "locals": {"name": {"initial": "old", "resetKey": 0}},
+      "viaLocals": {},
+      "loadingPatches": [["/$local/name", null]],
+      "retry": {"rows": [{"id": "A"}, {"id": "B"}]},
+      "patches": [["/rows", [{"id": "A"}, {"id": "B"}]]]
+    },
+    {
+      "source": "localName",
+      "loading": 1,
+      "before": {"rows": [{"id": "A"}]},
+      "locals": {"name": {"initial": "old", "resetKey": 0}},
+      "viaLocals": {"name": {"initial": "new", "resetKey": 1}},
+      "loadingPatches": [["/$local/name", "new"]],
+      "retry": {"rows": [{"id": "A"}, {"id": "B"}]},
+      "patches": [["/rows", [{"id": "A"}, {"id": "B"}]]]
+    },
+    {
       "source": "confirm inputs", "loading": 1,
       "before": { "inputs": { "name": "Initial" } },
       "via": { "inputs": { "name": "Initial", "id": "" } },
@@ -88,9 +134,9 @@
       "source": "wholeItems", "loading": 0,
       "before": { "profile": { "rows": [] } },
       "error": "replacement would reset an input",
-      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
-      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }] } },
-      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }]]]
+      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }] } },
+      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }] } },
+      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea" }]]]
     },
     {
       "source": "outsideGaps", "loading": 1,
@@ -1338,6 +1384,9 @@
     }
   ],
   "views": {
+    "unfilledName": {"root": {"key": "root", "component": "TextField", "props": {"label": "root", "value": {"path": "/rows/1/name"}}}, "afterRoot": {"key": "root", "component": "Text", "props": {"text": "Loading"}}},
+    "groupSku": {"root": {"key": "root", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/groups", "nodes": [{"key": "row", "component": "Column", "props": {}, "slots": [{"kind": "list", "path": "/children", "nodes": [{"key": "sku", "component": "TextField", "props": {"label": "sku", "value": {"path": "/rows/3/sku"}}}, {"key": "list", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/rows", "nodes": [{"key": "name", "component": "TextField", "props": {"label": "name", "value": {"path": "name"}}}]}]}]}]}]}]}},
+    "localName": {"root": {"key": "root", "component": "List", "props": {}, "slots": [{"kind": "template", "path": "/children", "dataPath": "/rows", "nodes": [{"key": "name", "component": "TextField", "props": {"label": "name", "value": {"path": "/$local/name"}}}]}]}},
     "externalLabel": {
       "root": {
         "key": "root", "component": "Column", "props": {},

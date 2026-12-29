@@ -324,7 +324,7 @@ class RuntimeTests(unittest.TestCase):
 
 class StaleActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_clicks_are_stale_only_in_receive_loop(self):
-        for replace in (False, True):
+        for replace in ("removed", "reassigned", "text"):
             with self.subTest(replace=replace):
                 await self._stale_click(replace)
 
@@ -345,7 +345,9 @@ class StaleActionTests(unittest.IsolatedAsyncioTestCase):
             ui.text("Ready", key="title")
             if not state["calls"]:
                 ui.button("Hit", hit.call("main"), key="go")
-            elif replace:
+            elif replace == "text":
+                ui.text("Done", key="go")
+            elif replace == "reassigned":
                 ui.button("Cancel", cancel.call("main"), key="go")
 
         @app.surface("sibling")
@@ -354,7 +356,10 @@ class StaleActionTests(unittest.IsolatedAsyncioTestCase):
 
         main_click, sibling_click = V1_BASIC["queuedClicks"]
         runtime = app.build()
-        await runtime.start(messages_transport([main_click, main_click, sibling_click]))
+        unknown = {**main_click, "action": {**main_click["action"], "name": "unknown"}}
+        await runtime.start(
+            messages_transport([unknown, main_click, main_click, sibling_click])
+        )
         self.assertEqual(state["calls"], ["main", "sibling"])
         with self.assertRaises(ProtocolError):
             await runtime.handle(main_click)

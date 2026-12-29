@@ -18,6 +18,11 @@ class AppMessagesJa extends AppMessages {
   String get linkUnavailable => 'このリンクを開けません。';
 
   @override
+  String correctSlider(Object limit, Object value) {
+    return '$value は範囲外です。$limit に変更';
+  }
+
+  @override
   String get reviewDraft => '再接続しました。入力値がリセットされました。送信前に確認してください。';
 
   @override

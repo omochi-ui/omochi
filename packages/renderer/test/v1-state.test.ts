@@ -1718,6 +1718,14 @@ test('the server only invalidates the changed record and trims cancelled local t
   const row = { id: 'A', note: 'edited' };
   const examples = [
     [
+      { order: { '0': 1, name: 'saved' } },
+      '/order',
+      null,
+      '/order/0',
+      2,
+      { order: { '0': 2, name: 'saved' } },
+    ],
+    [
       { $local: { id: 'A', note: '' } },
       '/$local/note',
       'draft',

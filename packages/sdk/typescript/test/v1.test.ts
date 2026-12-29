@@ -14,7 +14,7 @@ import {
 } from '../src/index.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
-import type { Declaration, JsonValue } from '../src/types.js';
+import type { Declaration, JsonObject, JsonValue } from '../src/types.js';
 
 function readFixture(name: string) {
   return JSON.parse(
@@ -821,6 +821,44 @@ test('1.0 reconciles array holes like explicit nulls at every index', () => {
     ]);
     assert.deepEqual(render(filled), []);
   }
+
+  // A write through a nested array splits that column into indexed cells.
+  declaration.root = {
+    key: 'root',
+    component: 'Column',
+    props: {},
+    slots: [
+      {
+        kind: 'list',
+        path: '/children',
+        nodes: ['/rows/0/name', '/rows/3/v/0/name'].map((path, i) => ({
+          key: 'name' + i,
+          component: 'TextField',
+          props: { label: 'Name', value: { path } },
+        })),
+      },
+    ],
+  };
+  for (const v of [Array(1), [null]]) {
+    const r = new Reconciler([], '1.0');
+    const render = (a: number) =>
+      r.render({
+        ...declaration,
+        data: {
+          rows: [
+            { n: 1 + a, v },
+            { n: a, v: [null] },
+            { n: 2 + a, v },
+            { n: 5, v: [{ a }] },
+          ],
+        },
+      });
+    render(0);
+    assert.deepEqual(
+      render(1).map((m) => (m.updateDataModel as JsonObject).path),
+      ['/rows/2/n', '/rows/0/n', '/rows/1/n', '/rows/3/v/0/a'],
+    );
+  }
 });
 
 test('1.0 only charges newly allocated array gaps', () => {
@@ -1139,7 +1177,12 @@ test('drafts survive loading screens and each intermediate row update', () => {
     const r = new Reconciler([], '1.0');
     const { root, afterRoot = root } =
       cases.views[c.source] ?? source(c.source);
-    let previous = { ...fixture('basic').declaration, root, data: c.before };
+    let previous = {
+      ...fixture('basic').declaration,
+      root,
+      data: c.before,
+      locals: c.locals ?? {},
+    };
     r.render(previous);
     for (let i = 0; i < c.loading; i++) {
       const loading = {
@@ -1150,6 +1193,7 @@ test('drafts survive loading screens and each intermediate row update', () => {
           props: { text: 'Loading ' + i },
         },
         data: c.via ?? c.before,
+        locals: c.viaLocals ?? previous.locals,
       };
       if (c.unsafeVia) {
         assert.throws(
