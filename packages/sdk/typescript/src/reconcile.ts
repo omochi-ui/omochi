@@ -5,7 +5,7 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
-import { orderRows, rowId } from './row-order.js';
+import { arrayItem, orderRows, rowId } from './row-order.js';
 import { BASIC_V1, type IndexScope } from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
@@ -70,11 +70,6 @@ function compareKeys(left: string, right: string): number {
     i += a > 0xffff ? 2 : 1;
   }
   return left.length - right.length;
-}
-
-// JSON represents a missing array slot as null, unlike an out-of-bounds read.
-function arrayItem(rows: JsonValue[], index: number): JsonValue {
-  return Object.hasOwn(rows, index) ? rows[index]! : null;
 }
 
 function equal(
@@ -156,11 +151,20 @@ function sameRecord(
   before: JsonObject,
   after: JsonObject,
 ) {
-  if (lookup(before, path) !== undefined && lookup(after, path) === undefined)
-    return false;
-  return ['', ...ancestorsOf(path), path].every((key) =>
-    sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
-  );
+  return ['', ...ancestorsOf(path), path].every((key) => {
+    const old = lookup(before, key);
+    const next = lookup(after, key);
+    if (old !== undefined && next === undefined) {
+      const parent = key.slice(0, key.lastIndexOf('/'));
+      if (
+        key === path ||
+        inputs.collections.has(parent) ||
+        Array.isArray(lookup(before, parent))
+      )
+        return false;
+    }
+    return sameIdentity(inputs, key, old, next);
+  });
 }
 
 function inputPaths(
@@ -388,6 +392,7 @@ function protectInputs(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
   data: JsonObject,
+  resets: Set<string>,
 ) {
   const inputs = emptyInputs();
   inputs.ranges = structuredClone(previous.inputs.ranges);
@@ -414,6 +419,7 @@ function protectInputs(
   );
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
   inputs.rows = new Set([...previous.inputs.rows, ...old.created]);
+  if (resets.size) retireWrites(inputs, resets);
   const inherited = new Set<string>();
   for (const path of inputs.rows)
     if (equal(lookup(previous.data, path), lookup(data, path)))
@@ -547,7 +553,16 @@ function protectInputs(
     return [...ancestorsOf(path), path].some((row) => {
       if (!inputs.rows.has(row)) return false;
       const position = arrayRow(row);
-      return position && inputs.ranges.has(position.collection);
+      if (!position) return false;
+      const fields = inputs.ranges.get(position.collection);
+      const chains = inputs.owners.get(path);
+      if (!chains) return fields !== undefined;
+      return (
+        fields?.get(path.slice(row.length))?.has(position.index) &&
+        [...chains.values()].every((chain) =>
+          chain.some((owner) => owner.row === row),
+        )
+      );
     });
   }
   // Without a read narrowing the sparse list to specific positions, its
@@ -607,6 +622,14 @@ function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
   }
 }
 
+function retireWrites(inputs: InputHistory, writes: Set<string>) {
+  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
+    for (const path of paths.keys()) {
+      if (submitsPath(writes, path)) paths.delete(path);
+    }
+  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
+}
+
 // A screen change alone retires nothing. Prune only paths overwritten by
 // the actual delivery, and validate the candidate budget before publication.
 function finishInputs(
@@ -634,11 +657,7 @@ function finishInputs(
     if (++count > 100000 || size > 4 * 1024 * 1024)
       throw new DeclarationError('draft history limit exceeded');
   }
-  for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
-    for (const path of paths.keys()) {
-      if (submitsPath(writes, path)) paths.delete(path);
-    }
-  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
+  retireWrites(inputs, writes);
   for (const paths of [
     inputs.paths,
     inputs.rows,
@@ -818,24 +837,7 @@ export class Reconciler {
         .filter(([key, value]) => !equal(previous!.components.get(key), value))
         .map(([, value]) => value);
       if (changed.length) messages.push(wire.components(changed));
-      const protection =
-        this.version === '1.0'
-          ? protectInputs(previous, components, scopes, declaration.data)
-          : { parents: new Set<string>(), inputs };
-      inputs = protection.inputs;
-      const protectedParents = protection.parents;
-      const changes = dataDiff(
-        previous.data,
-        declaration.data,
-        protection,
-        this.version === '1.0',
-      );
-      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
-      for (const change of changes) {
-        if (protectedParents.has(change.path))
-          throw new DeclarationError('replacement would reset an input');
-        messages.push(wire.data(change.path, change.value));
-      }
+      const localUpdates: typeof messages = [];
       const localKeys = [
         ...new Set([
           ...Object.keys(previous.locals),
@@ -852,13 +854,36 @@ export class Reconciler {
           : undefined;
         const path = `/$local/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
         if (after && before && equal(before.resetKey, after.resetKey)) continue;
-        messages.push(
+        localUpdates.push(
           after ? wire.data(path, clone(after.initial)) : wire.data(path),
         );
         resets.add(path);
       }
-      if (resets.size)
-        pruneOwners(inputs, ({ row }) => submitsPath(resets, row));
+      const protection =
+        this.version === '1.0'
+          ? protectInputs(
+              previous,
+              components,
+              scopes,
+              declaration.data,
+              resets,
+            )
+          : { parents: new Set<string>(), inputs };
+      inputs = protection.inputs;
+      const protectedParents = protection.parents;
+      const changes = dataDiff(
+        previous.data,
+        declaration.data,
+        protection,
+        this.version === '1.0',
+      );
+      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
+      for (const change of changes) {
+        if (protectedParents.has(change.path))
+          throw new DeclarationError('replacement would reset an input');
+        messages.push(wire.data(change.path, change.value));
+      }
+      messages.push(...localUpdates);
     }
 
     this.surfaces.set(surfaceId, {

@@ -972,7 +972,11 @@ class WireTests(unittest.TestCase):
                 r = Reconciler(version="1.0")
                 source = sources[c["source"]]
                 previous = Declaration(
-                    "main", BASIC_CATALOG.id, node(source["root"]), c["before"]
+                    "main",
+                    BASIC_CATALOG.id,
+                    node(source["root"]),
+                    c["before"],
+                    locals=c.get("locals", {}),
                 )
                 r.render(previous)
                 for i in range(c["loading"]):
@@ -982,6 +986,7 @@ class WireTests(unittest.TestCase):
                         if "viaRoot" in c
                         else Node("root", "Text", {"text": f"Loading {i}"}),
                         data=c.get("via", c["before"]),
+                        locals=c.get("viaLocals", previous.locals),
                     )
                     if "unsafeVia" in c:
                         reject(r, replace(loading, data=c["unsafeVia"]), c["error"])

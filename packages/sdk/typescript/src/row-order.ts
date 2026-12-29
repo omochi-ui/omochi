@@ -2,6 +2,11 @@ import { isArrayIndex } from '@omochi-ui/core/browser';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
+// JSON represents a missing array slot as null, unlike an out-of-bounds read.
+export function arrayItem(rows: JsonValue[], index: number): JsonValue {
+  return Object.hasOwn(rows, index) ? rows[index]! : null;
+}
+
 type Change = { path: string; value?: JsonValue };
 export function rowId(value: JsonValue | undefined): JsonValue | undefined {
   const id =
@@ -116,9 +121,15 @@ function collisionGroups(
     cells: Map<number, number>,
   ) {
     if (branches.has(column) && value && typeof value === 'object') {
-      for (const [key, item] of Object.entries(value))
-        collect(child(column, key), item, cells);
-      value = Array.isArray(value) ? [] : {};
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++)
+          collect(child(column, String(i)), arrayItem(value, i), cells);
+        value = [];
+      } else {
+        for (const [key, item] of Object.entries(value))
+          collect(child(column, key), item, cells);
+        value = {};
+      }
     }
     const token = column + '/' + canonical(value);
     let label = labels.get(token);

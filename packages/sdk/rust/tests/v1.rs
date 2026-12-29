@@ -780,6 +780,9 @@ fn draft_delivery() {
             serde_json::from_value(basic["declaration"].clone()).unwrap();
         previous.root = draft_view(&view["root"]);
         previous.data = c["before"].as_object().unwrap().clone();
+        if let Some(locals) = c.get("locals") {
+            previous.locals = serde_json::from_value(locals.clone()).unwrap();
+        }
         r.render(previous.clone()).unwrap();
         for i in 0..c["loading"].as_u64().unwrap() {
             let root = draft_view(&c.get("viaRoot").cloned().unwrap_or_else(
@@ -793,6 +796,9 @@ fn draft_delivery() {
                 assert!(r.render(previous.clone()).unwrap().is_empty());
             }
             previous.root = root;
+            if let Some(locals) = c.get("viaLocals") {
+                previous.locals = serde_json::from_value(locals.clone()).unwrap();
+            }
             if let Some(data) = c["via"].as_object() {
                 previous.data = data.clone();
             }
