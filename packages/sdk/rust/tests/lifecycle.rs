@@ -93,16 +93,25 @@ async fn invalid_inputs_do_not_stop_the_shared_receive_loop() {
     use std::sync::Mutex;
 
     let mut app = App::new(0_i64);
-    app.action::<i64, _, _>("add", |value, context| async move {
-        context.update(|state| *state += value).await
+    let add = app
+        .action::<i64, _, _>("add", |value, context| async move {
+            context.update(|state| *state += value).await
+        })
+        .unwrap();
+    app.surface("main", move |ui, _| {
+        ui.add(
+            omochi_ui::Button::new("Add")
+                .key("go")
+                .on_press(add.call(3_i64)?),
+        )?;
+        Ok(())
     })
     .unwrap();
-    app.surface("main", |_, _| Ok(())).unwrap();
     let messages = Arc::new(Mutex::new(VecDeque::from([
         json!({"type": "invoke", "action": "add", "input": "invalid"}),
         json!({"type": "invoke", "action": "add", "input": 2}),
-        json!({"version":"1.0","action": {"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": false}}}),
-        json!({"version":"1.0","action": {"sourceComponentId":"root","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": 3}}}),
+        json!({"version":"1.0","action": {"sourceComponentId":"x676f","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": false}}}),
+        json!({"version":"1.0","action": {"sourceComponentId":"x676f","timestamp":"2026-12-17T00:00:00Z","surfaceId":"main","name": "add", "context": {"input": 3}}}),
     ])));
     let transport = CallbackTransport::new(
         |_| async { Ok(()) },

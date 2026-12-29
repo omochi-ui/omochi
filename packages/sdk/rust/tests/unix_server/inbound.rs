@@ -24,7 +24,7 @@ impl Drop for TempRoot {
 
 fn action(sequence: usize) -> Value {
     json!({"version":"1.0", "action":{"name":"work", "surfaceId":"main",
-        "sourceComponentId":"root", "timestamp":"2026-12-17T00:00:00Z", "context":{"sequence":sequence}}})
+        "sourceComponentId":"x676f", "timestamp":"2026-12-17T00:00:00Z", "context":{"sequence":sequence}}})
 }
 
 fn assert_overflow(result: Result<Option<Value>>) {
@@ -101,7 +101,7 @@ async fn resources_continue_at_capacity_and_accepted_actions_keep_their_order() 
                 .unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"x676f","component":"Button"}]}}))
             .await
             .unwrap();
         let mut client =
@@ -146,7 +146,7 @@ async fn byte_overflow_closes_all_clients_and_listener_before_receive_resumes() 
         let mut transport = LocalServerTransport::bind(options.clone()).await.unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"x676f","component":"Button"}]}}))
             .await
             .unwrap();
         let mut clients = Vec::new();
@@ -208,18 +208,23 @@ async fn runtime_finishes_only_the_running_action_after_overflow() {
         let executions = Arc::new(AtomicUsize::new(0));
         let mut app = crate::App::new(()).with_version(crate::WireVersion::V1);
         let (e, r, count) = (entered.clone(), release.clone(), executions.clone());
-        app.action::<(), _, _>("work", move |_, _| {
-            let (e, r, count) = (e.clone(), r.clone(), count.clone());
-            async move {
-                count.fetch_add(1, Ordering::SeqCst);
-                e.notify_one();
-                r.notified().await;
-                Ok(())
-            }
-        })
-        .unwrap();
-        app.surface("main", |ui, _| {
-            ui.text("Main")?;
+        let work = app
+            .action::<(), _, _>("work", move |_, _| {
+                let (e, r, count) = (e.clone(), r.clone(), count.clone());
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    e.notify_one();
+                    r.notified().await;
+                    Ok(())
+                }
+            })
+            .unwrap();
+        app.surface("main", move |ui, _| {
+            ui.add(
+                crate::Button::new("Work")
+                    .key("go")
+                    .on_press(work.call(())?),
+            )?;
             Ok(())
         })
         .unwrap();
@@ -282,7 +287,7 @@ async fn oversized_unterminated_frame_disconnects_only_its_sender() {
                 .unwrap();
         transport.set_resources(ResourceRegistry::default());
         transport
-            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"root","component":"Button"}]}}))
+            .send(&json!({"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"test","components":[{"id":"x676f","component":"Button"}]}}))
             .await
             .unwrap();
         let mut bad = BufReader::new(UnixStream::connect(transport.socket_path()).await.unwrap());

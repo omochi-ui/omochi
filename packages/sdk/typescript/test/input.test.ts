@@ -1,3 +1,4 @@
+import { componentId } from '../src/v1.js';
 import assert from 'node:assert/strict';
 import { test } from '@omochi-ui/core/testing';
 import { isV1Client } from '@omochi-ui/core';
@@ -107,12 +108,12 @@ test('shared action messages preserve input precedence', async () => {
     assert.equal(isV1Client(message), true, name);
     const calls: (string | null)[] = [];
     const app = new App({});
-    app.action('run', schema.nullable(schema.string()), (value) => {
+    const run = app.action('run', schema.nullable(schema.string()), (value) => {
       calls.push(value);
     });
-    app.surface('main', (ui) => {
-      ui.text('Main');
-    });
+    app.surface('main', (ui) =>
+      ui.button('Run', run.call(null), { key: 'go' }),
+    );
     await app.build().handle(message);
     assert.deepEqual(calls, [input], name);
   }
@@ -121,10 +122,10 @@ test('shared action messages preserve input precedence', async () => {
 test('action input presence follows own JSON properties', async () => {
   const calls: (string | null)[] = [];
   const app = new App({});
-  app.action('run', schema.nullable(schema.string()), (value) => {
+  const run = app.action('run', schema.nullable(schema.string()), (value) => {
     calls.push(value);
   });
-  app.surface('main', () => {});
+  app.surface('main', (ui) => ui.button('Run', run.call(null), { key: 'go' }));
   const runtime = app.build();
   // Undefined and inherited properties are absent from JSON messages.
   for (const context of [
@@ -135,7 +136,7 @@ test('action input presence follows own JSON properties', async () => {
       JSON.stringify({
         version: '1.0',
         action: {
-          sourceComponentId: 'root',
+          sourceComponentId: componentId('go'),
           timestamp: '2026-12-17T00:00:00Z',
           surfaceId: 'main',
           name: 'run',
@@ -148,7 +149,7 @@ test('action input presence follows own JSON properties', async () => {
   await runtime.handle({
     version: '1.0',
     action: {
-      sourceComponentId: 'root',
+      sourceComponentId: componentId('go'),
       timestamp: '2026-12-17T00:00:00Z',
       surfaceId: 'main',
       name: 'run',
@@ -171,11 +172,12 @@ test('optional members stay optional through nullable and union', () => {
 });
 
 test('invalid action inputs do not terminate the receive loop', async () => {
-  const app = new App({}).surface('main', () => {});
+  const app = new App({});
   const calls: number[] = [];
-  app.action('run', schema.number(), (n) => {
+  const run = app.action('run', schema.number(), (n) => {
     calls.push(n);
   });
+  app.surface('main', (ui) => ui.button('Run', run.call(42), { key: 'go' }));
   const runtime = app.build();
   await runtime.start({
     capabilities: new Set(),
@@ -184,7 +186,7 @@ test('invalid action inputs do not terminate the receive loop', async () => {
       yield {
         version: '1.0',
         action: {
-          sourceComponentId: 'root',
+          sourceComponentId: componentId('go'),
           timestamp: '2026-12-17T00:00:00Z',
           surfaceId: 'main',
           name: 'run',
@@ -194,7 +196,7 @@ test('invalid action inputs do not terminate the receive loop', async () => {
       yield {
         version: '1.0',
         action: {
-          sourceComponentId: 'root',
+          sourceComponentId: componentId('go'),
           timestamp: '2026-12-17T00:00:00Z',
           surfaceId: 'main',
           name: 'run',
@@ -211,10 +213,11 @@ test('handler and transport failures still terminate the receive loop', async ()
     new Error('handler failed'),
     new ProtocolError('handler protocol error'),
   ]) {
-    const app = new App({}).surface('main', () => {});
-    app.action('run', schema.number(), () => {
+    const app = new App({});
+    const run = app.action('run', schema.number(), () => {
       throw error;
     });
+    app.surface('main', (ui) => ui.button('Run', run.call(42), { key: 'go' }));
     await assert.rejects(
       app.build().start({
         capabilities: new Set(),
@@ -223,7 +226,7 @@ test('handler and transport failures still terminate the receive loop', async ()
           yield {
             version: '1.0',
             action: {
-              sourceComponentId: 'root',
+              sourceComponentId: componentId('go'),
               timestamp: '2026-12-17T00:00:00Z',
               surfaceId: 'main',
               name: 'run',

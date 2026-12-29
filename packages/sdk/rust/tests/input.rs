@@ -493,12 +493,17 @@ async fn shared_action_messages_preserve_input_precedence() {
         serde_json::from_str(include_str!("../../../../spec/fixtures/action-input.json")).unwrap();
     for case in fixture["messages"].as_array().unwrap() {
         let mut app = App::new(Vec::<Option<String>>::new());
-        app.action::<Option<String>, _, _>("run", |value, ctx| async move {
-            ctx.update(move |calls| calls.push(value)).await
-        })
-        .unwrap();
-        app.surface("main", |ui, _| {
-            ui.text("Main")?;
+        let run = app
+            .action::<Option<String>, _, _>("run", |value, ctx| async move {
+                ctx.update(move |calls| calls.push(value)).await
+            })
+            .unwrap();
+        app.surface("main", move |ui, _| {
+            ui.add(
+                omochi_ui::Button::new("Run")
+                    .key("go")
+                    .on_press(run.call(None::<String>)?),
+            )?;
             Ok(())
         })
         .unwrap();

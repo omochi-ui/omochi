@@ -333,7 +333,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
 
                 @app.surface("main")
                 def main(ui, state):
-                    ui.text("Test")
+                    ui.button("Run", run.call(None), key="go")
 
                 await app.build().handle(case["message"])
                 self.assertEqual(calls, [case["input"]])
