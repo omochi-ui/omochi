@@ -20,6 +20,21 @@ inline void push_panel_id(std::string_view id) {
   ImGui::PushID(encoded.c_str());
 }
 
+// Core has already projected bounds onto the editor's clock. Changing
+// one calendar field can put the remaining fields outside a short range.
+// A date-only limit leaves the time intact. Daily limits have no date.
+inline std::string calendar_edit(std::string wall, const Json::Value &clock) {
+  for (const auto *edge : {"min", "max"}) {
+    auto limit = str(clock, edge);
+    if (limit.size() < 10 || limit.size() > wall.size())
+      continue;
+    const int order = wall.compare(0, limit.size(), limit);
+    if (edge == std::string_view("min") ? order < 0 : order > 0)
+      wall.replace(0, limit.size(), limit);
+  }
+  return wall;
+}
+
 class ImGuiTree {
   Panel &panel;
   const std::string &surface;
@@ -531,8 +546,8 @@ class ImGuiTree {
           v += "T";
         v += time;
       }
-      // Submit the editor's wall time to Core. A daily limit and a
-      // full timestamp cannot be compared as strings.
+      if (d && v.compare(0, 10, wire, 0, 10) != 0)
+        v = calendar_edit(v, clock);
       if (t)
         v += str(clock, "suffix");
       edit(n, v);

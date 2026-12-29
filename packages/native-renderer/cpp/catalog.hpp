@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <json/json.h>
 #include <memory>
+#include <unordered_set>
 
 namespace omochi {
 inline Json::Value parse_json(const std::string &wire) {
@@ -56,13 +57,15 @@ inline Json::Value choose(const Json::Value &props, std::string value,
                           bool multiple) {
   const auto &old = props["value"], &options = props["options"];
   Json::Value next(Json::arrayValue);
-  if (multiple)
+  if (multiple) {
+    std::unordered_set<std::string> available;
+    for (const auto &option : options)
+      if (option["value"].isString())
+        available.insert(option["value"].asString());
     for (const auto &item : old)
-      if (item != value &&
-          std::any_of(options.begin(), options.end(), [&](const auto &option) {
-            return option["value"] == item;
-          }))
+      if (item.isString() && item != value && available.erase(item.asString()))
         next.append(item);
+  }
   if (!multiple || !selected(old, value))
     next.append(value);
   return next;

@@ -26,10 +26,20 @@ int main(int argc, char **argv) {
     omochi::Panel panel;
     load_catalog(panel, argv[1]);
     auto props = omochi::parse_json(
-        R"({"value":["gone","hidden"],"options":[{"value":"hidden"},{"value":"new"}]})");
-    require(omochi::choose(props, "new", true) ==
-                omochi::parse_json(R"(["hidden","new"])"),
-            "multiple selection retained an unavailable value");
+        R"({"value":["gone","hidden","hidden","old","old"],"options":[{"value":"old"},{"value":"hidden"},{"value":"new"}]})");
+    require(
+        omochi::choose(props, "new", true) ==
+            omochi::parse_json(R"(["hidden","old","new"])"),
+        "multiple selection failed to keep unique available values in order");
+    require(omochi::choose(props, "old", true) ==
+                omochi::parse_json(R"(["hidden"])"),
+            "deselecting one item left another duplicate");
+    auto clock =
+        omochi::parse_json(R"({"min":"2026-05-31","max":"2026-06-01"})");
+    require(omochi::calendar_edit("2026-06-30", clock) == "2026-06-01" &&
+                omochi::calendar_edit("2026-05-01T12:30:00", clock) ==
+                    "2026-05-31T12:30:00",
+            "changing month made the adjacent day unreachable");
     ImVec2 pos, center;
     bool popup = false;
     int actions = 0;
