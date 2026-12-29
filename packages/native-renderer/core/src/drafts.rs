@@ -22,6 +22,7 @@ pub(super) struct Drafts {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(super) struct Binding {
+    pub templates: Vec<Template>,
     pub path: String,
     pub component: String,
     pub scope: String,
@@ -36,6 +37,20 @@ pub(super) struct Template {
     pub path: String,
 }
 
+impl Template {
+    fn retained(
+        &self,
+        defs: &HashMap<String, crate::schema::ViewProps>,
+        model: Option<&Value>,
+    ) -> bool {
+        (self.scope.is_empty() || model.and_then(|root| root.pointer(&self.scope)).is_some())
+            && defs
+                .get(&self.component)
+                .and_then(|def| def.fields["children"]["path"].as_str())
+                .is_some_and(|binding| absolute(&self.scope, binding) == self.path)
+    }
+}
+
 #[derive(Clone, serde::Serialize)]
 struct Edit {
     scope: String,
@@ -48,15 +63,19 @@ struct Edit {
     value: Value,
 }
 
+fn owning_rows<'a>(scope: &'a str, templates: &'a [Template]) -> impl Iterator<Item = &'a str> {
+    std::iter::once(scope)
+        .chain(templates.iter().map(|t| t.scope.as_str()))
+        .filter(|row| !row.is_empty())
+}
 impl Edit {
     fn scopes(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.scope.as_str())
-            .chain(
-                self.templates
-                    .iter()
-                    .map(|template| template.scope.as_str()),
-            )
-            .filter(|scope| !scope.is_empty())
+        owning_rows(&self.scope, &self.templates)
+    }
+}
+impl Binding {
+    fn scopes(&self) -> impl Iterator<Item = &str> {
+        owning_rows(&self.scope, &self.templates)
     }
 }
 
@@ -88,7 +107,7 @@ fn id(value: Option<&Value>) -> Option<&Value> {
 
 // A partial write can make two previously distinct anonymous rows identical.
 // Do not keep either one's edits when their identities become ambiguous.
-fn ambiguous_rows(before: &Value, after: &Value, path: &str) -> BTreeSet<String> {
+fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
     for (end, _) in path.match_indices('/').skip(1).chain([(path.len(), "")]) {
         let prefix = &path[..end];
@@ -101,7 +120,9 @@ fn ambiguous_rows(before: &Value, after: &Value, path: &str) -> BTreeSet<String>
         let Some(row) = after.pointer(prefix).filter(|v| v.is_object()) else {
             continue;
         };
-        if id(row.get("id")).is_some() || optional_equal(before.pointer(prefix), Some(row)) {
+        if (drafts.record_id(prefix) && id(row.get("id")).is_some())
+            || optional_equal(before.pointer(prefix), Some(row))
+        {
             continue;
         }
         for (i, sibling) in rows.iter().enumerate() {
@@ -173,16 +194,7 @@ impl Drafts {
         // A hidden inner list still depends on every enclosing template.
         // A static replacement no longer identifies a collection.
         collections.retain(|_, sources| {
-            sources.retain(|chain| {
-                chain.iter().all(|source| {
-                    (source.scope.is_empty()
-                        || model.and_then(|root| root.pointer(&source.scope)).is_some())
-                        && defs
-                            .get(&source.component)
-                            .and_then(|def| def.fields["children"]["path"].as_str())
-                            .is_some_and(|binding| absolute(&source.scope, binding) == source.path)
-                })
-            });
+            sources.retain(|chain| chain.iter().all(|source| source.retained(defs, model)));
             !sources.is_empty()
         });
         for chain in mounted {
@@ -240,9 +252,11 @@ impl Drafts {
                 path,
                 scope,
                 component,
+                templates,
             } = &binding;
             if self.rules.contains(&binding)
                 || !self.touches(path)
+                || !templates.iter().all(|owner| owner.retained(defs, model))
                 || model.and_then(|root| root.pointer(scope)).is_none()
             {
                 continue;
@@ -503,14 +517,15 @@ impl Drafts {
                 && !optional_equal(live.pointer(row), replacement.pointer(&row[parent.len()..]))
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
-        self.rules.retain(|key| !replaced(&key.scope));
+        self.rules.retain(|key| !key.scopes().any(replaced));
         Ok(reset)
     }
 
     pub fn discard_scopes(&mut self, parent: &str) {
         self.edits
             .retain(|_, edit| !edit.scopes().any(|owner| covers(parent, owner)));
-        self.rules.retain(|key| !covers(parent, &key.scope));
+        self.rules
+            .retain(|key| !key.scopes().any(|scope| covers(parent, scope)));
     }
 
     pub fn edit(
@@ -590,7 +605,7 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        let mut reset = ambiguous_rows(before, after, &path);
+        let mut reset = ambiguous_rows(self, before, after, &path);
         if let Some(record) = path.strip_suffix("/id")
             && self.record_id(record)
         {
@@ -709,7 +724,9 @@ impl Drafts {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
         for binding in &self.rules {
-            if next.touches(&binding.path) && !invalidated(&reset, &binding.scope) {
+            if next.touches(&binding.path)
+                && !binding.scopes().any(|scope| invalidated(&reset, scope))
+            {
                 next.rules.insert(binding.clone());
             }
         }
@@ -805,6 +822,7 @@ mod tests {
         assert!(reset.is_empty());
         assert_eq!(next.compose(after).unwrap()["note"], "draft");
         let rows = ambiguous_rows(
+            &Drafts::default(),
             &json!({"a":[{"n":1},{"n":2}]}),
             &json!({"a":[{"n":1},{"n":1.0}]}),
             "/a/1/n",

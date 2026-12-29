@@ -38,6 +38,20 @@ fn check(panel: &Panel, id: &str, selection: Value) {
 }
 
 #[test]
+fn a_choice_edit_can_recover_multiple_duplicates_in_order() {
+    let mut panel = panel();
+    panel
+        .apply(&patch("/items/0/choices", json!(["b", "b", "a", "a"])))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    let props = &panel.tree("main").unwrap().children[0].props;
+    let mut choices = omochi_renderer_core::current_choices(props);
+    choices.push(json!("c"));
+    panel.edit("main", "picker", Value::Array(choices)).unwrap();
+    check(&panel, "A", json!(["b", "a", "c"]));
+}
+
+#[test]
 fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
     let mut panel = panel();
     let show = |children: Value| {
@@ -705,6 +719,43 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
             json!({"id":"B","input":"for B"})
         );
     }
+}
+
+#[test]
+fn external_edits_follow_the_owning_template_paths() {
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"items":[{"id":"common","ja":"A"},{"id":"common","ja":"B"}],"other":[],"selection":"0"},
+        "components":[
+            {"id":"root","component":"Column","children":["rows","field","alias","save"]},
+            {"id":"rows","component":"List","children":{"path":"/items","componentId":"fields"}},
+            {"id":"fields","component":"Column","children":["map","limit"]},
+            {"id":"map","component":"List","children":{"path":".","componentId":"text"}},
+            {"id":"text","component":"Text","text":{"@path":"."}},
+            {"id":"field","component":"TextField","label":"Name","value":{"@path":"/items/0/ja"}},
+            {"id":"limit","component":"TextField","label":"Limit","variant":"number","value":{"@path":"/selection"}},
+            {"id":"alias","component":"TextField","label":"Raw","value":{"@path":"/selection"}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/selection"}}}}},
+            {"id":"label","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "field", json!("draft")).unwrap();
+    panel.apply(&patch("/items/1/ja", json!("A"))).unwrap();
+    assert_eq!(panel.tree("main").unwrap().children[1].props["value"], "A");
+    panel.edit("main", "alias", json!("abc")).unwrap();
+    let update = |node: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[node]}});
+    panel
+        .apply(&update(
+            json!({"id":"root","component":"Column","children":["alias","save"]}),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.apply(&update(json!({"id":"rows","component":"List","children":{"path":"/other","componentId":"fields"}}))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        "abc"
+    );
 }
 
 #[test]

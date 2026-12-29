@@ -104,12 +104,12 @@ fn choice_options(props: &Value) -> HashSet<&str> {
 /// A stale choice still blocks submission. On the next user selection
 /// carry forward only options in the full catalog, including filtered ones.
 pub fn current_choices(props: &Value) -> Vec<Value> {
-    let allowed = choice_options(props);
+    let mut allowed = choice_options(props);
     props["value"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|v| v.as_str().is_some_and(|s| allowed.contains(s)))
+        .filter(|v| v.as_str().is_some_and(|s| allowed.remove(s)))
         .cloned()
         .collect()
 }

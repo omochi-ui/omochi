@@ -108,7 +108,12 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     let mut panel = fixture();
     panel.set_locale("en-US").unwrap();
     let expr = |name: &str, args: Value| json!({"@call":name,"args":args});
+    panel.apply(&json!({"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/flag","value":true}})).unwrap();
+    let flag = json!({"@path":"/flag"});
     let context = json!({
+        "raw":flag,
+        "flag":expr("formatString", json!({"value":flag})),
+        "matches":expr("regex", json!({"value":flag,"pattern":"^true$"})),
         "required":expr("required",json!({"value":false})),
         "regex":expr("regex",json!({"value":"aa","pattern":"^(a){2}$"})),
         "email":expr("email",json!({"value":"sue@example.com"})),
@@ -139,6 +144,9 @@ fn evaluates_catalog_functions_with_locale_and_nested_interpolation() {
     for key in ["and", "or", "not"] {
         assert_eq!(c[key], true, "{key}");
     }
+    assert_eq!(c["raw"], true);
+    assert_eq!(c["flag"], "true");
+    assert_eq!(c["matches"], json!({"valid":true}));
     assert_eq!(c["number"], "12345.68");
     assert_eq!(c["money"], "$12,345.000");
     assert_eq!(c["day"], "Friday, 16 Jan 2026");

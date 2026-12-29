@@ -854,6 +854,9 @@ impl Builder<'_> {
                     // edits. Only an edit carries its rules into a hidden view.
                     if self.drafts.touches(path) {
                         self.bindings.insert(crate::drafts::Binding {
+                            templates: enclosing_templates(&self.templates, &key)
+                                .cloned()
+                                .collect(),
                             path: path.clone(),
                             component: id.to_owned(),
                             scope: scope.to_owned(),

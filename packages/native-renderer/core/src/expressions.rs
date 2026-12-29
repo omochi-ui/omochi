@@ -271,7 +271,24 @@ impl Context<'_> {
                     }
                     return value.is_finite().then(|| json!(value));
                 }
-                let args = self.resolve(m.get("args")?, depth + 1)?;
+                let mut args = self.resolve(m.get("args")?, depth + 1)?;
+                // Coerce only DynamicString slots, after resolving their
+                // values. In particular length accepts strings or arrays.
+                let strings: &[&str] = match name {
+                    "regex" | "email" | "formatString" => &["value"],
+                    "formatDate" => &["format"],
+                    "formatCurrency" => &["currency"],
+                    "pluralize" => &["zero", "one", "two", "few", "many", "other"],
+                    _ => &[],
+                };
+                for key in strings {
+                    if let Some(value) = args.get_mut(*key)
+                        && !value.is_string()
+                        && let Some(text) = crate::text::dynamic_string(value)
+                    {
+                        *value = Value::String(text.into_owned());
+                    }
+                }
                 self.call(name, &args, depth + 1)
             }
             Value::Object(m) => Some(Value::Object(
