@@ -1980,6 +1980,13 @@
       "component": "CheckBox", "slots": [],
       "props": {
         "label": "OK", "value": true,
+        "checks": [{ "condition": { "call":"required", "args":{ "value": { "call":"omochiMergeObjects", "args":{ "objects":[{"call":"extension","args":{},"returnType":"validationResult"},{"valid":true}] } } } } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
         "checks": [{ "condition": { "call":"required", "args":{ "value": { "call":"omochiMergeObjects", "args":{ "objects":[{"call":"formatter","args":{},"returnType":"string"}] } } } } }]
       }
     },

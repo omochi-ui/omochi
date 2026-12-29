@@ -195,14 +195,16 @@ type CheckScope = {
   together?: (groups: Set<string>[]) => boolean;
 };
 
+export function booleanArgument(name: unknown) {
+  if (name === 'not') return 'value';
+  if (name === 'and' || name === 'or') return 'values';
+  if (name === 'formatNumber' || name === 'formatCurrency') return 'grouping';
+}
 function booleanOperands(name: unknown, args: unknown): unknown[] {
-  if (!record(args)) return [];
-  if (name === 'not') return [args.value];
-  if ((name === 'and' || name === 'or') && Array.isArray(args.values))
-    return args.values;
-  if (name === 'formatNumber' || name === 'formatCurrency')
-    return [args.grouping];
-  return [];
+  const key = booleanArgument(name);
+  if (!key || !record(args)) return [];
+  const value = args[key];
+  return key === 'values' && Array.isArray(value) ? value : [value];
 }
 
 // Each shallow merge owns its keys. All merges in one condition share
@@ -212,7 +214,8 @@ type MergeBindings = {
   objects: Set<string>;
   forbidden: Set<string>;
   excludedBy: Map<string, Set<string>>;
-  required: string[][];
+  required: Set<string>[];
+  exclusive: Set<string>[];
 };
 
 function canMerge(
@@ -273,6 +276,7 @@ function canMerge(
     forbidden: new Set(),
     excludedBy: new Map(),
     required: [],
+    exclusive: [],
   };
   const { reads, objects, forbidden, excludedBy, required } = bindings;
   const nested: [unknown, boolean][] = [];
@@ -369,23 +373,60 @@ function canMerge(
       excludedBy.set(path, exclusions);
     }
   }
-  if (provider !== undefined) required.push([provider]);
-  else if (validation && !extension && !keys.has('valid'))
-    required.push([...paths.keys()]);
-  // Wait for all siblings before testing any provider requirement.
-  return (
-    !!shared ||
-    required.every((candidates) => {
-      const groups: Set<string>[] = [];
-      for (const path of candidates) {
-        if (forbidden.has(path)) continue;
-        const exclusions = excludedBy.get(path);
-        if (!exclusions) return true;
-        groups.push(exclusions);
+  const candidates = new Set(paths.keys());
+  if (
+    provider !== undefined ||
+    (validation && !extension && !keys.has('valid'))
+  )
+    required.push(candidates);
+  else if (candidates.size > 1) bindings.exclusive.push(candidates);
+  return !!shared || compatibleProviders(bindings, together);
+}
+
+// Every merge can have at most one provider. When a check has only one
+// choice left, exclude its peers everywhere before testing mount chains.
+function compatibleProviders(
+  { required, exclusive, forbidden, excludedBy }: MergeBindings,
+  together: CheckScope['together'],
+) {
+  const uses = new Map<string, Set<string>[]>();
+  const checks = new Set(required);
+  const pending: string[] = [];
+  for (const group of [...required, ...exclusive]) {
+    for (const path of group) {
+      if (forbidden.has(path)) {
+        group.delete(path);
+        continue;
       }
-      return groups.length > 0 && !together?.(groups);
-    })
-  );
+      const peers = uses.get(path) ?? [];
+      peers.push(group);
+      uses.set(path, peers);
+    }
+    if (checks.has(group) && group.size === 1) pending.push(...group);
+  }
+  while (pending.length) {
+    const path = pending.pop()!;
+    for (const group of uses.get(path) ?? []) {
+      for (const peer of group) {
+        if (peer === path) continue;
+        for (const other of uses.get(peer) ?? []) {
+          if (other.delete(peer) && checks.has(other) && other.size === 1)
+            pending.push(...other);
+        }
+        uses.delete(peer);
+      }
+    }
+    uses.delete(path);
+  }
+  return required.every((candidates) => {
+    const groups: Set<string>[] = [];
+    for (const path of candidates) {
+      const exclusions = excludedBy.get(path);
+      if (!exclusions) return true;
+      groups.push(exclusions);
+    }
+    return groups.length > 0 && !together?.(groups);
+  });
 }
 
 export function isNonConditionCall(
@@ -912,11 +953,13 @@ function validateScopedCalls(
   const event = record(node.action) ? node.action.event : undefined;
   const context = record(event) ? event.context : undefined;
   function operand(value: unknown) {
-    if (
-      record(value) &&
-      value['@call'] === 'omochiMergeObjects' &&
-      !canMerge(value.args, true, scope)
-    )
+    if (!record(value) || typeof value['@call'] !== 'string') return;
+    // A non-merge consumer can also impose constraints across its arguments.
+    const args =
+      value['@call'] === 'omochiMergeObjects'
+        ? value.args
+        : { objects: [{ valid: true, expression: value }] };
+    if (!canMerge(args, true, scope))
       throw new Error('invalid check condition');
   }
   function visit(value: unknown) {

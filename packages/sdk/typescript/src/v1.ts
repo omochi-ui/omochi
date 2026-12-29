@@ -1,6 +1,7 @@
 import {
   a2uiIdentifier,
   basicCallKind,
+  booleanArgument,
   isNonConditionCall,
   validMetadata,
   validCheckPattern,
@@ -273,42 +274,23 @@ function validateHints(
     return;
   }
   if (name === 'omochiMergeObjects' && Array.isArray(args.objects)) {
-    const before = scope.providers;
     const sourceRole =
       role === 'condition' || role === 'boolean' || role === 'source'
         ? 'source'
         : 'object';
     for (const source of args.objects)
       validateHints(source, catalog, scope, sourceRole);
-    if (
-      scope.providers !== before &&
-      (role === 'condition' || role === 'boolean')
-    ) {
-      const projection: IndexScope = {
-        usesIndex: false,
-        children: [],
-        templates: [],
-        projectHints: true,
-      };
-      (scope.hintedChecks ??= []).push(
-        expression(value, projection) as JsonObject,
-      );
-    }
     return;
   }
   for (const [key, item] of Object.entries(args)) {
     if (
-      (name === 'and' || name === 'or') &&
+      key === booleanArgument(name) &&
       key === 'values' &&
       Array.isArray(item)
     ) {
       for (const operand of item)
         validateHints(operand, catalog, scope, 'boolean');
-    } else if (
-      (name === 'not' && key === 'value') ||
-      ((name === 'formatNumber' || name === 'formatCurrency') &&
-        key === 'grouping')
-    )
+    } else if (key === booleanArgument(name))
       validateHints(item, catalog, scope, 'boolean');
     else
       validateHints(
@@ -456,7 +438,26 @@ export function properties(
         path === 'accessibility.hidden'
       )
         role = 'boolean';
+      const before = scope.providers;
       validateHints(value, catalog, scope, role);
+      if (before !== scope.providers) {
+        const projection: IndexScope = {
+          usesIndex: false,
+          children: [],
+          templates: [],
+          projectHints: true,
+        };
+        const projected = expression(value, projection) as JsonObject;
+        // A merge in an ordinary argument needs unique keys but need not supply valid.
+        (scope.hintedChecks ??= []).push(
+          role === 'condition' || role === 'boolean'
+            ? projected
+            : {
+                '@call': 'omochiMergeObjects',
+                args: { objects: [{ valid: true, expression: projected }] },
+              },
+        );
+      }
       const result = expression(value, scope);
       if (check) validateCheckCall(result, catalog, scope);
       validateCalls(result, catalog, scope);

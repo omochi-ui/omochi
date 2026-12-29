@@ -26,6 +26,7 @@ export {
   validateCatalog,
   validateBasicTree,
   basicCallKind,
+  booleanArgument,
   isNonConditionCall,
   validMetadata,
   validateReplayDepth,
