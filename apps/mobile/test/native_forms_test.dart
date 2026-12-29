@@ -2993,7 +2993,7 @@ void _ownershipTests() {
     tester,
   ) async {
     control(
-      ['a'],
+      ['a', 'b'],
       {
         'value': {'@path': '/selection/0'},
       },
@@ -3002,17 +3002,20 @@ void _ownershipTests() {
     components.add({
       'id': 'choice',
       'component': 'ChoicePicker',
+      'variant': 'multipleSelection',
       'value': {'@path': '/selection'},
       'options': [
-        for (final value in ['a', 'b']) {'label': value, 'value': value},
+        for (final value in ['a', 'b', 'c']) {'label': value, 'value': value},
       ],
     });
     await mount(tester);
     await edit(tester, value: 'x');
     await onlyCancel(tester);
     await edit(tester, value: 'b');
+    await onlyCancel(tester);
+    await edit(tester, value: 'c');
     await save(tester);
-    expect(saved()['input'], ['b']);
+    expect(saved()['input'], ['c', 'b']);
   });
 
   testWidgets('reselecting drops obsolete choices but keeps available ones', (
@@ -3051,31 +3054,37 @@ void _ownershipTests() {
     expect(saved()['input'], ['a']);
   });
 
-  for (final scenario in [
-    'row',
-    'outside',
-    'hide',
-    'hide first',
-    'hide both',
-    'rebind',
-  ]) {
+  void checkMapOwnership(
+    String scenario, {
+    bool outside = true,
+    bool hidden = false,
+    bool hideFirst = false,
+    bool hideBoth = false,
+    String? rebind,
+  }) {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final outside = scenario != 'row';
-        final hidden = scenario.startsWith('hide');
-        final hideFirst =
-            scenario == 'hide first' ||
-            scenario == 'hide both' ||
-            scenario == 'rebind';
+        final nested = rebind == "outer";
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           component('root').addAll({
             'component': 'Column',
-            'children': ['inner', 'field', 'save'],
+            'children': [nested ? 'outer' : 'inner', 'field', 'save'],
           });
+          if (nested) {
+            data['groups'] = [
+              {'orders': data.remove('orders')},
+            ];
+            data['other'] = [];
+            components.add({
+              'id': 'outer',
+              'component': 'List',
+              'children': {'path': '/groups', 'componentId': 'inner'},
+            });
+          }
           component('inner')['children'] = {
-            'path': '/orders',
+            'path': nested ? 'orders' : '/orders',
             'componentId': 'text',
           };
           components.add({
@@ -3086,14 +3095,15 @@ void _ownershipTests() {
         } else {
           component('root')['children']['componentId'] = 'row';
         }
-        component('field')['value'] = {'@path': outside ? '/orders/ja' : '.'};
+        final orders = nested ? '/groups/0/orders' : '/orders';
+        component('field')['value'] = {'@path': outside ? '$orders/ja' : '.'};
         component('save')['action']['event']['context'] = {
-          'input': {'@path': '/orders'},
+          'input': {'@path': orders},
         };
         await mount(tester);
         if (!outside) await edit(tester, index: 1, value: 'temporary');
         if (!hideFirst) await edit(tester, value: '名前');
-        if (scenario == 'hide both') {
+        if (hideBoth) {
           replace({
             ...component('root'),
             'children': ['save'],
@@ -3101,10 +3111,13 @@ void _ownershipTests() {
           update('/progress', 1);
           await tester.pumpAndSettle();
         }
-        if (scenario == 'rebind') {
+        if (rebind != null) {
           replace({
-            ...component('inner'),
-            'children': {'path': '/other', 'componentId': 'text'},
+            ...component(rebind),
+            'children': {
+              'path': '/other',
+              'componentId': nested ? 'inner' : 'text',
+            },
           });
         }
         if (hidden) {
@@ -3117,17 +3130,17 @@ void _ownershipTests() {
           await tester.pumpAndSettle();
           await edit(tester, value: '名前');
         }
-        update('/orders/id', 'B');
+        update('$orders/id', 'B');
         await tester.pumpAndSettle();
         await save(tester);
         expect(saved()['input'], {
-          'ja': scenario == 'rebind' ? '氏名' : '名前',
+          'ja': rebind != null ? '氏名' : '名前',
           'id': 'B',
         });
         if (hidden) {
           client.scope!.actions.clear();
           await edit(tester, value: 'お名前');
-          update('/orders/id', 'C');
+          update('$orders/id', 'C');
           await tester.pumpAndSettle();
           await save(tester);
           expect(saved()['input'], {'ja': 'お名前', 'id': 'C'});
@@ -3135,6 +3148,14 @@ void _ownershipTests() {
       },
     );
   }
+
+  checkMapOwnership('row', outside: false);
+  checkMapOwnership('outside');
+  checkMapOwnership('hide', hidden: true);
+  checkMapOwnership('hide first', hidden: true, hideFirst: true);
+  checkMapOwnership('hide both', hidden: true, hideFirst: true, hideBoth: true);
+  checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
+  checkMapOwnership('rebind outer', hideFirst: true, rebind: 'outer');
 
   for (final (change, id, note) in [
     ('replacement', 'B', 'new'),
