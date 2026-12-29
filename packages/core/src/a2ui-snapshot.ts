@@ -199,17 +199,31 @@ type CheckScope = {
   together?: (groups: Set<string>[]) => boolean;
 };
 
-// Check each shallow merge independently. Only a merge consumed as a
-// validation result needs to supply a boolean valid property.
+function booleanOperands(name: unknown, args: unknown): unknown[] {
+  if (!record(args)) return [];
+  if (name === 'not') return [args.value];
+  if ((name === 'and' || name === 'or') && Array.isArray(args.values))
+    return args.values;
+  if (name === 'formatNumber' || name === 'formatCurrency')
+    return [args.grouping];
+  return [];
+}
+
+// Each shallow merge owns its keys. All merges in one condition share
+// reads and restrictions on which paths can supply valid.
+type MergeBindings = {
+  reads: Set<string>;
+  objects: Set<string>;
+  forbidden: Set<string>;
+  excludedBy: Map<string, Set<string>>;
+  required: string[][];
+};
+
 function canMerge(
   args: unknown,
   validation: boolean,
   scope: CheckScope = {},
-  shared?: {
-    reads: Set<string>;
-    forbidden: Set<string>;
-    excludedBy: Map<string, Set<string>>;
-  },
+  shared?: MergeBindings,
 ): boolean {
   const { atRoot = false, collections, together } = scope;
   if (!record(args) || !Array.isArray(args.objects)) return false;
@@ -257,26 +271,34 @@ function canMerge(
   }
   if (validPath === '') return false;
   // Every operand is resolved recursively, including call arguments.
-  const reads = shared?.reads ?? new Set<string>();
-  const nested: unknown[] = [];
-  // Nested operands require objects without contributing their keys to
-  // this merge. The outer valid field may itself come from a path.
-  const objects = new Set(paths.keys());
-  const blocked = new Set<string>();
-  const excludedBy = new Map<string, Set<string>>();
+  const bindings: MergeBindings = shared ?? {
+    reads: new Set(),
+    objects: new Set(paths.keys()),
+    forbidden: new Set(),
+    excludedBy: new Map(),
+    required: [],
+  };
+  const { reads, objects, forbidden, excludedBy, required } = bindings;
+  const nested: [unknown, boolean][] = [];
+  const checks = new Set<unknown>();
   if (!shared) pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
-    if (
-      record(value) &&
-      value['@call'] === 'omochiMergeObjects' &&
-      record(value.args) &&
-      Array.isArray(value.args.objects)
-    ) {
-      if (validation) nested.push(value.args);
-      for (const part of value.args.objects)
-        if (record(part) && typeof part['@path'] === 'string')
-          objects.add(mergePath(part['@path'], atRoot));
+    if (record(value)) {
+      if (validation) {
+        for (const operand of booleanOperands(value['@call'], value.args))
+          checks.add(operand);
+      }
+      if (
+        value['@call'] === 'omochiMergeObjects' &&
+        record(value.args) &&
+        Array.isArray(value.args.objects)
+      ) {
+        if (validation) nested.push([value.args, checks.has(value)]);
+        for (const part of value.args.objects)
+          if (record(part) && typeof part['@path'] === 'string')
+            objects.add(mergePath(part['@path'], atRoot));
+      }
     }
     if (record(value) && typeof value['@path'] === 'string')
       reads.add(mergePath(value['@path'], atRoot));
@@ -284,12 +306,8 @@ function canMerge(
       for (const item of Object.values(value)) pending.push(item);
   }
   if (validPath !== undefined && objects.has(validPath)) return false;
-  // A sibling read can force an operand to contribute a key inside any merge.
-  for (const child of nested)
-    if (
-      !canMerge(child, false, scope, { reads, forbidden: blocked, excludedBy })
-    )
-      return false;
+  for (const [child, check] of nested)
+    if (!canMerge(child, check, scope, bindings)) return false;
   // Every descendant read forces an ancestor operand to contribute its
   // next key. Reusing the same ancestor in several reads contributes it once.
   const forced = new Map<string, string>();
@@ -341,34 +359,37 @@ function canMerge(
     }
   }
   const provider = forced.get('valid');
-  if (shared) {
-    for (const [path, count] of paths) {
-      if (
-        count > 1 ||
-        keys.has('valid') ||
-        (provider !== undefined && provider !== path)
-      )
-        shared.forbidden.add(path);
-      for (const [mount, owner] of conditional.get('valid') ?? []) {
-        if (owner === path) continue;
-        const exclusions = shared.excludedBy.get(path) ?? new Set<string>();
-        exclusions.add(mount);
-        shared.excludedBy.set(path, exclusions);
-      }
+  for (const [path, count] of paths) {
+    if (
+      count > 1 ||
+      keys.has('valid') ||
+      (provider !== undefined && provider !== path)
+    )
+      forbidden.add(path);
+    for (const [mount, owner] of conditional.get('valid') ?? []) {
+      if (owner === path) continue;
+      const exclusions = excludedBy.get(path) ?? new Set<string>();
+      exclusions.add(mount);
+      excludedBy.set(path, exclusions);
     }
   }
-  if (provider !== undefined)
-    return !blocked.has(provider) && !excludedBy.has(provider);
-  if (!validation || extension || keys.has('valid')) return true;
-  // A check fails if one mount chain excludes every remaining provider.
-  const groups: Set<string>[] = [];
-  for (const [path, count] of paths) {
-    if (count !== 1 || blocked.has(path)) continue;
-    const exclusions = excludedBy.get(path);
-    if (!exclusions) return true;
-    groups.push(exclusions);
-  }
-  return groups.length > 0 && !together?.(groups);
+  if (provider !== undefined) required.push([provider]);
+  else if (validation && !extension && !keys.has('valid'))
+    required.push([...paths.keys()]);
+  // Wait for all siblings before testing any provider requirement.
+  return (
+    !!shared ||
+    required.every((candidates) => {
+      const groups: Set<string>[] = [];
+      for (const path of candidates) {
+        if (forbidden.has(path)) continue;
+        const exclusions = excludedBy.get(path);
+        if (!exclusions) return true;
+        groups.push(exclusions);
+      }
+      return groups.length > 0 && !together?.(groups);
+    })
+  );
 }
 
 export function isNonConditionCall(
@@ -908,16 +929,7 @@ function validateScopedCalls(
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
-      if (record(value.args)) {
-        if (name === 'not') operand(value.args.value);
-        if (
-          (name === 'and' || name === 'or') &&
-          Array.isArray(value.args.values)
-        )
-          value.args.values.forEach(operand);
-        if (name === 'formatNumber' || name === 'formatCurrency')
-          operand(value.args.grouping);
-      }
+      booleanOperands(name, value.args).forEach(operand);
     }
     Object.values(value).forEach(visit);
   }

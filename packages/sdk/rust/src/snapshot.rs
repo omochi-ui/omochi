@@ -745,10 +745,23 @@ fn invalid_condition(
 }
 
 type MountGroup = HashSet<Vec<String>>;
-struct MergeBindings<'a> {
-    excluded_by: &'a mut HashMap<Vec<String>, MountGroup>,
-    reads: &'a HashSet<Vec<String>>,
-    forbidden: &'a mut HashSet<Vec<String>>,
+#[derive(Default)]
+struct MergeBindings {
+    excluded_by: HashMap<Vec<String>, MountGroup>,
+    reads: MountGroup,
+    objects: MountGroup,
+    forbidden: MountGroup,
+    required: Vec<MountGroup>,
+}
+
+fn boolean_operands(value: &Value) -> &[Value] {
+    let args = &value["args"];
+    match value["@call"].as_str() {
+        Some("not") => std::slice::from_ref(&args["value"]),
+        Some("and" | "or") => args["values"].as_array().map_or(&[], Vec::as_slice),
+        Some("formatNumber" | "formatCurrency") => std::slice::from_ref(&args["grouping"]),
+        _ => &[],
+    }
 }
 
 fn invalid_merge(
@@ -757,7 +770,7 @@ fn invalid_merge(
     at_root: bool,
     collections: &HashSet<Vec<String>>,
     together: &dyn Fn(&[MountGroup]) -> bool,
-    shared: Option<MergeBindings<'_>>,
+    shared: Option<&mut MergeBindings>,
 ) -> bool {
     let Some(parts) = args["objects"].as_array() else {
         return true;
@@ -816,24 +829,28 @@ fn invalid_merge(
         return true;
     }
     // Every operand is resolved recursively, including call arguments.
-    let mut reads = HashSet::new();
+    let root = shared.is_none();
+    let mut local = MergeBindings::default();
+    let bindings = shared.unwrap_or(&mut local);
     let mut nested = Vec::new();
-    let mut blocked = HashSet::new();
-    let mut exclusions = HashMap::new();
-    let mut objects: HashSet<_> = paths.keys().cloned().collect();
-    if shared.is_none() {
+    let mut checks = HashSet::new();
+    if root {
+        bindings.objects.extend(paths.keys().cloned());
         pending.push(&args["objects"]);
     }
     while let Some(item) = pending.pop() {
         match item {
-            Value::Object(object) => {
+            Value::Object(o) => {
+                if validation {
+                    checks.extend(boolean_operands(item).iter().map(std::ptr::from_ref));
+                }
                 if item["@call"] == "omochiMergeObjects"
                     && let Some(parts) = item["args"]["objects"].as_array()
                 {
                     if validation {
-                        nested.push(&item["args"]);
+                        nested.push((&item["args"], checks.contains(&std::ptr::from_ref(item))));
                     }
-                    objects.extend(
+                    bindings.objects.extend(
                         parts
                             .iter()
                             .filter_map(|part| part["@path"].as_str())
@@ -841,35 +858,27 @@ fn invalid_merge(
                     );
                 }
                 if let Some(path) = item["@path"].as_str() {
-                    reads.insert(merge_path(path, at_root));
+                    bindings.reads.insert(merge_path(path, at_root));
                 } else {
-                    pending.extend(object.values());
+                    pending.extend(o.values());
                 }
             }
             Value::Array(array) => pending.extend(array),
             _ => {}
         }
     }
-    if valid.as_ref().is_some_and(|path| objects.contains(path)) {
+    if valid
+        .as_ref()
+        .is_some_and(|path| bindings.objects.contains(path))
+    {
         return true;
     }
-    let reads = shared.as_ref().map_or(&reads, |s| s.reads);
-    for child in nested {
-        if invalid_merge(
-            child,
-            false,
-            at_root,
-            collections,
-            together,
-            Some(MergeBindings {
-                reads,
-                forbidden: &mut blocked,
-                excluded_by: &mut exclusions,
-            }),
-        ) {
+    for (child, check) in nested {
+        if invalid_merge(child, check, at_root, collections, together, Some(bindings)) {
             return true;
         }
     }
+    let (reads, objects) = (&bindings.reads, &bindings.objects);
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
     let mut forced = HashMap::new();
@@ -925,43 +934,36 @@ fn invalid_merge(
         }
     }
     let provider = forced.get("valid");
-    if let Some(bindings) = shared {
-        for (path, count) in &paths {
-            if *count > 1
-                || keys.contains("valid")
-                || provider.is_some_and(|p| *p != path.as_slice())
-            {
-                bindings.forbidden.insert(path.clone());
-            }
-            for (mount, owner) in conditional.get("valid").into_iter().flatten() {
-                if *owner != path.as_slice() {
-                    bindings
-                        .excluded_by
-                        .entry(path.clone())
-                        .or_default()
-                        .insert(mount.to_vec());
-                }
+    for (path, count) in &paths {
+        if *count > 1 || keys.contains("valid") || provider.is_some_and(|p| *p != path.as_slice()) {
+            bindings.forbidden.insert(path.clone());
+        }
+        for (mount, owner) in conditional.get("valid").into_iter().flatten() {
+            if *owner != path.as_slice() {
+                bindings
+                    .excluded_by
+                    .entry(path.clone())
+                    .or_default()
+                    .insert(mount.to_vec());
             }
         }
     }
     if let Some(path) = provider {
-        return blocked.contains(*path) || exclusions.contains_key(*path);
+        bindings.required.push(HashSet::from([path.to_vec()]));
+    } else if validation && !extension && !keys.contains("valid") {
+        bindings.required.push(paths.into_keys().collect());
     }
-    if !validation || extension || keys.contains("valid") {
-        return false;
-    }
-    // One mount chain must exclude every remaining provider.
-    let mut groups = Vec::new();
-    for (path, count) in paths {
-        if count != 1 || blocked.contains(&path) {
-            continue;
+    // Wait for all siblings before testing any provider requirement.
+    root && bindings.required.iter().any(|candidates| {
+        let mut groups = Vec::new();
+        for path in candidates.difference(&bindings.forbidden) {
+            let Some(group) = bindings.excluded_by.get(path) else {
+                return false;
+            };
+            groups.push(group.clone());
         }
-        let Some(group) = exclusions.remove(&path) else {
-            return false;
-        };
-        groups.push(group);
-    }
-    groups.is_empty() || together(&groups)
+        groups.is_empty() || together(&groups)
+    })
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -1088,17 +1090,10 @@ fn validate_scoped_calls(
     while let Some(value) = pending.pop() {
         match value {
             Value::Object(o) => {
-                let args = &value["args"];
-                let bad = match value["@call"].as_str() {
-                    Some("@index") if at_root => return Err("@index outside a template"),
-                    Some("not") => invalid(&args["value"]),
-                    Some("and" | "or") => args["values"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(invalid)),
-                    Some("formatNumber" | "formatCurrency") => invalid(&args["grouping"]),
-                    _ => false,
-                };
-                if bad {
+                if at_root && value["@call"] == "@index" {
+                    return Err("@index outside a template");
+                }
+                if boolean_operands(value).iter().any(invalid) {
                     return Err("invalid check condition");
                 }
                 pending.extend(o.values());

@@ -194,6 +194,7 @@
           "child": "item",
           "@checks": [
             {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"x":1},{"valid":2}]}}}]}}},
+            {"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"valid":true}]}}}]}}},
             {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/info"}]}}}]}}},
             {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": {"@path": "/flag"}, "details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/details"}]}}}]}}},
             {"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"valid": true}]}}}, {"@path": "/fallback"}]}}},
@@ -225,6 +226,7 @@
     {"id":"pick","component":"CheckBox","label":"Pick","value":{"@call":"omochiMergeObjects","args":{"objects":[]}}},
     {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[]}}}}}]},
     {"id":"pick","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"x":1},{"x":2}]}}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"detail":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}}]}}}]},
     {"id": "pick", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"details": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r/valid"}]}}}]}}}]},
     {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"x": 1}, {"@path": "/r"}, {"y": {"@path": "r/x"}}]}}}]}}}]},
     {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"valid": true}]}}}]}}}]},

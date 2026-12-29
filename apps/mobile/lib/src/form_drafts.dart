@@ -48,6 +48,15 @@ class _Bindings {
   final templates = <TemplateScope>{};
   late final collections = {for (final scope in templates) scope.collection};
 
+  // A hidden editor can constrain an edit made outside its owning row.
+  late final rows = {
+    for (final group in editors.values)
+      for (final editor in group)
+        if (editor.base != '/') canonicalPointer(editor.base),
+    for (final scope in templates)
+      if (scope.base != '/') canonicalPointer(scope.base),
+  };
+
   // A confirmation screen may hide any subset of the editors. Keep
   // constraints from earlier projections only while the edit survives.
   void install(
@@ -251,6 +260,20 @@ class FormDrafts {
     );
   }
 
+  // Keep pruning hidden bindings on each accepted update even when the
+  // surface is too large to index. No history of detached writes is needed.
+  void pruneDetached(
+    String id,
+    core.SurfaceModel surface,
+    Set<String> invalidated,
+  ) {
+    _Bindings().install(
+      surface,
+      _active[id]?.state.changes.keys ?? const [],
+      invalidated: invalidated,
+    );
+  }
+
   // A detached resolver continues to receive updates for the same form.
   void rebind(core.DataModel previous, core.DataModel current) {
     _bindings[current] = _bindings[previous];
@@ -329,6 +352,7 @@ class FormDrafts {
       ),
       owners: owners,
       collections: _bindings[model]?.collections ?? const {},
+      boundRows: _bindings[model]?.rows ?? const [],
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&
@@ -348,6 +372,7 @@ class FormDrafts {
         surface,
         plan.state.changes.keys,
         edited: canonicalPointer(path),
+        invalidated: plan.invalidated,
       );
       advanceDraftVersion(model);
     });
