@@ -8,7 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
-from typing import Any
+from typing import Any, Literal
 
 from ._xid import IDENTIFIER
 from .errors import DeclarationError, ProtocolError
@@ -55,21 +55,6 @@ def _is_call(value: dict[str, Any]) -> bool:
             "catalogId",
         }
     )
-
-
-def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
-    if isinstance(value, list):
-        return any(_has_void_call(item, catalog) for item in value)
-    if not isinstance(value, dict):
-        return False
-    if _is_call(value):
-        if not action and (
-            value.get("returnType") == "void"
-            or (catalog == BASIC_V1 and value["call"] == "openUrl")
-        ):
-            return True
-        value = value["args"]
-    return any(_has_void_call(item, catalog) for item in value.values())
 
 
 def expression(
@@ -421,35 +406,83 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-# Check extension hints before expression() strips returnType. Only a
-# shallow merge contributes keys to this particular validation result.
-def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
+_Role = Literal["value", "action", "condition", "boolean", "source", "valid", "length"]
+
+
+def _validate_hints(value: Any, catalog: str, role: _Role = "value") -> bool:
+    """Check IR hints before encoding. Return whether this source supplies valid."""
+    if isinstance(value, list):
+        for item in value:
+            _validate_hints(item, catalog)
     if not isinstance(value, dict):
         return False
     if not _is_call(value):
-        return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
-    if value["call"] == "omochiMergeObjects":
-        items = value["args"].get("objects")
-        return role == "valid" or (
-            isinstance(items, list)
-            and any(_invalid_check_hint(item, "source") for item in items)
-        )
-    if value["call"] in (*_VALIDATION_CALLS, "and", "or", "not"):
+        for key, item in value.items():
+            _validate_hints(
+                item,
+                catalog,
+                "valid" if role == "source" and key == "valid" else "value",
+            )
+        return role == "source" and "valid" in value
+
+    name, args, hint = value["call"], value["args"], value.get("returnType")
+    if role != "action" and (
+        hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
+    ):
+        raise DeclarationError("void call outside Action.functionCall")
+    if catalog != BASIC_V1:
+        for item in args.values():
+            _validate_hints(item, catalog)
         return False
-    hint = value.get("returnType")
-    return (
-        hint in ("string", "number", "array")
+
+    if name == "omochiMergeObjects" and role in ("condition", "boolean", "source"):
+        # Count through shallow merges only. A nested condition owns its own keys.
+        items = args.get("objects")
+        if isinstance(items, list):
+            providers = sum(_validate_hints(item, catalog, "source") for item in items)
+            if providers > 1:
+                raise DeclarationError("duplicate valid in check condition")
+            return providers == 1
+
+    for key, item in args.items():
+        if name in ("and", "or") and key == "values" and isinstance(item, list):
+            for operand in item:
+                _validate_hints(operand, catalog, "boolean")
+        elif (name == "not" and key == "value") or (
+            name in ("formatNumber", "formatCurrency") and key == "grouping"
+        ):
+            _validate_hints(item, catalog, "boolean")
+        else:
+            _validate_hints(
+                item,
+                catalog,
+                "length" if name == "length" and key == "value" else "value",
+            )
+    if name in _VALIDATION_CALLS:
+        return True
+    if name in (*NON_CONDITION_CALLS, "and", "or", "not", "omochiMergeObjects"):
+        return False
+    if (
+        (
+            role in ("condition", "source", "valid")
+            and hint in ("string", "number", "array")
+        )
         or (role == "source" and hint == "boolean")
         or (role == "valid" and hint in ("object", "validationResult"))
-    )
+        or (
+            role == "length"
+            and hint in ("number", "boolean", "object", "validationResult")
+        )
+    ):
+        raise DeclarationError("invalid function return type")
+    return hint == "validationResult"
 
 
-def _validate_check_call(value: Any, catalog: str, source: Any) -> None:
+def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
     if value.get("@call") == "@index" or (
-        catalog == BASIC_V1
-        and (_non_condition_call(value) or _invalid_check_hint(source))
+        catalog == BASIC_V1 and _non_condition_call(value)
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -731,10 +764,9 @@ def properties(
         kind = custom.get(path)
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
-            if not capabilities_only and any(
-                _has_void_call(item, catalog) for item in value.values()
-            ):
-                raise DeclarationError("void call in action context")
+            if not capabilities_only:
+                for item in value.values():
+                    _validate_hints(item, catalog)
             result = {
                 k: expression(v, scope, not capabilities_only) for k, v in value.items()
             }
@@ -765,8 +797,20 @@ def properties(
                 )
 
             action = in_action(".functionCall")
-            if _has_void_call(value, catalog, action=action):
-                raise DeclarationError("void call outside Action.functionCall")
+            check = path == "@checks.*.condition" or (
+                path == "checks.*.condition" and "checks" not in custom
+            )
+            role: _Role = "value"
+            if action:
+                role = "action"
+            elif check:
+                role = "condition"
+            elif site == "CheckBox.value" or path in (
+                "@accessibility.hidden",
+                "accessibility.hidden",
+            ):
+                role = "boolean"
+            _validate_hints(value, catalog, role)
             on_press = (
                 (catalog == BASIC_V1 and site == "Button.action.event.context.*")
                 or action
@@ -775,14 +819,8 @@ def properties(
             encoded = expression(value, scope, on_press)
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]
-            if path == "@checks.*.condition" or (
-                path == "checks.*.condition" and "checks" not in custom
-            ):
-                _validate_check_call(
-                    encoded,
-                    catalog,
-                    value,
-                )
+            if check:
+                _validate_check_call(encoded, catalog)
                 if (
                     catalog == BASIC_V1
                     and isinstance(encoded, dict)

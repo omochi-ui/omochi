@@ -1,5 +1,6 @@
 import {
   a2uiIdentifier,
+  basicCallKind,
   isNonConditionCall,
   validCheckPattern,
 } from '@omochi-ui/core/browser';
@@ -60,30 +61,6 @@ function isCall(
     !Array.isArray(value.args) &&
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
   );
-}
-
-function hasVoidCall(
-  value: JsonValue,
-  catalog: string,
-  action = false,
-): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if (
-    !Array.isArray(value) &&
-    isCall(
-      value,
-      definedEntries(value).map(([k]) => k),
-    )
-  ) {
-    if (
-      !action &&
-      (value.returnType === 'void' ||
-        (catalog === BASIC_V1 && value.call === 'openUrl'))
-    )
-      return true;
-    value = value.args;
-  }
-  return Object.values(value).some((item) => hasVoidCall(item, catalog));
 }
 
 export function expression(
@@ -259,60 +236,106 @@ function validateCalls(
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 
-const conditionCalls = new Set([
-  'and',
-  'or',
-  'not',
-  'required',
-  'regex',
-  'length',
-  'numeric',
-  'email',
-  'omochiMergeObjects',
-]);
+type Role =
+  'action' | 'value' | 'condition' | 'boolean' | 'source' | 'valid' | 'length';
 
-// Check extension hints before expression() strips returnType. Only a
-// shallow merge contributes keys to this particular validation result.
-function invalidCheckHint(
-  value: JsonValue | undefined,
-  role: 'condition' | 'source' | 'valid' = 'condition',
+// Check IR hints before encoding. Return whether this source supplies valid.
+function validateHints(
+  value: JsonValue,
+  catalog: string,
+  role: Role = 'value',
 ): boolean {
+  if (Array.isArray(value)) {
+    for (const item of value) validateHints(item, catalog);
+    return false;
+  }
   if (!record(value)) return false;
+  const entries = definedEntries(value);
   if (
     !isCall(
       value,
-      definedEntries(value).map(([key]) => key),
+      entries.map(([key]) => key),
     )
+  ) {
+    for (const [key, item] of entries)
+      validateHints(
+        item,
+        catalog,
+        role === 'source' && key === 'valid' ? 'valid' : 'value',
+      );
+    return role === 'source' && entries.some(([key]) => key === 'valid');
+  }
+  const { call: name, args, returnType: hint } = value;
+  if (
+    role !== 'action' &&
+    (hint === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
   )
-    return role === 'source' && invalidCheckHint(value.valid, 'valid');
-  if (value.call === 'omochiMergeObjects')
-    return (
-      role === 'valid' ||
-      (Array.isArray(value.args.objects) &&
-        value.args.objects.some((item) => invalidCheckHint(item, 'source')))
-    );
-  if (conditionCalls.has(value.call)) return false;
-  const hint = value.returnType;
-  return (
-    hint === 'number' ||
-    hint === 'string' ||
-    hint === 'array' ||
+    throw new DeclarationError('void call outside Action.functionCall');
+  if (catalog !== BASIC_V1) {
+    for (const item of Object.values(args)) validateHints(item, catalog);
+    return false;
+  }
+  if (
+    name === 'omochiMergeObjects' &&
+    (role === 'condition' || role === 'boolean' || role === 'source') &&
+    Array.isArray(args.objects)
+  ) {
+    // Count through shallow merges only. A nested condition owns its own keys.
+    let supplies = false;
+    for (const source of args.objects) {
+      if (!validateHints(source, catalog, 'source')) continue;
+      if (supplies)
+        throw new DeclarationError('duplicate valid in check condition');
+      supplies = true;
+    }
+    return supplies;
+  }
+  for (const [key, item] of Object.entries(args)) {
+    if (
+      (name === 'and' || name === 'or') &&
+      key === 'values' &&
+      Array.isArray(item)
+    ) {
+      for (const operand of item) validateHints(operand, catalog, 'boolean');
+    } else if (
+      (name === 'not' && key === 'value') ||
+      ((name === 'formatNumber' || name === 'formatCurrency') &&
+        key === 'grouping')
+    )
+      validateHints(item, catalog, 'boolean');
+    else
+      validateHints(
+        item,
+        catalog,
+        name === 'length' && key === 'value' ? 'length' : 'value',
+      );
+  }
+  const kind = basicCallKind(name);
+  if (kind) return kind === 'validationResult';
+  if (
+    ((role === 'condition' || role === 'source' || role === 'valid') &&
+      (hint === 'string' || hint === 'number' || hint === 'array')) ||
     (role === 'source' && hint === 'boolean') ||
-    (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
-  );
+    (role === 'valid' && (hint === 'object' || hint === 'validationResult')) ||
+    (role === 'length' &&
+      (hint === 'number' ||
+        hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult'))
+  )
+    throw new DeclarationError('invalid function return type');
+  return hint === 'validationResult';
 }
+
 function validateCheckCall(
   value: JsonValue,
-  source: JsonValue,
   catalog: string,
   scope: IndexScope,
 ): void {
   if (
     record(value) &&
     (value['@call'] === '@index' ||
-      (catalog === BASIC_V1 &&
-        (invalidCheckHint(source) ||
-          isNonConditionCall(value['@call'], value.args))))
+      (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
   )
     throw new DeclarationError('invalid check condition return type');
   if (
@@ -394,11 +417,8 @@ export function properties(
       typeof value === 'object' &&
       !Array.isArray(value)
     ) {
-      if (
-        !capabilitiesOnly &&
-        Object.values(value).some((item) => hasVoidCall(item, catalog))
-      )
-        throw new DeclarationError('void call in action context');
+      if (!capabilitiesOnly)
+        for (const item of Object.values(value)) validateHints(item, catalog);
       const result = fields(value, scope, !capabilitiesOnly);
       if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
@@ -420,8 +440,19 @@ export function properties(
             custom.get(path.slice(0, -suffix.length) + '.event.context') ===
               'fields';
       const action = inAction('.functionCall');
-      if (hasVoidCall(value, catalog, action))
-        throw new DeclarationError('void call outside Action.functionCall');
+      const check =
+        path === '@checks.*.condition' ||
+        (path === 'checks.*.condition' && !custom.has('checks'));
+      let role: Role = 'value';
+      if (action) role = 'action';
+      else if (check) role = 'condition';
+      else if (
+        site === 'CheckBox.value' ||
+        path === '@accessibility.hidden' ||
+        path === 'accessibility.hidden'
+      )
+        role = 'boolean';
+      validateHints(value, catalog, role);
       const result = expression(
         value,
         scope,
@@ -437,11 +468,7 @@ export function properties(
         typeof result['@path'] === 'string'
       )
         scope.binding = result['@path'];
-      if (
-        path === '@checks.*.condition' ||
-        (path === 'checks.*.condition' && !custom.has('checks'))
-      )
-        validateCheckCall(result, value, catalog, scope);
+      if (check) validateCheckCall(result, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
     }

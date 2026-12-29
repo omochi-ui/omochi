@@ -25,23 +25,6 @@ fn is_call(obj: &JsonObject) -> bool {
             .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
-fn has_void_call(value: &Value, catalog: &str, action: bool) -> bool {
-    match value {
-        Value::Object(obj) if is_call(obj) => {
-            (!action
-                && (value["returnType"] == "void"
-                    || (catalog == BASIC_V1 && value["call"] == "openUrl")))
-                || value["args"].as_object().is_some_and(|args| {
-                    args.values()
-                        .any(|item| has_void_call(item, catalog, false))
-                })
-        }
-        Value::Object(obj) => obj.values().any(|item| has_void_call(item, catalog, false)),
-        Value::Array(items) => items.iter().any(|item| has_void_call(item, catalog, false)),
-        _ => false,
-    }
-}
-
 // A computed template or an embedded call can read any draft.
 fn format_paths(value: &Value) -> Vec<String> {
     let Some(template) = value.as_str() else {
@@ -193,41 +176,116 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
-// Check extension hints before expression() strips returnType. Only a
-// shallow merge contributes keys to this particular validation result.
 #[derive(PartialEq)]
-enum CheckRole {
+enum Role {
+    Action,
+    Input,
     Condition,
+    Boolean,
     Source,
     Valid,
+    Length,
 }
 
-fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
-    use CheckRole::*;
-    if !value.as_object().is_some_and(is_call) {
-        return role == Source && invalid_check_hint(&value["valid"], Valid);
-    }
-    match value["call"].as_str() {
-        Some("omochiMergeObjects") => {
-            role == Valid
-                || value["args"]["objects"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(|item| invalid_check_hint(item, Source)))
+// Check IR hints before encoding. Return whether this source supplies valid.
+fn validate_hints(value: &Value, catalog: &str, role: Role) -> Result<bool> {
+    use Role::*;
+    let Some(obj) = value.as_object() else {
+        if let Some(items) = value.as_array() {
+            for item in items {
+                validate_hints(item, catalog, Input)?;
+            }
         }
-        Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
-        _ => match value["returnType"].as_str() {
-            Some("string" | "number" | "array") => true,
-            Some("boolean") => role == Source,
-            Some("object" | "validationResult") => role == Valid,
-            _ => false,
-        },
+        return Ok(false);
+    };
+    if !is_call(obj) {
+        for (key, item) in obj {
+            validate_hints(
+                item,
+                catalog,
+                if role == Source && key == "valid" {
+                    Valid
+                } else {
+                    Input
+                },
+            )?;
+        }
+        return Ok(role == Source && obj.contains_key("valid"));
     }
+    let name = value["call"].as_str().unwrap();
+    let args = value["args"].as_object().unwrap();
+    let hint = value["returnType"].as_str();
+    if role != Action && (hint == Some("void") || catalog == BASIC_V1 && name == "openUrl") {
+        return Err(Error::Declaration(
+            "void call outside Action.functionCall".into(),
+        ));
+    }
+    if catalog != BASIC_V1 {
+        for item in args.values() {
+            validate_hints(item, catalog, Input)?;
+        }
+        return Ok(false);
+    }
+    if name == "omochiMergeObjects"
+        && matches!(role, Condition | Boolean | Source)
+        && let Some(items) = args.get("objects").and_then(Value::as_array)
+    {
+        // Count through shallow merges only. A nested condition owns its own keys.
+        let mut supplies = false;
+        for source in items {
+            if validate_hints(source, catalog, Source)? {
+                if supplies {
+                    return Err(Error::Declaration(
+                        "duplicate valid in check condition".into(),
+                    ));
+                }
+                supplies = true;
+            }
+        }
+        return Ok(supplies);
+    }
+    for (key, item) in args {
+        let expected = match (name, key.as_str()) {
+            ("and" | "or", "values") if item.is_array() => {
+                for operand in item.as_array().unwrap() {
+                    validate_hints(operand, catalog, Boolean)?;
+                }
+                continue;
+            }
+            ("not", "value") | ("formatNumber" | "formatCurrency", "grouping") => Boolean,
+            ("length", "value") => Length,
+            _ => Input,
+        };
+        validate_hints(item, catalog, expected)?;
+    }
+    if crate::snapshot::validation_call(name) {
+        return Ok(true);
+    }
+    if crate::snapshot::non_condition_scalar(name)
+        || matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
+    {
+        return Ok(false);
+    }
+    if matches!(
+        (role, hint),
+        (
+            Condition | Source | Valid,
+            Some("string" | "number" | "array")
+        ) | (Source, Some("boolean"))
+            | (Valid, Some("object" | "validationResult"))
+            | (
+                Length,
+                Some("number" | "boolean" | "object" | "validationResult")
+            )
+    ) {
+        return Err(Error::Declaration("invalid function return type".into()));
+    }
+    Ok(hint == Some("validationResult"))
 }
 
-fn validate_check_call(value: &Value, catalog: &str, incompatible_hint: bool) -> Result<()> {
+fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     if value["@call"] == "@index"
-        || catalog == BASIC_V1
-            && (crate::snapshot::non_condition_call(value, false) || incompatible_hint)
+        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, false)
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -251,8 +309,8 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                if !scope.capabilities_only && has_void_call(argument, catalog, false) {
-                    return Err(Error::Declaration("void call in action context".into()));
+                if !scope.capabilities_only {
+                    validate_hints(argument, catalog, Role::Input)?;
                 }
                 *argument = expression(argument, scope, !scope.capabilities_only);
                 if !scope.capabilities_only {
@@ -323,11 +381,20 @@ fn encode(
             })
         };
         let action = in_action(".functionCall");
-        if has_void_call(value, catalog, action) {
-            return Err(Error::Declaration(
-                "void call outside Action.functionCall".into(),
-            ));
-        }
+        let check = path == "@checks.*.condition"
+            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks");
+        let role = if action {
+            Role::Action
+        } else if check {
+            Role::Condition
+        } else if site == "CheckBox.value"
+            || matches!(path, "@accessibility.hidden" | "accessibility.hidden")
+        {
+            Role::Boolean
+        } else {
+            Role::Input
+        };
+        validate_hints(value, catalog, role)?;
         let encoded = expression(
             value,
             scope,
@@ -338,14 +405,8 @@ fn encode(
         if path == "value" {
             scope.binding = encoded["@path"].as_str().map(str::to_owned);
         }
-        if path == "@checks.*.condition"
-            || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
-        {
-            validate_check_call(
-                &encoded,
-                catalog,
-                invalid_check_hint(value, CheckRole::Condition),
-            )?;
+        if check {
+            validate_check_call(&encoded, catalog)?;
             scope.rejects_root_check |=
                 catalog == BASIC_V1 && crate::snapshot::non_condition_call(&encoded, true);
         }
