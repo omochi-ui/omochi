@@ -97,6 +97,7 @@
   "declarations": [
     {
       "component": "TextField",
+      "slots": [],
       "props": {
         "label": "Name",
         "value": false
@@ -104,6 +105,7 @@
     },
     {
       "component": "CheckBox",
+      "slots": [],
       "props": {
         "label": "OK",
         "value": "false"
@@ -111,12 +113,14 @@
     },
     {
       "component": "DateTimeInput",
+      "slots": [],
       "props": {
         "value": 0
       }
     },
     {
       "component": "ChoicePicker",
+      "slots": [],
       "props": {
         "options": [
           {
@@ -131,6 +135,7 @@
     },
     {
       "component": "Slider",
+      "slots": [],
       "props": {
         "max": 10,
         "value": false
