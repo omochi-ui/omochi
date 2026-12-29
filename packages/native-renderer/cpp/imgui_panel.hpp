@@ -479,7 +479,7 @@ class ImGuiTree {
     if (!d && !t)
       return;
     const auto &clock = n["clock"];
-    auto wire = str(clock, "value");
+    auto wire = str(clock, clock["value"].isNull() ? "start" : "value");
     int y = 2000, m = 1, day = 1, h = 0, min = 0, s = 0;
     if (d) {
       std::sscanf(wire.c_str(), "%d-%d-%d", &y, &m, &day);

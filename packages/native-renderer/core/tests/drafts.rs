@@ -50,6 +50,11 @@ fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
     panel
         .apply(&show(json!(["picker", "first", "second", "save"])))
         .unwrap();
+    panel.edit("main", "second", json!("a")).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"]["choices"],
+        json!(["a", "a"])
+    );
     panel.edit("main", "first", json!("x")).unwrap();
     panel
         .apply(&show(json!(["first", "second", "save"])))
@@ -443,6 +448,10 @@ fn daily_bounds_follow_the_selected_day_and_offset_on_confirmation() {
             .edit("main", "date", json!(input.replace('T', separator)))
             .unwrap();
     }
+    for unresolved in [Value::Null, json!(42)] {
+        panel.apply(&patch("/latest", unresolved)).unwrap();
+        assert!(!panel.can_activate("main", "save"));
+    }
     panel
         .apply(
             &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
@@ -471,6 +480,8 @@ fn daily_bounds_follow_the_selected_day_and_offset_on_confirmation() {
             "{upper}"
         );
     }
+    panel.apply(&patch("/latest", Value::Null)).unwrap();
+    assert!(!panel.can_activate("main", "save"));
 }
 
 #[test]
@@ -701,14 +712,16 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
 
 #[test]
 fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
+    let list = |id: &str, path: &str| json!({"id":id,"component":"List","children":{"componentId":"text","path":path}});
+    let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
     for hide_first in [false, true] {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"labels":{"id":"A","ja":"氏名"}},
         "components":[
-            {"id":"root","component":"Column","children":["list","field","save"]},
-            {"id":"list","component":"List","children":{"componentId":"text","path":"/labels"}},
+            {"id":"root","component":"Column","children":["list","field","save","second"]},
+            list("list","/labels"), list("second","/labels"),
             {"id":"text","component":"Text","text":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
             {"id":"save","component":"Button","child":"label","action":{"event":{
@@ -723,20 +736,32 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
                 panel.tree("main").unwrap().children[1].props["value"],
                 "名前"
             );
+        } else {
+            panel
+                .apply(&update(json!([
+                    {"id":"root","component":"Column","children":["save"]}
+                ])))
+                .unwrap();
         }
         panel
-            .apply(
-                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-                    {"id":"root","component":"Column","children":["field","save"]}
-                ]}}),
-            )
+            .apply(&update(json!([
+                {"id":"root","component":"Column","children":["field","save"]}
+            ])))
             .unwrap();
         if hide_first {
+            panel.apply(&patch("/status", json!("OK"))).unwrap();
             panel.edit("main", "field", json!("名前")).unwrap();
         }
-        for (id, expected) in [("C", "名前"), ("D", "お名前")] {
-            if id == "D" {
-                panel.edit("main", "field", json!(expected)).unwrap();
+        for (id, redirect, expected) in [
+            ("C", None, "名前"),
+            ("D", Some(("list", "お名前")), "お名前"),
+            ("E", Some(("second", "名前")), "氏名"),
+        ] {
+            if let Some((source, edit)) = redirect {
+                panel
+                    .apply(&update(json!([list(source, "/other")])))
+                    .unwrap();
+                panel.edit("main", "field", json!(edit)).unwrap();
             }
             panel.apply(&patch("/labels/id", json!(id))).unwrap();
             assert_eq!(

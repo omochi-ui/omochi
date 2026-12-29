@@ -86,12 +86,21 @@ static bool keyboard_edits_follow_limits() {
   panel.apply(R"({"version":"1.0","updateComponents":{"surfaceId":"main",
     "components":[{"id":"root","component":"DateTimeInput","enableDate":true,
         "enableTime":true,"value":"2026-12-21T14:20:35Z","max":"15:30:00Z"}]}})");
-  click_last(); // seconds
-  ImGui::SetNavCursorVisible(true);
-  keypress(ImGuiKey_Space);
-  keypress(ImGuiKey_RightArrow);
-  return omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
-         "2026-12-21T14:20:36Z";
+  auto increment_last = [&] {
+    click_last();
+    ImGui::SetNavCursorVisible(true);
+    keypress(ImGuiKey_Space);
+    keypress(ImGuiKey_RightArrow);
+    return omochi::parse_json(panel.tree_json("main"))["props"]["value"];
+  };
+  if (increment_last() != "2026-12-21T14:20:36Z")
+    return false;
+  panel.apply(R"({"version":"1.0","updateComponents":{"surfaceId":"main",
+    "components":[{"id":"root","component":"DateTimeInput","enableDate":true,
+        "value":"","min":"2026-05-01","max":"2026-05-31"}]}})");
+  frame();
+  return omochi::parse_json(panel.tree_json("main"))["props"]["value"] == "" &&
+         increment_last() == "2026-05-02";
 }
 
 static bool clicks_reach_their_mount() {

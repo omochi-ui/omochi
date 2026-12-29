@@ -3,15 +3,18 @@
 use crate::expressions::absolute;
 use omochi_ui::data_path::{json_equal, optional_equal, overlay_model};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+// Each template is identified by its component ID and enclosing row.
+type CollectionSources = BTreeSet<(String, String)>;
 
 #[derive(Clone, Default)]
 pub(super) struct Drafts {
     edits: BTreeMap<String, Edit>,
-    // An "id" member of a template collection is a row, even when only
-    // drafts owned by the hidden template remain on a confirmation screen.
-    collections: Arc<BTreeSet<String>>,
+    // A collection's "id" is a row until the last template reading it
+    // redirects, even while both the list and its external editor are hidden.
+    collections: Arc<BTreeMap<String, CollectionSources>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
     rules: BTreeSet<Binding>,
@@ -163,26 +166,31 @@ impl Drafts {
     pub fn set_collections<'a>(
         &'a mut self,
         mounted: impl Iterator<Item = &'a Template>,
-        targets: impl Iterator<Item = &'a str>,
+        defs: &HashMap<String, crate::schema::ViewProps>,
+        model: Option<&Value>,
     ) {
+        let collections = Arc::make_mut(&mut self.collections);
+        collections.retain(|path, sources| {
+            sources.retain(|(component, scope)| {
+                (scope.is_empty() || model.and_then(|root| root.pointer(scope)).is_some())
+                    && defs
+                        .get(component)
+                        .and_then(|def| def.fields["children"]["path"].as_str())
+                        .is_none_or(|binding| absolute(scope, binding) == *path)
+            });
+            !sources.is_empty()
+        });
         let retained = self.edits.values().flat_map(|e| &e.templates);
-        // A standalone field can outlive the list, even before the first edit.
-        let hidden = targets
-            .flat_map(|path| path.match_indices('/').map(move |(end, _)| &path[..end]))
-            .filter_map(|parent| self.collections.get(parent));
-        self.collections = Arc::new(
-            mounted
-                .chain(retained)
-                .map(|t| &t.path)
-                .chain(hidden)
-                .chain(self.collections.iter().filter(|p| self.has_child_edit(p)))
-                .cloned()
-                .collect(),
-        );
+        for t in mounted.chain(retained) {
+            collections
+                .entry(t.path.clone())
+                .or_default()
+                .insert((t.component.clone(), t.scope.clone()));
+        }
     }
 
     fn record_id(&self, record: &str) -> bool {
-        !matches!(record, "/inputs" | "/$local") && !self.collections.contains(record)
+        !matches!(record, "/inputs" | "/$local") && !self.collections.contains_key(record)
     }
 
     pub fn touches(&self, path: &str) -> bool {
@@ -205,7 +213,7 @@ impl Drafts {
     pub fn revalidate_hidden(
         &mut self,
         mounted: BTreeSet<Binding>,
-        defs: &std::collections::HashMap<String, crate::schema::ViewProps>,
+        defs: &HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
         settings: &crate::Settings,
         invalid: &mut BTreeSet<String>,
@@ -554,8 +562,12 @@ impl Drafts {
         mounted: impl Iterator<Item = &'a str>,
     ) -> Result<(Self, BTreeSet<String>), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
+        let mut next = Self {
+            collections: self.collections.clone(),
+            ..Self::default()
+        };
         if path.is_empty() {
-            return Ok((Self::default(), BTreeSet::from([path])));
+            return Ok((next, BTreeSet::from([path])));
         }
         let live = if self.edits.is_empty() {
             None
@@ -584,7 +596,7 @@ impl Drafts {
                 .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
-            || self.collections.contains(parent)
+            || self.collections.contains_key(parent)
             || self
                 .edits
                 .values()
@@ -593,7 +605,7 @@ impl Drafts {
             reset.insert(path.clone());
         }
         let Some(live) = live else {
-            return Ok((Self::default(), reset));
+            return Ok((next, reset));
         };
         // The snapshot has already validated this write on the confirmed
         // model. Only deletions need the old containers to detect collapse.
@@ -616,10 +628,6 @@ impl Drafts {
                 }
             }
         }
-        let mut next = Self {
-            collections: self.collections.clone(),
-            ..Self::default()
-        };
         for (key, edit) in &self.edits {
             if covers(&path, key)
                 || edit.local_ids.contains(&path)

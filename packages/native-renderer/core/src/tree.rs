@@ -45,7 +45,7 @@ fn coerce_property(kind: &str, field: &str, value: &mut Value) {
     match (kind, field) {
         (_, "text" | "label" | "placeholder" | "description" | "url" | "posterUrl")
         | ("TextField", "value")
-        | ("DateTimeInput", "value" | "min" | "max") => string(value),
+        | ("DateTimeInput", "value") => string(value),
         ("CheckBox", "value") => *value = Value::Bool(boolean(value)),
         (_, "accessibility") => {
             for key in ["label", "description"] {
@@ -476,13 +476,7 @@ impl Surface {
             reads,
             ..
         } = builder;
-        drafts.set_collections(
-            templates.values(),
-            mounts
-                .targets
-                .values()
-                .filter_map(|target| target.path.as_deref()),
-        );
+        drafts.set_collections(templates.values(), &defs, model.as_ref());
         drafts.revalidate_hidden(bindings, &defs, model.as_ref(), settings, &mut blocked)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.

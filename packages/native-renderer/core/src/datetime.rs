@@ -194,12 +194,11 @@ pub(super) fn accepts(props: &Value, value: &str) -> bool {
     if (date || time) && (date != clock.day.is_some() || time != clock.time.is_some()) {
         return false;
     }
-    clock
-        .exceeded(
-            props["min"].as_str().unwrap_or_default(),
-            props["max"].as_str().unwrap_or_default(),
-        )
-        .is_none()
+    let bound = |key: &str| props.get(key).map_or(Some(""), Value::as_str);
+    let (Some(min), Some(max)) = (bound("min"), bound("max")) else {
+        return false;
+    };
+    clock.exceeded(min, max).is_none()
 }
 
 /// A date editor renders the same calendar boundaries as the input checker.
@@ -243,6 +242,20 @@ pub fn datetime_editor(props: &Value) -> Value {
     let time = props["enableTime"] == true;
     let value = props["value"].as_str().unwrap_or_default();
     let clock = Clock::parse(value);
+    // ImGui edits one field at a time. Start within the limits without
+    // filling an empty model or changing Qt's empty-value display.
+    let start = clock.is_none().then(|| {
+        let initial = match (date, time) {
+            (true, true) => "2000-01-01T00:00:00",
+            (false, true) => "00:00:00",
+            _ => "2000-01-01",
+        };
+        bounded_datetime(
+            initial,
+            props["min"].as_str().unwrap_or_default(),
+            props["max"].as_str().unwrap_or_default(),
+        )
+    });
     let offset = clock
         .map(|c| c.offset)
         .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
@@ -253,7 +266,8 @@ pub fn datetime_editor(props: &Value) -> Value {
     };
     json!({
         "value":clock.map(Clock::wall),
-        "suffix":input_clock(value).map(|(_, suffix)|suffix).unwrap_or_default(),
+        "start":start,
+        "suffix":input_clock(start.as_deref().unwrap_or(value)).map(|(_, suffix)|suffix).unwrap_or_default(),
         "min":bound("min"),
         "max":bound("max")
     })
