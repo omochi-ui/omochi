@@ -476,7 +476,13 @@ impl Surface {
             reads,
             ..
         } = builder;
-        drafts.set_collections(templates.values(), &defs, model.as_ref());
+        let sources = templates.iter().map(|(key, template)| {
+            std::iter::once(template)
+                .chain(enclosing_templates(&templates, key))
+                .cloned()
+                .collect()
+        });
+        drafts.set_collections(sources, &defs, model.as_ref());
         drafts.revalidate_hidden(bindings, &defs, model.as_ref(), settings, &mut blocked)?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.

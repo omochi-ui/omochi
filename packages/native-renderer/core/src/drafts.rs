@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 // Each template is identified by its component ID and enclosing row.
-type CollectionSources = BTreeSet<(String, String)>;
+type CollectionSources = BTreeSet<Vec<Template>>;
 
 #[derive(Clone, Default)]
 pub(super) struct Drafts {
@@ -29,7 +29,7 @@ pub(super) struct Binding {
 
 // A layout wrapper can change between editing and confirmation. Identify
 // each enclosing template by its producer ID and containing row instead.
-#[derive(Clone, PartialEq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(super) struct Template {
     pub component: String,
     pub scope: String,
@@ -163,34 +163,50 @@ impl Drafts {
         self.edits.is_empty()
     }
 
-    pub fn set_collections<'a>(
-        &'a mut self,
-        mounted: impl Iterator<Item = &'a Template>,
+    pub fn set_collections(
+        &mut self,
+        mounted: impl Iterator<Item = Vec<Template>>,
         defs: &HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
     ) {
         let collections = Arc::make_mut(&mut self.collections);
-        collections.retain(|path, sources| {
-            sources.retain(|(component, scope)| {
-                (scope.is_empty() || model.and_then(|root| root.pointer(scope)).is_some())
-                    && defs
-                        .get(component)
-                        .and_then(|def| def.fields["children"]["path"].as_str())
-                        .is_none_or(|binding| absolute(scope, binding) == *path)
+        // A hidden inner list still depends on every enclosing template.
+        // A static replacement no longer identifies a collection.
+        collections.retain(|_, sources| {
+            sources.retain(|chain| {
+                chain.iter().all(|source| {
+                    (source.scope.is_empty()
+                        || model.and_then(|root| root.pointer(&source.scope)).is_some())
+                        && defs
+                            .get(&source.component)
+                            .and_then(|def| def.fields["children"]["path"].as_str())
+                            .is_some_and(|binding| absolute(&source.scope, binding) == source.path)
+                })
             });
             !sources.is_empty()
         });
-        let retained = self.edits.values().flat_map(|e| &e.templates);
-        for t in mounted.chain(retained) {
-            collections
-                .entry(t.path.clone())
-                .or_default()
-                .insert((t.component.clone(), t.scope.clone()));
+        for chain in mounted {
+            if let Some(template) = chain.first() {
+                collections
+                    .entry(template.path.clone())
+                    .or_default()
+                    .insert(chain);
+            }
         }
     }
 
+    fn is_collection(&self, path: &str) -> bool {
+        // Even when a confirmation screen replaces the entire list, an
+        // existing row edit retains its original template until it expires.
+        self.collections.contains_key(path)
+            || self
+                .edits
+                .values()
+                .any(|edit| edit.templates.iter().any(|owner| owner.path == path))
+    }
+
     fn record_id(&self, record: &str) -> bool {
-        !matches!(record, "/inputs" | "/$local") && !self.collections.contains_key(record)
+        !matches!(record, "/inputs" | "/$local") && !self.is_collection(record)
     }
 
     pub fn touches(&self, path: &str) -> bool {
@@ -596,7 +612,7 @@ impl Drafts {
                 .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
-            || self.collections.contains_key(parent)
+            || self.is_collection(parent)
             || self
                 .edits
                 .values()

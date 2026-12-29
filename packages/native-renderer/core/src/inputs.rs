@@ -123,9 +123,11 @@ pub fn normalize(kind: &str, props: &Value, value: Value) -> Result<Value, Strin
         "ChoicePicker" => value.as_array().is_some_and(|selected| {
             (props["variant"] == "multipleSelection" || selected.len() <= 1) && {
                 let options = choice_options(props);
-                selected
-                    .iter()
-                    .all(|v| v.as_str().is_some_and(|s| options.contains(s)))
+                let mut seen = HashSet::new();
+                selected.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|s| options.contains(s) && seen.insert(s))
+                })
             }
         }),
         "DateTimeInput" => value

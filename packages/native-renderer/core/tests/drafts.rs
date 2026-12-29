@@ -51,10 +51,7 @@ fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
         .apply(&show(json!(["picker", "first", "second", "save"])))
         .unwrap();
     panel.edit("main", "second", json!("a")).unwrap();
-    assert_eq!(
-        panel.action("main", "save").unwrap()["action"]["context"]["input"]["choices"],
-        json!(["a", "a"])
-    );
+    assert!(!panel.can_activate("main", "save"));
     panel.edit("main", "first", json!("x")).unwrap();
     panel
         .apply(&show(json!(["first", "second", "save"])))
@@ -714,14 +711,25 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
 fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
     let list = |id: &str, path: &str| json!({"id":id,"component":"List","children":{"componentId":"text","path":path}});
     let update = |components: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":components}});
-    for hide_first in [false, true] {
+    for (hide_first, replacement) in [
+        (false, list("second", "/other")),
+        (
+            true,
+            json!({"id":"second","component":"List","children":[]}),
+        ),
+        (
+            true,
+            json!({"id":"second","component":"Text","text":"Done"}),
+        ),
+    ] {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
-        "dataModel":{"labels":{"id":"A","ja":"氏名"}},
+        "dataModel":{"groups":[{}],"other":[],"labels":{"id":"A","ja":"氏名"}},
         "components":[
             {"id":"root","component":"Column","children":["list","field","save","second"]},
-            list("list","/labels"), list("second","/labels"),
+            list("list","/labels"), list("nested","/labels"),
+            {"id":"second","component":"List","children":{"path":"/groups","componentId":"nested"}},
             {"id":"text","component":"Text","text":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
             {"id":"save","component":"Button","child":"label","action":{"event":{
@@ -758,9 +766,12 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
             ("E", Some(("second", "名前")), "氏名"),
         ] {
             if let Some((source, edit)) = redirect {
-                panel
-                    .apply(&update(json!([list(source, "/other")])))
-                    .unwrap();
+                let change = if source == "second" {
+                    replacement.clone()
+                } else {
+                    list(source, "/other")
+                };
+                panel.apply(&update(json!([change]))).unwrap();
                 panel.edit("main", "field", json!(edit)).unwrap();
             }
             panel.apply(&patch("/labels/id", json!(id))).unwrap();
