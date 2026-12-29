@@ -240,15 +240,43 @@ const conditionCalls = new Set([
   'omochiMergeObjects',
 ]);
 
+// Check extension hints before expression() strips returnType. Only a
+// shallow merge contributes keys to this particular validation result.
+function invalidCheckHint(
+  value: JsonValue | undefined,
+  role: 'condition' | 'source' | 'valid' = 'condition',
+): boolean {
+  if (!record(value)) return false;
+  if (
+    !isCall(
+      value,
+      definedEntries(value).map(([key]) => key),
+    )
+  )
+    return role === 'source' && invalidCheckHint(value.valid, 'valid');
+  if (value.call === 'omochiMergeObjects')
+    return (
+      role === 'valid' ||
+      (Array.isArray(value.args.objects) &&
+        value.args.objects.some((item) => invalidCheckHint(item, 'source')))
+    );
+  if (conditionCalls.has(value.call)) return false;
+  const hint = value.returnType;
+  return (
+    hint === 'number' ||
+    hint === 'string' ||
+    hint === 'array' ||
+    (role === 'source' && hint === 'boolean') ||
+    (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
+  );
+}
 function validateCheckCall(value: JsonValue, catalog: string): void {
   if (
     record(value) &&
     typeof value.call === 'string' &&
     (value.call === '@index' ||
       (catalog === BASIC_V1 &&
-        (nonConditionCalls.has(value.call) ||
-          (!conditionCalls.has(value.call) &&
-            ['string', 'number', 'array'].includes(String(value.returnType))))))
+        (nonConditionCalls.has(value.call) || invalidCheckHint(value))))
   )
     throw new DeclarationError('invalid check condition return type');
 }

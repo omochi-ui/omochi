@@ -75,7 +75,10 @@ fn reconcile_v1() {
     let basic: Value =
         serde_json::from_str(include_str!("../../../../spec/fixtures/a2ui-v1/basic.json")).unwrap();
     let declaration: Declaration = serde_json::from_value(basic["declaration"].clone()).unwrap();
-    let mut r = Reconciler::with_version([], WireVersion::V1);
+    let mut r = Reconciler::with_version(
+        [omochi_ui::MERGE_OBJECTS_CAPABILITY.into()],
+        WireVersion::V1,
+    );
     assert_eq!(
         json!(r.render(declaration.clone()).unwrap()),
         basic["initialMessages"]

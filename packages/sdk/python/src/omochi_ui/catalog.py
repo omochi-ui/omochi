@@ -19,7 +19,7 @@ DynamicStringList = list[str] | DataBinding | FunctionCall
 class Accessibility(TypedDict, total=False):
     label: DynamicString
     description: DynamicString
-    hidden: DynamicBoolean | ReadBinding[bool]
+    hidden: DynamicBoolean | ReadBinding[bool] | Expr[bool]
     live: Literal["off", "polite", "assertive"]
 
 

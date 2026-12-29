@@ -419,6 +419,29 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
+# Check extension hints before expression() strips returnType. Only a
+# shallow merge contributes keys to this particular validation result.
+def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
+    if not isinstance(value, dict):
+        return False
+    if not _is_call(value):
+        return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
+    if value["call"] == "omochiMergeObjects":
+        items = value["args"].get("objects")
+        return role == "valid" or (
+            isinstance(items, list)
+            and any(_invalid_check_hint(item, "source") for item in items)
+        )
+    if value["call"] in _CONDITION_CALLS:
+        return False
+    hint = value.get("returnType")
+    return (
+        hint in ("string", "number", "array")
+        or (role == "source" and hint == "boolean")
+        or (role == "valid" and hint in ("object", "validationResult"))
+    )
+
+
 def _validate_check_call(value: Any, catalog: str) -> None:
     # Basic formatters and @index may supply arguments, but the condition
     # itself must return a boolean or validation result regardless of IR hints.
@@ -436,8 +459,7 @@ def _validate_check_call(value: Any, catalog: str) -> None:
                 "formatDate",
                 "pluralize",
             )
-            or call not in _CONDITION_CALLS
-            and value.get("returnType") in ("string", "number", "array")
+            or _invalid_check_hint(value)
         )
     ):
         raise DeclarationError("invalid check condition return type")

@@ -151,6 +151,37 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
+// Check extension hints before expression() strips returnType. Only a
+// shallow merge contributes keys to this particular validation result.
+#[derive(PartialEq)]
+enum CheckRole {
+    Condition,
+    Source,
+    Valid,
+}
+
+fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
+    use CheckRole::*;
+    if !value.as_object().is_some_and(is_call) {
+        return role == Source && invalid_check_hint(&value["valid"], Valid);
+    }
+    match value["call"].as_str() {
+        Some("omochiMergeObjects") => {
+            role == Valid
+                || value["args"]["objects"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| invalid_check_hint(item, Source)))
+        }
+        Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
+        _ => match value["returnType"].as_str() {
+            Some("string" | "number" | "array") => true,
+            Some("boolean") => role == Source,
+            Some("object" | "validationResult") => role == Valid,
+            _ => false,
+        },
+    }
+}
+
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     // Basic formatters and @index may supply arguments, but the condition
     // itself must return a boolean or validation result regardless of IR hints.
@@ -160,14 +191,7 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
                 Some(
                     "formatString" | "formatNumber" | "formatCurrency" | "formatDate" | "pluralize",
                 ) => true,
-                Some(
-                    "and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email"
-                    | "omochiMergeObjects",
-                ) => false,
-                _ => matches!(
-                    value["returnType"].as_str(),
-                    Some("string" | "number" | "array")
-                ),
+                _ => invalid_check_hint(value, CheckRole::Condition),
             }
     {
         return Err(Error::Declaration(
