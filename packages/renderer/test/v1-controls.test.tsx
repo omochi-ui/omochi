@@ -685,6 +685,8 @@ test('a picker constrains every pending child edit until rebound', async (t) => 
     { ...root, children: ['when', 'alias', 'save'] },
     rawInput('/$local/book/0'),
   ]);
+  await view.type('b');
+  await view.submit(['b', 'b'], true);
   await view.type('x');
   await view.submit(['x', 'b'], true);
   await view.type('c');
