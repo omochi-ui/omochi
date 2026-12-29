@@ -211,17 +211,15 @@ List<CatalogImplementation> nativeCatalogs(
             builder: (context, node, props, buildChild) {
               // Convert display properties only. Preserve writable bindings
               // and the original JSON values consumed by Actions.
-              if (v1) {
-                for (final key in const [
-                  'text',
-                  'label',
-                  'description',
-                  'placeholder',
-                ]) {
-                  final value = props.value(key);
-                  if (value is List || value is Map) {
-                    props = ComponentProps({...props, key: jsonEncode(value)});
-                  }
+              for (final key in const [
+                'text',
+                'label',
+                'description',
+                'placeholder',
+              ]) {
+                final value = props.value(key);
+                if (value is List || value is Map) {
+                  props = ComponentProps({...props, key: jsonEncode(value)});
                 }
               }
               Widget? poster;
