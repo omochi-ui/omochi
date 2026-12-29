@@ -867,7 +867,14 @@ def _validate_basic_tree(nodes: dict[str, dict[str, Any]]) -> None:
             )
             if collection is not None:
                 paths.add(collection)
-            parents.setdefault(children["componentId"], []).append((key, collection))
+            edges = parents.setdefault(children["componentId"], [])
+            # A relative collection is absolute only on an ordinary root mount.
+            if collection is not None and not path.startswith("/"):
+                edges.append(("root", collection))
+                if collections:
+                    edges.append((key, None))
+            else:
+                edges.append((key, collection))
 
 
 def _components(

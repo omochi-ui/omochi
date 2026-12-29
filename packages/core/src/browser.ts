@@ -25,6 +25,7 @@ export {
   parseSurfaceMessage,
   validateCatalog,
   validateBasicTree,
+  basicCallKind,
   isNonConditionCall,
   validMetadata,
   validateReplayDepth,

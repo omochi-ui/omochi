@@ -682,7 +682,7 @@ fn string_call(name: &str) -> bool {
     )
 }
 
-fn non_condition_scalar(name: &str) -> bool {
+pub(crate) fn non_condition_scalar(name: &str) -> bool {
     string_call(name) || matches!(name, "@index" | "openUrl" | "omochiNull")
 }
 
@@ -1193,11 +1193,21 @@ pub(crate) fn validate_basic_tree<'a>(
         if let Some(children) = node.get("children").and_then(Value::as_object) {
             let child = children["componentId"].as_str().unwrap();
             let paths = owners.entry(child).or_default();
+            let nested = !collections.is_empty();
             paths.extend(collections);
             let path = children["path"].as_str().unwrap();
             let collection = (at_root || path.starts_with('/')).then(|| merge_path(path, true));
             paths.extend(collection.iter().cloned());
-            parents.entry(child).or_default().push((id, collection));
+            let edges = parents.entry(child).or_default();
+            // A relative collection is absolute only on an ordinary root mount.
+            if at_root && !path.starts_with('/') {
+                edges.push(("root", collection));
+                if nested {
+                    edges.push((id, None));
+                }
+            } else {
+                edges.push((id, collection));
+            }
         }
     }
     Ok(())

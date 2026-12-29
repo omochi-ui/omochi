@@ -154,6 +154,14 @@ const validationCalls = new Set([
 ]);
 const booleanCalls = new Set(['and', 'or', 'not']);
 
+export function basicCallKind(name: string) {
+  if (validationCalls.has(name)) return 'validationResult';
+  if (booleanCalls.has(name)) return 'boolean';
+  if (nonConditionCalls.has(name) || name === 'omochiMergeObjects')
+    return 'other';
+  return undefined;
+}
+
 function canBeBoolean(value: unknown): boolean {
   if (typeof value === 'boolean') return true;
   if (!record(value)) return false;
@@ -368,9 +376,7 @@ export function isNonConditionCall(
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
-      (!booleanCalls.has(name) &&
-        !validationCalls.has(name) &&
-        name !== 'omochiMergeObjects' &&
+      (!basicCallKind(name) &&
         (hint === 'string' || hint === 'number' || hint === 'array')) ||
       (name === 'omochiMergeObjects' && !canMerge(args, true, scope)))
   );
@@ -985,7 +991,15 @@ export function validateBasicTree(
           : undefined;
       if (collection !== undefined) paths.add(collection);
       const edges = parents.get(child) ?? [];
-      edges.push([id, collection]);
+      // A relative collection is absolute only on an ordinary root mount.
+      if (
+        collection !== undefined &&
+        path !== undefined &&
+        !path.startsWith('/')
+      ) {
+        edges.push(['root', collection]);
+        if (collections.size) edges.push([id, undefined]);
+      } else edges.push([id, collection]);
       parents.set(child, edges);
       owners.set(child, paths);
     });

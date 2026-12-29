@@ -124,7 +124,10 @@
   },
   "indexScope": {
     "initial": [
-      { "id": "root", "component": "Column", "children": ["list", "nested", "label", "alternate"] },
+      { "id": "root", "component": "Column", "children": ["list", "nested", "label", "alternate", "outer", "inner"] },
+      { "id": "outer", "component": "List", "children": { "path": "/s/valid", "componentId": "inner" } },
+      { "id": "inner", "component": "List", "children": { "path": "r/valid", "componentId": "flag" } },
+      { "id": "flag", "component": "CheckBox", "label": "Flag", "value": false, "@checks": [{ "condition": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"d":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/r"}]}},"e":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/b"},{"@path":"/s"}]}}}]}} }] },
       { "id": "list", "component": "List", "children": { "path": "/items", "componentId": "save" } },
       { "id": "both", "component": "Column", "children": ["shared", "save"] },
       { "id": "alternate", "component": "List", "children": { "path": "/other/items", "componentId": "shared" } },
@@ -135,6 +138,7 @@
       { "id": "other", "component": "Text", "text": { "@call": "formatNumber", "args": { "value": { "@call": "@index" } } } }
     ],
     "invalid": [
+      { "id": "inner", "component": "List", "children": { "path": "/r/valid", "componentId": "flag" } },
       { "id": "both", "component": "List", "children": { "path": "/other/items", "componentId": "shared" } },
       { "id": "save", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "valid": { "@path": "/items/" } }] } } }] },
       { "id": "label", "component": "TextField", "label": "Name", "value": "", "@checks": [{ "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/r" }, { "valid": true, "message": { "@path": "r/message" } }] } } }] },
