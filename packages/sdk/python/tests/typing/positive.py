@@ -63,6 +63,7 @@ def view(ui: UI, state: State) -> None:
         label="Name",
         checks=[
             {"condition": ok.bind(), "message": "Invalid"},
+            {"condition": ok.value()},
             {"condition": status.bind()},
             {"condition": coded_status.bind()},
             {"condition": validation.bind()},

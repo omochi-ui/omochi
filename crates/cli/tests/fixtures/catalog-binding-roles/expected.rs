@@ -25,6 +25,6 @@ pub struct PanelProps {
 }
 impl ComponentProps for PanelProps {
     const NAME: &'static str = "Panel";
-    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("caption", "expression"), ("name", "expression"), ("targets.*", "child"), ("targets.componentId", "child"), ("source", "expression"), ("summary", "expression")];
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("caption", "expression"), ("name", "expression"), ("targets", "children"), ("source", "expression"), ("summary", "expression")];
     fn into_props(self) -> JsonObject { serde_json::to_value(self).unwrap().as_object().unwrap().clone() }
 }

@@ -396,11 +396,19 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-def _validate_check_call(value: Any, catalog: str) -> None:
+def _validate_check_call(value: Any, catalog: str, hint: Any) -> None:
     if not isinstance(value, dict):
         return
     if value.get("@call") == "@index" or (
-        catalog == BASIC_V1 and _non_condition_call(value)
+        catalog == BASIC_V1
+        and (
+            _non_condition_call(value)
+            or (
+                hint in ("string", "number", "array")
+                and value.get("@call")
+                not in (*_VALIDATION_CALLS, "not", "and", "or", "omochiMergeObjects")
+            )
+        )
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -664,7 +672,11 @@ def properties(
             if path == "@checks.*.condition" or (
                 path == "checks.*.condition" and "checks" not in custom
             ):
-                _validate_check_call(encoded, catalog)
+                _validate_check_call(
+                    encoded,
+                    catalog,
+                    value.get("returnType") if isinstance(value, dict) else None,
+                )
                 if (
                     catalog == BASIC_V1
                     and isinstance(encoded, dict)

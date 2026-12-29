@@ -318,10 +318,15 @@ export function isNonConditionCall(
   atRoot = false,
   collections?: ReadonlySet<string>,
   together?: (a: string, b: string) => boolean,
+  hint?: unknown,
 ): boolean {
   return (
     typeof name === 'string' &&
     (nonConditionCalls.has(name) ||
+      (!booleanCalls.has(name) &&
+        !validationCalls.has(name) &&
+        name !== 'omochiMergeObjects' &&
+        (hint === 'string' || hint === 'number' || hint === 'array')) ||
       (name === 'omochiMergeObjects' &&
         !canMerge(args, true, atRoot, collections, together)))
   );

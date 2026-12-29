@@ -678,7 +678,7 @@ fn non_condition_scalar(name: &str) -> bool {
     string_call(name) || matches!(name, "@index" | "openUrl" | "omochiNull")
 }
 
-fn validation_call(name: &str) -> bool {
+pub(crate) fn validation_call(name: &str) -> bool {
     matches!(name, "required" | "regex" | "length" | "numeric" | "email")
 }
 
