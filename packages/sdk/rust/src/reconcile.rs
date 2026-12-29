@@ -615,12 +615,17 @@ fn protect_inputs(
                 })
         })
     };
+    enum Exposure {
+        Visible,
+        Hidden,
+    }
     let protect_owners = |inputs: &InputHistory,
                           parents: &mut BTreeSet<String>,
                           path: &str,
                           source: Option<&str>,
-                          hidden: bool|
+                          exposure: Exposure|
      -> Result<bool> {
+        let hidden = matches!(exposure, Exposure::Hidden);
         let mut retained = false;
         for chain in inputs.owners.get(path).into_iter().flatten() {
             // The addressed gap replaces the endpoint row. Keep outer owners.
@@ -661,7 +666,13 @@ fn protect_inputs(
         Ok(retained)
     };
     for (path, source) in gap_sources {
-        protect_owners(&inputs, &mut parents, &path, Some(&source), false)?;
+        protect_owners(
+            &inputs,
+            &mut parents,
+            &path,
+            Some(&source),
+            Exposure::Visible,
+        )?;
     }
     let protect =
         |inputs: &InputHistory, parents: &mut BTreeSet<String>, path: &str| -> Result<()> {
@@ -671,7 +682,7 @@ fn protect_inputs(
                 return Ok(());
             }
             parents.insert(String::new());
-            protect_owners(inputs, parents, path, None, false)?;
+            protect_owners(inputs, parents, path, None, Exposure::Visible)?;
             for (i, _) in path.match_indices('/').skip(1) {
                 let parent = &path[..i];
                 if indexed_below(path, parent)
@@ -747,18 +758,24 @@ fn protect_inputs(
             let last = *ends.last().unwrap();
             let mut first = start;
             while first <= last
-                && rows
-                    .and_then(|a| a.get(first))
-                    .is_some_and(|row| row.is_null() || row.pointer(suffix).is_some())
+                && rows.and_then(|a| a.get(first)).is_some_and(|row| {
+                    row.is_null()
+                        || row.pointer(suffix).is_some()
+                        || !same_identity(
+                            &inputs.collections,
+                            &format!("{collection}/{first}"),
+                            None,
+                            Some(row),
+                        )
+                })
             {
                 first += 1;
             }
             for &end in ends {
                 let source = format!("{collection}/{end}");
                 let field = format!("{source}{suffix}");
-                // The endpoint can change identity independently of earlier rows.
-                let mut needed = first < end
-                    || (first == end && same_record(&inputs.collections, &source, before, after));
+                // Each new row, including the endpoint, has its own identity.
+                let mut needed = first <= end;
                 if !needed {
                     nested_gaps(
                         &source,
@@ -767,11 +784,20 @@ fn protect_inputs(
                         &inputs.ranges,
                         populated,
                         |_, path| {
-                            needed |= after.pointer(&path).is_none();
+                            needed |= after.pointer(&path).is_none()
+                                && same_record(&inputs.collections, &path, before, after);
                         },
                     );
                 }
-                if !needed || !protect_owners(&inputs, &mut parents, &field, Some(&source), true)? {
+                if !needed
+                    || !protect_owners(
+                        &inputs,
+                        &mut parents,
+                        &field,
+                        Some(&source),
+                        Exposure::Hidden,
+                    )?
+                {
                     continue;
                 }
                 parents.insert(collection.clone());

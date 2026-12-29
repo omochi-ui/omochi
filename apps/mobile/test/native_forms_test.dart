@@ -2946,8 +2946,17 @@ void _ownershipTests() {
     expect(saved()['input'], 20);
   });
 
-  for (final change in ['field', 'template', 'row', 'choice', 'detached']) {
+  for (final change in [
+    'field',
+    'template',
+    'row',
+    'choice',
+    'nested choice',
+    'detached',
+  ]) {
     final row = change != 'field';
+    final nested = change == 'nested choice';
+    final choice = nested || change == 'choice';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
       (tester) async {
@@ -2961,7 +2970,7 @@ void _ownershipTests() {
         ];
         final limit = {...component('field'), 'id': 'limit', 'max': 50};
         components.add(limit);
-        if (change == 'choice') {
+        if (choice) {
           data['orders'] = ['A'];
           components.add({
             'id': 'choice',
@@ -2974,9 +2983,17 @@ void _ownershipTests() {
           });
         }
         if (change == 'detached') components.addAll(_layers((_) => '/rows'));
+        if (nested) {
+          data['items'] = ['x'];
+          components.add({
+            'id': 'inside',
+            'component': 'List',
+            'children': {'componentId': 'limit', 'path': '/items'},
+          });
+        }
         if (row) {
           component('inner')['children'] = {
-            'componentId': 'limit',
+            'componentId': nested ? 'inside' : 'limit',
             'path': '/orders',
           };
         }
@@ -2990,14 +3007,15 @@ void _ownershipTests() {
           ...component('root'),
           'children': [
             'field',
-            if (change == 'choice') 'choice',
+            if (choice) 'choice',
             if (change == 'detached') 'layer0',
             'save',
             'cancel',
           ],
         });
+        if (nested) replace({...component('inner'), 'children': <String>[]});
         await onlyCancel(tester);
-        if (change == 'choice') {
+        if (choice) {
           await tester.tap(find.text('B'));
           await tester.pumpAndSettle();
           expect(hub.contextForSurface(counterId).dataModel.get('/orders'), [

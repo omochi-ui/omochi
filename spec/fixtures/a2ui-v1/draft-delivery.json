@@ -39,6 +39,16 @@
       "patches": [["/profile/rows", [null, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]]]
     },
     {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1,
+      "before": {"profile": {"rows": []}},
+      "viaRoot": "skuOnly",
+      "via": {"profile": {"rows": [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
+      "loadingPatches": [["/profile/rows", [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]]],
+      "retry": {"profile": {"rows": [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
+      "patches": []
+    },
+    {
       "source": "localName",
       "loading": 1,
       "before": {"rows": [{"id": "A"}]},

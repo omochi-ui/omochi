@@ -458,20 +458,15 @@ class HubSession extends ChangeNotifier {
       }
       if (scope != null && key != 'deleteSurface') {
         if (overLimit(id)) {
+          final surface = renderer.model.getSurface(renderId)!;
+          final invalidated = update?.invalidated ?? const <String>{};
           try {
-            final surface = renderer.model.getSurface(renderId)!;
-            _drafts.planExpansion(
-              id,
+            _drafts.planExpansion(id, surface, invalidated: invalidated)(
               surface,
-              invalidated: update?.invalidated ?? const {},
-            )(surface);
+            );
             _overLimit.remove(id);
           } on ExpansionExceeded {
-            _drafts.pruneDetached(
-              id,
-              renderer.model.getSurface(renderId)!,
-              update?.invalidated ?? const {},
-            );
+            _drafts.pruneDetached(id, surface, invalidated);
           }
         }
         _renderScopes[renderId] = scope;

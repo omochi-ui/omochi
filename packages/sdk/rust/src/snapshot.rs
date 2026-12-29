@@ -777,15 +777,68 @@ struct MergeBindings {
     objects: MountGroup,
     forbidden: MountGroup,
     required: Vec<MountGroup>,
+    exclusive: Vec<MountGroup>,
+}
+
+impl MergeBindings {
+    fn incompatible(&mut self, together: &dyn Fn(&[MountGroup]) -> bool) -> bool {
+        // When a check has one choice left, exclude its peers in every merge.
+        let count = self.required.len();
+        let groups = &mut self.required;
+        groups.append(&mut self.exclusive);
+        let mut uses: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
+        let mut pending = Vec::new();
+        for (i, group) in groups.iter_mut().enumerate() {
+            group.retain(|p| !self.forbidden.contains(p));
+            for path in group.iter() {
+                uses.entry(path.clone()).or_default().push(i);
+            }
+            if i < count && group.len() == 1 {
+                pending.extend(group.iter().cloned());
+            }
+        }
+        while let Some(path) = pending.pop() {
+            for i in uses.remove(&path).unwrap_or_default() {
+                let peers: Vec<_> = groups[i].iter().filter(|p| **p != path).cloned().collect();
+                for peer in peers {
+                    for j in uses.remove(&peer).unwrap_or_default() {
+                        groups[j].remove(&peer);
+                        if j < count && groups[j].len() == 1 {
+                            pending.extend(groups[j].iter().cloned());
+                        }
+                    }
+                }
+            }
+        }
+        groups[..count].iter().any(|candidates| {
+            let mut mounts = Vec::new();
+            for path in candidates {
+                let Some(group) = self.excluded_by.get(path) else {
+                    return false;
+                };
+                mounts.push(group.clone());
+            }
+            mounts.is_empty() || together(&mounts)
+        })
+    }
+}
+
+pub(crate) fn boolean_argument(name: &str) -> Option<&'static str> {
+    match name {
+        "not" => Some("value"),
+        "and" | "or" => Some("values"),
+        "formatNumber" | "formatCurrency" => Some("grouping"),
+        _ => None,
+    }
 }
 
 fn boolean_operands(value: &Value) -> &[Value] {
-    let args = &value["args"];
-    match value["@call"].as_str() {
-        Some("not") => std::slice::from_ref(&args["value"]),
-        Some("and" | "or") => args["values"].as_array().map_or(&[], Vec::as_slice),
-        Some("formatNumber" | "formatCurrency") => std::slice::from_ref(&args["grouping"]),
-        _ => &[],
+    match value["@call"].as_str().and_then(boolean_argument) {
+        Some("values") => value["args"]["values"]
+            .as_array()
+            .map_or(&[], Vec::as_slice),
+        Some(key) => std::slice::from_ref(&value["args"][key]),
+        None => &[],
     }
 }
 
@@ -973,22 +1026,12 @@ fn invalid_merge(
             }
         }
     }
-    if let Some(path) = provider {
-        bindings.required.push(HashSet::from([path.to_vec()]));
-    } else if validation && !extension && !keys.contains("valid") {
+    if provider.is_some() || (validation && !extension && !keys.contains("valid")) {
         bindings.required.push(paths.into_keys().collect());
+    } else if paths.len() > 1 {
+        bindings.exclusive.push(paths.into_keys().collect());
     }
-    // Wait for all siblings before testing any provider requirement.
-    root && bindings.required.iter().any(|candidates| {
-        let mut groups = Vec::new();
-        for path in candidates.difference(&bindings.forbidden) {
-            let Some(group) = bindings.excluded_by.get(path) else {
-                return false;
-            };
-            groups.push(group.clone());
-        }
-        groups.is_empty() || together(&groups)
-    })
+    root && bindings.incompatible(together)
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -1084,8 +1127,19 @@ fn validate_scoped_calls(
     together: impl Fn(&[MountGroup]) -> bool,
 ) -> std::result::Result<(), &'static str> {
     let invalid = |value: &Value| {
-        value["@call"] == "omochiMergeObjects"
-            && invalid_condition(value, at_root, collections, &together)
+        match value["@call"].as_str() {
+            Some("omochiMergeObjects") => invalid_condition(value, at_root, collections, &together),
+            // A non-merge consumer can impose constraints across its arguments.
+            Some(_) => invalid_merge(
+                &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
+                true,
+                at_root,
+                collections,
+                &together,
+                None,
+            ),
+            None => false,
+        }
     };
     if hinted_checks.iter().any(invalid)
         || (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))

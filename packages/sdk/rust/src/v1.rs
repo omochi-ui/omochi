@@ -257,7 +257,6 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     if name == "omochiMergeObjects"
         && let Some(items) = args.get("objects").and_then(Value::as_array)
     {
-        let before = scope.providers;
         for source in items {
             validate_hints(
                 source,
@@ -270,28 +269,23 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
                 },
             )?;
         }
-        if scope.providers != before && matches!(role, Condition | Boolean) {
-            let mut projection = IndexScope {
-                project_hints: true,
-                ..Default::default()
-            };
-            scope
-                .hinted_checks
-                .push(expression(value, &mut projection, false));
-        }
         return Ok(());
     }
     for (key, item) in args {
-        let expected = match (name, key.as_str()) {
-            ("and" | "or", "values") if item.is_array() => {
-                for operand in item.as_array().unwrap() {
+        let expected = if crate::snapshot::boolean_argument(name) == Some(key.as_str()) {
+            if key == "values"
+                && let Some(items) = item.as_array()
+            {
+                for operand in items {
                     validate_hints(operand, catalog, scope, Boolean)?;
                 }
                 continue;
             }
-            ("not", "value") | ("formatNumber" | "formatCurrency", "grouping") => Boolean,
-            ("length", "value") => Length,
-            _ => Input,
+            Boolean
+        } else if name == "length" && key == "value" {
+            Length
+        } else {
+            Input
         };
         validate_hints(item, catalog, scope, expected)?;
     }
@@ -429,7 +423,24 @@ fn encode(
         } else {
             Role::Input
         };
+        let before = scope.providers;
+        let check_result = matches!(role, Role::Condition | Role::Boolean);
         validate_hints(value, catalog, scope, role)?;
+        if scope.providers != before {
+            let mut projection = IndexScope {
+                project_hints: true,
+                ..Default::default()
+            };
+            let projected = expression(value, &mut projection, false);
+            scope.hinted_checks.push(if check_result {
+                projected
+            } else {
+                json!({
+                    "@call": "omochiMergeObjects",
+                    "args": {"objects": [{"valid": true, "expression": projected}]}
+                })
+            });
+        }
         let encoded = expression(
             value,
             scope,
