@@ -220,6 +220,8 @@
     }
   },
   "invalidComponents": [
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"valid":true}]}}]}}}]},
+    {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"},{"@path":"/s"},{"a":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}}}},"b":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"}]}}}}}]}}}]},
     {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"length","args":{"value":{"@call":"not","args":{"value":false}},"min":1}}}]},
     {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"x":1},{"@path":"/r"},{"y":{"@path":"r/x"}}]}}}}}]},
     {"id": "root", "component": "CheckBox", "label": "Pick", "value": false, "@checks": [{"condition": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"detail": {"@call": "omochiMergeObjects", "args": {"objects": [{"@path": "/r"}, {"@path": "/s"}]}}, "y": {"@path": "/s/valid"}}]}}}]},
