@@ -117,27 +117,33 @@ function BasicView({
     const clock = parseClock(clockValue);
     if (clockValue !== '' && !clock) return;
     let active = true;
+    let cleanup: (() => void) | undefined;
     void element.updateComplete?.then(() => {
       if (!active) return;
       const date = element.querySelector<HTMLInputElement>('input[type=date]');
       const time = element.querySelector<HTMLInputElement>('input[type=time]');
-      const day = resetClock.current ? clock?.date : date?.value;
       const source = clock ?? previousClock;
-      if (source) {
+      const updateLimits = () => {
+        const day = resetClock.current ? clock?.date : date?.value;
         for (const side of ['min', 'max'] as const) {
           const raw = side === 'min' ? clockMin : clockMax;
-          const bound = clockLimit(raw, source);
+          // A first edit has no offset, just like a floating clock value.
+          const bound = clockLimit(raw, source?.zone ?? '', !!date);
           // Even assigning an unchanged limit resets Chromium's digit buffer.
           const dateLimit = bound?.date ?? calendarDate(raw) ?? '';
           const timeLimit =
             bound &&
-            (!date || !bound.date || bound.date === (day || source.date))
+            (!date || !bound.date || bound.date === (day || source?.date))
               ? bound.time
               : '';
           if (date && date[side] !== dateLimit) date[side] = dateLimit;
           if (time && time[side] !== timeLimit) time[side] = timeLimit;
         }
-      }
+      };
+      updateLimits();
+      // Selecting a day does not update the model until a time is entered.
+      element.addEventListener('change', updateLimits, true);
+      cleanup = () => element.removeEventListener('change', updateLimits, true);
       if (resetClock.current) {
         restoreClock(element, clock);
         resetClock.current = false;
@@ -145,6 +151,7 @@ function BasicView({
     });
     return () => {
       active = false;
+      cleanup?.();
     };
   }, [context, clockValue, previousClock, clockMin, clockMax]);
   if (
@@ -518,7 +525,7 @@ function useDraftField(
   const target = inputPath(dataContext, properties.value);
   const fieldState = useMemo(
     () =>
-      draftsFor(model).field(target ?? '/', owners, {
+      draftsFor(model).field(target, owners, {
         id,
         base: dataContext.path,
       }),
@@ -833,14 +840,16 @@ export function createV1Catalog(policy: ImagePolicy) {
           const extensions = useSignalValue(
             context.componentModel.metadataSignal,
           )?.extensions;
-          const path = context.componentModel.properties.children?.path;
+          const { id, properties } = context.componentModel;
+          const path = properties.children?.path;
+          const owners = useContext(DraftRows);
           const data = context.dataContext;
           useLayoutEffect(
             () =>
               typeof path === 'string'
-                ? draftsFor(data.dataModel).bindTemplate(data, path)
+                ? draftsFor(data.dataModel).bindTemplate(data, id, owners)
                 : undefined,
-            [data, path],
+            [data, id, path, owners],
           );
           const isList = api.name === 'List';
           const list = isList ? extensions?.omochiListStyle : undefined;
