@@ -50,6 +50,21 @@ def expression(value: Any, scope: IndexScope | None = None) -> Any:
         result["args"] = {k: expression(v, scope) for k, v in value["args"].items()}
         if "catalogId" in value:
             result["catalogId"] = value["catalogId"]
+        if (
+            scope is not None
+            and scope.project_hints
+            and value["call"] == "omochiMergeObjects"
+            and isinstance(value["args"].get("objects"), list)
+        ):
+            # Include guaranteed keys at their own merge, retaining all argument reads.
+            for source in value["args"]["objects"]:
+                if (
+                    isinstance(source, dict)
+                    and _is_call(source)
+                    and _extension(source["call"])
+                    and source.get("returnType") == "validationResult"
+                ):
+                    result["args"]["objects"].append({"valid": True})
         return result
     return {
         ("@" + k if k.startswith("@") else k): expression(v, scope)
@@ -322,6 +337,8 @@ class IndexScope:
     uses_index: bool = False
     rejects_root_check: bool = False
     hinted_checks: list[dict[str, Any]] = field(default_factory=list)
+    project_hints: bool = False
+    providers: int = 0
     needs_merge: bool = False
     children: list[str] = field(default_factory=list)
     templates: list[str] = field(default_factory=list)
@@ -382,18 +399,31 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-_Role = Literal["value", "action", "condition", "boolean", "source", "valid", "length"]
+_Role = Literal[
+    "value", "action", "condition", "boolean", "source", "object", "valid", "length"
+]
+
+
+def _extension(name: str) -> bool:
+    return name not in (
+        *_VALIDATION_CALLS,
+        *NON_CONDITION_CALLS,
+        "and",
+        "or",
+        "not",
+        "omochiMergeObjects",
+    )
 
 
 def _validate_hints(
     value: Any, catalog: str, scope: IndexScope, role: _Role = "value"
-) -> bool:
-    """Check IR hints before encoding. Report only providers hidden by encoding."""
+) -> None:
+    """Distinguish arbitrary object sources from validation result sources."""
     if isinstance(value, list):
         for item in value:
             _validate_hints(item, catalog, scope)
     if not isinstance(value, dict):
-        return False
+        return
     if not _is_call(value):
         for key, item in value.items():
             _validate_hints(
@@ -402,7 +432,7 @@ def _validate_hints(
                 scope,
                 "valid" if role == "source" and key == "valid" else "value",
             )
-        return False
+        return
 
     name, args, hint = value["call"], value["args"], value.get("returnType")
     if role != "action" and (
@@ -412,24 +442,20 @@ def _validate_hints(
     if catalog != BASIC_V1:
         for item in args.values():
             _validate_hints(item, catalog, scope)
-        return False
+        return
 
-    if name == "omochiMergeObjects" and role in ("condition", "boolean", "source"):
-        # Count through shallow merges only. A nested condition owns its own keys.
-        items = args.get("objects")
-        if isinstance(items, list):
-            providers = sum(
-                _validate_hints(item, catalog, scope, "source") for item in items
+    if name == "omochiMergeObjects" and isinstance(args.get("objects"), list):
+        before = scope.providers
+        source_role: _Role = (
+            "source" if role in ("condition", "boolean", "source") else "object"
+        )
+        for source in args["objects"]:
+            _validate_hints(source, catalog, scope, source_role)
+        if before != scope.providers and role in ("condition", "boolean"):
+            scope.hinted_checks.append(
+                expression(value, IndexScope(project_hints=True))
             )
-            if providers > 1:
-                raise DeclarationError("duplicate valid in check condition")
-            if providers and role != "source":
-                # Model the key guaranteed by the hint for path analysis only.
-                # Preserve the original call and all reads in its arguments.
-                condition = expression(value)
-                condition["args"]["objects"].append({"valid": True})
-                scope.hinted_checks.append(condition)
-            return providers == 1
+        return
 
     for key, item in args.items():
         if name in ("and", "or") and key == "values" and isinstance(item, list):
@@ -446,21 +472,14 @@ def _validate_hints(
                 scope,
                 "length" if name == "length" and key == "value" else "value",
             )
-    if name in (
-        *_VALIDATION_CALLS,
-        *NON_CONDITION_CALLS,
-        "and",
-        "or",
-        "not",
-        "omochiMergeObjects",
-    ):
-        return False
+    if not _extension(name):
+        return
     if (
         (
-            role in ("condition", "source", "valid")
+            role in ("condition", "source", "object", "valid")
             and hint in ("string", "number", "array")
         )
-        or (role == "source" and hint == "boolean")
+        or (role in ("source", "object") and hint == "boolean")
         or (role == "valid" and hint in ("object", "validationResult"))
         or (
             role == "length"
@@ -468,7 +487,8 @@ def _validate_hints(
         )
     ):
         raise DeclarationError("invalid function return type")
-    return hint == "validationResult"
+    if role in ("source", "object") and hint == "validationResult":
+        scope.providers += 1
 
 
 def _validate_check_call(value: Any, catalog: str) -> None:
@@ -544,6 +564,27 @@ def _non_condition_call(
     )
 
 
+def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
+    if not isinstance(args, dict):
+        return ()
+    if name == "not":
+        return (args.get("value"),)
+    if name in ("and", "or") and isinstance(values := args.get("values"), list):
+        return values
+    if name in ("formatNumber", "formatCurrency"):
+        return (args.get("grouping"),)
+    return ()
+
+
+@dataclass
+class _MergeBindings:
+    reads: set[_Path] = field(default_factory=set)
+    objects: set[_Path] = field(default_factory=set)
+    forbidden: set[_Path] = field(default_factory=set)
+    excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
+    required: list[set[_Path]] = field(default_factory=list)
+
+
 def _invalid_merge(
     args: Any,
     *,
@@ -551,11 +592,9 @@ def _invalid_merge(
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
-    forbidden: set[_Path] | None = None,
-    excluded_by: dict[_Path, set[_Path]] | None = None,
-    shared_reads: set[tuple[str, ...]] | None = None,
+    shared: _MergeBindings | None = None,
 ) -> bool:
-    # Each nested merge owns its keys. Only the check result needs valid.
+    # Each merge owns its keys, but shares constraints with sibling merges.
     if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
         return True
     # Flatten shallow merges. Paths and extension calls may supply valid at runtime.
@@ -604,20 +643,21 @@ def _invalid_merge(
     if valid == ("/",):
         return True
     # Every operand is resolved recursively, including call arguments.
-    reads: set[tuple[str, ...]] = set() if shared_reads is None else shared_reads
-    nested: list[Any] = []
-    blocked: set[_Path] = set()
-    exclusions: dict[_Path, set[_Path]] = {}
-    objects = set(paths)
-    if shared_reads is None:
+    bindings = shared or _MergeBindings(objects=set(paths))
+    reads, objects = bindings.reads, bindings.objects
+    nested: list[tuple[Any, bool]] = []
+    checks: set[int] = set()
+    if shared is None:
         pending.append(operands)
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
+            args = item.get("args")
+            if validation:
+                checks.update(map(id, _boolean_operands(item.get("@call"), args)))
             if item.get("@call") == "omochiMergeObjects":
-                args = item.get("args")
                 if validation:
-                    nested.append(args)
+                    nested.append((args, id(item) in checks))
                 if isinstance(args, dict) and isinstance(args.get("objects"), list):
                     for part in args["objects"]:
                         if isinstance(part, dict) and isinstance(
@@ -632,16 +672,14 @@ def _invalid_merge(
             pending.extend(item)
     if valid in objects:
         return True
-    # A sibling read can force a key inside any of these merges.
-    for child in nested:
+    for child, check in nested:
         if _invalid_merge(
             child,
+            validation=check,
             at_root=at_root,
             collections=collections,
             together=together,
-            forbidden=blocked,
-            excluded_by=exclusions,
-            shared_reads=reads,
+            shared=bindings,
         ):
             return True
     # Descendant reads require keys in each ancestor operand. An operand
@@ -692,30 +730,34 @@ def _invalid_merge(
                 return True
             providers[source] = parent
     provider = forced.get("valid")
-    if forbidden is not None and excluded_by is not None:
-        for operand, count in paths.items():
-            if (
-                count > 1
-                or "valid" in keys
-                or (provider is not None and provider != operand)
-            ):
-                forbidden.add(operand)
-            for mount, owner in conditional.get("valid", {}).items():
-                if owner != operand:
-                    excluded_by.setdefault(operand, set()).add(mount)
-    if provider is not None:
-        return provider in blocked or provider in exclusions
-    if not validation or extension or "valid" in keys:
-        return False
-    # One mount chain must exclude every remaining provider.
-    groups: list[set[_Path]] = []
     for operand, count in paths.items():
-        if count != 1 or operand in blocked:
-            continue
-        if operand not in exclusions:
-            return False
-        groups.append(exclusions[operand])
-    return not groups or (together is not None and together(groups))
+        if (
+            count > 1
+            or "valid" in keys
+            or (provider is not None and provider != operand)
+        ):
+            bindings.forbidden.add(operand)
+        for mount, owner in conditional.get("valid", {}).items():
+            if owner != operand:
+                bindings.excluded_by.setdefault(operand, set()).add(mount)
+    if provider is not None:
+        bindings.required.append({provider})
+    elif validation and not extension and "valid" not in keys:
+        bindings.required.append(set(paths))
+    # Wait for all siblings before testing any provider requirement.
+    if shared is not None:
+        return False
+    for candidates in bindings.required:
+        possible = candidates - bindings.forbidden
+        if not possible:
+            return True
+        if (
+            possible <= bindings.excluded_by.keys()
+            and together is not None
+            and together([bindings.excluded_by[path] for path in possible])
+        ):
+            return True
+    return False
 
 
 def properties(
