@@ -614,6 +614,43 @@ test('a map key named id does not replace the collection', async (t) => {
   view.update('/items/id', 'B');
   await view.save(0, '名前');
   await view.save(1, 'B');
+  view.replace([{ id: 'root', component: 'List', children: [] }]);
+  view.update('/items/id', 'C');
+  expect(view.model.get('/items')).toEqual({ ja: '名前', id: 'C' });
+  view.update('/items/ja', 'confirmed');
+  expect(view.model.get('/items/ja')).toBe('confirmed');
+});
+
+test('DynamicString presentation preserves the typed action input', async (t) => {
+  const label = { '@path': '/$local/book' };
+  const view = fieldView(0, {
+    component: 'TextField',
+    label,
+    placeholder: label,
+  });
+  t.after(view.dispose);
+  view.replace([
+    { id: 'root', component: 'Column', children: ['when', 'image', 'save'] },
+    {
+      id: 'image',
+      component: 'Image',
+      url: 'https://media.example/photo',
+      description: label,
+    },
+  ]);
+  for (const value of [0, false, { ja: '名前' }, ['Tea']]) {
+    view.update('/$local/book', value);
+    await view.settle();
+    const text = JSON.stringify(value);
+    const input = view.container.querySelector('input')!;
+    expect(input.value).toBe(text);
+    expect(input.placeholder).toBe(text);
+    expect(view.container.querySelector('label')?.textContent).toBe(text);
+    expect(view.container.querySelector('img')?.alt).toBe(text);
+    await view.submit(value);
+  }
+  await view.type('new');
+  await view.submit('new');
 });
 
 for (const mode of ['visible', 'hidden', 'nested', 'removed'])
