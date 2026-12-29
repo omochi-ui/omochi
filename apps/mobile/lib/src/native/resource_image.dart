@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart' as modern;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
@@ -211,6 +212,21 @@ List<CatalogImplementation> nativeCatalogs(
             allowedParents: component.allowedParents,
             allowedChildren: component.allowedChildren,
             builder: (context, node, props, buildChild) {
+              // Convert display properties only. Preserve writable bindings
+              // and the original JSON values consumed by Actions.
+              if (v1) {
+                for (final key in const [
+                  'text',
+                  'label',
+                  'description',
+                  'placeholder',
+                ]) {
+                  final value = props.value(key);
+                  if (value is List || value is Map) {
+                    props = ComponentProps({...props, key: jsonEncode(value)});
+                  }
+                }
+              }
               Widget? poster;
               if (component.name == 'Video' && useHub()) {
                 final uri = props.string('posterUrl');

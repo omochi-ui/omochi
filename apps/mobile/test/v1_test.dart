@@ -626,6 +626,29 @@ void main() {
       expect(find.text('**literal**'), findsOneWidget);
       expect(find.text('![log](report.png) **failed**'), findsOneWidget);
       expect(scope.images, [uri]);
+      final surface = hub.contextForSurface(counterId);
+      client.onMessage({
+        'version': '1.0',
+        'updateComponents': {
+          'surfaceId': counterId,
+          'components': [
+            {
+              'id': 'plain',
+              'component': 'Text',
+              'text': {'@path': '/label'},
+            },
+          ],
+        },
+      });
+      for (final label in <Object>[
+        ['a', 2],
+        {'x': 1},
+      ]) {
+        surface.dataModel.set('/label', label);
+        await tester.pumpAndSettle();
+        expect(find.text(jsonEncode(label)), findsOneWidget);
+        expect(surface.dataModel.get('/label'), label);
+      }
       await tester.pumpWidget(const SizedBox());
       await hub.stopNative();
       hub.dispose();

@@ -153,6 +153,16 @@ fn layer_kinds(schema: &Value) -> Kinds {
     explicit & common & values
 }
 
+// Each applicable layer in a conjunction contributes required keys.
+pub(super) fn requires(layers: &[&Value], name: &str) -> bool {
+    layers.iter().any(|s| {
+        layer_kinds(s) & OBJECT != 0
+            && s["required"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|key| key == name))
+    })
+}
+
 fn admits_null(schema: &Value) -> bool {
     if schema.get("if").is_some() || schema.get("then").is_some() {
         return true;
@@ -230,20 +240,13 @@ impl<'a> Constraints<'a> {
     fn wire_types(&self) -> impl Iterator<Item = WireType> {
         // DynamicValue also admits literal objects. An ordinary "args" field
         // becomes an argument map only when the object must be a call.
-        let required = |name: &str| {
-            self.layers.iter().any(|s| {
-                s["required"]
-                    .as_array()
-                    .is_some_and(|keys| keys.iter().any(|key| key == name))
-            })
-        };
         self.layers
             .iter()
             .filter_map(|s| WireType::of(s))
             .chain(self.inherited)
             .map(move |wire| match wire {
-                WireType::DynamicValue if required("@call") => WireType::Call,
-                WireType::DynamicValue if required("@path") => WireType::Binding,
+                WireType::DynamicValue if requires(&self.layers, "@call") => WireType::Call,
+                WireType::DynamicValue if requires(&self.layers, "@path") => WireType::Binding,
                 other => other,
             })
     }
@@ -264,7 +267,7 @@ impl<'a> Constraints<'a> {
     // Test a possible object against every conjunction, keeping each union's
     // requirements together. Projecting each key separately would allow a
     // path from one alternative and a missing title from another.
-    fn admits_shape(&self, fields: &[(&str, Kinds)]) -> bool {
+    fn admits_shape(&self, fields: &[(&str, Option<Kinds>)]) -> bool {
         self.kinds() & OBJECT != 0
             && self.layers.iter().all(|layer| {
                 layer["required"]
@@ -277,7 +280,8 @@ impl<'a> Constraints<'a> {
                             .get(*name)
                             .or_else(|| layer.get("additionalProperties"));
                         schema.is_none_or(|s| {
-                            s != false && Constraints::new(&[s]).kinds() & kind != 0
+                            s != false
+                                && kind.is_none_or(|k| Constraints::new(&[s]).kinds() & k != 0)
                         })
                     })
             })
@@ -305,16 +309,17 @@ impl<'a> Constraints<'a> {
                     || s["additionalProperties"].is_object()
             })
         };
-        if generated("path") && self.admits_shape(&[("path", STRING)]) {
+        if generated("path") && self.admits_shape(&[("path", Some(STRING))]) {
             bail!("ambiguous SDK key path: a single string path becomes a binding");
         }
         if generated("call") && generated("args") {
-            let mut fields = vec![("call", STRING), ("args", OBJECT)];
+            let mut fields = vec![("call", Some(STRING)), ("args", Some(OBJECT))];
             for bits in 0..4 {
                 fields.truncate(2);
                 for (i, name) in ["returnType", "catalogId"].iter().enumerate() {
                     if bits & (1 << i) != 0 {
-                        fields.push((name, STRING));
+                        // The encoder checks only the presence of these keys.
+                        fields.push((name, None));
                     }
                 }
                 if self.admits_shape(&fields) {
@@ -600,6 +605,11 @@ impl Type {
                         .filter_map(Value::as_str);
                     for wire in properties.chain(required_keys) {
                         let sdk = sdk_key(wire);
+                        // Literal objects escape every SDK key starting with @.
+                        // Only doubled wire prefixes have a literal preimage.
+                        if literal && sdk.starts_with('@') && wire == sdk {
+                            bail!("ambiguous SDK key {sdk}: literal key would be escaped");
+                        }
                         if names
                             .insert(sdk.clone(), wire)
                             .is_some_and(|old| old != wire)
@@ -607,12 +617,6 @@ impl Type {
                             bail!("ambiguous SDK key {sdk}");
                         }
                     }
-                }
-                if literal
-                    && names.get("@path") == Some(&"@path")
-                    && scope.admits_shape(&[("@path", STRING)])
-                {
-                    bail!("ambiguous SDK key @path: an optional binding would be escaped");
                 }
                 let mut fields = Vec::new();
                 for (name, value) in schema["properties"].as_object().into_iter().flatten() {

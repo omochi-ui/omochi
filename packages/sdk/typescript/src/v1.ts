@@ -259,9 +259,51 @@ function validateCalls(
   for (const item of Object.values(value)) validateCalls(item, catalog, scope);
 }
 
+const conditionCalls = new Set([
+  'and',
+  'or',
+  'not',
+  'required',
+  'regex',
+  'length',
+  'numeric',
+  'email',
+  'omochiMergeObjects',
+]);
+
+// Check extension hints before expression() strips returnType. Only a
+// shallow merge contributes keys to this particular validation result.
+function invalidCheckHint(
+  value: JsonValue | undefined,
+  role: 'condition' | 'source' | 'valid' = 'condition',
+): boolean {
+  if (!record(value)) return false;
+  if (
+    !isCall(
+      value,
+      definedEntries(value).map(([key]) => key),
+    )
+  )
+    return role === 'source' && invalidCheckHint(value.valid, 'valid');
+  if (value.call === 'omochiMergeObjects')
+    return (
+      role === 'valid' ||
+      (Array.isArray(value.args.objects) &&
+        value.args.objects.some((item) => invalidCheckHint(item, 'source')))
+    );
+  if (conditionCalls.has(value.call)) return false;
+  const hint = value.returnType;
+  return (
+    hint === 'number' ||
+    hint === 'string' ||
+    hint === 'array' ||
+    (role === 'source' && hint === 'boolean') ||
+    (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
+  );
+}
 function validateCheckCall(
   value: JsonValue,
-  hint: unknown,
+  source: JsonValue,
   catalog: string,
   scope: IndexScope,
 ): void {
@@ -269,7 +311,8 @@ function validateCheckCall(
     record(value) &&
     (value['@call'] === '@index' ||
       (catalog === BASIC_V1 &&
-        isNonConditionCall(value['@call'], value.args, { hint })))
+        (invalidCheckHint(source) ||
+          isNonConditionCall(value['@call'], value.args))))
   )
     throw new DeclarationError('invalid check condition return type');
   if (
@@ -398,12 +441,7 @@ export function properties(
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'))
       )
-        validateCheckCall(
-          result,
-          record(value) ? value.returnType : undefined,
-          catalog,
-          scope,
-        );
+        validateCheckCall(result, value, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
     }

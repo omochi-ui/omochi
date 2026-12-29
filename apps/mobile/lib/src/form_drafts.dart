@@ -9,7 +9,7 @@ import 'wall_clock.dart';
 
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
 typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
-typedef _Editor = ({String component, String base});
+typedef _Editor = ({String component, String base, TemplateScope? scope});
 
 typedef FormUpdate = ({
   Json data,
@@ -45,19 +45,8 @@ String? _editorPath(String type, String base, Map props) =>
 
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
-  final templates =
-      <String, List<({String resolved, Map<String, String> bindings})>>{};
-  late final collections = {
-    for (final sources in templates.values)
-      for (final source in sources) source.resolved,
-  };
-
-  void collection(String id, String resolved, Map<String, String> bindings) {
-    (templates[id] ??= []).add((
-      resolved: resolved,
-      bindings: Map.of(bindings),
-    ));
-  }
+  final templates = <TemplateScope>{};
+  late final collections = {for (final scope in templates) scope.collection};
 
   // A confirmation screen may hide any subset of the editors. Keep
   // constraints from earlier projections only while the edit survives.
@@ -86,28 +75,17 @@ class _Bindings {
           final field = surface.componentsModel.get(editor.component);
           if (field != null &&
               model.hasPath(editor.base) &&
+              (editor.scope?.retained(surface) ?? true) &&
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
           }
         }
       }
-      // A hidden template still describes a collection, even on a screen
-      // without inputs. A new path replaces only that template's references.
-      for (final entry in previous.templates.entries) {
-        if (templates.containsKey(entry.key)) continue;
-        for (final source in entry.value) {
-          // A hidden inner list can outlive a redirect of its outer list.
-          if (source.bindings.entries.every((binding) {
-            final children = surface.componentsModel
-                .get(binding.key)
-                ?.properties['children'];
-            return children is Map && children['path'] == binding.value;
-          })) {
-            (templates[entry.key] ??= []).add(source);
-          }
-        }
-      }
+      // A visible occurrence under another parent cannot replace a hidden one.
+      templates.addAll(
+        previous.templates.where((scope) => scope.retained(surface)),
+      );
     }
     _bindings[model] = this;
   }
@@ -206,10 +184,20 @@ class FormDrafts {
     Object? data,
   }) {
     final bindings = _Bindings();
-    void visit(String id, String type, String base, Map props) {
+    void visit(
+      String id,
+      String type,
+      String base,
+      Map props,
+      TemplateScope? scope,
+    ) {
       final target = _editorPath(type, base, props);
       if (target != null) {
-        (bindings.editors[target] ??= {}).add((component: id, base: base));
+        (bindings.editors[target] ??= {}).add((
+          component: id,
+          base: base,
+          scope: scope,
+        ));
       }
     }
 
@@ -218,7 +206,7 @@ class FormDrafts {
       components: components,
       data: data,
       onInput: visit,
-      onCollection: bindings.collection,
+      onCollection: bindings.templates.add,
     );
     return bindings;
   }

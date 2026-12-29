@@ -616,9 +616,9 @@ test('a map key named id does not replace the collection', async (t) => {
   await view.save(1, 'B');
 });
 
-for (const mode of ['visible', 'hidden', 'nested'])
+for (const mode of ['visible', 'hidden', 'nested', 'removed'])
   test(`an external map edit keeps its key until the last ${mode} template moves`, async (t) => {
-    const nested = mode === 'nested';
+    const nested = mode === 'nested' || mode === 'removed';
     const hideFirst = mode !== 'visible';
     const view = fieldView(
       { ja: '氏名', id: 'A' },
@@ -666,7 +666,11 @@ for (const mode of ['visible', 'hidden', 'nested'])
     view.replace([
       { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
     ]);
-    view.replace([template('list', nested ? 'inner' : 'text', '/other')]);
+    view.replace([
+      mode === 'removed'
+        ? { id: 'list', component: 'List', children: [] }
+        : template('list', nested ? 'inner' : 'text', '/other'),
+    ]);
     await view.type('名前3');
     view.update('/$local/book/id', 'E');
     await view.submit({ ja: '氏名', id: 'E' });
@@ -741,30 +745,62 @@ test('a number edited through a text alias must be complete', async (t) => {
   await view.submit('1e2');
 });
 
-test('removing a row releases its numeric constraint on a standalone edit', async (t) => {
-  const view = fieldView(
-    '3',
-    { component: 'TextField', label: 'Raw' },
-    { items: [{ id: 'A' }] },
-  );
+test('id identifies a map key when comparing anonymous rows', async (t) => {
+  const rows = [
+    { id: 'common', ja: 'A' },
+    { id: 'common', ja: 'B' },
+  ];
+  const view = fieldView(rows, {
+    component: 'TextField',
+    label: 'Name',
+    value: { '@path': '/$local/book/0/ja' },
+  });
   t.after(view.dispose);
-  const root = { id: 'root', component: 'Column' };
   view.replace([
-    { ...root, children: ['list', 'when', 'save'] },
-    template('list', 'number', '/items'),
-    { ...rawInput(), id: 'number', variant: 'number' },
+    { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+    template('list', 'inner', '/$local/book'),
+    template('inner', 'text', '.'),
+    { id: 'text', component: 'Text', text: { '@path': '.' } },
   ]);
-  await view.type('abc');
-  await view.submit('abc', true);
-  view.replace([{ ...root, children: ['when', 'save'] }]);
-  await view.settle();
-  await view.submit('abc', true);
-  view.replace([{ ...root, children: ['list', 'when', 'save'] }]);
-  await view.settle();
-  view.update('/items', []);
-  await view.settle();
-  await view.submit('abc');
+  await view.type('draft');
+  await view.submit([{ ...rows[0], ja: 'draft' }, rows[1]]);
+  view.update('/$local/book/1/ja', 'A');
+  await view.submit([rows[0], rows[0]]);
 });
+
+for (const local of [false, true])
+  test(`removing a ${local ? 'local' : 'confirmed'} row releases its numeric constraint`, async (t) => {
+    const view = fieldView(
+      '3',
+      { component: 'TextField', label: 'Raw' },
+      { items: local ? [] : [{ id: 'A' }] },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['list', 'when', 'save'] },
+      template('list', 'number', '/items'),
+      { ...rawInput(), id: 'number', variant: 'number' },
+    ]);
+    if (local)
+      flushSync(() => {
+        view.model.set('/items/0/name', 'tmp');
+      });
+    await view.type('abc');
+    await view.submit('abc', true);
+    view.replace([{ ...root, children: ['when', 'save'] }]);
+    await view.settle();
+    await view.submit('abc', true);
+    if (local) view.update('/items/0/name', null);
+    else {
+      view.replace([{ ...root, children: ['list', 'when', 'save'] }]);
+      await view.settle();
+      view.update('/items', []);
+    }
+    expect(view.model.get('/items')).toEqual([]);
+    await view.settle();
+    await view.submit('abc');
+  });
 
 const limits = JSON.parse(
   readFileSync(
