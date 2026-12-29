@@ -325,24 +325,15 @@ fn encode(
         }
         return validate_calls(value, catalog, scope);
     }
-    if kind == Some("children")
+    let child_list = kind == Some("children")
         || catalog == BASIC_V1
             && matches!(
                 site.as_str(),
                 "Row.children" | "Column.children" | "List.children"
-            )
-    {
-        let row_path = value
-            .get("path")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if let Some(items) = value.as_array_mut() {
-            for item in items {
-                child(item, scope, None)?;
-            }
-        } else if let Some(id) = value.get_mut("componentId") {
-            child(id, scope, Some(row_path))?;
+            );
+    if child_list && let Some(items) = value.as_array_mut() {
+        for item in items {
+            child(item, scope, None)?;
         }
         return Ok(());
     }
@@ -361,7 +352,17 @@ fn encode(
     }
     match value {
         Value::Object(o) => {
+            let mut row_path = child_list.then(|| {
+                o.get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            });
             for (k, v) in o {
+                if child_list && k == "componentId" {
+                    child(v, scope, row_path.take())?;
+                    continue;
+                }
                 let mut field = format!("{path}.{}", segment(k));
                 if catalog == BASIC_V1 && path == "action.event.context" {
                     field = format!("{path}.*");

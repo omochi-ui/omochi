@@ -284,6 +284,7 @@ function validInput(context: DataContext, editor: Editor) {
       return (
         Array.isArray(value) &&
         (props.variant === 'multipleSelection' || value.length <= 1) &&
+        new Set(value).size === value.length &&
         value.every((item) => options.has(item))
       );
     }

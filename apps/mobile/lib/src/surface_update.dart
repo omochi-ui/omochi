@@ -188,11 +188,13 @@ void validateExpansion(
   List? components,
   Object? data,
   void Function(String id, String type, String base, Map props)? onInput,
-  void Function(String id, String path, String resolved)? onCollection,
+  void Function(String id, String resolved, Map<String, String> bindings)?
+  onCollection,
   int maxNodes = 10000,
 }) {
   final changes = <String, Map>{};
   final ancestors = <String>{};
+  final bindings = <String, String>{};
   core.DataModel? candidate;
   var remaining = maxNodes;
   var checkingPrefix = false;
@@ -240,7 +242,8 @@ void validateExpansion(
         final reference = children['path'] as String;
         final base = core.DataModel.resolvePath(reference, path);
         if (rendered && !checkingPrefix) {
-          onCollection?.call(id, reference, canonicalPointer(base));
+          bindings[id] = reference;
+          onCollection?.call(id, canonicalPointer(base), bindings);
         }
         // Only clone for forms whose graph actually reads a template.
         if (data != null) {
@@ -261,6 +264,7 @@ void validateExpansion(
           }
           rendered = parentRendered;
         }
+        bindings.remove(id);
       }
     }
     ancestors.remove(id);
