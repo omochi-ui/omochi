@@ -470,25 +470,22 @@ def _validate_hints(
         return
 
     if name == "omochiMergeObjects" and isinstance(args.get("objects"), list):
-        before = scope.providers
         source_role: _Role = (
             "source" if role in ("condition", "boolean", "source") else "object"
         )
         for source in args["objects"]:
             _validate_hints(source, catalog, scope, source_role)
-        if before != scope.providers and role in ("condition", "boolean"):
-            scope.hinted_checks.append(
-                expression(value, IndexScope(project_hints=True))
-            )
         return
 
     for key, item in args.items():
-        if name in ("and", "or") and key == "values" and isinstance(item, list):
+        if (
+            key == _boolean_argument(name)
+            and key == "values"
+            and isinstance(item, list)
+        ):
             for operand in item:
                 _validate_hints(operand, catalog, scope, "boolean")
-        elif (name == "not" and key == "value") or (
-            name in ("formatNumber", "formatCurrency") and key == "grouping"
-        ):
+        elif key == _boolean_argument(name):
             _validate_hints(item, catalog, scope, "boolean")
         else:
             _validate_hints(
@@ -589,16 +586,22 @@ def _non_condition_call(
     )
 
 
-def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
-    if not isinstance(args, dict):
-        return ()
+def _boolean_argument(name: Any) -> str | None:
     if name == "not":
-        return (args.get("value"),)
-    if name in ("and", "or") and isinstance(values := args.get("values"), list):
-        return values
+        return "value"
+    if name in ("and", "or"):
+        return "values"
     if name in ("formatNumber", "formatCurrency"):
-        return (args.get("grouping"),)
-    return ()
+        return "grouping"
+    return None
+
+
+def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
+    key = _boolean_argument(name)
+    if key is None or not isinstance(args, dict):
+        return ()
+    value = args.get(key)
+    return value if key == "values" and isinstance(value, list) else (value,)
 
 
 @dataclass
@@ -608,6 +611,35 @@ class _MergeBindings:
     forbidden: set[_Path] = field(default_factory=set)
     excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
     required: list[set[_Path]] = field(default_factory=list)
+    exclusive: list[set[_Path]] = field(default_factory=list)
+
+    def incompatible(self, together: _MountTest | None) -> bool:
+        # When a check has one choice left, exclude its peers in every merge.
+        uses: dict[_Path, list[int]] = {}
+        groups = self.required + self.exclusive
+        pending: list[_Path] = []
+        for i, group in enumerate(groups):
+            group.difference_update(self.forbidden)
+            for path in group:
+                uses.setdefault(path, []).append(i)
+            if i < len(self.required) and len(group) == 1:
+                pending.extend(group)
+        while pending:
+            path = pending.pop()
+            for i in uses.pop(path, []):
+                for peer in groups[i] - {path}:
+                    for j in uses.pop(peer, []):
+                        groups[j].remove(peer)
+                        if j < len(self.required) and len(groups[j]) == 1:
+                            pending.extend(groups[j])
+        for candidates in self.required:
+            if not candidates or (
+                candidates <= self.excluded_by.keys()
+                and together is not None
+                and together([self.excluded_by[p] for p in candidates])
+            ):
+                return True
+        return False
 
 
 def _invalid_merge(
@@ -765,24 +797,11 @@ def _invalid_merge(
         for mount, owner in conditional.get("valid", {}).items():
             if owner != operand:
                 bindings.excluded_by.setdefault(operand, set()).add(mount)
-    if provider is not None:
-        bindings.required.append({provider})
-    elif validation and not extension and "valid" not in keys:
+    if provider is not None or (validation and not extension and "valid" not in keys):
         bindings.required.append(set(paths))
-    # Wait for all siblings before testing any provider requirement.
-    if shared is not None:
-        return False
-    for candidates in bindings.required:
-        possible = candidates - bindings.forbidden
-        if not possible:
-            return True
-        if (
-            possible <= bindings.excluded_by.keys()
-            and together is not None
-            and together([bindings.excluded_by[path] for path in possible])
-        ):
-            return True
-    return False
+    elif len(paths) > 1:
+        bindings.exclusive.append(set(paths))
+    return shared is None and bindings.incompatible(together)
 
 
 def properties(
@@ -870,7 +889,16 @@ def properties(
                 "accessibility.hidden",
             ):
                 role = "boolean"
+            before = scope.providers
             _validate_hints(value, catalog, scope, role)
+            if before != scope.providers:
+                projected = expression(value, IndexScope(project_hints=True))
+                if role not in ("condition", "boolean"):
+                    projected = {
+                        "@call": "omochiMergeObjects",
+                        "args": {"objects": [{"valid": True, "expression": projected}]},
+                    }
+                scope.hinted_checks.append(projected)
             on_press = (
                 (catalog == BASIC_V1 and site == "Button.action.event.context.*")
                 or action

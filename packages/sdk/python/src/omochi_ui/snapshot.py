@@ -770,12 +770,20 @@ def _validate_scoped_calls(
     context = node.get("action", {}).get("event", {}).get("context")
 
     def operand(value: Any) -> None:
-        if (
-            isinstance(value, dict)
-            and value.get("@call") == "omochiMergeObjects"
-            and _non_condition_call(
-                value, at_root=at_root, collections=collections or (), together=together
-            )
+        if not isinstance(value, dict) or not isinstance(value.get("@call"), str):
+            return
+        # A non-merge consumer can impose constraints across its arguments.
+        args = (
+            value.get("args")
+            if value["@call"] == "omochiMergeObjects"
+            else {"objects": [{"valid": True, "expression": value}]}
+        )
+        if _invalid_merge(
+            args,
+            validation=True,
+            at_root=at_root,
+            collections=collections or (),
+            together=together,
         ):
             raise ValueError("invalid check condition")
 
