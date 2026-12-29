@@ -24,19 +24,29 @@ fn is_call(obj: &JsonObject) -> bool {
             .all(|k| matches!(k.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
-fn has_void_call(value: &Value, catalog: &str, action: bool) -> bool {
+fn has_invalid_call(value: &Value, catalog: &str, action: bool) -> bool {
     match value {
         Value::Object(obj) if is_call(obj) => {
             (!action
                 && (value["returnType"] == "void"
                     || (catalog == BASIC_V1 && value["call"] == "openUrl")))
+                || (catalog == BASIC_V1
+                    && value["call"] == "omochiMergeObjects"
+                    && value["args"]["objects"].as_array().is_some_and(|a| {
+                        a.iter()
+                            .any(|item| invalid_check_hint(item, CheckRole::Object))
+                    }))
                 || value["args"].as_object().is_some_and(|args| {
                     args.values()
-                        .any(|item| has_void_call(item, catalog, false))
+                        .any(|item| has_invalid_call(item, catalog, false))
                 })
         }
-        Value::Object(obj) => obj.values().any(|item| has_void_call(item, catalog, false)),
-        Value::Array(items) => items.iter().any(|item| has_void_call(item, catalog, false)),
+        Value::Object(obj) => obj
+            .values()
+            .any(|item| has_invalid_call(item, catalog, false)),
+        Value::Array(items) => items
+            .iter()
+            .any(|item| has_invalid_call(item, catalog, false)),
         _ => false,
     }
 }
@@ -156,6 +166,7 @@ fn segment(key: &str) -> String {
 #[derive(PartialEq)]
 enum CheckRole {
     Condition,
+    Object,
     Source,
     Valid,
 }
@@ -166,6 +177,7 @@ fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
         return role == Source && invalid_check_hint(&value["valid"], Valid);
     }
     match value["call"].as_str() {
+        Some("omochiMergeObjects") if role == Object => false,
         Some("omochiMergeObjects") => {
             role == Valid
                 || value["args"]["objects"]
@@ -175,7 +187,7 @@ fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
         Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
         _ => match value["returnType"].as_str() {
             Some("string" | "number" | "array") => true,
-            Some("boolean") => role == Source,
+            Some("boolean") => matches!(role, Source | Object),
             Some("object" | "validationResult") => role == Valid,
             _ => false,
         },
@@ -216,8 +228,8 @@ fn encode(
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
-                if !scope.capabilities_only && has_void_call(argument, catalog, false) {
-                    return Err(Error::Declaration("void call in action context".into()));
+                if !scope.capabilities_only && has_invalid_call(argument, catalog, false) {
+                    return Err(Error::Declaration("invalid call in action context".into()));
                 }
                 *argument = expression(argument, scope);
                 if !scope.capabilities_only {
@@ -291,10 +303,8 @@ fn encode(
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
-        if has_void_call(value, catalog, action) {
-            return Err(Error::Declaration(
-                "void call outside Action.functionCall".into(),
-            ));
+        if has_invalid_call(value, catalog, action) {
+            return Err(Error::Declaration("invalid expression call".into()));
         }
         *value = expression(value, scope);
         return validate_calls(value, catalog, scope);

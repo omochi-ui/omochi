@@ -38,7 +38,7 @@ function isCall(
   );
 }
 
-function hasVoidCall(
+function hasInvalidCall(
   value: JsonValue,
   catalog: string,
   action = false,
@@ -57,9 +57,16 @@ function hasVoidCall(
         (catalog === BASIC_V1 && value.call === 'openUrl'))
     )
       return true;
+    if (
+      catalog === BASIC_V1 &&
+      value.call === 'omochiMergeObjects' &&
+      Array.isArray(value.args.objects) &&
+      value.args.objects.some((item) => invalidCheckHint(item, 'object'))
+    )
+      return true;
     value = value.args;
   }
-  return Object.values(value).some((item) => hasVoidCall(item, catalog));
+  return Object.values(value).some((item) => hasInvalidCall(item, catalog));
 }
 
 export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
@@ -244,7 +251,7 @@ const conditionCalls = new Set([
 // shallow merge contributes keys to this particular validation result.
 function invalidCheckHint(
   value: JsonValue | undefined,
-  role: 'condition' | 'source' | 'valid' = 'condition',
+  role: 'condition' | 'source' | 'valid' | 'object' = 'condition',
 ): boolean {
   if (!record(value)) return false;
   if (
@@ -256,9 +263,10 @@ function invalidCheckHint(
     return role === 'source' && invalidCheckHint(value.valid, 'valid');
   if (value.call === 'omochiMergeObjects')
     return (
-      role === 'valid' ||
-      (Array.isArray(value.args.objects) &&
-        value.args.objects.some((item) => invalidCheckHint(item, 'source')))
+      role !== 'object' &&
+      (role === 'valid' ||
+        (Array.isArray(value.args.objects) &&
+          value.args.objects.some((item) => invalidCheckHint(item, 'source'))))
     );
   if (conditionCalls.has(value.call)) return false;
   const hint = value.returnType;
@@ -266,7 +274,7 @@ function invalidCheckHint(
     hint === 'number' ||
     hint === 'string' ||
     hint === 'array' ||
-    (role === 'source' && hint === 'boolean') ||
+    ((role === 'source' || role === 'object') && hint === 'boolean') ||
     (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
   );
 }
@@ -348,9 +356,9 @@ export function properties(
     ) {
       if (
         !capabilitiesOnly &&
-        Object.values(value).some((item) => hasVoidCall(item, catalog))
+        Object.values(value).some((item) => hasInvalidCall(item, catalog))
       )
-        throw new DeclarationError('void call in action context');
+        throw new DeclarationError('invalid call in action context');
       const result = fields(value, scope);
       if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
@@ -377,8 +385,8 @@ export function properties(
             custom.get(
               path.slice(0, -'.functionCall'.length) + '.event.context',
             ) === 'fields';
-      if (hasVoidCall(value, catalog, action))
-        throw new DeclarationError('void call outside Action.functionCall');
+      if (hasInvalidCall(value, catalog, action))
+        throw new DeclarationError('invalid expression call');
       const result = expression(value, scope);
       validateCalls(result, catalog, scope);
       return result;

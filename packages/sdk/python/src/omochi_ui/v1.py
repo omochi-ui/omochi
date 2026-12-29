@@ -35,9 +35,9 @@ def _is_call(value: dict[str, Any]) -> bool:
     )
 
 
-def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
+def _has_invalid_call(value: Any, catalog: str, *, action: bool = False) -> bool:
     if isinstance(value, list):
-        return any(_has_void_call(item, catalog) for item in value)
+        return any(_has_invalid_call(item, catalog) for item in value)
     if not isinstance(value, dict):
         return False
     if _is_call(value):
@@ -46,8 +46,14 @@ def _has_void_call(value: Any, catalog: str, *, action: bool = False) -> bool:
             or (catalog == BASIC_V1 and value["call"] == "openUrl")
         ):
             return True
+        if catalog == BASIC_V1 and value["call"] == "omochiMergeObjects":
+            items = value["args"].get("objects")
+            if isinstance(items, list) and any(
+                _invalid_check_hint(item, "object") for item in items
+            ):
+                return True
         value = value["args"]
-    return any(_has_void_call(item, catalog) for item in value.values())
+    return any(_has_invalid_call(item, catalog) for item in value.values())
 
 
 def expression(value: Any, scope: IndexScope | None = None) -> Any:
@@ -427,6 +433,8 @@ def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
     if not _is_call(value):
         return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
     if value["call"] == "omochiMergeObjects":
+        if role == "object":
+            return False
         items = value["args"].get("objects")
         return role == "valid" or (
             isinstance(items, list)
@@ -437,7 +445,7 @@ def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
     hint = value.get("returnType")
     return (
         hint in ("string", "number", "array")
-        or (role == "source" and hint == "boolean")
+        or (role in ("source", "object") and hint == "boolean")
         or (role == "valid" and hint in ("object", "validationResult"))
     )
 
@@ -502,9 +510,9 @@ def properties(
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
             if not capabilities_only and any(
-                _has_void_call(item, catalog) for item in value.values()
+                _has_invalid_call(item, catalog) for item in value.values()
             ):
-                raise DeclarationError("void call in action context")
+                raise DeclarationError("invalid call in action context")
             result = {k: expression(v, scope) for k, v in value.items()}
             if capabilities_only:
                 return result
@@ -533,8 +541,8 @@ def properties(
                 and custom.get(path.removesuffix(".functionCall") + ".event.context")
                 == "fields"
             )
-            if _has_void_call(value, catalog, action=action):
-                raise DeclarationError("void call outside Action.functionCall")
+            if _has_invalid_call(value, catalog, action=action):
+                raise DeclarationError("invalid expression call")
             encoded = expression(value, scope)
             if (
                 catalog == BASIC_V1

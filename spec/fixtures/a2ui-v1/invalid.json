@@ -311,18 +311,12 @@
       }
     },
     {
-      "props": {
-        "enableDate": {
-          "path": "/x"
-        }
-      }
+      "component": "DateTimeInput", "slots": [],
+      "props": { "value": "2026-01-01", "enableDate": { "path": "/x" } }
     },
     {
-      "props": {
-        "filterable": {
-          "path": "/x"
-        }
-      }
+      "component": "ChoicePicker", "slots": [],
+      "props": { "value": ["s"], "options": [{ "label": "S", "value": "s" }], "filterable": { "path": "/x" } }
     },
     {
       "props": {
@@ -450,6 +444,13 @@
       "props": {
         "label": "OK", "value": true,
         "checks": [{ "condition": { "call": "omochiMergeObjects", "args": { "objects": [{ "call": "customFormatter", "args": { "value": "false" }, "returnType": "string" }] } } }]
+      }
+    },
+    {
+      "component": "CheckBox", "slots": [],
+      "props": {
+        "label": "OK", "value": true,
+        "checks": [{ "condition": { "call":"required", "args":{ "value": { "call":"omochiMergeObjects", "args":{ "objects":[{"call":"formatter","args":{},"returnType":"string"}] } } } } }]
       }
     },
     {
