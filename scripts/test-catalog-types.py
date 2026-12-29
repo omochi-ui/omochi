@@ -237,6 +237,9 @@ def main() -> None:
                                 "$ref": "common_types.json#/$defs/DataBinding",
                                 "properties": {"@path": {"enum": ["/title", "/name"]}},
                             },
+                            "rank": {
+                                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber"
+                            },
                             "groups": {
                                 "type": "array",
                                 "items": {
@@ -424,6 +427,21 @@ assert encoded["@catalogId"] == TESTCATALOG.id
 assert encoded["targets"] == [False, "x61"]
 assert encoded["plain"] == "a" and encoded["caption"] == {"@path":"/title"}
 assert encoded["groups"] == [["x61"], {"componentId":"x61","path":"a"}]
+from omochi_ui.ir import Declaration, Node, Slot
+from omochi_ui.errors import DeclarationError
+row = Node("row", "Product", {"rank":{"call":"@index","args":{}}})
+root = Node("root", "Product", {"groups":[[], {"componentId":"row","path":"/b"}]},
+            [Slot("/groups/0","template",[row],"/a")])
+table = Declaration("main", TESTCATALOG.id, root, {})
+renderer = Reconciler(version="1.0")
+renderer.render(table, TESTCATALOG.wire_sites)
+root.props["groups"][1] = ["row"]
+try:
+    renderer.render(table, TESTCATALOG.wire_sites)
+except DeclarationError as error:
+    assert "@index outside a template" in str(error)
+else:
+    raise AssertionError("static reference admitted a template index")
 assert encoded["binding"] == {"@path":"/input"}
 assert encoded["interaction"]["event"]["context"] == {"@call":"@index","input":{"@path":"/state"}}
 assert encoded["interaction"]["event"]["userMessage"] == {"@path":"/name"}

@@ -98,6 +98,11 @@ Keep IR v2 keys. The wire ID for root is `root`. For every other key use
 Encode references through the same mapping. This is injective even if a
 key resembles an encoded ID. Keep sourceComponentId in wire space.
 
+In the receive loop, compare a published Basic source with the current
+Button and its event name before looking up the action handler. Ignore
+queued events for a removed or reassigned source and continue processing
+later events. Direct calls still report a source mismatch as an error.
+
 Convert bindings and calls only at expression sites. Escape literal keys
 beginning with @ by adding one @. Do not rewrite template paths, model
 paths or arbitrary model values. Strip returnType only from calls.

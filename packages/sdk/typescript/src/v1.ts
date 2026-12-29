@@ -226,13 +226,22 @@ function validateCalls(
 
 function validateCheckCall(
   value: JsonValue,
+  hint: unknown,
   catalog: string,
   scope: IndexScope,
 ): void {
   if (
     record(value) &&
     (value['@call'] === '@index' ||
-      (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
+      (catalog === BASIC_V1 &&
+        isNonConditionCall(
+          value['@call'],
+          value.args,
+          false,
+          undefined,
+          undefined,
+          hint,
+        )))
   )
     throw new DeclarationError('invalid check condition return type');
   if (
@@ -341,7 +350,12 @@ export function properties(
         path === '@checks.*.condition' ||
         (path === 'checks.*.condition' && !custom.has('checks'))
       )
-        validateCheckCall(result, catalog, scope);
+        validateCheckCall(
+          result,
+          record(value) ? value.returnType : undefined,
+          catalog,
+          scope,
+        );
       validateCalls(result, catalog, scope);
       return result;
     }
