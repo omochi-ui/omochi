@@ -222,9 +222,21 @@ test('browser actions cross A2UI and resolve only the selected hook socket', asy
     snapshot += chunk.toString();
   });
   browser.on('error', () => {});
-  await waitFor(
-    () => snapshot.includes('Approve') && snapshot.includes('git status'),
-  );
+  const buttons = () =>
+    snapshot
+      .split('\n')
+      .slice(0, -1)
+      .flatMap((line) => {
+        const message = JSON.parse(line);
+        return (
+          message.updateComponents?.components ??
+          message.createSurface?.components ??
+          []
+        );
+      })
+      .filter((node) => node.action?.event?.name === 'decide');
+  await waitFor(() => buttons().length >= 4 && snapshot.includes('git status'));
+  const sources = buttons();
   const invoke = (id: string, outcome: string, note?: string) =>
     browser.write(
       `${JSON.stringify({
@@ -232,7 +244,13 @@ test('browser actions cross A2UI and resolve only the selected hook socket', asy
         action: {
           name: 'decide',
           surfaceId: 'main',
-          sourceComponentId: 'root',
+          sourceComponentId: sources.find((node) => {
+            const input = node.action.event.context.input;
+            return (
+              input.id === id &&
+              input.outcome === (outcome === 'reject' ? 'reject' : 'approve')
+            );
+          }).id,
           timestamp: new Date().toISOString(),
           context: { input: { id, outcome, note } },
         },
