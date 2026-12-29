@@ -161,6 +161,8 @@ The generator skips branches of `anyOf` and `oneOf` that the field’s type cons
 
 The generator rejects a literal argument if the SDK could read it as a binding (a single string `path`) or a function call (`call` and `args`), even when those fields are optional. It also rejects keys that become identical after unescaping, such as `@path` and `@@path` in a dynamic value. Rename the conflicting fields or narrow the allowed shapes.
 
+The generator checks dictionary entries against each branch’s required fields. When `oneOf` or `anyOf` accepts either a child array or a template, only the template provides a row index (`@index`).
+
 Create output directories first and select any subset of languages. `--check` reports missing or stale output without writing. Nested `$id` values can change the base directory for local schema references. See [Catalog generation](../catalog-generation/) for all flags and schema support.
 
 See [configuration](../configuration/) for storage paths and [troubleshooting](../../understand/troubleshooting/) for common errors.

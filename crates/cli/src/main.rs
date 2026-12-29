@@ -137,7 +137,8 @@ enum GenerateCommand {
     /// constraints and reports an error if no branch applies.
     /// It rejects literal arguments that can be mistaken for a path binding
     /// or a function call, even with optional fields, and property names
-    /// that collide after unescaping.
+    /// that collide after unescaping. Typed dictionary entries count as
+    /// possible fields. A child array or template union keeps its row scope.
     Catalog(catalog::Options),
 }
 #[derive(Subcommand)]
