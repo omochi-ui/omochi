@@ -688,7 +688,9 @@ fn protect_inputs(
     }
     let protect =
         |inputs: &InputHistory, parents: &mut BTreeSet<String>, path: &str| -> Result<()> {
-            if !optional_equal(before.pointer(path), after.pointer(path)) {
+            if !optional_equal(before.pointer(path), after.pointer(path))
+                || removed_row(&inputs.collections, path, before, after)
+            {
                 return Ok(());
             }
             parents.insert(String::new());
@@ -1008,24 +1010,30 @@ fn same_identity(
     collections.contains(path) || optional_equal(before.and_then(row_id), after.and_then(row_id))
 }
 
+fn removed_row(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
+    path.match_indices('/')
+        .skip(1)
+        .map(|(i, _)| &path[..i])
+        .any(|key| {
+            before.pointer(key).is_some()
+                && after.pointer(key).is_none()
+                && key.rsplit_once('/').is_some_and(|(parent, _)| {
+                    collections.contains(parent)
+                        || before.pointer(parent).is_some_and(Value::is_array)
+                })
+        })
+}
+
 fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
+    if (before.pointer(path).is_some() && after.pointer(path).is_none())
+        || removed_row(collections, path, before, after)
+    {
+        return false;
+    }
     path.match_indices('/')
         .map(|(i, _)| &path[..i])
         .chain([path])
-        .all(|key| {
-            let old = before.pointer(key);
-            let new = after.pointer(key);
-            if old.is_some()
-                && new.is_none()
-                && let Some((parent, _)) = key.rsplit_once('/')
-                && (key == path
-                    || collections.contains(parent)
-                    || before.pointer(parent).is_some_and(Value::is_array))
-            {
-                return false;
-            }
-            same_identity(collections, key, old, new)
-        })
+        .all(|key| same_identity(collections, key, before.pointer(key), after.pointer(key)))
 }
 
 // A null patch deletes a field. Empty keys cannot be addressed by a pointer.

@@ -63,22 +63,28 @@ class _InputHistory:
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
         return path in self.collections or _json_equal(row_id(before), row_id(after))
 
+    def removed_row(
+        self, path: str, before: dict[str, Any], after: dict[str, Any]
+    ) -> bool:
+        for key in _ancestors(path):
+            if _lookup(before, key) is ... or _lookup(after, key) is not ...:
+                continue
+            parent = key.rpartition("/")[0]
+            if parent in self.collections or isinstance(_lookup(before, parent), list):
+                return True
+        return False
+
     def same_record(
         self, path: str, before: dict[str, Any], after: dict[str, Any]
     ) -> bool:
-        for key in _ancestors(path) | {"", path}:
-            old, new = _lookup(before, key), _lookup(after, key)
-            if old is not ... and new is ...:
-                parent = key.rpartition("/")[0]
-                if (
-                    key == path
-                    or parent in self.collections
-                    or isinstance(_lookup(before, parent), list)
-                ):
-                    return False
-            if not self.same_identity(key, old, new):
-                return False
-        return True
+        if (
+            _lookup(before, path) is not ... and _lookup(after, path) is ...
+        ) or self.removed_row(path, before, after):
+            return False
+        return all(
+            self.same_identity(key, _lookup(before, key), _lookup(after, key))
+            for key in _ancestors(path) | {"", path}
+        )
 
     def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
@@ -491,7 +497,9 @@ def _protect_inputs(
         protect_owners(endpoint_path, source)
 
     def protect(path: str) -> None:
-        if not _json_equal(_lookup(previous.data, path), _lookup(data, path)):
+        if not _json_equal(
+            _lookup(previous.data, path), _lookup(data, path)
+        ) or inputs.removed_row(path, previous.data, data):
             return
         parents.add("")
         protect_owners(path)
