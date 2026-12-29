@@ -126,7 +126,7 @@ impl Reconciler {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
-        let scopes = {
+        let mut scopes = {
             if declaration.root.key != "root" {
                 return Err(Error::Declaration("expected root component".into()));
             }
@@ -164,8 +164,13 @@ impl Reconciler {
                 }
             }
             if catalog == crate::v1::BASIC_V1 {
-                crate::snapshot::validate_basic_tree(components.values())
-                    .map_err(|reason| Error::Declaration(reason.into()))?;
+                crate::snapshot::validate_basic_tree(components.values(), |id| {
+                    &scopes[id].hinted_checks
+                })
+                .map_err(|reason| Error::Declaration(reason.into()))?;
+                for scope in scopes.values_mut() {
+                    scope.hinted_checks = Vec::new();
+                }
             }
         }
         let after = Value::Object(declaration.data.clone());

@@ -881,7 +881,11 @@ function basicChildren(
 
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
-function validateScopedCalls(node: Record<string, unknown>, scope: CheckScope) {
+function validateScopedCalls(
+  node: Record<string, unknown>,
+  scope: CheckScope,
+  hintedChecks?: readonly unknown[],
+) {
   const event = record(node.action) ? node.action.event : undefined;
   const context = record(event) ? event.context : undefined;
   function operand(value: unknown) {
@@ -911,6 +915,7 @@ function validateScopedCalls(node: Record<string, unknown>, scope: CheckScope) {
     }
     Object.values(value).forEach(visit);
   }
+  hintedChecks?.forEach(operand);
   if (node.component === 'CheckBox') operand(node.value);
   if (record(node['@accessibility'])) operand(node['@accessibility'].hidden);
   if (Array.isArray(node['@checks']))
@@ -922,6 +927,7 @@ function validateScopedCalls(node: Record<string, unknown>, scope: CheckScope) {
 // definition may later become reachable, so visit every connected component.
 export function validateBasicTree(
   nodes: ReadonlyMap<string, Record<string, unknown>>,
+  hintedChecks?: (id: string) => readonly unknown[] | undefined,
 ) {
   const done = new Set<string>();
   const active = new Set<string>();
@@ -977,8 +983,10 @@ export function validateBasicTree(
       }
       return false;
     }
-    if (atRoot) validateScopedCalls(node, { atRoot: true });
-    if (collections.size) validateScopedCalls(node, { collections, together });
+    const hints = hintedChecks?.(id);
+    if (atRoot) validateScopedCalls(node, { atRoot: true }, hints);
+    if (collections.size)
+      validateScopedCalls(node, { collections, together }, hints);
     basicChildren(node, (child, path) => {
       const paths = owners.get(child) ?? new Set<string>();
       for (const parent of collections) paths.add(parent);

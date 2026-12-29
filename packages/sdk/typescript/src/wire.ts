@@ -172,7 +172,8 @@ export function flatten(root: NodeIR, catalogId: string, sites?: WireSites) {
   v1.validateIndexScopes(scopes);
   if (catalogId === BASIC_CATALOG.id) {
     try {
-      validateBasicTree(result);
+      validateBasicTree(result, (id) => scopes.get(id)?.hintedChecks);
+      for (const scope of scopes.values()) delete scope.hintedChecks;
     } catch (cause) {
       throw new DeclarationError(String(cause));
     }

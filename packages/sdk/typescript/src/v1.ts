@@ -162,6 +162,7 @@ export interface IndexScope {
   binding?: string;
   submitted: string[];
   rejectsRootCheck?: boolean;
+  hintedChecks?: JsonObject[];
   needsMerge?: boolean;
   children: string[];
   templates: [string, string][];
@@ -239,14 +240,15 @@ function validateCalls(
 type Role =
   'action' | 'value' | 'condition' | 'boolean' | 'source' | 'valid' | 'length';
 
-// Check IR hints before encoding. Return whether this source supplies valid.
+// Check IR hints before encoding. Report only providers hidden by encoding.
 function validateHints(
   value: JsonValue,
   catalog: string,
+  scope: IndexScope,
   role: Role = 'value',
 ): boolean {
   if (Array.isArray(value)) {
-    for (const item of value) validateHints(item, catalog);
+    for (const item of value) validateHints(item, catalog, scope);
     return false;
   }
   if (!record(value)) return false;
@@ -261,9 +263,10 @@ function validateHints(
       validateHints(
         item,
         catalog,
+        scope,
         role === 'source' && key === 'valid' ? 'valid' : 'value',
       );
-    return role === 'source' && entries.some(([key]) => key === 'valid');
+    return false;
   }
   const { call: name, args, returnType: hint } = value;
   if (
@@ -272,7 +275,7 @@ function validateHints(
   )
     throw new DeclarationError('void call outside Action.functionCall');
   if (catalog !== BASIC_V1) {
-    for (const item of Object.values(args)) validateHints(item, catalog);
+    for (const item of Object.values(args)) validateHints(item, catalog, scope);
     return false;
   }
   if (
@@ -283,10 +286,17 @@ function validateHints(
     // Count through shallow merges only. A nested condition owns its own keys.
     let supplies = false;
     for (const source of args.objects) {
-      if (!validateHints(source, catalog, 'source')) continue;
+      if (!validateHints(source, catalog, scope, 'source')) continue;
       if (supplies)
         throw new DeclarationError('duplicate valid in check condition');
       supplies = true;
+    }
+    if (supplies && role !== 'source') {
+      // Model the guaranteed key only in path analysis. Keep the call's reads.
+      const condition = expression(value) as JsonObject;
+      const operands = (condition.args as JsonObject).objects as JsonValue[];
+      operands.push({ valid: true });
+      (scope.hintedChecks ??= []).push(condition);
     }
     return supplies;
   }
@@ -296,22 +306,24 @@ function validateHints(
       key === 'values' &&
       Array.isArray(item)
     ) {
-      for (const operand of item) validateHints(operand, catalog, 'boolean');
+      for (const operand of item)
+        validateHints(operand, catalog, scope, 'boolean');
     } else if (
       (name === 'not' && key === 'value') ||
       ((name === 'formatNumber' || name === 'formatCurrency') &&
         key === 'grouping')
     )
-      validateHints(item, catalog, 'boolean');
+      validateHints(item, catalog, scope, 'boolean');
     else
       validateHints(
         item,
         catalog,
+        scope,
         name === 'length' && key === 'value' ? 'length' : 'value',
       );
   }
   const kind = basicCallKind(name);
-  if (kind) return kind === 'validationResult';
+  if (kind) return false;
   if (
     ((role === 'condition' || role === 'source' || role === 'valid') &&
       (hint === 'string' || hint === 'number' || hint === 'array')) ||
@@ -410,7 +422,8 @@ export function properties(
       !Array.isArray(value)
     ) {
       if (!capabilitiesOnly)
-        for (const item of Object.values(value)) validateHints(item, catalog);
+        for (const item of Object.values(value))
+          validateHints(item, catalog, scope);
       const result = fields(value, scope, !capabilitiesOnly);
       if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
@@ -444,7 +457,7 @@ export function properties(
         path === 'accessibility.hidden'
       )
         role = 'boolean';
-      validateHints(value, catalog, role);
+      validateHints(value, catalog, scope, role);
       const result = expression(
         value,
         scope,
