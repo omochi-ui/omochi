@@ -522,14 +522,8 @@ def properties(
                 raise DeclarationError("invalid boolean property")
             _validate_calls(encoded, catalog, scope)
             return encoded
-        if kind == "children":
-            if isinstance(value, list):
-                return [child(v) for v in value]
-            if isinstance(value, dict) and isinstance(value.get("componentId"), str):
-                return {
-                    **value,
-                    "componentId": child(value["componentId"], template=True),
-                }
+        if kind == "children" and isinstance(value, list):
+            return [child(v) for v in value]
         if (
             kind == "child" or catalog == BASIC_V1 and site in _CHILDREN
         ) and isinstance(value, str):
@@ -539,7 +533,12 @@ def properties(
         if isinstance(value, list):
             return [encode(path + ".*", v) for v in value]
         if isinstance(value, dict):
-            return {k: encode(field_path(path, k), v) for k, v in value.items()}
+            return {
+                k: child(v, template=True)
+                if kind == "children" and k == "componentId"
+                else encode(field_path(path, k), v)
+                for k, v in value.items()
+            }
         return value
 
     # Builders also support legacy components. Only inspect expression sites here.

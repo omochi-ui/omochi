@@ -280,10 +280,8 @@ fn encode(
             for item in items {
                 child(item, scope, false)?;
             }
-        } else if let Some(id) = value.get_mut("componentId") {
-            child(id, scope, true)?;
+            return Ok(());
         }
-        return Ok(());
     }
     if kind == Some("child")
         || catalog == BASIC_V1
@@ -311,6 +309,10 @@ fn encode(
     match value {
         Value::Object(o) => {
             for (k, v) in o {
+                if kind == Some("children") && k == "componentId" {
+                    child(v, scope, true)?;
+                    continue;
+                }
                 let mut field = format!("{path}.{}", segment(k));
                 if catalog == BASIC_V1 && path == "action.event.context" {
                     field = format!("{path}.*");
