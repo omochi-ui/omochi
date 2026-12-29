@@ -260,6 +260,8 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
             }
             _ if expected == "boolean" => true,
             Some("@index") => expected == "number",
+            Some("omochiNull") => false,
+            Some(name) if expected == "length" && string_call(name) => true,
             Some(name)
                 if string_call(name)
                     || validation_call(name)
@@ -300,7 +302,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         "length" => {
             only(&["value", "min", "max"])
                 && (args.get("min").is_some() || args.get("max").is_some())
-                && (string_value(value) || value.is_array())
+                && (value.is_string() || value.is_array() || basic_expression(value, "length"))
                 && ["min", "max"].iter().all(|key| {
                     args.get(*key)
                         .is_none_or(|v| v.as_f64().is_some_and(|n| n >= 0. && n.fract() == 0.))
@@ -349,7 +351,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         }
         "omochiMergeObjects" => {
             only(&["objects"])
-                && !invalid_merge(args, false, false, &HashSet::new(), &|_, _| false, None)
+                && !invalid_merge(args, false, false, &HashSet::new(), &|_| false, None)
         }
         "and" | "or" => {
             only(&["values"])
@@ -716,14 +718,14 @@ fn merge_path(path: &str, at_root: bool) -> Vec<String> {
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
 pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
-    invalid_condition(condition, at_root, &HashSet::new(), |_, _| false)
+    invalid_condition(condition, at_root, &HashSet::new(), |_| false)
 }
 
 fn invalid_condition(
     condition: &Value,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
-    together: impl Fn(&[String], &[String]) -> bool,
+    together: impl Fn(&[MountGroup]) -> bool,
 ) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
         return condition["@call"]
@@ -740,7 +742,9 @@ fn invalid_condition(
     )
 }
 
+type MountGroup = HashSet<Vec<String>>;
 struct MergeBindings<'a> {
+    excluded_by: &'a mut HashMap<Vec<String>, MountGroup>,
     reads: &'a HashSet<Vec<String>>,
     forbidden: &'a mut HashSet<Vec<String>>,
 }
@@ -750,7 +754,7 @@ fn invalid_merge(
     validation: bool,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
-    together: &dyn Fn(&[String], &[String]) -> bool,
+    together: &dyn Fn(&[MountGroup]) -> bool,
     shared: Option<MergeBindings<'_>>,
 ) -> bool {
     let Some(parts) = args["objects"].as_array() else {
@@ -813,6 +817,7 @@ fn invalid_merge(
     let mut reads = HashSet::new();
     let mut nested = Vec::new();
     let mut blocked = HashSet::new();
+    let mut exclusions = HashMap::new();
     let mut objects: HashSet<_> = paths.keys().cloned().collect();
     if shared.is_none() {
         pending.push(&args["objects"]);
@@ -857,6 +862,7 @@ fn invalid_merge(
             Some(MergeBindings {
                 reads,
                 forbidden: &mut blocked,
+                excluded_by: &mut exclusions,
             }),
         ) {
             return true;
@@ -902,10 +908,13 @@ fn invalid_merge(
                 } else {
                     // Independent mounts of a shared child need not have both keys.
                     let providers = conditional.entry(key).or_default();
-                    if providers
-                        .iter()
-                        .any(|(prior, other)| *other != parent && together(source, prior))
-                    {
+                    if providers.iter().any(|(prior, other)| {
+                        *other != parent
+                            && together(&[
+                                HashSet::from([source.clone()]),
+                                HashSet::from([prior.to_vec()]),
+                            ])
+                    }) {
                         return true;
                     }
                     providers.insert(source, parent);
@@ -922,15 +931,35 @@ fn invalid_merge(
             {
                 bindings.forbidden.insert(path.clone());
             }
+            for (mount, owner) in conditional.get("valid").into_iter().flatten() {
+                if *owner != path.as_slice() {
+                    bindings
+                        .excluded_by
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(mount.to_vec());
+                }
+            }
         }
     }
-    provider.is_some_and(|p| blocked.contains(*p))
-        || validation
-            && !extension
-            && !keys.contains("valid")
-            && !paths
-                .iter()
-                .any(|(path, count)| *count == 1 && !blocked.contains(path))
+    if let Some(path) = provider {
+        return blocked.contains(*path) || exclusions.contains_key(*path);
+    }
+    if !validation || extension || keys.contains("valid") {
+        return false;
+    }
+    // One mount chain must exclude every remaining provider.
+    let mut groups = Vec::new();
+    for (path, count) in paths {
+        if count != 1 || blocked.contains(&path) {
+            continue;
+        }
+        let Some(group) = exclusions.remove(&path) else {
+            return false;
+        };
+        groups.push(group);
+    }
+    groups.is_empty() || together(&groups)
 }
 
 pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
@@ -1017,25 +1046,64 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-fn uses_index(node: &Map<String, Value>) -> bool {
-    fn has_index(value: &Value) -> bool {
-        match value {
-            Value::Object(o) => value["@call"] == "@index" || o.values().any(has_index),
-            Value::Array(a) => a.iter().any(has_index),
-            _ => false,
+// Revisit boolean consumers once the enclosing template paths are known.
+fn validate_scoped_calls(
+    node: &Map<String, Value>,
+    at_root: bool,
+    collections: &MountGroup,
+    together: impl Fn(&[MountGroup]) -> bool,
+) -> std::result::Result<(), &'static str> {
+    let invalid = |value: &Value| {
+        value["@call"] == "omochiMergeObjects"
+            && invalid_condition(value, at_root, collections, &together)
+    };
+    if (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))
+        || node
+            .get("@accessibility")
+            .is_some_and(|v| invalid(&v["hidden"]))
+        || node
+            .get("@checks")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|c| invalid(&c["condition"])))
+    {
+        return Err("invalid check condition");
+    }
+    let mut pending = Vec::new();
+    for (key, value) in node {
+        match key.as_str() {
+            "@metadata" => (),
+            "action" => {
+                pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
+                if let Some(context) = value["event"]["context"].as_object() {
+                    pending.extend(context.values());
+                }
+            }
+            _ => pending.push(value),
         }
     }
-    node.iter().any(|(key, value)| match key.as_str() {
-        "@metadata" => false,
-        "action" => {
-            has_index(&value["functionCall"])
-                || has_index(&value["event"]["userMessage"])
-                || value["event"]["context"]
-                    .as_object()
-                    .is_some_and(|o| o.values().any(has_index))
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(o) => {
+                let args = &value["args"];
+                let bad = match value["@call"].as_str() {
+                    Some("@index") if at_root => return Err("@index outside a template"),
+                    Some("not") => invalid(&args["value"]),
+                    Some("and" | "or") => args["values"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(invalid)),
+                    Some("formatNumber" | "formatCurrency") => invalid(&args["grouping"]),
+                    _ => false,
+                };
+                if bad {
+                    return Err("invalid check condition");
+                }
+                pending.extend(o.values());
+            }
+            Value::Array(items) => pending.extend(items),
+            _ => (),
         }
-        _ => has_index(value),
-    })
+    }
+    Ok(())
 }
 
 // Last definition wins across batches. Only traverse validated Basic child
@@ -1084,47 +1152,33 @@ pub(crate) fn validate_basic_tree<'a>(
         };
         let node = nodes[id];
         let at_root = ordinary.contains(id);
-        if at_root && uses_index(node) {
-            return Err("@index outside a template");
-        }
-        // Only walk the parent graph for competing providers of the same key.
-        // Track which paths were seen without enumerating every mount chain.
-        let together = |a: &[String], b: &[String]| {
-            let mut pending = vec![(id, 0)];
+        // Memoize by component and unsatisfied groups, not every mount chain.
+        let together = |groups: &[MountGroup]| {
+            let mut pending = vec![(id, (0..groups.len()).collect::<Vec<_>>())];
             let mut seen = HashSet::new();
-            while let Some((child, mask)) = pending.pop() {
-                if !seen.insert((child, mask)) {
+            while let Some((child, remaining)) = pending.pop() {
+                if !seen.insert((child, remaining.clone())) {
                     continue;
                 }
                 for (parent, path) in parents.get(child).into_iter().flatten() {
-                    let found = mask
-                        | u8::from(path.as_deref() == Some(a))
-                        | (u8::from(path.as_deref() == Some(b)) << 1);
-                    if found == 3 {
+                    let rest: Vec<_> = remaining
+                        .iter()
+                        .copied()
+                        .filter(|&i| path.as_ref().is_none_or(|p| !groups[i].contains(p)))
+                        .collect();
+                    if rest.is_empty() {
                         return true;
                     }
-                    pending.push((*parent, found));
+                    pending.push((*parent, rest));
                 }
             }
             false
         };
-        if node
-            .get("@checks")
-            .and_then(Value::as_array)
-            .is_some_and(|checks| {
-                checks.iter().any(|check| {
-                    (at_root && non_condition_call(&check["condition"], true))
-                        || (!collections.is_empty()
-                            && invalid_condition(
-                                &check["condition"],
-                                false,
-                                &collections,
-                                together,
-                            ))
-                })
-            })
-        {
-            return Err("invalid check condition");
+        if at_root {
+            validate_scoped_calls(node, true, &HashSet::new(), |_| false)?;
+        }
+        if !collections.is_empty() {
+            validate_scoped_calls(node, false, &collections, together)?;
         }
         for child in ordinary_children(node) {
             if at_root {

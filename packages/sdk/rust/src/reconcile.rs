@@ -82,6 +82,10 @@ impl Reconciler {
             } else {
                 &declaration.catalog_id
             });
+            for local in declaration.locals.values() {
+                crate::snapshot::depth(&local.initial, 5)
+                    .map_err(|e| Error::Declaration(e.to_string()))?;
+            }
             for (_, node) in &component_values {
                 let node = Value::Object(node.clone());
                 crate::snapshot::depth(&node, 4).map_err(|e| Error::Declaration(e.to_string()))?;

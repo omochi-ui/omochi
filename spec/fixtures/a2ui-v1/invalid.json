@@ -1604,6 +1604,7 @@
     },
     {
       "component": "TextField",
+      "slots": [],
       "props": {
         "value": ""
       }

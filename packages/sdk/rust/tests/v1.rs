@@ -518,6 +518,13 @@ fn combined_depth_rejection_keeps_sibling_diffs() {
     declaration.data.insert("z".into(), json!(1));
     assert!(r.render(declaration.clone()).is_err());
     declaration.data.insert("a".into(), json!(1));
+    let mut invalid = declaration.clone();
+    invalid.locals.get_mut("form").unwrap().initial =
+        (0..123).fold(json!(0), |v, _| Value::Array(vec![v]));
+    assert!(matches!(
+        r.render(invalid),
+        Err(omochi_ui::Error::Declaration(_))
+    ));
     let messages = r.render(declaration).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1]["updateDataModel"]["path"], "/z");
