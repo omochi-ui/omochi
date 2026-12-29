@@ -2897,9 +2897,10 @@ void _ownershipTests() {
     expect(saved()['input'], 20);
   });
 
-  for (final row in [true, false]) {
+  for (final change in ['field', 'template', 'row']) {
+    final row = change != 'field';
     testWidgets(
-      'a hidden constraint applies until the editor is rebound (row=$row)',
+      'a hidden constraint applies until the owner changes ($change)',
       (tester) async {
         control(0, {'component': 'Slider', 'min': 0, 'max': 100});
         data['other'] = 30;
@@ -2928,7 +2929,11 @@ void _ownershipTests() {
           'children': ['field', 'save', 'cancel'],
         });
         await onlyCancel(tester);
-        if (row) {
+        if (change == 'row') {
+          update('/orders/0/id', 'B');
+        } else if (row) {
+          replace({...component('inner'), 'children': <String>[]});
+          await onlyCancel(tester);
           replace({
             ...component('inner'),
             'children': {'componentId': 'limit', 'path': '/otherRows'},

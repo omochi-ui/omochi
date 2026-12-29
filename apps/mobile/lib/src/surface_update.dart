@@ -188,18 +188,6 @@ class TemplateScope {
   final String base;
   final String collection;
 
-  bool retained(core.SurfaceModel surface) {
-    final children = surface.componentsModel.get(id)?.properties['children'];
-    return children is Map &&
-        children['path'] is String &&
-        (base == '/' || surface.dataModel.hasPath(base)) &&
-        canonicalPointer(
-              core.DataModel.resolvePath(children['path'] as String, base),
-            ) ==
-            collection &&
-        (parent?.retained(surface) ?? true);
-  }
-
   @override
   bool operator ==(Object other) =>
       other is TemplateScope &&
