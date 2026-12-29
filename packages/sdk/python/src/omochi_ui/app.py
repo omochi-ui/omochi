@@ -430,10 +430,6 @@ class Runtime(Generic[StateType, UIType]):
         *,
         received: bool = False,
     ):
-        try:
-            handler, schema = self._actions[name]
-        except KeyError as error:
-            raise ProtocolError(f"unknown action: {name!r}") from error
         async with self._lock:
             if source is not None:
                 exists = self._reconciler.matches_action(*source, event_name=name)
@@ -448,6 +444,10 @@ class Runtime(Generic[StateType, UIType]):
                     if received and source[1] in self._published.get(source[0], ()):
                         return []
                     raise ProtocolError("unknown action source")
+            try:
+                handler, schema = self._actions[name]
+            except KeyError as error:
+                raise ProtocolError(f"unknown action: {name!r}") from error
             context = ActionContext(self)
             try:
                 value = schema.parse(input)

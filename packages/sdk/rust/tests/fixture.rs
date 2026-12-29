@@ -352,11 +352,11 @@ async fn v1_actions() {
 
 #[tokio::test]
 async fn queued_clicks_are_stale_only_in_receive_loop() {
-    for replace in [false, true] {
+    for replace in ["removed", "reassigned", "text"] {
         stale_click(replace).await;
     }
 }
-async fn stale_click(replace: bool) {
+async fn stale_click(replace: &'static str) {
     let mut app = App::new(Vec::<String>::new()).with_version(omochi_ui::WireVersion::V1);
     let hit = app
         .action::<String, _, _>("hit", |input, ctx| async move {
@@ -379,7 +379,9 @@ async fn stale_click(replace: bool) {
                         .key("go")
                         .on_press(hit.call(id.to_owned())?),
                 )?;
-            } else if replace {
+            } else if replace == "text" {
+                ui.add(Text::new("Done").key("go"))?;
+            } else if replace == "reassigned" {
                 ui.add(
                     Button::new("Cancel")
                         .key("go")
@@ -393,9 +395,11 @@ async fn stale_click(replace: bool) {
     let [main, sibling]: [Value; 2] =
         serde_json::from_value(v1_basic()["queuedClicks"].take()).unwrap();
     let mut runtime = app.build();
+    let mut unknown = main.clone();
+    unknown["action"]["name"] = json!("unknown");
     runtime
         .start_with(messages_transport(
-            vec![main.clone(), main.clone(), sibling],
+            vec![unknown, main.clone(), main.clone(), sibling],
             Arc::default(),
         ))
         .await
