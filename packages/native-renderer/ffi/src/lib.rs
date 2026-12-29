@@ -208,6 +208,22 @@ pub unsafe extern "C" fn omochi_panel_theme(handle: &mut Handle, surface: Bytes)
 /// # Safety
 /// All byte slices and the handle are borrowed for this call only.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn omochi_panel_bounded_datetime(
+    handle: &mut Handle,
+    value: Bytes,
+    min: Bytes,
+    max: Bytes,
+) -> bool {
+    let bounded = (|| {
+        let (value, min, max) = unsafe { (value.text()?, min.text()?, max.text()?) };
+        Ok(omochi_renderer_core::bounded_datetime(value, min, max))
+    })();
+    handle.save(bounded)
+}
+
+/// # Safety
+/// All byte slices and the handle are borrowed for this call only.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn omochi_panel_edit(
     handle: &mut Handle,
     surface: Bytes,

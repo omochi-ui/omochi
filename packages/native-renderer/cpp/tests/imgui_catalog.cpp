@@ -34,12 +34,19 @@ int main(int argc, char **argv) {
     require(omochi::choose(props, "old", true) ==
                 omochi::parse_json(R"(["hidden"])"),
             "deselecting one item left another duplicate");
-    auto clock =
-        omochi::parse_json(R"({"min":"2026-05-31","max":"2026-06-01"})");
-    require(omochi::calendar_edit("2026-06-30", clock) == "2026-06-01" &&
-                omochi::calendar_edit("2026-05-01T12:30:00", clock) ==
-                    "2026-05-31T12:30:00",
+    auto calendar = [&](const char *candidate) {
+      return panel.bounded_datetime(candidate, "2026-05-31", "2026-06-01");
+    };
+    require(calendar("2026-06-30") == "2026-06-01" &&
+                calendar("2026-05-01T12:30:00") == "2026-05-31T12:30:00",
             "changing month made the adjacent day unreachable");
+    auto time = [&](const char *candidate) {
+      return panel.bounded_datetime(candidate, "09:45:00Z", "10:15:00Z");
+    };
+    require(
+        time("10:45:00Z") == "10:15:00Z" && time("09:15:00Z") == "09:45:00Z" &&
+            time("19:00:00.125+09:00") == "19:00:00.125+09:00",
+        "hour edits must reach both limits without changing an in-range clock");
     ImVec2 pos, center;
     bool popup = false;
     int actions = 0;

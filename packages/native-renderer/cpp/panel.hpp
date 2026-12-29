@@ -31,6 +31,7 @@ bool omochi_panel_can_activate(const Handle *, Bytes surface, Bytes id);
 bool omochi_panel_action(Handle *, Bytes surface, Bytes id);
 bool omochi_panel_tree(Handle *, Bytes surface);
 bool omochi_panel_theme(Handle *, Bytes surface);
+bool omochi_panel_bounded_datetime(Handle *, Bytes value, Bytes min, Bytes max);
 bool omochi_panel_edit(Handle *, Bytes surface, Bytes key, Bytes json);
 bool omochi_panel_edit_instance(Handle *, Bytes surface, Bytes key, Bytes json);
 bool omochi_panel_activate(Handle *, Bytes surface, Bytes key);
@@ -87,6 +88,13 @@ public:
   }
   std::string theme_json(std::string_view surface) {
     if (!omochi_panel_theme(handle, bytes(surface)))
+      throw std::invalid_argument(copy(omochi_panel_result(handle)));
+    return copy(omochi_panel_result(handle));
+  }
+  std::string bounded_datetime(std::string_view value, std::string_view min,
+                               std::string_view max) {
+    if (!omochi_panel_bounded_datetime(handle, bytes(value), bytes(min),
+                                       bytes(max)))
       throw std::invalid_argument(copy(omochi_panel_result(handle)));
     return copy(omochi_panel_result(handle));
   }
