@@ -261,8 +261,33 @@ impl<'a> Constraints<'a> {
         kinds
     }
 
-    // Literal objects in expression positions pass through the same encoder
-    // as bindings and calls. Even optional fields can form an expression.
+    // Test a possible object against every conjunction, keeping each union's
+    // requirements together. Projecting each key separately would allow a
+    // path from one alternative and a missing title from another.
+    fn admits_shape(&self, fields: &[(&str, Kinds)]) -> bool {
+        self.kinds() & OBJECT != 0
+            && self.layers.iter().all(|layer| {
+                layer["required"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|key| fields.iter().any(|(name, _)| key == name))
+                    && fields.iter().all(|(name, kind)| {
+                        let schema = layer["properties"]
+                            .get(*name)
+                            .or_else(|| layer.get("additionalProperties"));
+                        schema.is_none_or(|s| {
+                            s != false && Constraints::new(&[s]).kinds() & kind != 0
+                        })
+                    })
+            })
+            && self.alternatives.iter().all(|(_, branches)| {
+                branches
+                    .iter()
+                    .any(|(_, branch)| branch.admits_shape(fields))
+            })
+    }
+
     fn literal_expression(&self) -> Result<bool> {
         if !self
             .wire_types()
@@ -270,30 +295,32 @@ impl<'a> Constraints<'a> {
         {
             return Ok(false);
         }
-        let required: BTreeSet<_> = self
-            .layers
-            .iter()
-            .flat_map(|s| s["required"].as_array().into_iter().flatten())
-            .filter_map(Value::as_str)
-            .collect();
-        let accepts = |name: &str, shape| {
-            (required.contains(name)
-                || self
-                    .layers
-                    .iter()
-                    .any(|s| s["properties"].get(name).is_some()))
-                && self.child(Position::Property(name)).kinds() & shape != 0
+        // Only generated keys participate, including typed dictionary entries.
+        let generated = |name: &str| {
+            self.layers.iter().any(|s| {
+                s["properties"].get(name).is_some()
+                    || s["required"]
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().any(|k| k == name))
+                    || s["additionalProperties"].is_object()
+            })
         };
-        if required.iter().all(|key| *key == "path") && accepts("path", STRING) {
+        if generated("path") && self.admits_shape(&[("path", STRING)]) {
             bail!("ambiguous SDK key path: a single string path becomes a binding");
         }
-        if required
-            .iter()
-            .all(|key| matches!(*key, "call" | "args" | "returnType" | "catalogId"))
-            && accepts("call", STRING)
-            && accepts("args", OBJECT)
-        {
-            bail!("ambiguous SDK key call: call and args become a function");
+        if generated("call") && generated("args") {
+            let mut fields = vec![("call", STRING), ("args", OBJECT)];
+            for bits in 0..4 {
+                fields.truncate(2);
+                for (i, name) in ["returnType", "catalogId"].iter().enumerate() {
+                    if bits & (1 << i) != 0 {
+                        fields.push((name, STRING));
+                    }
+                }
+                if self.admits_shape(&fields) {
+                    bail!("ambiguous SDK key call: call and args become a function");
+                }
+            }
         }
         Ok(true)
     }
@@ -580,6 +607,12 @@ impl Type {
                             bail!("ambiguous SDK key {sdk}");
                         }
                     }
+                }
+                if literal
+                    && names.get("@path") == Some(&"@path")
+                    && scope.admits_shape(&[("@path", STRING)])
+                {
+                    bail!("ambiguous SDK key @path: an optional binding would be escaped");
                 }
                 let mut fields = Vec::new();
                 for (name, value) in schema["properties"].as_object().into_iter().flatten() {

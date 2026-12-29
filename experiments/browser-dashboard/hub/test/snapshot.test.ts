@@ -340,7 +340,7 @@ test('Basic creation and patches validate the candidate before replacing the rep
     const replay = () => {
       const payload = state.renderPayload(prefix);
       try {
-        return payload.messages;
+        return [...payload.messages];
       } finally {
         payload.release();
       }
@@ -356,6 +356,7 @@ test('Basic creation and patches validate the candidate before replacing the rep
     createTree(initial);
     const before = replay(),
       used = snapshots.usedBytes;
+    assert.equal(before.length, 2);
     for (const node of invalid) {
       assert.throws(() => patch([node]), protocolError);
       assert.deepEqual(replay(), before);
