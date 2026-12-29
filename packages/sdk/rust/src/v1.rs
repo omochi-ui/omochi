@@ -193,9 +193,15 @@ fn segment(key: &str) -> String {
     key.replace('~', "~0").replace('.', "~1").replace('*', "~2")
 }
 
-fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
+fn validate_check_call(value: &Value, catalog: &str, incompatible_hint: bool) -> Result<()> {
     if value["@call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, false)
+        || catalog == BASIC_V1
+            && (crate::snapshot::non_condition_call(value, false)
+                || incompatible_hint
+                    && value["@call"].as_str().is_some_and(|name| {
+                        !crate::snapshot::validation_call(name)
+                            && !matches!(name, "and" | "or" | "not" | "omochiMergeObjects")
+                    }))
     {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
@@ -296,6 +302,10 @@ fn encode(
                 "void call outside Action.functionCall".into(),
             ));
         }
+        let incompatible_hint = matches!(
+            value["returnType"].as_str(),
+            Some("string" | "number" | "array")
+        );
         *value = expression(
             value,
             scope,
@@ -309,7 +319,7 @@ fn encode(
         if path == "@checks.*.condition"
             || path == "checks.*.condition" && !roles.iter().any(|(field, _)| *field == "checks")
         {
-            validate_check_call(value, catalog)?;
+            validate_check_call(value, catalog, incompatible_hint)?;
             scope.rejects_root_check |=
                 catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, true);
         }

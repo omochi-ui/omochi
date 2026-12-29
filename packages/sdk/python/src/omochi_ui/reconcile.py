@@ -662,6 +662,9 @@ class Reconciler:
                 if self._version == "1.0"
                 else deepcopy(declaration.data)
             )
+            if self._version == "1.0":
+                for local in declaration.locals.values():
+                    _clone(local["initial"], 5, finite=True)
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
@@ -767,12 +770,11 @@ class Reconciler:
         node = surface.components.get(source)
         if node is None:
             return False
-        if (
-            surface.catalog_id in (STANDARD_CATALOG, BASIC_V1)
-            and node["component"] == "Button"
-        ):
-            return bool(node["action"].get("event", {}).get("name") == event_name)
-        return True
+        if surface.catalog_id not in (STANDARD_CATALOG, BASIC_V1):
+            return True
+        return node["component"] == "Button" and bool(
+            node["action"].get("event", {}).get("name") == event_name
+        )
 
     def close(self, surface_id: str) -> list[dict[str, Any]]:
         if self._surfaces.pop(surface_id, None) is None:

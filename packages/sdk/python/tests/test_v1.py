@@ -315,10 +315,10 @@ class WireTests(unittest.TestCase):
         text = call("formatString", "hi")
         valid = call("not", call("required", text))
         render(True, valid)
+        render(text, call("not", text))
+        render(True, {**call("customValidator", "ok"), "returnType": "boolean"})
         with self.assertRaises(DeclarationError):
-            render(True, call("not", text))
-        with self.assertRaises(DeclarationError):
-            render(text, valid)
+            render(True, text)
         merge = {"call": "omochiMergeObjects", "args": {"objects": []}}
         render(True, call("required", merge))
         for value, condition in [(merge, valid), (True, call("not", merge))]:
@@ -709,8 +709,15 @@ class WireTests(unittest.TestCase):
 
         with self.assertRaises(DeclarationError):
             render([float("inf")], 0)
+        d.data = {"x": 0}
         for m in render(1, 0):
             snapshot.apply(m)
+        d.data["x"] = 1
+        with self.assertRaises(DeclarationError):
+            render(float("nan"), 0)
+        (patch,) = render(2, 0)
+        self.assertEqual(patch["updateDataModel"]["path"], "/x")
+        snapshot.apply(patch)
         replay = snapshot.messages()
         for initial in (
             float("inf"),

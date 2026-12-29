@@ -277,8 +277,7 @@ impl Reconciler {
             !matches!(
                 surface.catalog_id.as_str(),
                 crate::STANDARD_CATALOG | crate::v1::BASIC_V1
-            ) || node["component"] != "Button"
-                || node["action"]["event"]["name"] == name
+            ) || (node["component"] == "Button" && node["action"]["event"]["name"] == name)
         }))
     }
 

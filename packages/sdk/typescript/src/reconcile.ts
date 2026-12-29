@@ -885,11 +885,8 @@ export class Reconciler {
     if (!surface) return undefined;
     const node = surface.components.get(source);
     if (!node) return false;
-    if (
-      node.component !== 'Button' ||
-      ![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)
-    )
-      return true;
+    if (![BASIC_CATALOG.id, BASIC_V1].includes(surface.catalogId)) return true;
+    if (node.component !== 'Button') return false;
     const action = node.action as { event?: { name: string } } | undefined;
     return action?.event?.name === eventName;
   }

@@ -46,16 +46,16 @@ type Clock = NonNullable<ReturnType<typeof parseClock>>;
 
 // Both input limits and final validation use the displayed offset. A
 // floating limit is in that offset, never in the browser's local timezone.
-export function clockLimit(raw: unknown, source: Clock) {
+export function clockLimit(raw: unknown, zone: string, dated: boolean) {
   const bound = parseClock(raw);
-  if (!bound || (bound.date && !source.date)) return;
-  if (!bound.zone || bound.zone === source.zone) return bound;
+  if (!bound || (bound.date && !dated)) return;
+  if (!bound.zone || bound.zone === zone) return bound;
   const date = bound.date || '1970-01-01';
   const stamp = Date.parse(
     date + 'T' + bound.time + (bound.seconds || ':00') + 'Z',
   );
   if (!Number.isFinite(stamp)) return;
-  const delta = zoneMinutes(source.zone) - zoneMinutes(bound.zone);
+  const delta = zoneMinutes(zone) - zoneMinutes(bound.zone);
   const wall = new Date(stamp + delta * 60_000).toISOString();
   return {
     ...bound,
@@ -122,8 +122,8 @@ export function limitDateTime(
   if (!min && !max) return value;
   // A date without a clock includes the entire calendar day. Clamp only
   // the day first, then enforce any time bound on that day.
-  const lower = clockLimit(min, clock);
-  const upper = clockLimit(max, clock);
+  const lower = clockLimit(min, clock.zone, !!clock.date);
+  const upper = clockLimit(max, clock.zone, !!clock.date);
   if (clock.date) {
     const first = calendarDate(min);
     const last = calendarDate(max);

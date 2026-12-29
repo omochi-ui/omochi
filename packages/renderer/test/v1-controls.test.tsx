@@ -616,8 +616,10 @@ test('a map key named id does not replace the collection', async (t) => {
   await view.save(1, 'B');
 });
 
-for (const hideFirst of [true, false])
-  test(`an external map edit keeps its key (hide before editing: ${hideFirst})`, async (t) => {
+for (const mode of ['visible', 'hidden', 'nested'])
+  test(`an external map edit keeps its key until the last ${mode} template moves`, async (t) => {
+    const nested = mode === 'nested';
+    const hideFirst = mode !== 'visible';
     const view = fieldView(
       { ja: '氏名', id: 'A' },
       {
@@ -628,56 +630,83 @@ for (const hideFirst of [true, false])
     );
     t.after(view.dispose);
     view.replace([
-      { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
-      template('list', 'text', '/$local/book'),
+      {
+        id: 'root',
+        component: 'Column',
+        children: ['list', 'copy', 'when', 'save'],
+      },
+      ...(nested
+        ? [template('list', 'inner', '/$local'), template('inner', 'text', '.')]
+        : [template('list', 'text', '/$local/book')]),
+      template('copy', 'text', '/$local/book'),
       { id: 'text', component: 'Text', text: { '@path': '.' } },
     ]);
     await view.settle();
-    const hide = () =>
+    const showEditor = () =>
       view.replace([
         { id: 'root', component: 'Column', children: ['when', 'save'] },
       ]);
-    if (hideFirst) hide();
+    if (hideFirst) {
+      view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
+      await view.settle();
+      view.update('/status', 'OK');
+      showEditor();
+    }
+    view.replace([template('copy', 'text', '/other')]);
     await view.type('名前');
     view.update('/$local/book/id', 'B');
     await view.submit({ ja: '名前', id: 'B' });
-    if (!hideFirst) hide();
+    if (!hideFirst) showEditor();
     await view.type('名前2');
     view.update('/$local/book/id', 'C');
     await view.submit({ ja: '名前2', id: 'C' });
     view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
     view.update('/$local/book/id', 'D');
     await view.submit({ ja: '名前2', id: 'D' });
+    view.replace([
+      { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+    ]);
+    view.replace([template('list', nested ? 'inner' : 'text', '/other')]);
+    await view.type('名前3');
+    view.update('/$local/book/id', 'E');
+    await view.submit({ ja: '氏名', id: 'E' });
   });
 
-test('a picker validates its whole selection after a child edit, even on confirmation', async (t) => {
+test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {
     component: 'ChoicePicker',
     variant: 'multipleSelection',
-    options: choices('a', 'b'),
+    options: choices('a', 'b', 'c'),
   };
-  const view = fieldView(['a'], picker);
+  const view = fieldView(['a', 'b'], picker);
   t.after(view.dispose);
   const root = { id: 'root', component: 'Column' };
   view.replace([
     { ...root, children: ['when', 'alias', 'save'] },
     rawInput('/$local/book/0'),
   ]);
-  await view.type('b');
-  await view.submit(['b']);
   await view.type('x');
-  await view.submit(['x'], true);
+  await view.submit(['x', 'b'], true);
+  await view.type('c');
+  await view.submit(['c', 'b']);
+  view.replace([
+    { ...root, children: ['alias', 'save'] },
+    rawInput('/$local/book/1'),
+  ]);
+  await view.type('x');
+  await view.submit(['c', 'x'], true);
+  view.update('/$local/book/0', 'c');
   view.replace([{ ...root, children: ['save'] }]);
   await view.settle();
-  await view.submit(['x'], true);
+  await view.submit(['c', 'x'], true);
   view.replace([{ ...picker, id: 'when', value: { '@path': '/other' } }]);
   await view.settle();
-  await view.submit(['x']);
+  await view.submit(['c', 'x']);
   view.replace([{ ...picker, id: 'when', value: { '@path': '/$local/book' } }]);
   await view.settle();
-  await view.submit(['x']);
-  view.update('/$local/book/0', 'a');
-  await view.submit(['a']);
+  await view.submit(['c', 'x']);
+  view.update('/$local/book/1', 'a');
+  await view.submit(['c', 'a']);
 });
 
 test('an absent optional control does not block a parent read', async (t) => {
@@ -708,6 +737,31 @@ test('a number edited through a text alias must be complete', async (t) => {
   await view.submit('1e', true);
   await view.type('1e2');
   await view.submit('1e2');
+});
+
+test('removing a row releases its numeric constraint on a standalone edit', async (t) => {
+  const view = fieldView(
+    '3',
+    { component: 'TextField', label: 'Raw' },
+    { items: [{ id: 'A' }] },
+  );
+  t.after(view.dispose);
+  const root = { id: 'root', component: 'Column' };
+  view.replace([
+    { ...root, children: ['list', 'when', 'save'] },
+    template('list', 'number', '/items'),
+    { ...rawInput(), id: 'number', variant: 'number' },
+  ]);
+  await view.type('abc');
+  await view.submit('abc', true);
+  view.replace([{ ...root, children: ['when', 'save'] }]);
+  await view.settle();
+  await view.submit('abc', true);
+  view.replace([{ ...root, children: ['list', 'when', 'save'] }]);
+  await view.settle();
+  view.update('/items', []);
+  await view.settle();
+  await view.submit('abc');
 });
 
 const limits = JSON.parse(
@@ -980,6 +1034,25 @@ for (const type of ['date', 'time'] as const) {
     }
   });
 }
+
+test('an incomplete literal clock leaves unrelated actions enabled', async (t) => {
+  const view = clockView('A', { value: '2026-01-02T12:00:00Z' });
+  t.after(view.dispose);
+  await view.settle();
+  await view.change('time', '');
+  await view.submit('A');
+});
+
+test('an empty clock applies offset limits in the same zone as the first edit', async (t) => {
+  const view = clockView('', { min: '2026-01-02T00:30:00+09:00' });
+  t.after(view.dispose);
+  await view.settle();
+  expect(view.field('date').min).toBe('2026-01-01');
+  await view.change('date', '2026-01-01');
+  expect(view.field('time').min).toBe('15:30');
+  await view.change('time', '15:30');
+  await view.submit('2026-01-01T15:30:00');
+});
 
 test('a partial date cannot clear a previous value on change', async (t) => {
   const view = clockView('2026-12-21', { enableTime: false });

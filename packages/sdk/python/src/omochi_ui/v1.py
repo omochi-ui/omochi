@@ -421,11 +421,19 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             _validate_calls(item, catalog, scope)
 
 
-def _validate_check_call(value: Any, catalog: str) -> None:
+def _validate_check_call(value: Any, catalog: str, hint: Any) -> None:
     if not isinstance(value, dict):
         return
     if value.get("@call") == "@index" or (
-        catalog == BASIC_V1 and _non_condition_call(value)
+        catalog == BASIC_V1
+        and (
+            _non_condition_call(value)
+            or (
+                hint in ("string", "number", "array")
+                and value.get("@call")
+                not in (*_VALIDATION_CALLS, "not", "and", "or", "omochiMergeObjects")
+            )
+        )
     ):
         raise DeclarationError("invalid check condition return type")
 
@@ -497,6 +505,7 @@ def _invalid_merge(
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: Callable[[tuple[str, ...], tuple[str, ...]], bool] | None = None,
+    forbidden: set[tuple[str, ...]] | None = None,
 ) -> bool:
     # Each nested merge owns its keys. Only the check result needs valid.
     if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
@@ -548,6 +557,7 @@ def _invalid_merge(
         return True
     # Every operand is resolved recursively, including call arguments.
     reads: set[tuple[str, ...]] = set()
+    blocked: set[tuple[str, ...]] = set()
     objects = set(paths)
     pending.append(operands)
     while pending:
@@ -555,6 +565,14 @@ def _invalid_merge(
         if isinstance(item, dict):
             if item.get("@call") == "omochiMergeObjects":
                 args = item.get("args")
+                if validation and _invalid_merge(
+                    args,
+                    at_root=at_root,
+                    collections=collections,
+                    together=together,
+                    forbidden=blocked,
+                ):
+                    return True
                 if isinstance(args, dict) and isinstance(args.get("objects"), list):
                     for part in args["objects"]:
                         if isinstance(part, dict) and isinstance(
@@ -614,8 +632,24 @@ def _invalid_merge(
             ):
                 return True
             providers[source] = parent
+    provider = forced.get("valid")
+    if forbidden is not None:
+        for operand, count in paths.items():
+            if (
+                count > 1
+                or "valid" in keys
+                or (provider is not None and provider != operand)
+            ):
+                forbidden.add(operand)
+    if provider in blocked:
+        return True
     return (
-        validation and not extension and "valid" not in keys and 1 not in paths.values()
+        validation
+        and not extension
+        and "valid" not in keys
+        and not any(
+            count == 1 and operand not in blocked for operand, count in paths.items()
+        )
     )
 
 
@@ -705,7 +739,11 @@ def properties(
             if path == "@checks.*.condition" or (
                 path == "checks.*.condition" and "checks" not in custom
             ):
-                _validate_check_call(encoded, catalog)
+                _validate_check_call(
+                    encoded,
+                    catalog,
+                    value.get("returnType") if isinstance(value, dict) else None,
+                )
                 if (
                     catalog == BASIC_V1
                     and isinstance(encoded, dict)

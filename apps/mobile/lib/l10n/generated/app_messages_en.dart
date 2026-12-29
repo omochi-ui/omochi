@@ -19,6 +19,11 @@ class AppMessagesEn extends AppMessages {
   String get linkUnavailable => 'This link cannot be opened.';
 
   @override
+  String correctSlider(Object limit, Object value) {
+    return '$value is out of range. Use $limit';
+  }
+
+  @override
   String get reviewDraft =>
       'Reconnected. Input values were reset. Review before sending.';
 

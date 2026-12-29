@@ -2,6 +2,7 @@
   "@@locale": "ja",
   "expansionExceeded": "表示できる件数を超えています。件数が減ると、この画面が再表示されます。",
   "linkUnavailable": "このリンクを開けません。",
+  "correctSlider": "{value} は範囲外です。{limit} に変更",
   "reviewDraft": "再接続しました。入力値がリセットされました。送信前に確認してください。",
   "waitingForForm": "フォームと初期値を受信しています…",
   "discardDraft": "下書きを破棄",
