@@ -54,6 +54,24 @@ export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
     const result: JsonObject = { '@call': value.call };
     result.args = fields(value.args, scope);
     if (keys.includes('catalogId')) result.catalogId = value.catalogId!;
+    if (
+      scope?.projectHints &&
+      value.call === 'omochiMergeObjects' &&
+      Array.isArray(value.args.objects)
+    ) {
+      // Include guaranteed keys at their own merge, retaining all argument reads.
+      for (const source of value.args.objects)
+        if (
+          record(source) &&
+          isCall(
+            source,
+            definedEntries(source).map(([key]) => key),
+          ) &&
+          !basicCallKind(source.call) &&
+          source.returnType === 'validationResult'
+        )
+          (result.args.objects as JsonValue[]).push({ valid: true });
+    }
     return result;
   }
   return Object.fromEntries(
@@ -128,6 +146,8 @@ export interface IndexScope {
   usesIndex: boolean;
   rejectsRootCheck?: boolean;
   hintedChecks?: JsonObject[];
+  projectHints?: boolean;
+  providers?: number;
   needsMerge?: boolean;
   children: string[];
   templates: string[];
@@ -203,20 +223,27 @@ function validateCalls(
 }
 
 type Role =
-  'action' | 'value' | 'condition' | 'boolean' | 'source' | 'valid' | 'length';
+  | 'action'
+  | 'value'
+  | 'condition'
+  | 'boolean'
+  | 'source'
+  | 'object'
+  | 'valid'
+  | 'length';
 
-// Check IR hints before encoding. Report only providers hidden by encoding.
+// Distinguish arbitrary object sources from validation result sources.
 function validateHints(
   value: JsonValue,
   catalog: string,
   scope: IndexScope,
   role: Role = 'value',
-): boolean {
+): void {
   if (Array.isArray(value)) {
     for (const item of value) validateHints(item, catalog, scope);
-    return false;
+    return;
   }
-  if (!record(value)) return false;
+  if (!record(value)) return;
   const entries = definedEntries(value);
   if (
     !isCall(
@@ -231,7 +258,7 @@ function validateHints(
         scope,
         role === 'source' && key === 'valid' ? 'valid' : 'value',
       );
-    return false;
+    return;
   }
   const { call: name, args, returnType: hint } = value;
   if (
@@ -241,29 +268,31 @@ function validateHints(
     throw new DeclarationError('void call outside Action.functionCall');
   if (catalog !== BASIC_V1) {
     for (const item of Object.values(args)) validateHints(item, catalog, scope);
-    return false;
+    return;
   }
-  if (
-    name === 'omochiMergeObjects' &&
-    (role === 'condition' || role === 'boolean' || role === 'source') &&
-    Array.isArray(args.objects)
-  ) {
-    // Count through shallow merges only. A nested condition owns its own keys.
-    let supplies = false;
-    for (const source of args.objects) {
-      if (!validateHints(source, catalog, scope, 'source')) continue;
-      if (supplies)
-        throw new DeclarationError('duplicate valid in check condition');
-      supplies = true;
+  if (name === 'omochiMergeObjects' && Array.isArray(args.objects)) {
+    const before = scope.providers;
+    const sourceRole =
+      role === 'condition' || role === 'boolean' || role === 'source'
+        ? 'source'
+        : 'object';
+    for (const source of args.objects)
+      validateHints(source, catalog, scope, sourceRole);
+    if (
+      scope.providers !== before &&
+      (role === 'condition' || role === 'boolean')
+    ) {
+      const projection: IndexScope = {
+        usesIndex: false,
+        children: [],
+        templates: [],
+        projectHints: true,
+      };
+      (scope.hintedChecks ??= []).push(
+        expression(value, projection) as JsonObject,
+      );
     }
-    if (supplies && role !== 'source') {
-      // Model the guaranteed key only in path analysis. Keep the call's reads.
-      const condition = expression(value) as JsonObject;
-      const operands = (condition.args as JsonObject).objects as JsonValue[];
-      operands.push({ valid: true });
-      (scope.hintedChecks ??= []).push(condition);
-    }
-    return supplies;
+    return;
   }
   for (const [key, item] of Object.entries(args)) {
     if (
@@ -287,12 +316,12 @@ function validateHints(
         name === 'length' && key === 'value' ? 'length' : 'value',
       );
   }
-  const kind = basicCallKind(name);
-  if (kind) return false;
+  if (basicCallKind(name)) return;
+  const source = role === 'source' || role === 'object';
   if (
-    ((role === 'condition' || role === 'source' || role === 'valid') &&
+    ((role === 'condition' || source || role === 'valid') &&
       (hint === 'string' || hint === 'number' || hint === 'array')) ||
-    (role === 'source' && hint === 'boolean') ||
+    (source && hint === 'boolean') ||
     (role === 'valid' && (hint === 'object' || hint === 'validationResult')) ||
     (role === 'length' &&
       (hint === 'number' ||
@@ -301,7 +330,8 @@ function validateHints(
         hint === 'validationResult'))
   )
     throw new DeclarationError('invalid function return type');
-  return hint === 'validationResult';
+  if (source && hint === 'validationResult')
+    scope.providers = (scope.providers ?? 0) + 1;
 }
 
 function validateCheckCall(

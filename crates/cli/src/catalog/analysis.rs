@@ -237,6 +237,18 @@ impl<'a> Constraints<'a> {
         }
     }
 
+    fn requires_object_key(&self, name: &str) -> bool {
+        requires(&self.layers, name)
+            || self.alternatives.iter().any(|(_, branches)| {
+                let mut objects = branches
+                    .iter()
+                    .map(|(_, b)| b)
+                    .filter(|b| b.kinds() & OBJECT != 0)
+                    .peekable();
+                objects.peek().is_some() && objects.all(|b| b.requires_object_key(name))
+            })
+    }
+
     fn wire_types(&self) -> impl Iterator<Item = WireType> {
         // DynamicValue also admits literal objects. An ordinary "args" field
         // becomes an argument map only when the object must be a call.
@@ -245,8 +257,8 @@ impl<'a> Constraints<'a> {
             .filter_map(|s| WireType::of(s))
             .chain(self.inherited)
             .map(move |wire| match wire {
-                WireType::DynamicValue if requires(&self.layers, "@call") => WireType::Call,
-                WireType::DynamicValue if requires(&self.layers, "@path") => WireType::Binding,
+                WireType::DynamicValue if self.requires_object_key("@call") => WireType::Call,
+                WireType::DynamicValue if self.requires_object_key("@path") => WireType::Binding,
                 other => other,
             })
     }
@@ -324,11 +336,19 @@ impl<'a> Constraints<'a> {
             .contains(&((1 << fields.len()) - 1))
     }
 
+    // A role inherited through a projected union still applies to the
+    // adjacent constraints on that field, even if another branch omits it.
+    fn has_role(&self, kinds: Kinds, matches: fn(WireType) -> bool) -> bool {
+        self.wire_types().any(matches)
+            || self.alternatives.iter().any(|(_, branches)| {
+                branches.iter().any(|(_, branch)| {
+                    branch.kinds() & kinds != 0 && branch.has_role(kinds, matches)
+                })
+            })
+    }
+
     fn literal_expression(&self) -> Result<bool> {
-        if !self
-            .wire_types()
-            .any(|wire| matches!(wire, WireType::DynamicValue))
-        {
+        if !self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue)) {
             return Ok(false);
         }
         if self.admits_shape(&[("path", Some(STRING))]) {
@@ -348,16 +368,6 @@ impl<'a> Constraints<'a> {
             }
         }
         Ok(true)
-    }
-
-    fn child_id(&self) -> bool {
-        self.wire_types()
-            .any(|wire| matches!(wire, WireType::Child))
-            || self.alternatives.iter().any(|(_, branches)| {
-                branches
-                    .iter()
-                    .any(|(_, branch)| branch.kinds() & STRING != 0 && branch.child_id())
-            })
     }
 
     pub(super) fn binding(&self, kinds: Kinds) -> bool {
@@ -559,7 +569,9 @@ impl Type {
         }
         if let Some(values) = schema["enum"].as_array() {
             // A nullable child may still have a separate enum: [null] branch.
-            if values.iter().any(Value::is_string) && scope.child_id() {
+            if values.iter().any(Value::is_string)
+                && scope.has_role(STRING, |w| matches!(w, WireType::Child))
+            {
                 bail!("a child ID enum constrains wire IDs, not SDK keys");
             }
             return Ok(Self::Enum(values.clone()));
@@ -577,9 +589,9 @@ impl Type {
             .or_else(|| {
                 (object_keywords
                     && (scope.kinds() == OBJECT
-                        || scope
-                            .wire_types()
-                            .any(|w| matches!(w, WireType::DynamicValue))))
+                        || scope.has_role(OBJECT, |w| {
+                            matches!(w, WireType::DynamicValue | WireType::Fields)
+                        })))
                 .then_some("object")
             });
         match kind {
