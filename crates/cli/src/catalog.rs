@@ -1973,24 +1973,6 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_fields_use_keys_required_by_every_object_branch() {
-        let mut schema = common_ref("DynamicValue");
-        schema["anyOf"] = json!([{"type":"string"},{"type":"object","required":["@call","args"]}]);
-        schema["properties"] =
-            json!({"@call":{"type":"string","enum":["getTitle"]},"args":{"type":"object"}});
-        let code = ty(&schema, Language::Ts).unwrap();
-        assert!(
-            code.contains("getTitle") && !code.contains("@call"),
-            "{code}"
-        );
-        schema["anyOf"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"type":"object","required":["other"]}));
-        assert!(ty(&schema, Language::Ts).is_err());
-    }
-
-    #[test]
     fn only_string_literals_overlap_child_ids() {
         let child = common_ref("ComponentId");
         for keyword in ["anyOf", "oneOf"] {
@@ -2050,6 +2032,22 @@ mod tests {
 
     #[test]
     fn compatible_unions_keep_only_required_conversions() {
+        // Only object branches constrain adjacent dynamic fields.
+        let mut schema = common_ref("DynamicValue");
+        schema["anyOf"] = json!([{"type":"string"},{"type":"object","required":["@call","args"]}]);
+        schema["properties"] =
+            json!({"@call":{"type":"string","enum":["getTitle"]},"args":{"type":"object"}});
+        let code = ty(&schema, Language::Ts).unwrap();
+        assert!(
+            code.contains("getTitle") && !code.contains("@call"),
+            "{code}"
+        );
+        schema["anyOf"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"object","required":["other"]}));
+        assert!(ty(&schema, Language::Ts).is_err());
+
         let string = json!({"type":"string"});
         let binding = common_ref("DataBinding");
         let map = json!({"type":"object","additionalProperties": string});
