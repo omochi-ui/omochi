@@ -23,6 +23,12 @@
   {
     "component": "Panel",
     "id": "x63",
+    "details": { "label": "Tea", "title": "One" },
+    "layout": {
+      "single": { "componentId": "x61", "path": "/rows" },
+      "nested": { "componentId": "x61", "path": "/rows" },
+      "shared": { "componentId": "x61", "path": "/rows" }
+    },
     "caption": { "@path": "/title" },
     "label": { "path": "/literal" },
     "name": { "svgPath": { "@path": "/svg" } },

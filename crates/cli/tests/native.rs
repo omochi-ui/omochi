@@ -943,6 +943,9 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
                     _ => None,
                 },
                 lookup: (key == "a").then(|| json!({"call":"now","args":{}})),
+                details: (key == "c").then(|| json!({"label":"Tea","title":"One"})),
+                layout: (key == "c")
+                    .then(|| json!({"single":targets,"nested":targets,"shared":targets})),
                 summary: (key == "a")
                     .then(|| json!({"call":"getName","args":{},"returnType":"string"})),
                 targets,

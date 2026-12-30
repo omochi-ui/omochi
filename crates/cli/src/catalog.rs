@@ -1485,7 +1485,14 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 .collect::<Vec<_>>()
                 .join("\n");
             let choice = if typescript_symbols.contains("ExpressionChoice") {
-                "type ChoiceKeys<T> = T extends object ? string extends keyof T ? never : keyof T : never\ntype ExpressionChoice<T, Keys extends PropertyKey = ChoiceKeys<T>> =\n  T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T\n\n"
+                // A structural union otherwise accepts a mixture of a path
+                // and a call. Literal alternatives can still share fields.
+                r#"type ChoiceKeys<T> = T extends object ? string extends keyof T ? never : keyof T : never
+type ReservedKeys<T, Keys> = T extends { path: unknown } | { call: unknown } ? Keys : Extract<Keys, 'path' | 'call'>
+type ExpressionChoice<T, Keys extends PropertyKey = ChoiceKeys<T>> =
+  T extends object ? T & { [K in Exclude<ReservedKeys<T, Keys>, keyof T>]?: never } : T
+
+"#
             } else {
                 ""
             };
