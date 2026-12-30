@@ -61,7 +61,22 @@ export function bindInnerLabels(
   };
 }
 
-export function withTemplateRows<T extends ComponentApi>(
+function addInnerLabels(behavior: ReturnType<typeof scrapeComponentBehavior>) {
+  if (behavior.type !== 'OBJECT') throw new Error('missing component behavior');
+  const attrs = behavior.shape['@accessibility'];
+  if (attrs?.type !== 'OBJECT')
+    throw new Error('missing accessibility behavior');
+  behavior.shape['@accessibility'] = {
+    ...attrs,
+    shape: {
+      ...attrs.shape,
+      innerLabel: { type: 'DYNAMIC' },
+      innerDescription: { type: 'DYNAMIC' },
+    },
+  };
+}
+
+export function adaptCatalogBindings<T extends ComponentApi>(
   catalog: Catalog<T>,
 ): Catalog<T> {
   if (catalog.protocolVersion !== '1.0') return catalog;
@@ -71,24 +86,13 @@ export function withTemplateRows<T extends ComponentApi>(
     if (!layout && !(innerView in api)) return api;
     const schema = api.schema.describe(api.schema.description ?? '');
     const behavior = scrapeComponentBehavior(schema, V10_CHILD_REF_OPTIONS);
-    if (behavior.type !== 'OBJECT') throw new Error('missing layout behavior');
     if (layout) {
+      if (behavior.type !== 'OBJECT')
+        throw new Error('missing layout behavior');
       behavior.shape.children = { type: 'DYNAMIC' };
       layouts.add(schema);
     }
-    if (innerView in api) {
-      const attrs = behavior.shape['@accessibility'];
-      if (attrs?.type !== 'OBJECT')
-        throw new Error('missing accessibility behavior');
-      behavior.shape['@accessibility'] = {
-        ...attrs,
-        shape: {
-          ...attrs.shape,
-          innerLabel: { type: 'DYNAMIC' },
-          innerDescription: { type: 'DYNAMIC' },
-        },
-      };
-    }
+    if (innerView in api) addInnerLabels(behavior);
     adapted = true;
     return { ...api, schema };
   });
