@@ -167,7 +167,8 @@ class _Bindings {
       for (final entry in previous.editors.entries) {
         if (!touches(entry.key)) continue;
         for (final editor in entry.value) {
-          if (editors[entry.key]?.contains(editor) ?? false) continue;
+          // A visible editor can outlive a temporary ID change. An existing
+          // constraint keeps its edit-time owner until the edit is replaced.
           final ids = previous._identities[editor];
           if (ids != null &&
               ids.entries.any(
@@ -182,7 +183,11 @@ class _Bindings {
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
-            if (ids != null) _identities[editor] = ids;
+            if (ids == null) {
+              _identities.remove(editor);
+            } else {
+              _identities[editor] = ids;
+            }
           }
         }
       }
