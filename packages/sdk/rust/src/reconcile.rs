@@ -38,13 +38,13 @@ impl InputHistory {
         self.paths.retain(|p| !submits_path(writes, p));
         self.rows.retain(|p| !submits_path(writes, p));
         self.ranges.retain(|p, _| !submits_path(writes, p));
-        self.prune_owners(|owner, _| submits_path(writes, &owner.row));
+        self.prune_owners(|chain, _| chain.iter().any(|owner| submits_path(writes, &owner.row)));
     }
 
     // A path can still be written by another row or a standalone editor.
-    fn prune_owners(&mut self, expired: impl Fn(&Owner, &BTreeSet<String>) -> bool) {
+    fn prune_owners(&mut self, expired: impl Fn(&[Owner], &BTreeSet<String>) -> bool) {
         self.owners.retain(|path, chains| {
-            chains.retain(|chain| !chain.iter().any(|owner| expired(owner, &self.collections)));
+            chains.retain(|chain| !expired(chain, &self.collections));
             if chains.is_empty() {
                 self.paths.remove(path);
             }
@@ -328,8 +328,10 @@ impl Reconciler {
                         same(key)
                     }
                 });
-                inputs.prune_owners(|owner, collections| {
-                    !same_record(collections, &owner.row, &surface.data, &data)
+                inputs.prune_owners(|chain, collections| {
+                    chain
+                        .iter()
+                        .any(|owner| !same_record(collections, &owner.row, &surface.data, &data))
                 });
             }
             surface.data = data;
@@ -442,7 +444,7 @@ fn nested_gaps(
     field: &str,
     start: usize,
     ranges: &SparseRanges,
-    requested: impl Fn(&str, usize, usize) -> BTreeSet<usize>,
+    requested: impl Fn(&str, usize, usize, &str) -> BTreeSet<usize>,
     mut visit: impl FnMut(String, String),
 ) {
     let (outer, end) = array_row(source).unwrap();
@@ -468,7 +470,7 @@ fn nested_gaps(
             continue;
         }
         let rows = rows.get_or_insert_with(|| {
-            requested(outer, start, end + 1)
+            requested(outer, start, end + 1, &field[source.len()..])
                 .into_iter()
                 .map(|i| format!("{outer}/{i}"))
                 .collect()
@@ -478,7 +480,7 @@ fn nested_gaps(
         let mut nested = Vec::new();
         for base in rows.iter() {
             let parent = format!("{base}{literal}");
-            for i in requested(&parent, 0, index + 1) {
+            for i in requested(&parent, 0, index + 1, rest) {
                 let actual = format!("{parent}/{i}");
                 if i < index {
                     visit(actual.clone(), format!("{actual}{rest}"));
@@ -632,7 +634,7 @@ fn protect_inputs(
                     &field,
                     start,
                     &inputs.ranges,
-                    requested,
+                    |parent, lo, hi, _| requested(parent, lo, hi),
                     |row, field| {
                         needed |= include(row, field);
                     },
@@ -660,43 +662,51 @@ fn protect_inputs(
                 })
         })
     };
-    // An absolute binding can belong to any row mounted by a sparse write.
-    // Scan each collection once, stopping at the first surviving gap.
-    let mut first_owner = BTreeMap::new();
-    for row in &inputs.rows {
-        let Some((collection, end)) = array_row(row) else {
-            continue;
-        };
-        let start = match before.pointer(collection) {
-            Some(Value::Array(rows)) => rows.len(),
-            None | Some(Value::Null) => 0,
-            _ => continue,
-        };
-        let Some(rows) = after.pointer(collection).and_then(Value::as_array) else {
-            continue;
-        };
-        if end <= start || !same_record(&inputs.collections, collection, before, after) {
-            continue;
-        }
-        let first = first_owner.entry(collection.to_owned()).or_insert(start);
-        while *first < end.min(rows.len())
-            && !same_record(
-                &inputs.collections,
-                &format!("{collection}/{first}"),
-                before,
-                after,
-            )
+    // Resolve relative owners under the surviving parent positions only.
+    let same_owners = |collections: &BTreeSet<String>, chain: &[Owner]| {
+        if chain
+            .iter()
+            .all(|owner| same_record(collections, &owner.row, before, after))
         {
-            *first += 1;
+            return true;
         }
-    }
-    let same_owner = |collections: &BTreeSet<String>, row: &str| {
-        same_record(collections, row, before, after)
-            || array_row(row).is_some_and(|(collection, index)| {
-                first_owner
-                    .get(collection)
-                    .is_some_and(|&first| first < index)
-            })
+        let mut bases = vec![String::new()];
+        for owner in chain {
+            let mut rows = Vec::new();
+            let maps = map_depths(collections, &owner.row);
+            let suffix = if owner.relative {
+                &owner.row[owner.base.len()..]
+            } else {
+                bases = vec![String::new()];
+                &owner.row
+            };
+            for base in &bases {
+                let row = format!("{base}{suffix}");
+                let mut keep = |candidate: String| {
+                    if same_record_with_maps(collections, &candidate, before, after, &maps) {
+                        rows.push(candidate);
+                    }
+                };
+                if let Some((parent, end)) = array_row(&row)
+                    && let Some(current) = after.pointer(parent).and_then(Value::as_array)
+                    && let prior = before.pointer(parent)
+                    && matches!(prior, Some(Value::Array(_) | Value::Null) | None)
+                {
+                    let start = end.min(prior.and_then(Value::as_array).map_or(0, Vec::len));
+                    // One missing row represents the unobserved remainder.
+                    for index in start..=start.max(end.min(current.len())) {
+                        keep(format!("{parent}/{index}"));
+                    }
+                } else {
+                    keep(row);
+                }
+            }
+            if rows.is_empty() {
+                return false;
+            }
+            bases = rows;
+        }
+        true
     };
 
     enum Exposure {
@@ -729,11 +739,7 @@ fn protect_inputs(
                     "replacement would rebind an input".into(),
                 ));
             }
-            if hidden
-                && owners
-                    .iter()
-                    .any(|owner| !same_owner(&inputs.collections, &owner.row))
-            {
+            if hidden && !same_owners(&inputs.collections, owners) {
                 continue;
             }
             retained = true;
@@ -827,13 +833,16 @@ fn protect_inputs(
             .map_or(0, Vec::len);
         let rows = after.pointer(collection).and_then(Value::as_array);
         let read = read_parents.contains(collection.as_str());
-        let unconfirmed = |parent: &str, lo: usize, hi: usize| {
+        let unconfirmed = |parent: &str, lo: usize, hi: usize, rest: &str| {
             let rows = after
                 .pointer(parent)
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
+            // An outer read cannot confirm vacancies under an unconfirmed endpoint.
+            let acknowledged = read_parents.contains(parent)
+                || (read && rows.get(hi - 1).and_then(|row| row.pointer(rest)).is_some());
             (lo..hi.min(rows.len()))
-                .filter(|&i| !read || !rows[i].is_null())
+                .filter(|&i| !acknowledged || !rows[i].is_null())
                 .collect()
         };
         for (suffix, ends) in fields {
@@ -842,13 +851,7 @@ fn protect_inputs(
             for &end in ends {
                 let source = format!("{collection}/{end}");
                 let field = format!("{source}{suffix}");
-                let maps: Vec<_> = prefixes(&field)
-                    .enumerate()
-                    .filter(|(_, key)| {
-                        key.len() >= source.len() && inputs.collections.contains(*key)
-                    })
-                    .map(|(depth, _)| depth)
-                    .collect();
+                let maps = map_depths(&inputs.collections, &field);
                 let mut first = first_by_maps.get(&maps).copied().unwrap_or(start);
                 while first <= end
                     && rows.and_then(|a| a.get(first)).is_some_and(|row| {
@@ -907,8 +910,9 @@ fn protect_inputs(
             }
         }
     }
-    inputs
-        .prune_owners(|owner, collections| rebound(owner) || !same_owner(collections, &owner.row));
+    inputs.prune_owners(|chain, collections| {
+        chain.iter().any(rebound) || !same_owners(collections, chain)
+    });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
     for path in inputs.paths.difference(&candidates) {
@@ -1184,6 +1188,14 @@ fn prefixes(path: &str) -> impl Iterator<Item = &str> {
 
 fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
     same_record_with_maps(collections, path, before, after, &[])
+}
+
+fn map_depths(collections: &BTreeSet<String>, path: &str) -> Vec<usize> {
+    prefixes(path)
+        .enumerate()
+        .filter(|(_, key)| collections.contains(*key))
+        .map(|(depth, _)| depth)
+        .collect()
 }
 
 fn same_record_with_maps(

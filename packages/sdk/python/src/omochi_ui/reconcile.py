@@ -91,10 +91,10 @@ class _InputHistory:
             for key in _ancestors(path) | {"", path}
         )
 
-    def prune_owners(self, expired: Callable[[_Owner], bool]) -> None:
+    def prune_owners(self, expired: Callable[[_Chain], bool]) -> None:
         # Each occurrence has its own chain, including standalone editors.
         for path, chains in list(self.owners.items()):
-            chains.difference_update({c for c in chains if any(map(expired, c))})
+            chains.difference_update({c for c in chains if expired(c)})
             if not chains:
                 self.paths.discard(path)
             if path not in self.paths:
@@ -328,7 +328,7 @@ def _nested_gaps(
     suffix: str,
     start: int,
     ranges: dict[str, dict[str, set[int]]],
-    requested: Callable[[str, int, int], set[int]],
+    requested: Callable[[str, int, int, str], set[int]],
 ) -> Iterator[tuple[str, str]]:
     # Match each sparse index against its original endpoint, but descend
     # only through selected prefixes, never a product of sparse indices.
@@ -344,13 +344,15 @@ def _nested_gaps(
         if index not in ranges.get(collection, {}).get(rest, ()):
             continue
         if rows is None:
-            rows = [f"{outer}/{i}" for i in requested(outer, start, int(end) + 1)]
+            rows = [
+                f"{outer}/{i}" for i in requested(outer, start, int(end) + 1, suffix)
+            ]
         # An outer gap has no server children. Inner gaps start at zero.
         literal = collection[len(anchor) :]
         nested = []
         for base in rows:
             parent = base + literal
-            for i in requested(parent, 0, index + 1):
+            for i in requested(parent, 0, index + 1, rest):
                 actual = f"{parent}/{i}"
                 nested.append(actual)
                 if i < index:
@@ -413,7 +415,7 @@ def _protect_inputs(
 
     # Visit only addressed gaps or newly declared rows. One missing row
     # represents the remainder of a submitted sparse range at each level.
-    def requested(collection: str, start: int, end: int) -> set[int]:
+    def requested(collection: str, start: int, end: int, _rest: str = "") -> set[int]:
         result = {i for i in indices.get(collection, ()) if start <= i < end}
         if _submits_path(reads, collection):
             after = _lookup(data, collection)
@@ -481,40 +483,48 @@ def _protect_inputs(
             )
         )
 
-    # A sparse endpoint stands for every newly mounted row, even when
-    # the edit targets an absolute path outside the collection.
-    first_owner: dict[str, int] = {}
+    def map_depths(path: str) -> tuple[int, ...]:
+        return tuple(
+            sorted(
+                p.count("/") for p in (_ancestors(path) | {path}) & inputs.collections
+            )
+        )
 
-    for row in inputs.rows:
-        if not (position := _array_row(row)):
-            continue
-        collection, end = position
-        prior = _lookup(previous.data, collection)
-        if prior not in (..., None) and not isinstance(prior, (list, tuple)):
-            continue
-        start = len(prior) if isinstance(prior, (list, tuple)) else 0
-        rows = _lookup(data, collection)
-        if (
-            end <= start
-            or not isinstance(rows, (list, tuple))
-            or not inputs.same_record(collection, previous.data, data)
-        ):
-            continue
-        first = first_owner.get(collection, start)
-        while first < min(end, len(rows)) and not inputs.same_record(
-            f"{collection}/{first}", previous.data, data
-        ):
-            first += 1
-        first_owner[collection] = first
+    def candidates_for(row: str) -> Iterator[str]:
+        if position := _array_row(row):
+            parent, end = position
+            prior = _lookup(previous.data, parent)
+            current = _lookup(data, parent)
+            if isinstance(current, (list, tuple)) and (
+                isinstance(prior, (list, tuple)) or prior in (..., None)
+            ):
+                start = min(end, len(prior) if isinstance(prior, (list, tuple)) else 0)
+                # One missing row represents the unobserved remainder.
+                stop = max(start, min(end, len(current)))
+                for index in range(start, stop + 1):
+                    yield f"{parent}/{index}"
+                return
+        yield row
 
-    def same_owner(row: str) -> bool:
-        if inputs.same_record(row, previous.data, data):
+    def same_owners(chain: _Chain) -> bool:
+        if all(inputs.same_record(o.row, previous.data, data) for o in chain):
             return True
-        position = _array_row(row)
-        if not position:
-            return False
-        collection, index = position
-        return first_owner.get(collection, index) < index
+        # An absolute input can come from any row mounted by a sparse write.
+        # Resolve relative owners under the surviving parent positions only.
+        bases = [""]
+        for owner in chain:
+            maps = map_depths(owner.row)
+            suffix = owner.row[len(owner.base) :] if owner.relative else owner.row
+            rows = [
+                row
+                for base in (bases if owner.relative else [""])
+                for row in candidates_for(base + suffix)
+                if inputs.same_record(row, previous.data, data, maps)
+            ]
+            if not rows:
+                return False
+            bases = rows
+        return True
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -533,7 +543,7 @@ def _protect_inputs(
                 if hidden:
                     continue
                 raise DeclarationError("replacement would rebind an input")
-            if hidden and any(not same_owner(owner.row) for owner in outer):
+            if hidden and not same_owners(outer):
                 continue
             retained = True
             # The addressed gap replaces the endpoint row. Keep outer owners.
@@ -596,14 +606,21 @@ def _protect_inputs(
         after = _lookup(data, collection)
         read = collection in read_parents
 
-        def unconfirmed(parent: str, lo: int, hi: int, read: bool = read) -> set[int]:
+        def unconfirmed(
+            parent: str, lo: int, hi: int, rest: str, read: bool = read
+        ) -> set[int]:
             rows = _lookup(data, parent)
             if not isinstance(rows, (list, tuple)):
                 return set()
+            # A read outside the inner list cannot confirm its vacancies
+            # when even the endpoint field was not supplied.
+            acknowledged = parent in read_parents or (
+                read and hi <= len(rows) and _lookup(rows[hi - 1], rest) is not ...
+            )
             return {
                 i
                 for i in range(lo, min(hi, len(rows)))
-                if not read or rows[i] is not None
+                if not acknowledged or rows[i] is not None
             }
 
         for suffix, ends in fields.items():
@@ -613,13 +630,7 @@ def _protect_inputs(
             for end in ends:
                 source = f"{collection}/{end}"
                 field = source + suffix
-                maps = tuple(
-                    sorted(
-                        key.count("/")
-                        for key in (_ancestors(field) | {field}) & inputs.collections
-                        if len(key) >= len(source)
-                    )
-                )
+                maps = map_depths(field)
                 first = first_by_maps.get(maps, start)
                 if isinstance(after, (list, tuple)):
                     while first < min(len(after), end + 1) and (
@@ -648,7 +659,9 @@ def _protect_inputs(
                     parents.add(collection)
                     parents.update(_ancestors(collection))
 
-    inputs.prune_owners(lambda owner: rebound(owner) or not same_owner(owner.row))
+    inputs.prune_owners(
+        lambda chain: any(map(rebound, chain)) or not same_owners(chain)
+    )
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.
     for path in inputs.paths - protected:
@@ -668,7 +681,7 @@ def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
                     del paths[path]
                 else:
                     paths.remove(path)
-    inputs.prune_owners(lambda owner: _submits_path(writes, owner.row))
+    inputs.prune_owners(lambda chain: any(_submits_path(writes, o.row) for o in chain))
 
 
 def _finish_inputs(
@@ -937,6 +950,9 @@ class Reconciler:
                             else:
                                 paths.remove(path)
                 history.prune_owners(
-                    lambda owner: not history.same_record(owner.row, surface.data, data)
+                    lambda chain: any(
+                        not history.same_record(o.row, surface.data, data)
+                        for o in chain
+                    )
                 )
             surface.data = deepcopy(data)

@@ -1,4 +1,5 @@
 {
+  "lastSku": {"key":"root","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/3/sku"}}},
   "skuOnly": {"key": "root", "component": "TextField", "props": {"label": "SKU", "value": {"path": "/profile/rows/2/sku"}}},
   "sparseNestedRows": {
     "key": "root", "component": "Column", "props": {},

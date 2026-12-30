@@ -20,6 +20,24 @@
       "patches": []
     },
     {
+      "source": "nestedSelection", "loading": 1,
+      "before": { "profile": { "rows": [] }, "selection": "initial" },
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [{"id":"A"},{"items":[null,null,null,{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
+      "via": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
+      "retry": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
+      "patches": []
+    },
+    {
+      "source": "twoGaps", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "viaRoot": "lastSku",
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [{"id":"A"},{"items":[null,null,null,{"id":"T","sku":"T"}]},{"id":"C"},{"id":"D","sku":"D"}] } },
+      "retry": { "profile": { "rows": [] } },
+      "patches": []
+    },
+    {
       "source": "twoGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
       "error": "replacement would reset an input",
@@ -211,7 +229,7 @@
     {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
-      "viaRoot": {"key":"root","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/3/sku"}}},
+      "viaRoot": "lastSku",
       "error": "replacement would reset an input",
       "unsafeVia": { "profile": { "rows": [null, { "items": [null, {}, null, { "name": "done", "sku": "Tea" }] }, null, { "sku": "Tea" }] } },
       "retry": { "profile": {
@@ -1457,6 +1475,28 @@
     }
   ],
   "views": {
+    "nestedSelection": {
+      "root": {
+        "key": "root", "component": "Column", "props": {},
+        "slots": [{ "kind": "list", "path": "/children", "nodes": [
+          { "key": "sku", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/3/sku" } } },
+          { "key": "outer", "component": "List", "props": {},
+            "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
+              { "key": "row", "component": "Column", "props": {},
+                "slots": [{ "kind": "list", "path": "/children", "nodes": [
+                  { "key": "item", "component": "TextField", "props": { "label": "Item", "value": { "path": "items/3/sku" } } },
+                  { "key": "inner", "component": "List", "props": {},
+                    "slots": [{ "kind": "template", "path": "/children", "dataPath": "items", "nodes": [
+                      { "key": "selection", "component": "TextField", "props": { "label": "Selection", "value": { "path": "/selection" } } }
+                    ] }]
+                  }
+                ] }]
+              }
+            ] }]
+          }
+        ] }]
+      }
+    },
     "sparseSelection": {
       "root": {
         "key": "root", "component": "Column", "props": {},
