@@ -937,6 +937,12 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
                 label: json!({"path":"/literal"}),
                 name,
                 source: (key == "a").then(|| json!({"path":"/name"})),
+                choice: match key {
+                    "a" => Some(json!({"path":"/name"})),
+                    "b" => Some(json!({"label":"Tea"})),
+                    _ => None,
+                },
+                lookup: (key == "a").then(|| json!({"call":"now","args":{}})),
                 summary: (key == "a")
                     .then(|| json!({"call":"getName","args":{},"returnType":"string"})),
                 targets,

@@ -722,6 +722,10 @@ impl Type {
                         .join(" & "),
                 }
             }
+            Self::ExpressionChoice(choice) if lang == Ts => {
+                format!("ExpressionChoice<{}>", choice.render(lang))
+            }
+            Self::ExpressionChoice(choice) => choice.render(lang),
             Self::Union(branches) if lang != Rs => branches
                 .iter()
                 .map(|item| item.render(lang))
@@ -1496,8 +1500,13 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 .map(|c| format!("  {}: {}Props", quote(&c.name), c.name))
                 .collect::<Vec<_>>()
                 .join("\n");
+            let choice = if typescript_symbols.contains("ExpressionChoice") {
+                "type ChoiceKeys<T> = T extends object ? string extends keyof T ? never : keyof T : never\ntype ExpressionChoice<T, Keys extends PropertyKey = ChoiceKeys<T>> =\n  T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T\n\n"
+            } else {
+                ""
+            };
             format!(
-                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
+                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{choice}{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
                 imports.join(", "),
                 quote(name)
             )

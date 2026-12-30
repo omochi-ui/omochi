@@ -7,11 +7,14 @@
     "name": "add",
     "targets": false,
     "source": { "@path": "/name" },
+    "choice": { "@path": "/name" },
+    "lookup": { "@call": "now", "args": {} },
     "summary": { "@call": "getName", "args": {} }
   },
   {
     "component": "Panel",
     "id": "x62",
+    "choice": { "label": "Tea" },
     "caption": { "@path": "/name" },
     "label": { "path": "/literal" },
     "name": { "@path": "/icon" },
