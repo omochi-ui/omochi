@@ -88,7 +88,7 @@ test('custom templates keep @index in arguments and void calls in actions', () =
   const { declaration, customTemplate } = fixture('basic');
   declaration.catalogId = 'urn:test:catalog';
   declaration.root = customTemplate.root;
-  const reconciler = new Reconciler([], '1.0');
+  const reconciler = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0');
   const render = () =>
     reconciler.render(declaration, [
       ['Badge', 'checks', 'literal'],

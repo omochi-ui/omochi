@@ -396,8 +396,9 @@ for (const [first, second] of [
   });
 }
 
-test('a labelled Row or Column renders a single accessible group', (t) => {
-  for (const component of ['Row', 'Column']) {
+test('a labelled layout renders a single accessible group or list', (t) => {
+  for (const component of ['Row', 'Column', 'List']) {
+    const initial = { k: 1 };
     const binding = { '@path': '/name' };
     const view = render(
       [
@@ -409,15 +410,17 @@ test('a labelled Row or Column renders a single accessible group', (t) => {
         },
         { id: 'item', component: 'Text', text: 'Tea' },
       ],
-      { name: 0 },
+      { name: initial },
     );
     t.after(view.dispose);
-    for (const name of [0, false, { k: 1 }, 'Groceries']) {
-      if (name !== 0) view.update('/name', name);
+    for (const name of [initial, 0, false, { toString: 'name' }, 'Groceries']) {
+      if (name !== initial) view.update('/name', name);
       const groups = view.container.querySelectorAll('[aria-label]');
       expect(groups).toHaveLength(1);
       const group = groups[0]!;
-      expect(group.getAttribute('role')).toBe('group');
+      expect(group.getAttribute('role')).toBe(
+        component === 'List' ? 'list' : 'group',
+      );
       const expected = typeof name === 'string' ? name : JSON.stringify(name);
       expect(group.getAttribute('aria-label')).toBe(expected);
       expect(group.getAttribute('aria-description')).toBe(expected);
@@ -709,6 +712,9 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     const input = view.container.querySelector('input')!;
     expect(input.value).toBe(text);
     expect(input.placeholder).toBe(text);
+    expect(
+      view.container.querySelectorAll('[aria-label][aria-description]'),
+    ).toHaveLength(3);
     for (const selector of [
       'input',
       'button:not([role=tab])',

@@ -405,6 +405,14 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
+                args = value["args"]
+                offset = args.get("offset", 0)
+                if args.keys() - {"offset"} or not (
+                    type(offset) in (int, float)
+                    or isinstance(offset, dict)
+                    and ("@path" in offset or "@call" in offset)
+                ):
+                    raise DeclarationError("invalid @index arguments")
                 scope.uses_index = True
             elif not IDENTIFIER.fullmatch(value["@call"]):
                 raise DeclarationError("invalid function name")
@@ -475,7 +483,9 @@ def _validate_hints(
         hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
     ):
         raise DeclarationError("void call outside Action.functionCall")
-    if name == "omochiMergeObjects" and isinstance(args.get("objects"), list):
+    if name == "omochiMergeObjects":
+        if not isinstance(args.get("objects"), list):
+            raise DeclarationError("invalid merge objects array")
         source_role: _Role = (
             "source"
             if catalog == BASIC_V1 and role in ("condition", "boolean", "source")
@@ -486,13 +496,19 @@ def _validate_hints(
         return
 
     for key, item in args.items():
-        expected = _argument_role(name, key) if catalog == BASIC_V1 else "value"
+        expected = (
+            _argument_role(name, key)
+            if catalog == BASIC_V1 or name == "@index"
+            else "value"
+        )
         if expected == "boolean" and key == "values" and isinstance(item, list):
             for operand in item:
                 _validate_hints(operand, catalog, scope, "boolean")
         else:
             _validate_hints(item, catalog, scope, expected)
-    if catalog == BASIC_V1 and not _extension(name):
+    if name == "@index":
+        hint = "number"
+    elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
         role == "number"
@@ -670,7 +686,7 @@ def _prune_incompatible_providers(
     groups: list[set[_Path]], required: int, excluded_by: Container[_Path]
 ) -> bool:
     """Require at least one provider in each required pair, at most one in every merge."""
-    if not any(len(group) == 2 for group in groups[:required]):
+    if not any(len(group) >= 2 for group in groups[:required]):
         return True
     edges: list[list[int]] = []
     ids: dict[_Path, int] = {}
@@ -726,35 +742,74 @@ def _prune_incompatible_providers(
                 return False
             components[node] = start
             stack.extend(n ^ 1 for n in edges[node ^ 1])
-    # A larger required group loses a candidate when choosing that path
-    # implies its own negation. Filter before testing mount exclusions.
-    impossible: dict[int, bool] = {}
-
-    def excluded(start: int) -> bool:
-        if start in impossible:
-            return impossible[start]
-        stack = [start]
-        seen.clear()
-        while stack:
-            node = stack.pop()
-            if node == start ^ 1:
-                impossible[start] = True
-                return True
-            if node not in seen:
-                seen.add(node)
-                stack.extend(edges[node])
-        impossible[start] = False
-        return False
-
+    # A binary solution extends to larger groups iff we can force one
+    # provider per group without deriving opposite literals. Solve unrelated
+    # groups separately so a conflict cannot replay independent choices.
+    partitions: dict[int, list[list[int]]] = {}
+    owner: dict[int, int] = {}
     for group in groups[:required]:
         if len(group) < 3:
             continue
-        for path in list(group):
-            if excluded(ids[path]):
-                group.remove(path)
-            elif path not in excluded_by:
-                break
+        paths = [ids[path] for path in group]
+        root = paths[0]
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if node not in owner:
+                owner[node] = root
+                stack.extend(edges[node])
+                stack.append(node ^ 1)
+        partitions.setdefault(owner[root], []).append(paths)
+    for choices in partitions.values():
+        if not _can_supply(edges, choices):
+            return False
+    if excluded_by:
+        viable: dict[int, bool] = {}
+        for group in groups[:required]:
+            if len(group) < 2:
+                continue
+            for path in list(group):
+                start = ids[path]
+                if start not in viable:
+                    viable[start] = _can_supply(
+                        edges, partitions.get(owner.get(start, -1), []), start
+                    )
+                if not viable[start]:
+                    group.remove(path)
+                elif path not in excluded_by:
+                    break
     return True
+
+
+def _can_supply(
+    edges: list[list[int]], choices: list[list[int]], start: int | None = None
+) -> bool:
+    # Each alternative remembers where to roll back its implications.
+    selected: set[int] = set()
+    trail: list[int] = []
+    pending = [(0, 0, start)]
+    while pending:
+        index, checkpoint, provider = pending.pop()
+        while len(trail) > checkpoint:
+            selected.remove(trail.pop())
+        stack = [] if provider is None else [provider]
+        while stack:
+            node = stack.pop()
+            if node ^ 1 in selected:
+                break
+            if node not in selected:
+                selected.add(node)
+                trail.append(node)
+                stack.extend(edges[node])
+        else:
+            while index < len(choices) and not selected.isdisjoint(choices[index]):
+                index += 1
+            if index == len(choices):
+                return True
+            for path_id in choices[index]:
+                if path_id ^ 1 not in selected:
+                    pending.append((index + 1, len(trail), path_id))
+    return False
 
 
 def _invalid_merge(

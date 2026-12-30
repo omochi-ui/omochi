@@ -10,6 +10,7 @@ import {
 } from '@a2ui/web_core';
 import {
   bindTemplateRows,
+  bindInnerLabels,
   templateChildren,
   templateIndex,
 } from './templates.js';
@@ -159,7 +160,11 @@ export function validateComponentCatalog<T extends ComponentApi>(
   return {
     expressions,
     hasOpaqueDirectives,
-    guarded: bindTemplateRows(api, guarded, bindingCatalogId),
+    guarded: bindTemplateRows(
+      api,
+      bindInnerLabels(api, guarded),
+      bindingCatalogId,
+    ),
     validation,
   };
 }
