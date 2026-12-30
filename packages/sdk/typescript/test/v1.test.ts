@@ -1206,9 +1206,9 @@ test('drafts survive loading screens and each intermediate row update', () => {
       const middle = patches(r.render(previous));
       if (c.loadingPatches) assert.deepEqual(middle, c.loadingPatches);
     }
-    if (c.sync) {
-      r.syncData('main', c.sync);
-      previous = { ...previous, data: c.sync };
+    for (const data of c.syncs ?? []) {
+      r.syncData('main', data);
+      previous = { ...previous, data };
     }
     if (c.unsafe) {
       assert.throws(

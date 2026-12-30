@@ -823,7 +823,8 @@ fn draft_delivery() {
                 assert_eq!(json!(middle), *expected);
             }
         }
-        if let Some(data) = c["sync"].as_object() {
+        for sync in c["syncs"].as_array().into_iter().flatten() {
+            let data = sync.as_object().unwrap();
             r.sync_data("main", data.clone());
             previous.data = data.clone();
         }
