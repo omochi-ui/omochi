@@ -42,7 +42,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
     { key: 'a', component: 'Empty', props: {} },
     { key: 'b', component: 'Badge', props: custom.props },
   ];
-  const r = new Reconciler([], '1.0');
+  const r = new Reconciler([MERGE_OBJECTS_CAPABILITY], '1.0');
   const render = () =>
     r.render(declaration, [
       ['Badge', 'metadata', 'literal'],

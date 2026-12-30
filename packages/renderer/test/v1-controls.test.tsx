@@ -621,16 +621,56 @@ test('a map key named id does not replace the collection', async (t) => {
   expect(view.model.get('/items/ja')).toBe('confirmed');
 });
 
+test('retired map rows keep edits only while distinguishable', async (t) => {
+  const view = editableRows(
+    {
+      items: [
+        { ja: 'A', id: 'x' },
+        { ja: 'A', id: 'y' },
+      ],
+    },
+    { inner: '.', path: '.' },
+  );
+  t.after(view.dispose);
+  await view.edit(0, 'draft');
+  await view.edit(2, 'other');
+  view.replace([{ id: 'inner', component: 'List', children: [] }]);
+  view.update('/items/0/id', 'z');
+  expect(view.model.get('/items')).toEqual([
+    { ja: 'draft', id: 'z' },
+    { ja: 'other', id: 'y' },
+  ]);
+  view.update('/items/0/id', 'y');
+  expect(view.model.get('/items')).toEqual([
+    { ja: 'A', id: 'y' },
+    { ja: 'A', id: 'y' },
+  ]);
+});
+
 test('DynamicString presentation preserves the typed action input', async (t) => {
   const label = { '@path': '/$local/book' };
   const view = fieldView(0, {
     component: 'TextField',
     label,
     placeholder: label,
+    '@accessibility': { label, description: label },
   });
   t.after(view.dispose);
   view.replace([
-    { id: 'root', component: 'Column', children: ['when', 'image', 'save'] },
+    {
+      id: 'root',
+      component: 'Column',
+      children: ['when', 'image', 'box', 'level', 'choice', 'save'],
+    },
+    { id: 'box', component: 'CheckBox', label, value: false },
+    { id: 'level', component: 'Slider', label, value: 1, max: 5 },
+    {
+      id: 'choice',
+      component: 'ChoicePicker',
+      label,
+      options: [{ label, value: 'a' }],
+      value: [],
+    },
     {
       id: 'image',
       component: 'Image',
@@ -645,8 +685,14 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     const input = view.container.querySelector('input')!;
     expect(input.value).toBe(text);
     expect(input.placeholder).toBe(text);
+    expect(input.getAttribute('aria-label')).toBe(text);
+    expect(input.getAttribute('aria-description')).toBe(text);
     expect(view.container.querySelector('label')?.textContent).toBe(text);
     expect(view.container.querySelector('img')?.alt).toBe(text);
+    expect(view.container.querySelector('.a2ui-option-text')?.textContent).toBe(
+      text,
+    );
+    expect(view.container.textContent).not.toContain('[object Object]');
     await view.submit(value);
   }
   await view.type('new');
@@ -708,6 +754,10 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
         ? { id: 'list', component: 'List', children: [] }
         : template('list', nested ? 'inner' : 'text', '/other'),
     ]);
+    if (mode === 'removed') {
+      view.update('/$local/book/id', 'D2');
+      await view.submit({ ja: '名前2', id: 'D2' });
+    }
     await view.type('名前3');
     view.update('/$local/book/id', 'E');
     await view.submit({ ja: '氏名', id: 'E' });
