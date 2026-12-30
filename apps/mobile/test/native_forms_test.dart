@@ -2952,10 +2952,12 @@ void _ownershipTests() {
     'row',
     'choice',
     'nested choice',
+    'rollback',
     'detached',
   ]) {
     final row = change != 'field';
     final nested = change == 'nested choice';
+    final rollback = change == 'rollback';
     final choice = nested || change == 'choice';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
@@ -2965,6 +2967,7 @@ void _ownershipTests() {
         component('root')['children'] = [
           'field',
           if (row) 'inner' else 'limit',
+          if (rollback) 'orders',
           'save',
           'cancel',
         ];
@@ -2982,6 +2985,22 @@ void _ownershipTests() {
             ],
           });
         }
+        if (rollback) {
+          data['options'] = ['Red'];
+          components.addAll([
+            {
+              'id': 'orders',
+              'component': 'List',
+              'children': {'componentId': 'option', 'path': '/orders'},
+            },
+            {
+              'id': 'option',
+              'component': 'TextField',
+              'label': 'Color',
+              'value': {'@path': '/options/0'},
+            },
+          ]);
+        }
         if (change == 'detached') components.addAll(_layers((_) => '/rows'));
         if (nested) {
           data['items'] = ['x'];
@@ -2994,10 +3013,11 @@ void _ownershipTests() {
         if (row) {
           component('inner')['children'] = {
             'componentId': nested ? 'inside' : 'limit',
-            'path': '/orders',
+            'path': rollback ? '/options' : '/orders',
           };
         }
         await mount(tester);
+        if (rollback) await edit(tester, value: 'Blue');
         final slider = tester.widget<modern.Slider>(
           find.byType(modern.Slider).first,
         );
@@ -3029,8 +3049,14 @@ void _ownershipTests() {
           update('/rows', []);
           expect(hub.overLimit(counterId), isFalse);
           await _mount(tester, hub);
-        } else if (change == 'row') {
+        } else if (change == 'row' || rollback) {
           update('/orders/0/id', 'B');
+          if (rollback) {
+            expect(
+              hub.contextForSurface(counterId).dataModel.get('/options/0'),
+              'Red',
+            );
+          }
         } else if (row) {
           replace({...component('inner'), 'children': <String>[]});
           await onlyCancel(tester);

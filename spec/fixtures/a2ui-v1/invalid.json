@@ -1835,7 +1835,23 @@
       "props": { "value": ["s"], "options": [{ "label": "S", "value": "s" }], "filterable": { "path": "/x" } }
     },
     {
+      "component": "CheckBox", "slots": [],
+      "props": { "label": "OK", "value": true, "checks": [
+        { "condition": { "call": "numeric", "args": { "value": { "call": "fetch", "args": {}, "returnType": "object" }, "min": 1 } } }
+      ] }
+    },
+    {
+      "component": "Slider", "slots": [],
+      "props": { "max": 10, "value": { "call": "getData", "args": {}, "returnType": "boolean" } }
+    },
+    {
+      "component": "ChoicePicker", "slots": [],
+      "props": { "options": [{ "label": "S", "value": "s" }], "value": { "call": "getData", "args": {}, "returnType": "boolean" } }
+    },
+    {
+      "component": "CheckBox", "slots": [],
       "props": {
+        "label": "OK", "value": true,
         "checks": [],
         "@checks": []
       }

@@ -11,7 +11,7 @@ from .v1 import (
     _STRING_CALLS,
     _VALIDATION_CALLS,
     BASIC_V1,
-    _boolean_operands,
+    _boolean_argument,
     _invalid_merge,
     _merge_path,
     _MountTest,
@@ -792,8 +792,8 @@ def _validate_scoped_calls(
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
-            for item in _boolean_operands(name, value.get("args")):
-                operand(item)
+            if _boolean_argument(name):
+                operand(value)
             for item in value.values():
                 visit(item)
         elif isinstance(value, (list, tuple)):
@@ -852,15 +852,18 @@ def _validate_basic_tree(
         return False
 
     for key in reversed(list(graph.static_order())):
-        if key not in nodes or key not in owners:
+        if key not in nodes:
             continue
         node = nodes[key]
         hints = hinted_checks.get(key) if hinted_checks else None
+        if key not in owners:
+            _validate_scoped_calls(node, hints)
+            continue
         at_root = key in roots
         collections = owners.pop(key)
         if at_root:
             _validate_scoped_calls(node, hints, at_root=True)
-        if collections:
+        if not at_root or collections:
             _validate_scoped_calls(
                 node, hints, collections=collections, together=together
             )
