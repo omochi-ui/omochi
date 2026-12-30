@@ -165,6 +165,10 @@ function removedRow(
   });
 }
 
+function prefixes(path: string) {
+  return ['', ...ancestorsOf(path), path];
+}
+
 function sameRecord(
   inputs: InputHistory,
   path: string,
@@ -177,7 +181,7 @@ function sameRecord(
     removedRow(inputs, path, before, after)
   )
     return false;
-  return ['', ...ancestorsOf(path), path].every(
+  return prefixes(path).every(
     (key, depth) =>
       mapDepths?.includes(depth) ||
       sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
@@ -370,7 +374,12 @@ function* nestedGaps(
   suffix: string,
   start: number,
   ranges: InputHistory['ranges'],
-  requested: (collection: string, start: number, end: number) => Set<number>,
+  requested: (
+    collection: string,
+    start: number,
+    end: number,
+    rest: string,
+  ) => Set<number>,
 ): Generator<[string, string]> {
   const outer = arrayRow(source)!;
   const field = source + suffix;
@@ -382,15 +391,15 @@ function* nestedGaps(
     const rest = field.slice(row.length);
     if (!inner || !ranges.get(inner.collection)?.get(rest)?.has(inner.index))
       continue;
-    rows ??= [...requested(outer.collection, start, outer.index + 1)].map(
-      (i) => outer.collection + '/' + i,
-    );
+    rows ??= [
+      ...requested(outer.collection, start, outer.index + 1, suffix),
+    ].map((i) => outer.collection + '/' + i);
     // An outer gap has no server children. Inner gaps start at zero.
     const literal = inner.collection.slice(anchor.length);
     const nested: string[] = [];
     for (const base of rows) {
       const parent = base + literal;
-      for (const i of requested(parent, 0, inner.index + 1)) {
+      for (const i of requested(parent, 0, inner.index + 1, rest)) {
         const actual = parent + '/' + i;
         nested.push(actual);
         if (i < inner.index) yield [actual, actual + rest];
@@ -471,39 +480,50 @@ function protectInputs(
     );
   };
   const parents = new Set<string>();
-  // An absolute binding can belong to any row mounted by a sparse write.
-  // Scan each collection once, stopping at the first surviving gap.
-  const firstOwner = new Map<string, number>();
-  for (const row of inputs.rows) {
-    const position = arrayRow(row);
-    if (!position) continue;
-    const { collection, index: end } = position;
-    const prior = lookup(previous.data, collection);
-    if (prior != null && !Array.isArray(prior)) continue;
-    const start = prior?.length ?? 0;
-    const rows = lookup(data, collection);
-    if (
-      end <= start ||
-      !Array.isArray(rows) ||
-      !sameRecord(inputs, collection, previous.data, data)
-    )
-      continue;
-    let first = firstOwner.get(collection) ?? start;
-    while (
-      first < Math.min(end, rows.length) &&
-      !sameRecord(inputs, collection + '/' + first, previous.data, data)
-    )
-      first++;
-    firstOwner.set(collection, first);
+  function mapDepths(path: string) {
+    return prefixes(path).flatMap((key, depth) =>
+      inputs.collections.has(key) ? [depth] : [],
+    );
   }
 
-  function sameOwner(row: string) {
-    if (sameRecord(inputs, row, previous.data, data)) return true;
+  function* candidatesFor(row: string) {
     const position = arrayRow(row);
-    return (
-      position !== undefined &&
-      (firstOwner.get(position.collection) ?? position.index) < position.index
-    );
+    if (position) {
+      const { collection, index: end } = position;
+      const prior = lookup(previous.data, collection);
+      const current = lookup(data, collection);
+      if (Array.isArray(current) && (prior == null || Array.isArray(prior))) {
+        const start = Math.min(end, prior?.length ?? 0);
+        // One missing row represents the unobserved remainder.
+        const stop = Math.max(start, Math.min(end, current.length));
+        for (let i = start; i <= stop; i++) yield collection + '/' + i;
+        return;
+      }
+    }
+    yield row;
+  }
+
+  function sameOwners(chain: Owner[]) {
+    if (chain.every(({ row }) => sameRecord(inputs, row, previous.data, data)))
+      return true;
+    // Resolve relative owners under the surviving parent positions only.
+    let bases = [''];
+    for (const owner of chain) {
+      const rows: string[] = [];
+      const maps = mapDepths(owner.row);
+      const suffix = owner.relative
+        ? owner.row.slice(owner.base.length)
+        : owner.row;
+      for (const base of owner.relative ? bases : ['']) {
+        for (const row of candidatesFor(base + suffix)) {
+          if (sameRecord(inputs, row, previous.data, data, maps))
+            rows.push(row);
+        }
+      }
+      if (!rows.length) return false;
+      bases = rows;
+    }
+    return true;
   }
 
   function protectOwners(
@@ -525,7 +545,7 @@ function protectInputs(
       }
       // The addressed gap replaces the endpoint row. Keep outer owners.
       const outer = chain.slice(0, endpoint);
-      if (hidden && outer.some(({ row }) => !sameOwner(row))) continue;
+      if (hidden && !sameOwners(outer)) continue;
       retained = true;
       for (const { row } of outer) {
         parents.add(row);
@@ -642,12 +662,18 @@ function protectInputs(
     const start = Array.isArray(prior) ? prior.length : 0;
     const after = lookup(data, collection);
     const read = readParents.has(collection);
-    function unconfirmed(parent: string, lo: number, hi: number) {
+    function unconfirmed(parent: string, lo: number, hi: number, rest: string) {
       const rows = lookup(data, parent);
       const result = new Set<number>();
-      if (Array.isArray(rows))
-        for (let i = lo; i < Math.min(hi, rows.length); i++)
-          if (!read || arrayItem(rows, i) !== null) result.add(i);
+      if (!Array.isArray(rows)) return result;
+      // An outer read cannot confirm vacancies under an unconfirmed endpoint.
+      const acknowledged =
+        readParents.has(parent) ||
+        (read &&
+          hi <= rows.length &&
+          lookup(arrayItem(rows, hi - 1), rest) !== undefined);
+      for (let i = lo; i < Math.min(hi, rows.length); i++)
+        if (!acknowledged || arrayItem(rows, i) !== null) result.add(i);
       return result;
     }
     for (const [suffix, ends] of fields) {
@@ -656,11 +682,7 @@ function protectInputs(
       for (const end of ends) {
         const source = collection + '/' + end;
         const field = source + suffix;
-        const maps = ['', ...ancestorsOf(field), field].flatMap((key, depth) =>
-          key.length >= source.length && inputs.collections.has(key)
-            ? [depth]
-            : [],
-        );
+        const maps = mapDepths(field);
         const signature = maps.join(',');
         let first = firstByMaps.get(signature) ?? start;
         if (Array.isArray(after)) {
@@ -706,7 +728,7 @@ function protectInputs(
       }
     }
   }
-  pruneOwners(inputs, (owner) => rebound(owner) || !sameOwner(owner.row));
+  pruneOwners(inputs, (chain) => chain.some(rebound) || !sameOwners(chain));
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {
@@ -724,10 +746,12 @@ function protectInputs(
 
 // Each occurrence has its own chain. Losing any enclosing row retires
 // that occurrence, but another row or a standalone editor may still write.
-function pruneOwners(inputs: InputHistory, expired: (owner: Owner) => boolean) {
+function pruneOwners(
+  inputs: InputHistory,
+  expired: (chain: Owner[]) => boolean,
+) {
   for (const [path, chains] of inputs.owners) {
-    for (const [key, chain] of chains)
-      if (chain.some(expired)) chains.delete(key);
+    for (const [key, chain] of chains) if (expired(chain)) chains.delete(key);
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
   }
@@ -756,7 +780,9 @@ function retireWrites(inputs: InputHistory, writes: Set<string>) {
     for (const path of paths.keys()) {
       if (submitsPath(writes, path)) paths.delete(path);
     }
-  pruneOwners(inputs, ({ row }) => submitsPath(writes, row));
+  pruneOwners(inputs, (chain) =>
+    chain.some(({ row }) => submitsPath(writes, row)),
+  );
 }
 
 // A screen change alone retires nothing. Prune only paths overwritten by
@@ -1045,9 +1071,10 @@ export class Reconciler {
             )
               group.delete(path);
           }
-        pruneOwners(
-          surface.inputs,
-          ({ row }) => !sameRecord(surface.inputs, row, surface.data, data),
+        pruneOwners(surface.inputs, (chain) =>
+          chain.some(
+            ({ row }) => !sameRecord(surface.inputs, row, surface.data, data),
+          ),
         );
       }
       surface.data = clone(data);

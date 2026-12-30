@@ -783,7 +783,7 @@ struct MergeBindings {
 // A required pair needs at least one provider. Every merge, including
 // ordinary object merges, can have at most one. Adjacent indices represent
 // a variable and its negation in the implication graph.
-fn compatible_providers(
+fn prune_incompatible_providers(
     groups: &mut [MountGroup],
     required: usize,
     excluded_by: &HashMap<Vec<String>, MountGroup>,
@@ -921,7 +921,7 @@ impl MergeBindings {
                 }
             }
         }
-        if !compatible_providers(groups, count, &self.excluded_by) {
+        if !prune_incompatible_providers(groups, count, &self.excluded_by) {
             return true;
         }
         groups[..count].iter().any(|candidates| {
