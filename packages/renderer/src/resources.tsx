@@ -520,13 +520,14 @@ export function createV1Catalog(policy: ImagePolicy) {
       const aria = accessible(props.accessibility);
       const images = useContext(ResourceContext);
       if (typeof props.url !== 'string' || !props.url) return null;
+      const description = aria['aria-label'] || displayText(props.description);
       if (policy !== 'native' || images.scopedImages || images.imageScope)
         return (
           <ScopedImage
             scope={images.imageScope}
             aria={aria}
             uri={props.url}
-            description={aria['aria-label'] || displayText(props.description)}
+            description={description}
             style={imageStyle(props)}
           />
         );
@@ -538,7 +539,7 @@ export function createV1Catalog(policy: ImagePolicy) {
             props.accessibility ? (
               <img
                 {...aria}
-                alt={aria['aria-label'] || displayText(props.description)}
+                alt={description}
                 src={src || undefined}
                 style={imageStyle(props)}
               />
@@ -804,7 +805,11 @@ export function createV1Catalog(policy: ImagePolicy) {
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return (
-          <span role="status" style={weightStyle(props.weight)}>
+          <span
+            role="status"
+            {...accessible(props.accessibility)}
+            style={weightStyle(props.weight)}
+          >
             Video unavailable
           </span>
         );
@@ -830,7 +835,11 @@ export function createV1Catalog(policy: ImagePolicy) {
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native')
         return (
-          <span role="status" style={weightStyle(props.weight)}>
+          <span
+            role="status"
+            {...accessible(props.accessibility)}
+            style={weightStyle(props.weight)}
+          >
             Audio unavailable
           </span>
         );

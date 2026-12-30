@@ -2962,25 +2962,32 @@ void _ownershipTests() {
     expect(saved()['input'], 20);
   });
 
+  const rollbacks = {
+    'rollback': (field: '/options/0', owner: '/options/0', expected: 'Red'),
+    'vacant': (field: '/options/0/name', owner: '/options/0', expected: null),
+    'ancestor rollback': (
+      field: '/group/id',
+      owner: '/group/id',
+      expected: 'A',
+    ),
+  };
   for (final change in [
     'field',
     'template',
     'row',
     'choice',
     'nested choice',
-    'rollback',
-    'ancestor rollback',
+    ...rollbacks.keys,
     'temporary id',
-    'vacant',
+    'temporary id before hiding',
     'detached',
   ]) {
     final row = change != 'field';
     final nested = change == 'nested choice';
-    final vacant = change == 'vacant';
-    final ancestor = change == 'ancestor rollback';
-    final temporary = change == 'temporary id';
-    final rollback = vacant || change == 'rollback' || ancestor;
-    final withId = ancestor || temporary;
+    final rollback = rollbacks[change];
+    final beforeHiding = change == 'temporary id before hiding';
+    final temporary = beforeHiding || change == 'temporary id';
+    final withId = rollback?.owner == '/group/id' || temporary;
     final choice = nested || change == 'choice';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
@@ -2990,7 +2997,7 @@ void _ownershipTests() {
         component('root')['children'] = [
           'field',
           if (row) 'inner' else 'limit',
-          if (rollback || temporary) 'orders',
+          if (rollback != null || temporary) 'orders',
           'save',
           'cancel',
         ];
@@ -3008,7 +3015,7 @@ void _ownershipTests() {
             ],
           });
         }
-        if (rollback || temporary) {
+        if (rollback != null || temporary) {
           if (withId) {
             data['group'] = {
               'id': 'A',
@@ -3017,7 +3024,7 @@ void _ownershipTests() {
               ],
             };
           } else {
-            data['options'] = [vacant ? null : 'Red'];
+            data['options'] = [rollback!.expected];
           }
           components.addAll([
             {
@@ -3029,15 +3036,7 @@ void _ownershipTests() {
               'id': 'option',
               'component': 'TextField',
               'label': 'Color',
-              'value': {
-                '@path': ancestor
-                    ? '/group/id'
-                    : temporary
-                    ? '/group/options/0/id'
-                    : vacant
-                    ? '/options/0/name'
-                    : '/options/0',
-              },
+              'value': {'@path': rollback?.field ?? '/group/options/0/id'},
             },
           ]);
         }
@@ -3055,18 +3054,19 @@ void _ownershipTests() {
             'componentId': nested ? 'inside' : 'limit',
             'path': withId
                 ? '/group/options'
-                : rollback
+                : rollback != null
                 ? '/options'
                 : '/orders',
           };
         }
         await mount(tester);
-        if (rollback) await edit(tester, value: 'Blue');
+        if (rollback != null) await edit(tester, value: 'Blue');
         final slider = tester.widget<modern.Slider>(
           find.byType(modern.Slider).first,
         );
         slider.onChanged!(80);
         await onlyCancel(tester);
+        if (beforeHiding) await edit(tester, value: 'Blue');
         replace({
           ...component('root'),
           'children': [
@@ -3081,7 +3081,7 @@ void _ownershipTests() {
         if (nested) replace({...component('inner'), 'children': <String>[]});
         await onlyCancel(tester);
         if (temporary) {
-          await edit(tester, value: 'Blue');
+          if (!beforeHiding) await edit(tester, value: 'Blue');
           await edit(tester, value: 'item');
           await onlyCancel(tester);
           update('/group/options/0/id', 'replacement');
@@ -3099,19 +3099,12 @@ void _ownershipTests() {
           update('/rows', []);
           expect(hub.overLimit(counterId), isFalse);
           await _mount(tester, hub);
-        } else if (change == 'row' || rollback) {
+        } else if (change == 'row' || rollback != null) {
           update('/orders/0/id', 'B');
-          if (rollback) {
+          if (rollback != null) {
             expect(
-              hub
-                  .contextForSurface(counterId)
-                  .dataModel
-                  .get(ancestor ? '/group/id' : '/options/0'),
-              ancestor
-                  ? 'A'
-                  : vacant
-                  ? null
-                  : 'Red',
+              hub.contextForSurface(counterId).dataModel.get(rollback.owner),
+              rollback.expected,
             );
           }
         } else if (row) {

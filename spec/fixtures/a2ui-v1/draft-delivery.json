@@ -5,9 +5,9 @@
       "before": { "profile": { "rows": [] } },
       "viaRoot": "skuOnly",
       "error": "replacement would reset an input",
-      "unsafeVia": { "profile": { "rows": [null, {"detail":{"id":"B"}}, {"sku":"T","detail":{"name":"T"}}] } },
-      "via": { "profile": { "rows": [null, {"id":"B"}, {"sku":"T","detail":{"name":"T"}}] } },
-      "retry": { "profile": { "rows": [null, {"id":"B"}, {"sku":"T","detail":{"name":"T"}}] } },
+      "unsafeVia": { "profile": { "rows": [{"id":"A"}, {"detail":{"id":"B"}}, {"sku":"T","detail":{"name":"T"}}] } },
+      "via": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"sku":"T","detail":{"name":"T"}}] } },
+      "retry": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"sku":"T","detail":{"name":"T"}}] } },
       "patches": []
     },
     {
@@ -22,11 +22,14 @@
     {
       "source": "sparseSelection", "loading": 1,
       "before": { "profile": { "rows": [] }, "form":{"selection":"initial"} },
-      "sync": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial"} },
+      "syncs": [
+        { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial"} },
+        { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial"} }
+      ],
       "error": "unrepresentable data patch",
       "unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading"}},
-      "unsafe": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial","extra":null} },
-      "retry": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial","extra":"ok"} },
+      "unsafe": { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial","extra":null} },
+      "retry": { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial","extra":"ok"} },
       "patches": [["/form/extra","ok"]]
     },
     {
@@ -36,6 +39,15 @@
       "unsafeVia": { "profile": { "rows": [{"id":"A"},{"items":[null,null,null,{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
       "via": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
       "retry": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
+      "patches": []
+    },
+    {
+      "source": "retain a direct input in the gap when a sparse append is confirmed", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "viaRoot": {"key":"root","component":"TextField","props":{"label":"Other","value":{"path":"/profile/rows/0/other"}}},
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [{"id":"A","other":"OK"},null,{"id":"T","sku":"T"}] } },
+      "retry": { "profile": { "rows": [] } },
       "patches": []
     },
     {
@@ -80,9 +92,9 @@
       "loading": 1,
       "before": {"profile": {"rows": []}},
       "viaRoot": "skuOnly",
-      "via": {"profile": {"rows": [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
-      "loadingPatches": [["/profile/rows", [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]]],
-      "retry": {"profile": {"rows": [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
+      "via": {"profile": {"rows": [{"id":"A"},{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
+      "loadingPatches": [["/profile/rows", [{"id":"A"},{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]]],
+      "retry": {"profile": {"rows": [{"id":"A"},{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
       "patches": []
     },
     {
@@ -117,20 +129,20 @@
       "before": {"profile": {"rows": []}},
       "viaRoot": "skuOnly",
       "error": "replacement would reset an input",
-      "unsafeVia": {"profile": {"rows": [null, {}, {"id": "T", "sku": "Tea"}]}},
+      "unsafeVia": {"profile": {"rows": [{"id":"A"}, {}, {"id": "T", "sku": "Tea"}]}},
       "unsafeRoot": "skuOnly",
-      "unsafe": {"profile": {"rows": [null, null, {"sku": "Tea"}]}},
-      "retry": {"profile": {"rows": [null, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]}},
-      "patches": [["/profile/rows", [null, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]]]
+      "unsafe": {"profile": {"rows": [{"id":"A"}, null, {"sku": "Tea"}]}},
+      "retry": {"profile": {"rows": [{"id":"A"}, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]}},
+      "patches": [["/profile/rows", [{"id":"A"}, {"name": "Edited"}, {"sku": "Tea", "name": "Tea"}]]]
     },
     {
       "source": "retain a direct input in the gap when a sparse append is confirmed",
       "loading": 1,
       "before": {"profile": {"rows": []}},
       "viaRoot": "skuOnly",
-      "via": {"profile": {"rows": [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
-      "loadingPatches": [["/profile/rows", [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]]],
-      "retry": {"profile": {"rows": [null, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
+      "via": {"profile": {"rows": [{"id":"A"}, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
+      "loadingPatches": [["/profile/rows", [{"id":"A"}, {"id": "B"}, {"id": "T", "sku": "Tea"}]]],
+      "retry": {"profile": {"rows": [{"id":"A"}, {"id": "B"}, {"id": "T", "sku": "Tea"}]}},
       "patches": []
     },
     {
@@ -179,7 +191,7 @@
       "source": "labels", "loading": 2,
       "before": { "labels": { "ja": "氏名", "id": "A" } },
       "via": { "labels": { "ja": "氏名", "id": "B" } },
-      "sync": { "labels": { "ja": "氏名", "id": "C" } },
+      "syncs": [{ "labels": { "ja": "氏名", "id": "C" } }],
       "error": "unrepresentable data patch",
       "unsafe": { "labels": { "ja": "氏名", "id": "C", "optional": null } },
       "retry": { "labels": { "ja": "氏名", "id": "C", "es": "Nombre" } },
@@ -241,22 +253,22 @@
       "source": "wholeItems", "loading": 0,
       "before": { "profile": { "rows": [] } },
       "error": "replacement would reset an input",
-      "unsafe": { "profile": { "rows": [null, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }] } },
-      "retry": { "profile": { "rows": [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }] } },
-      "patches": [["/profile/rows", [null, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, null, { "sku": "Tea", "items": [null, null, null, { "sku": "Y", "name": "Y" }] }]]]
+      "unsafe": { "profile": { "rows": [{"id":"A"}, { "items": [{ "name": "A" }, null, { "name": "C" }, { "sku": "X", "name": "X" }] }, {"id":"C"}, { "sku": "Tea", "items": [{"id":"P"}, {"id":"Q"}, {"id":"R"}, { "sku": "Y", "name": "Y" }] }] } },
+      "retry": { "profile": { "rows": [{"id":"A"}, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, {"id":"C"}, { "sku": "Tea", "items": [{"id":"P"}, {"id":"Q"}, {"id":"R"}, { "sku": "Y", "name": "Y" }] }] } },
+      "patches": [["/profile/rows", [{"id":"A"}, { "items": [{ "name": "A" }, { "name": "B" }, { "name": "C" }, { "sku": "X", "name": "X" }] }, {"id":"C"}, { "sku": "Tea", "items": [{"id":"P"}, {"id":"Q"}, {"id":"R"}, { "sku": "Y", "name": "Y" }] }]]]
     },
     {
       "source": "outsideGaps", "loading": 1,
       "before": { "profile": { "rows": [] } },
       "viaRoot": "lastSku",
       "error": "replacement would reset an input",
-      "unsafeVia": { "profile": { "rows": [null, { "items": [null, {}, null, { "name": "done", "sku": "Tea" }] }, null, { "sku": "Tea" }] } },
+      "unsafeVia": { "profile": { "rows": [{"id":"A"}, { "items": [{"id":"P"}, {}, {"id":"R"}, { "name": "done", "sku": "Tea" }] }, {"id":"C"}, { "id":"T", "sku": "Tea" }] } },
       "retry": { "profile": {
-        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
+        "rows": [{"id":"A"}, {"id":"B"}, {"id":"C"}, { "sku": "Tea", "items": [{"id":"P"}, {"id":"Q"}, {"id":"R"}, { "sku": "X", "name": "X" }] }],
         "optional": null
       } },
       "patches": [["/profile", {
-        "rows": [null, null, null, { "sku": "Tea", "items": [null, null, null, { "sku": "X", "name": "X" }] }],
+        "rows": [{"id":"A"}, {"id":"B"}, {"id":"C"}, { "sku": "Tea", "items": [{"id":"P"}, {"id":"Q"}, {"id":"R"}, { "sku": "X", "name": "X" }] }],
         "optional": null
       }]]
     },
@@ -541,7 +553,7 @@
       "unsafe": {
         "profile": {
           "rows": [
-            null,
+            {"id":"A"},
             null,
             {
               "sku": "Tea", "detail": {"name": "Tea"}
@@ -552,7 +564,7 @@
       "retry": {
         "profile": {
           "rows": [
-            null,
+            {"id":"A"},
             {
               "detail": {
                 "name": "saved"
@@ -568,7 +580,7 @@
         [
           "/profile/rows",
           [
-            null,
+            {"id":"A"},
             {
               "detail": {
                 "name": "saved"
@@ -696,7 +708,7 @@
       "source": "confirm profile",
       "before": { "profile": { "name": "Initial" } },
       "loading": 1,
-      "sync": { "profile": { "name": "Initial" }, "progress": 1 },
+      "syncs": [{ "profile": { "name": "Initial" }, "progress": 1 }],
       "error": "unrepresentable data patch",
       "unsafe": {
         "profile": { "name": "Initial", "optional": null },
@@ -712,7 +724,7 @@
       "source": "confirm profile",
       "before": { "profile": { "name": "Initial" } },
       "loading": 1,
-      "sync": { "profile": { "name": "Synced" } },
+      "syncs": [{ "profile": { "name": "Synced" } }],
       "retry": { "profile": { "name": "Synced", "optional": null } },
       "patches": [["/profile", { "name": "Synced", "optional": null }]]
     },
@@ -782,7 +794,7 @@
       "source": "confirm profile",
       "before": { "profile": { "id": "A", "name": "" } },
       "loading": 1,
-      "sync": { "profile": { "id": "B", "name": "" } },
+      "syncs": [{ "profile": { "id": "B", "name": "" } }],
       "retry": { "profile": { "id": "B", "name": "", "optional": null } },
       "patches": [["/profile", { "id": "B", "name": "", "optional": null }]]
     },
@@ -801,7 +813,7 @@
       "source": "owned",
       "loading": 1,
       "before": { "profile": { "selection": "" }, "rows": [{ "id": "A" }] },
-      "sync": { "profile": { "selection": "" }, "rows": [{ "id": "C" }] },
+      "syncs": [{ "profile": { "selection": "" }, "rows": [{ "id": "C" }] }],
       "retry": {
         "profile": { "selection": "", "extra": null },
         "rows": [{ "id": "C" }]

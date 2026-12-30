@@ -692,6 +692,13 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
 impl Type {
     fn render(&self, lang: Language) -> String {
         use Language::*;
+        let union = |items: &[Type]| {
+            items
+                .iter()
+                .map(|item| item.render(lang))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
         match self {
             Self::Named(names) => names[lang as usize].to_owned(),
             Self::Intersection(layers) => {
@@ -723,8 +730,8 @@ impl Type {
                 if lang == Rs {
                     return "Value".into();
                 }
-                let e = expressions.render(lang);
-                let l = literals.render(lang);
+                let e = union(expressions);
+                let l = union(literals);
                 match (lang, l.is_empty()) {
                     (Ts, true) => format!("ExpressionChoice<{e}>"),
                     (Ts, false) => format!("ExpressionChoice<{e}, {l}>"),
@@ -732,11 +739,7 @@ impl Type {
                     _ => format!("{e} | {l}"),
                 }
             }
-            Self::Union(branches) if lang != Rs => branches
-                .iter()
-                .map(|item| item.render(lang))
-                .collect::<Vec<_>>()
-                .join(" | "),
+            Self::Union(branches) if lang != Rs => union(branches),
             Self::Union(_) => "Value".into(),
             Self::Array(item) => {
                 let item = item.render(lang);

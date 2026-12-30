@@ -459,7 +459,7 @@ function ownerMatcher(
         }
         for (const i of prefix.rows) {
           if (i > stop) break;
-          yield collection + '/' + i;
+          yield i === current.length ? row : collection + '/' + i;
         }
         return;
       }
@@ -467,25 +467,36 @@ function ownerMatcher(
     if (sameRecord(inputs, row, before, after, maps)) yield row;
   }
 
-  function sameOwners(chain: Owner[]) {
-    if (chain.every(({ row }) => sameRecord(inputs, row, before, after)))
+  function sameOwners(chain: Owner[], confirmed?: Map<string, Owner[]>) {
+    if (
+      !confirmed &&
+      chain.every(({ row }) => sameRecord(inputs, row, before, after))
+    )
       return true;
-    let bases = [''];
+    let prefixes: Owner[][] = [[]];
     for (const [i, owner] of chain.entries()) {
-      const rows: string[] = [];
+      const rows: Owner[][] = [];
       const maps = mapDepths(owner.row);
       const suffix = owner.relative
         ? owner.row.slice(owner.base.length)
         : owner.row;
-      for (const base of owner.relative ? bases : ['']) {
-        for (const row of surviving(base + suffix, maps)) {
-          if (i + 1 === chain.length) return true;
-          rows.push(row);
+      for (const prefix of prefixes) {
+        const base = prefix.at(-1)?.row ?? '';
+        for (const row of surviving(
+          owner.relative ? base + suffix : suffix,
+          maps,
+        )) {
+          if (!confirmed && i + 1 === chain.length) return true;
+          rows.push([...prefix, { ...owner, base, row }]);
         }
+        if (!confirmed && !owner.relative) break;
       }
       if (!rows.length) return false;
-      bases = rows;
+      prefixes = rows;
     }
+    if (confirmed)
+      for (const prefix of prefixes)
+        confirmed.set(JSON.stringify(prefix), prefix);
     return true;
   }
 
@@ -686,8 +697,8 @@ function protectInputs(
       );
     });
   }
-  // Identity changes retire an edit even on a loading screen. Only a
-  // read in the collection can confirm a field or an explicit vacant slot.
+  // A local edit can fill a sparse slot. Reading a sibling never
+  // confirms that edit, even when the server supplies a null slot.
   for (const [collection, fields] of inputs.ranges) {
     if (
       submitsPath(reads, collection) ||
@@ -698,22 +709,14 @@ function protectInputs(
     const prior = lookup(previous.data, collection);
     const start = Array.isArray(prior) ? prior.length : 0;
     const after = lookup(data, collection);
-    const read = readParents.has(collection);
     function unconfirmed(parent: string, lo: number, hi: number, rest: string) {
       const rows = lookup(data, parent);
       const result = new Set<number>();
       if (!Array.isArray(rows)) return result;
-      // Within this list only the addressed fields count. For an outer
-      // read, a completed sparse write must supply the endpoint field.
-      const supplied =
-        read &&
-        !readParents.has(parent) &&
-        hi <= rows.length &&
-        lookup(arrayItem(rows, hi - 1), rest) !== undefined;
       for (let i = lo; i < Math.min(hi, rows.length); i++)
         if (
           arrayItem(rows, i) !== null ||
-          !(supplied || submitsPath(reads, parent + '/' + i + rest))
+          !submitsPath(reads, parent + '/' + i + rest)
         )
           result.add(i);
       return result;
@@ -731,7 +734,8 @@ function protectInputs(
           while (first < Math.min(after.length, end + 1)) {
             const row = arrayItem(after, first);
             if (
-              (!read || (row !== null && lookup(row, suffix) === undefined)) &&
+              lookup(row, suffix) === undefined &&
+              !submitsPath(reads, collection + '/' + first + suffix) &&
               sameRecord(
                 inputs,
                 collection + '/' + first + suffix,
@@ -790,10 +794,11 @@ function protectInputs(
 // that occurrence, but another row or a standalone editor may still write.
 function pruneOwners(
   inputs: InputHistory,
-  expired: (chain: Owner[]) => boolean,
+  expired?: (chain: Owner[]) => boolean,
 ) {
   for (const [path, chains] of inputs.owners) {
-    for (const [key, chain] of chains) if (expired(chain)) chains.delete(key);
+    if (expired)
+      for (const [key, chain] of chains) if (expired(chain)) chains.delete(key);
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
   }
@@ -1114,7 +1119,15 @@ export class Reconciler {
               group.delete(path);
           }
         const { sameOwners } = ownerMatcher(surface.inputs, surface.data, data);
-        pruneOwners(surface.inputs, (chain) => !sameOwners(chain));
+        // After growth, the old endpoint no longer represents its gaps.
+        // Keep their actual positions across subsequent synchronizations.
+        for (const [path, chains] of surface.inputs.owners) {
+          const confirmed = new Map<string, Owner[]>();
+          if (paths.has(path))
+            for (const chain of chains.values()) sameOwners(chain, confirmed);
+          surface.inputs.owners.set(path, confirmed);
+        }
+        pruneOwners(surface.inputs);
       }
       surface.data = clone(data);
     }

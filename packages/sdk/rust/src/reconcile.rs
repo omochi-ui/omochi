@@ -316,7 +316,18 @@ impl Reconciler {
                     }
                 });
                 let same_owners = owner_matcher(&surface.data, &data);
-                inputs.prune_owners(|chain, collections| !same_owners(collections, chain));
+                // After growth the endpoint no longer represents its gaps.
+                // Keep their actual positions across subsequent synchronizations.
+                for (path, chains) in &mut inputs.owners {
+                    let mut confirmed = BTreeSet::new();
+                    if inputs.paths.contains(path) {
+                        for chain in chains.iter() {
+                            same_owners(collections, chain, Some(&mut confirmed));
+                        }
+                    }
+                    *chains = confirmed;
+                }
+                inputs.prune_owners(|_, _| false);
             }
             surface.data = data;
         }
@@ -453,29 +464,38 @@ fn nested_gaps(
 fn owner_matcher<'a>(
     before: &'a Value,
     after: &'a Value,
-) -> impl Fn(&BTreeSet<String>, &[Owner]) -> bool + 'a {
+) -> impl Fn(&BTreeSet<String>, &[Owner], Option<&mut BTreeSet<Chain>>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
-    move |collections, chain| {
-        if chain
-            .iter()
-            .all(|owner| same_record(collections, &owner.row, before, after))
+    move |collections, chain, confirmed| {
+        if confirmed.is_none()
+            && chain
+                .iter()
+                .all(|owner| same_record(collections, &owner.row, before, after))
         {
             return true;
         }
         let mut cache = cache.borrow_mut();
-        let mut bases = vec![String::new()];
+        let mut prefixes: Vec<Chain> = vec![Vec::new()];
         for (i, owner) in chain.iter().enumerate() {
             let mut rows = Vec::new();
             let maps = map_depths(collections, &owner.row);
-            let suffix = if owner.relative {
-                &owner.row[owner.base.len()..]
-            } else {
-                bases = vec![String::new()];
-                &owner.row
-            };
-            let last = i + 1 == chain.len();
-            for base in &bases {
-                let row = format!("{base}{suffix}");
+            let last = confirmed.is_none() && i + 1 == chain.len();
+            for prefix in &prefixes {
+                let base = prefix.last().map_or("", |o| o.row.as_str());
+                let row = if owner.relative {
+                    format!("{base}{}", &owner.row[owner.base.len()..])
+                } else {
+                    owner.row.clone()
+                };
+                let mut keep = |row| {
+                    let mut next = prefix.clone();
+                    next.push(Owner {
+                        base: base.to_owned(),
+                        row,
+                        ..owner.clone()
+                    });
+                    rows.push(next);
+                };
                 if let Some((parent, end)) = array_row(&row)
                     && let Some(current) = after.pointer(parent).and_then(Value::as_array)
                     && let prior = before.pointer(parent)
@@ -504,19 +524,29 @@ fn owner_matcher<'a>(
                         if last {
                             return true;
                         }
-                        rows.push(format!("{parent}/{index}"));
+                        keep(if index == current.len() {
+                            row.clone()
+                        } else {
+                            format!("{parent}/{index}")
+                        });
                     }
                 } else if same_record_with_maps(collections, &row, before, after, &maps) {
                     if last {
                         return true;
                     }
-                    rows.push(row);
+                    keep(row);
+                }
+                if confirmed.is_none() && !owner.relative {
+                    break;
                 }
             }
             if rows.is_empty() {
                 return false;
             }
-            bases = rows;
+            prefixes = rows;
+        }
+        if let Some(out) = confirmed {
+            out.extend(prefixes);
         }
         true
     }
@@ -720,7 +750,7 @@ fn protect_inputs(
                     "replacement would rebind an input".into(),
                 ));
             }
-            if hidden && !same_owners(&inputs.collections, owners) {
+            if hidden && !same_owners(&inputs.collections, owners, None) {
                 continue;
             }
             retained = true;
@@ -799,8 +829,8 @@ fn protect_inputs(
                         .all(|chain| chain.iter().any(|owner| owner.row == row))
             })
     };
-    // Identity changes retire an edit even on a loading screen. Only a
-    // read in the collection can confirm a field or an explicit vacant slot.
+    // A local edit can fill a sparse slot. Reading a sibling never
+    // confirms that edit, even when the server supplies a null slot.
     for (collection, fields) in &inputs.ranges {
         if submits_path(&reads, collection)
             || covered_by_range(&inputs, collection)
@@ -813,21 +843,14 @@ fn protect_inputs(
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         let rows = after.pointer(collection).and_then(Value::as_array);
-        let read = read_parents.contains(collection.as_str());
         let unconfirmed = |parent: &str, lo: usize, hi: usize, rest: &str| {
             let rows = after
                 .pointer(parent)
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
-            // Within this list only the addressed fields count. For an outer
-            // read, a completed sparse write must supply the endpoint field.
-            let supplied = read
-                && !read_parents.contains(parent)
-                && rows.get(hi - 1).and_then(|row| row.pointer(rest)).is_some();
             (lo..hi.min(rows.len()))
                 .filter(|&i| {
-                    !rows[i].is_null()
-                        || !(supplied || submits_path(&reads, &format!("{parent}/{i}{rest}")))
+                    !rows[i].is_null() || !submits_path(&reads, &format!("{parent}/{i}{rest}"))
                 })
                 .collect()
         };
@@ -841,10 +864,12 @@ fn protect_inputs(
                 let mut first = first_by_maps.get(&maps).copied().unwrap_or(start);
                 while first <= end
                     && rows.and_then(|a| a.get(first)).is_some_and(|row| {
-                        (read && (row.is_null() || row.pointer(suffix).is_some()))
+                        let candidate = format!("{collection}/{first}{suffix}");
+                        row.pointer(suffix).is_some()
+                            || submits_path(&reads, &candidate)
                             || !same_record_with_maps(
                                 &inputs.collections,
-                                &format!("{collection}/{first}{suffix}"),
+                                &candidate,
                                 before,
                                 after,
                                 &maps,
@@ -897,7 +922,7 @@ fn protect_inputs(
         }
     }
     inputs.prune_owners(|chain, collections| {
-        chain.iter().any(rebound) || !same_owners(collections, chain)
+        chain.iter().any(rebound) || !same_owners(collections, chain, None)
     });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.

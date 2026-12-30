@@ -69,7 +69,7 @@ export function validMetadata(value: unknown) {
         Object.keys(value.extensions).every((k) => identifier.test(k))))
   );
 }
-function validIndex(value: Record<string, unknown>): boolean {
+export function validIndex(value: Record<string, unknown>): boolean {
   if ('catalogId' in value) return false;
   if (!('args' in value)) return true;
   const args = value.args;
@@ -78,7 +78,8 @@ function validIndex(value: Record<string, unknown>): boolean {
     Object.entries(args).every(
       ([key, v]) =>
         key === 'offset' &&
-        ((typeof v === 'number' && Number.isFinite(v)) || expression(v)),
+        ((typeof v === 'number' && Number.isFinite(v)) ||
+          (record(v) && v['@call'] !== 'omochiMergeObjects' && expression(v))),
     )
   );
 }

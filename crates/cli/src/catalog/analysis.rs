@@ -612,8 +612,8 @@ pub(super) enum Type {
     Intersection(Vec<Type>),
     Union(Vec<Type>),
     ExpressionChoice {
-        expressions: Box<Type>,
-        literals: Box<Type>,
+        expressions: Vec<Type>,
+        literals: Vec<Type>,
     },
     Array(Box<Type>),
     Object(Vec<Field>, Option<Box<Type>>),
@@ -679,17 +679,24 @@ impl Type {
                     .alternatives
                     .extend(scope.alternatives.iter().cloned());
                 branch.nullable &= scope.nullable;
-                let ty = Self::parse(s, &branch)?;
-                if dynamic && branch.expression(OBJECT).is_some() {
-                    expressions.push(ty);
-                } else {
-                    literals.push(ty);
+                // Expression keys must be exclusive across the entire union,
+                // even when each nested group also admits ordinary data.
+                match Self::parse(s, &branch)? {
+                    Self::ExpressionChoice {
+                        expressions: nested,
+                        literals: data,
+                    } if dynamic => {
+                        expressions.extend(nested);
+                        literals.extend(data);
+                    }
+                    ty if dynamic && branch.expression(OBJECT).is_some() => expressions.push(ty),
+                    ty => literals.push(ty),
                 }
             }
             if !expressions.is_empty() {
                 return Ok(Self::ExpressionChoice {
-                    expressions: Box::new(Self::Union(expressions)),
-                    literals: Box::new(Self::Union(literals)),
+                    expressions,
+                    literals,
                 });
             }
             if literals.is_empty() {
