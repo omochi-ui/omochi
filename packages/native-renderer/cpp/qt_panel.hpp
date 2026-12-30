@@ -11,6 +11,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabWidget>
@@ -55,6 +56,19 @@ inline void empty_layout(QLayout *layout) {
 }
 
 class QtPanel : public QWidget {
+  // A step can cross a daily bound before the next section can be edited.
+  // Keep explicit out-of-range input on the normal validation path.
+  class ClockEdit final : public QDateTimeEdit {
+  public:
+    using QDateTimeEdit::QDateTimeEdit;
+    bool stepping = false;
+    std::string minimum, maximum;
+    void stepBy(int steps) override {
+      QScopedValueRollback<bool> guard(stepping, true);
+      QDateTimeEdit::stepBy(steps);
+    }
+  };
+
   // Hide the whole accessible subtree without changing painting, focus,
   // or the widget-specific interfaces of visible controls.
   class AccessibleGroup final : public QAccessibleWidget {
@@ -379,13 +393,16 @@ class QtPanel : public QWidget {
     } else if (kind == "ChoicePicker") {
       configure_choices(slot, p);
     } else if (kind == "DateTimeInput") {
-      auto *date = static_cast<QDateTimeEdit *>(control);
+      auto *date = static_cast<ClockEdit *>(control);
       bool d = flag(p, "enableDate"), t = flag(p, "enableTime");
       auto format = d && t ? "yyyy-MM-dd HH:mm:ss"
                     : t    ? "HH:mm:ss"
                            : "yyyy-MM-dd";
       date->setVisible(d || t);
-      date->setDisplayFormat(format);
+      if (date->displayFormat() != format)
+        date->setDisplayFormat(format);
+      date->minimum = str(p, "min");
+      date->maximum = str(p, "max");
       date->setCalendarPopup(d);
       date->setProperty("a2uiEnableDate", d);
       date->setProperty("a2uiEnableTime", t);
@@ -625,34 +642,48 @@ class QtPanel : public QWidget {
       return container;
     }
     if (kind == "DateTimeInput") {
-      auto *picker = new QDateTimeEdit(parent);
+      auto *picker = new ClockEdit(parent);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
       picker->setTimeZone(QTimeZone::UTC);
 #else
       picker->setTimeSpec(Qt::UTC);
 #endif
-      connect(picker, &QDateTimeEdit::dateTimeChanged, this,
-              [this, key, picker](QDateTime dt) {
-                bool d = picker->property("a2uiEnableDate").toBool(),
-                     t = picker->property("a2uiEnableTime").toBool();
-                auto value = d && t ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
-                             : d    ? dt.date().toString(Qt::ISODate)
-                                    : dt.time().toString(Qt::ISODate);
-                if (t)
-                  value += picker->property("a2uiSuffix").toString();
-                // QDateTimeEdit's time limits apply on the calendar edges
-                // only. Core checks recurring bounds on every selected day.
-                if (edit(*key, value.toStdString())) {
-                  picker->setProperty("a2uiCommitted", dt);
-                  picker->setProperty("a2uiEditError", {});
-                } else {
-                  picker->setProperty("a2uiEditError", QString::fromStdString(
-                                                           panel.edit_error()));
-                  const QSignalBlocker blocker(picker);
-                  picker->setDateTime(
-                      picker->property("a2uiCommitted").toDateTime());
-                }
-              });
+      connect(
+          picker, &QDateTimeEdit::dateTimeChanged, this,
+          [this, key, picker](QDateTime dt) {
+            bool d = picker->property("a2uiEnableDate").toBool(),
+                 t = picker->property("a2uiEnableTime").toBool();
+            auto value = d && t ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
+                         : d    ? dt.date().toString(Qt::ISODate)
+                                : dt.time().toString(Qt::ISODate);
+            if (t)
+              value += picker->property("a2uiSuffix").toString();
+            // QDateTimeEdit applies time limits on the calendar edges
+            // only. Core also handles recurring bounds and offsets.
+            const auto raw = value.toStdString();
+            const auto next = d && t && picker->stepping
+                                  ? panel.bounded_datetime(raw, picker->minimum,
+                                                           picker->maximum)
+                                  : raw;
+            if (edit(*key, next)) {
+              if (next != raw) {
+                const auto bounded = QString::fromStdString(next);
+                // Use the bounded wall clock without converting its zone.
+                dt = QDateTime::fromString(bounded.left(19) + "Z", Qt::ISODate);
+                const QSignalBlocker blocker(picker);
+                picker->setDateTime(dt);
+                picker->setProperty("a2uiSuffix", bounded.mid(19));
+              }
+              picker->setProperty("a2uiCommitted", dt);
+              picker->setProperty("a2uiEditError", {});
+            } else {
+              picker->setProperty("a2uiEditError",
+                                  QString::fromStdString(panel.edit_error()));
+              const QSignalBlocker blocker(picker);
+              picker->setDateTime(
+                  picker->property("a2uiCommitted").toDateTime());
+            }
+          });
       return picker;
     }
     return new QWidget(parent);

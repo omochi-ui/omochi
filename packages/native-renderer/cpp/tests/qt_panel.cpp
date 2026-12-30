@@ -80,6 +80,34 @@ static void check_daily_time_limit() {
             omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
                 "2026-12-21T15:30:00Z",
         "valid daily endpoint lost the clock or zone");
+
+  panel.apply(R"({
+    "version":"1.0","updateComponents":{"surfaceId":"main",
+    "components":[{"id":"root","component":"DateTimeInput","enableDate":true,
+        "enableTime":true,"value":"2026-12-21T09:45:00Z","min":"09:45:00Z","max":"10:15:00Z"}]}})");
+  view.refresh();
+  view.show();
+  picker->setFocus();
+  QApplication::processEvents();
+  auto step = [&](Qt::Key key, const char *expected) {
+    const auto section = picker->currentSection();
+    press(key);
+    QApplication::processEvents();
+    check(picker->currentSection() == section,
+          "refresh moved the active section");
+    check(picker->dateTime().toString(Qt::ISODate) == expected &&
+              omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
+                  expected,
+          "date/time step changed the wrong field or lost the bound");
+  };
+  picker->setCurrentSection(QDateTimeEdit::MinuteSection);
+  step(Qt::Key_Down, "2026-12-21T09:45:00Z");
+  step(Qt::Key_Down, "2026-12-21T09:45:00Z");
+  step(Qt::Key_Up, "2026-12-21T09:46:00Z");
+  step(Qt::Key_Up, "2026-12-21T09:47:00Z");
+  picker->setCurrentSection(QDateTimeEdit::HourSection);
+  step(Qt::Key_Up, "2026-12-21T10:15:00Z");
+  step(Qt::Key_Down, "2026-12-21T09:45:00Z");
 }
 
 static void check_slider_steps() {
