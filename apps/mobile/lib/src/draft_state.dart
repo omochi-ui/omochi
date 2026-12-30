@@ -48,6 +48,14 @@ String? _nearest(String path, bool Function(String) matches) {
 bool invalidatesDraft(Set<String> paths, String target) =>
     _nearest(target, paths.contains) != null;
 
+// A slot can remain present after the last child is rolled back.
+// A row that was already a gap can still own edits.
+bool missingDraftRow(
+  core.DataModel? previous,
+  core.DataModel next,
+  String row,
+) => !next.hasPath(row) || next.get(row) == null && previous?.get(row) != null;
+
 bool sameValue(Object? a, Object? b) {
   if (identical(a, b)) return true;
   if (a is List && b is List) {
@@ -284,11 +292,7 @@ class DraftState {
     final ends = <String, int?>{};
     for (final entry in edits.entries) {
       for (final owner in entry.value.owners) {
-        // A later index can keep a slot present after its last child is
-        // rolled back. A row that was already a gap can still own edits.
-        if (!projection.hasPath(owner.row) ||
-            projection.get(owner.row) == null &&
-                previous?.get(owner.row) != null) {
+        if (missingDraftRow(previous, projection, owner.row)) {
           pending.add(entry.key);
         } else if (!server.hasPath(owner.row)) {
           (readers[owner.row] ??= []).add(entry.key);

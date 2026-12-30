@@ -1072,7 +1072,7 @@ fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
 // dictionary fallback from matching this field or one of its descendants.
 fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
     let mut sites = Sites::new();
-    layer_sites(layers, path, &mut sites)?;
+    layer_sites(layers, path, &mut sites, analysis::ALL)?;
     let mut typed_defaults = BTreeSet::new();
     for (site, role) in &sites {
         if *role != "literal" {
@@ -1227,7 +1227,12 @@ fn validate_wire_positions(schema: &Value, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
+fn layer_sites(
+    layers: &[&Value],
+    path: &str,
+    out: &mut Sites,
+    kinds: analysis::Kinds,
+) -> Result<()> {
     let mut properties = BTreeSet::new();
     let mut items = Vec::new();
     let mut extras = Vec::new();
@@ -1246,7 +1251,7 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
             items.push(item);
         }
     }
-    if !items.is_empty() {
+    if kinds & analysis::ARRAY != 0 && !items.is_empty() {
         path_sites(&items, &format!("{path}.*"), out)?;
     }
     // ~3 matches dictionary entries without an exact site. Each allOf layer
@@ -1687,12 +1692,16 @@ mod tests {
         let child = common_ref("Child");
         let array = json!({"type":"array","items":child});
         let object = json!({"type":"object","properties":{"componentId":child,"path":{"type":"string"}},"required":["componentId","path"]});
-        let mut standalone = Sites::new();
-        wire_sites(&object, "value", &mut standalone).unwrap();
-        assert_eq!(
-            standalone,
-            Sites::from([("value.componentId".into(), "child")])
-        );
+        let mut extra_items = object.clone();
+        extra_items["items"] = child.clone();
+        for schema in [&object, &extra_items] {
+            let mut standalone = Sites::new();
+            wire_sites(schema, "value", &mut standalone).unwrap();
+            assert_eq!(
+                standalone,
+                Sites::from([("value.componentId".into(), "child")])
+            );
+        }
         for keyword in ["oneOf", "anyOf"] {
             for branches in [
                 json!([array, object]),
@@ -1708,9 +1717,20 @@ mod tests {
                 assert_eq!(sites, Sites::from([("value".into(), "children")]));
             }
             let narrowed = json!({"type":"object",keyword:[array,object]});
-            let mut sites = Sites::new();
-            wire_sites(&narrowed, "value", &mut sites).unwrap();
-            assert_eq!(sites, Sites::from([("value".into(), "children")]));
+            let mut adjacent = common_ref("ChildList");
+            adjacent[keyword] = json!([array,{"type":"object","properties":{"componentId":child}}]);
+            for schema in [
+                narrowed.clone(),
+                json!({keyword:[narrowed,{"type":"boolean"}]}),
+                adjacent,
+            ] {
+                let prop = Property::analyze("value".into(), schema.clone(), false, false).unwrap();
+                assert_eq!(
+                    prop.sites,
+                    Sites::from([("value".into(), "children")]),
+                    "{schema}"
+                );
+            }
 
             let mut nullable = object.clone();
             nullable["properties"]["path"] = json!({keyword:[{"type":"string"},{"enum":[null]}]});
@@ -2092,15 +2112,34 @@ mod tests {
         mixed["type"] = json!("object");
         mixed["properties"] =
             json!({"@call":{"type":"string"},"@path":{"type":"string"},"args":{"type":"object"}});
-        mixed["oneOf"] = json!([{"required":["@path"]},{"required":["@call","args"]}]);
-        let output = Property::analyze("payload".into(), mixed, false, false)
+        for required in [json!(["@call"]), json!(["@call", "args"])] {
+            mixed["oneOf"] = json!([{"required":["@path"]},{"required":required}]);
+            let output = Property::analyze("payload".into(), mixed.clone(), false, false)
+                .unwrap()
+                .kind
+                .render(Language::Ts);
+            assert!(
+                output.contains("\"path\"")
+                    && output.contains("\"call\"")
+                    && !output.contains('@')
+                    && output.contains("\"args\":"),
+                "{output}"
+            );
+        }
+        let mut constrained = common_ref("DynamicValue");
+        constrained["type"] = json!("object");
+        constrained["oneOf"] = json!([common_ref("DataBinding"),{"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}]);
+        constrained["properties"] = json!({"@path":{"enum":["/name"]}});
+        let output = Property::analyze("payload".into(), constrained.clone(), false, false)
             .unwrap()
             .kind
             .render(Language::Ts);
         assert!(
-            output.contains("\"path\"") && output.contains("\"call\"") && !output.contains('@'),
+            output.contains("\"path\"?: \"/name\"") && !output.contains("@path"),
             "{output}"
         );
+        constrained["oneOf"][1]["additionalProperties"] = json!(true);
+        assert!(ty(&constrained, Language::Ts).is_err());
 
         let string = json!({"type":"string"});
         let binding = common_ref("DataBinding");

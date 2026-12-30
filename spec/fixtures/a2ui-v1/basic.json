@@ -353,6 +353,10 @@
   ],
   "custom": {
     "invalidProps": [
+      { "@checks": [{ "condition": { "call": "formatRow", "args": {}, "returnType": "array" } }] },
+      { "action": { "event": { "name": "save", "context": {
+        "input": { "call": "omochiMergeObjects", "args": { "objects": [1, { "count": 1 }] } }
+      } } } },
       {
         "action": { "event": { "name": "save", "context": {
           "input": { "call": "omochiMergeObjects", "args": { "objects": [

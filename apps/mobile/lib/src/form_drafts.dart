@@ -48,7 +48,9 @@ Set<String> _invalidatedRows(
   try {
     for (final row in bindings.rows) {
       if (invalidatesDraft(invalidated, row)) continue;
-      if (invalidatesDraft(removed, row)) {
+      if (missingDraftRow(live, next, row)) {
+        invalidated.add(row);
+      } else if (invalidatesDraft(removed, row)) {
         if (live.hasPath(row) != next.hasPath(row) ||
             !sameValue(live.get(row), next.get(row))) {
           invalidated.add(row);
