@@ -190,9 +190,14 @@
           "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
           "type":"object",
           "anyOf":[
-            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
-            {"type":"object","properties":{"label":{"type":"string"},"path":{"type":"string"}},"required":["label","path"]},
-            {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
+            {"anyOf":[
+              {"required":["@path"]},
+              {"type":"object","properties":{"label":{"type":"string"},"path":{"type":"string"}},"required":["label","path"]}
+            ]},
+            {"anyOf":[
+              {"required":["@call"]},
+              {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
+            ]}
           ]
         },
         "layout": {
