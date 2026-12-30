@@ -198,6 +198,15 @@ type CheckScope = {
   together?: (groups: Set<string>[]) => boolean;
 };
 
+export function numberArgument(name: unknown, key: string) {
+  return (
+    (name === '@index' && key === 'offset') ||
+    ((name === 'formatNumber' || name === 'formatCurrency') &&
+      (key === 'decimals' || key === 'value')) ||
+    ((name === 'numeric' || name === 'pluralize') && key === 'value')
+  );
+}
+
 export function booleanArgument(name: unknown) {
   if (name === 'not') return 'value';
   if (name === 'and' || name === 'or') return 'values';
@@ -215,6 +224,7 @@ function booleanOperands(name: unknown, args: unknown): unknown[] {
 type MergeBindings = {
   reads: Set<string>;
   objects: Set<string>;
+  numbers: Set<string>;
   forbidden: Set<string>;
   excludedBy: Map<string, Set<string>>;
   required: Set<string>[];
@@ -280,18 +290,28 @@ function canMerge(
   const bindings: MergeBindings = shared ?? {
     reads: new Set(),
     objects: new Set(paths.keys()),
+    numbers: new Set(),
     forbidden: new Set(),
     excludedBy: new Map(),
     required: [],
     exclusive: [],
   };
-  const { reads, objects, forbidden, excludedBy, required } = bindings;
+  const { reads, objects, numbers, forbidden, excludedBy, required } = bindings;
   const nested: [unknown, boolean][] = [];
   const checks = new Set<unknown>();
   if (!shared) pending.push(args.objects);
   while (pending.length) {
     const value = pending.pop();
     if (record(value)) {
+      const name = value['@call'];
+      if ((basic || name === '@index') && record(value.args))
+        for (const [key, arg] of Object.entries(value.args))
+          if (
+            numberArgument(name, key) &&
+            record(arg) &&
+            typeof arg['@path'] === 'string'
+          )
+            numbers.add(mergePath(arg['@path'], atRoot));
       if (validation && basic) {
         for (const operand of booleanOperands(value['@call'], value.args))
           checks.add(operand);
@@ -312,7 +332,11 @@ function canMerge(
     else if (value && typeof value === 'object')
       for (const item of Object.values(value)) pending.push(item);
   }
-  if (validPath !== undefined && objects.has(validPath)) return false;
+  if (
+    validPath !== undefined &&
+    (objects.has(validPath) || numbers.has(validPath))
+  )
+    return false;
   for (const [child, check] of nested)
     if (!canMerge(child, check, scope, bindings)) return false;
   // Every descendant read forces an ancestor operand to contribute its
@@ -323,6 +347,8 @@ function canMerge(
   for (const source of [...reads, ...(collections ?? [])]) {
     // Mounting a template requires a nonempty collection.
     const collection = collections?.has(source);
+    if (numbers.has(source) && (collection || objects.has(source) || !source))
+      return false;
     if (collection && (source === validPath || (paths.get(source) ?? 0) > 1))
       return false;
     if (validPath !== undefined && source.startsWith(validPath + '/'))
@@ -332,6 +358,7 @@ function canMerge(
       i !== -1;
       i = source.indexOf('/', i + 1)
     ) {
+      if (numbers.size && numbers.has(source.slice(0, i))) return false;
       if (!lengths.has(i)) continue;
       const parent = source.slice(0, i);
       const count = paths.get(parent);
@@ -345,7 +372,10 @@ function canMerge(
         count > 1 ||
         (validation &&
           key === 'valid' &&
-          (collection || objects.has(source) || end !== -1)) ||
+          (collection ||
+            objects.has(source) ||
+            numbers.has(source) ||
+            end !== -1)) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
       )
@@ -544,30 +574,67 @@ function pruneIncompatibleProviders(
 }
 
 function canSupply(edges: number[][], choices: number[][], start?: number) {
-  // Each alternative remembers where to roll back its implications.
-  const selected = new Set<number>();
+  // Every implication has a single cause. Track the decision that forced
+  // each literal, so a failed group skips all unrelated choices.
+  const selected = new Map<number, number>();
   const trail: number[] = [];
-  const pending: [number, number, number | undefined][] = [[0, 0, start]];
-  search: while (pending.length) {
-    const [index, checkpoint, provider] = pending.pop()!;
-    while (trail.length > checkpoint) selected.delete(trail.pop()!);
-    const stack = provider === undefined ? [] : [provider];
+  function force(provider: number, level: number) {
+    const stack = [provider];
     while (stack.length) {
       const node = stack.pop()!;
-      if (selected.has(node ^ 1)) continue search;
+      if (selected.has(node ^ 1)) return selected.get(node ^ 1);
       if (selected.has(node)) continue;
-      selected.add(node);
+      selected.set(node, level);
       trail.push(node);
       for (const next of edges[node]!) stack.push(next);
     }
-    let i = index;
-    while (i < choices.length && choices[i]!.some((id) => selected.has(id)))
-      i++;
-    if (i === choices.length) return true;
-    for (const id of choices[i]!)
-      if (!selected.has(id ^ 1)) pending.push([i + 1, trail.length, id]);
+    return undefined;
   }
-  return false;
+  if (start !== undefined && force(start, 0) !== undefined) return false;
+  type Decision = {
+    index: number;
+    checkpoint: number;
+    paths: number[];
+    next: number;
+    conflicts: Set<number>;
+  };
+  const decisions: Decision[] = [];
+  let index = 0;
+  for (;;) {
+    while (
+      index < choices.length &&
+      choices[index]!.some((id) => selected.has(id))
+    )
+      index++;
+    if (index === choices.length) return true;
+    decisions.push({
+      index,
+      checkpoint: trail.length,
+      paths: choices[index]!,
+      next: 0,
+      conflicts: new Set(),
+    });
+    for (;;) {
+      const frame = decisions.at(-1)!;
+      if (frame.next === frame.paths.length) {
+        if (!frame.conflicts.size) return false;
+        let latest = 0;
+        for (const level of frame.conflicts) latest = Math.max(latest, level);
+        decisions.length = latest;
+        for (const level of frame.conflicts)
+          if (level !== latest) decisions.at(-1)!.conflicts.add(level);
+        continue;
+      }
+      while (trail.length > frame.checkpoint) selected.delete(trail.pop()!);
+      const id = frame.paths[frame.next++]!;
+      const cause = force(id, decisions.length);
+      if (cause === undefined) {
+        index = frame.index + 1;
+        break;
+      }
+      if (cause > 0 && cause < decisions.length) frame.conflicts.add(cause);
+    }
+  }
 }
 
 export function isNonConditionCall(

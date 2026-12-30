@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Container
+from collections.abc import Callable, Collection, Container, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
@@ -661,6 +661,7 @@ def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
 class _MergeBindings:
     reads: set[_Path] = field(default_factory=set)
     objects: set[_Path] = field(default_factory=set)
+    numbers: set[_Path] = field(default_factory=set)
     forbidden: set[_Path] = field(default_factory=set)
     excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
     required: list[set[_Path]] = field(default_factory=list)
@@ -798,35 +799,65 @@ def _prune_incompatible_providers(
     return True
 
 
+@dataclass
+class _Decision:
+    index: int
+    checkpoint: int
+    paths: Iterator[int]
+    conflicts: set[int] = field(default_factory=set)
+
+
 def _can_supply(
     edges: list[list[int]], choices: list[list[int]], start: int | None = None
 ) -> bool:
-    # Each alternative remembers where to roll back its implications.
-    selected: set[int] = set()
+    # Every implication has a single cause. Track the decision that forced
+    # each literal, so a failed group skips all unrelated choices.
+    selected: dict[int, int] = {}
     trail: list[int] = []
-    pending = [(0, 0, start)]
-    while pending:
-        index, checkpoint, provider = pending.pop()
-        while len(trail) > checkpoint:
-            selected.remove(trail.pop())
-        stack = [] if provider is None else [provider]
+
+    def force(provider: int, level: int) -> int | None:
+        stack = [provider]
         while stack:
             node = stack.pop()
             if node ^ 1 in selected:
-                break
+                return selected[node ^ 1]
             if node not in selected:
-                selected.add(node)
+                selected[node] = level
                 trail.append(node)
                 stack.extend(edges[node])
-        else:
-            while index < len(choices) and not selected.isdisjoint(choices[index]):
-                index += 1
-            if index == len(choices):
-                return True
-            for path_id in choices[index]:
-                if path_id ^ 1 not in selected:
-                    pending.append((index + 1, len(trail), path_id))
-    return False
+        return None
+
+    if start is not None and force(start, 0) is not None:
+        return False
+
+    decisions: list[_Decision] = []
+    index = 0
+    while True:
+        while index < len(choices) and any(p in selected for p in choices[index]):
+            index += 1
+        if index == len(choices):
+            return True
+        decisions.append(_Decision(index, len(trail), iter(choices[index])))
+        while True:
+            current = decisions[-1]
+            for path in current.paths:
+                while len(trail) > current.checkpoint:
+                    del selected[trail.pop()]
+                cause = force(path, len(decisions))
+                if cause is None:
+                    index = current.index + 1
+                    break
+                if 0 < cause < len(decisions):
+                    current.conflicts.add(cause)
+            else:
+                if not current.conflicts:
+                    return False
+                latest = max(current.conflicts)
+                current.conflicts.remove(latest)
+                del decisions[latest:]
+                decisions[-1].conflicts.update(current.conflicts)
+                continue
+            break
 
 
 def _invalid_merge(
@@ -893,7 +924,7 @@ def _invalid_merge(
         return True
     # Every operand is resolved recursively, including call arguments.
     bindings = shared or _MergeBindings(objects=set(paths))
-    reads, objects = bindings.reads, bindings.objects
+    reads, objects, numbers = bindings.reads, bindings.objects, bindings.numbers
     nested: list[tuple[Any, bool]] = []
     checks: set[int] = set()
     if shared is None:
@@ -902,6 +933,19 @@ def _invalid_merge(
         item = pending.pop()
         if isinstance(item, dict):
             args = item.get("args")
+            name = item.get("@call")
+            if (
+                isinstance(name, str)
+                and (basic or name == "@index")
+                and isinstance(args, dict)
+            ):
+                for key, arg in args.items():
+                    if (
+                        _argument_role(name, key) == "number"
+                        and isinstance(arg, dict)
+                        and isinstance(path := arg.get("@path"), str)
+                    ):
+                        numbers.add(_merge_path(path, at_root))
             if validation and basic:
                 checks.update(map(id, _boolean_operands(item.get("@call"), args)))
             if item.get("@call") == "omochiMergeObjects":
@@ -919,7 +963,7 @@ def _invalid_merge(
                 pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
-    if valid in objects:
+    if valid in objects or valid in numbers:
         return True
     for child, check in nested:
         if _invalid_merge(
@@ -940,6 +984,8 @@ def _invalid_merge(
     for source in (*reads, *collections):
         # Mounting a template requires a nonempty collection.
         collection = source in collections
+        if source in numbers and (collection or source in objects or source == ("/",)):
+            return True
         if collection and (source == valid or paths[source] > 1):
             return True
         if (
@@ -949,6 +995,8 @@ def _invalid_merge(
         ):
             return True
         for i in range(1, len(source)):
+            if numbers and source[:i] in numbers:
+                return True
             if i not in lengths:
                 continue
             parent = source[:i]
@@ -960,7 +1008,12 @@ def _invalid_merge(
                 or (
                     validation
                     and key == "valid"
-                    and (collection or source in objects or len(source) > i + 1)
+                    and (
+                        collection
+                        or source in objects
+                        or source in numbers
+                        or len(source) > i + 1
+                    )
                 )
                 or key in keys
                 or forced.get(key, parent) != parent

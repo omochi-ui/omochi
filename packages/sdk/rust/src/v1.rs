@@ -179,9 +179,7 @@ fn argument_role(name: &str, key: &str) -> Role {
     }
     match (name, key) {
         ("length", "value") => Role::Length,
-        ("@index", "offset")
-        | ("formatNumber" | "formatCurrency", "decimals" | "value")
-        | ("numeric" | "pluralize", "value") => Role::Number,
+        _ if crate::snapshot::number_argument(name, key) => Role::Number,
         _ => Role::Input,
     }
 }

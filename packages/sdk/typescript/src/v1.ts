@@ -2,6 +2,7 @@ import {
   a2uiIdentifier,
   basicCallKind,
   booleanArgument,
+  numberArgument,
   isNonConditionCall,
   validMetadata,
   validCheckPattern,
@@ -243,13 +244,7 @@ type Role =
 function argumentRole(name: string, key: string): Role {
   if (key === booleanArgument(name)) return 'boolean';
   if (name === 'length' && key === 'value') return 'length';
-  if (
-    (name === '@index' && key === 'offset') ||
-    ((name === 'formatNumber' || name === 'formatCurrency') &&
-      (key === 'decimals' || key === 'value')) ||
-    ((name === 'numeric' || name === 'pluralize') && key === 'value')
-  )
-    return 'number';
+  if (numberArgument(name, key)) return 'number';
   return 'value';
 }
 
