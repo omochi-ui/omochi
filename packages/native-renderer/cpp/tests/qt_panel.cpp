@@ -1,6 +1,7 @@
 #include "qt_panel.hpp"
 #include "fixture.hpp"
 #include <QApplication>
+#include <QCalendarWidget>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
@@ -143,6 +144,54 @@ static void check_daily_time_limit() {
   }
 }
 
+static void check_date_confirmation() {
+  const QDate onlyDay(2026, 12, 11);
+  for (bool keyboard : {false, true}) {
+    omochi::Panel panel;
+    panel.apply(R"({
+      "version":"1.0","createSurface":{"surfaceId":"main",
+      "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "dataModel":{"day":"2026-12-09"},
+      "components":[{"id":"root","component":"Column","children":["date","save"]},
+        {"id":"date","component":"DateTimeInput","enableDate":true,"enableTime":false,"value":{"@path":"/day"}},
+        {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"day":{"@path":"/day"}}}}},
+        {"id":"label","component":"Text","text":"Save"}]}})");
+    omochi::QtPanel view(panel, "main", [](std::string) {});
+    view.show();
+    auto *picker = view.findChild<QDateTimeEdit *>();
+    check(picker && picker->date() == onlyDay.addDays(-2),
+          "missing date editor");
+    picker->setDate(onlyDay.addDays(-1));
+    QApplication::processEvents();
+    panel.apply(R"({
+      "version":"1.0","updateComponents":{"surfaceId":"main",
+      "components":[{"id":"date","component":"DateTimeInput","enableDate":true,"enableTime":false,
+        "value":{"@path":"/day"},"min":"2026-12-11","max":"2026-12-11"}]}})");
+    view.refresh();
+    picker->setFocus();
+    QApplication::processEvents();
+    picker->clearFocus();
+    QApplication::processEvents();
+    check(picker->date() == onlyDay && !panel.can_activate("main", "save"),
+          "date was confirmed without user input");
+    const auto notice = picker->accessibleDescription();
+    if (keyboard) {
+      picker->setFocus();
+      press(Qt::Key_Return);
+    } else {
+      picker->calendarWidget()->clicked(onlyDay);
+    }
+    QApplication::processEvents();
+    check(panel.can_activate("main", "save") &&
+              omochi::parse_json(panel.action(
+                  "main", "save"))["action"]["context"]["day"] == "2026-12-11",
+          "could not confirm the only available date");
+    check(notice.contains("2026-12-10") &&
+              !picker->accessibleDescription().contains("2026-12-10"),
+          "incorrect warning for a clamped date");
+  }
+}
+
 static void check_slider_steps() {
   omochi::Panel panel;
   panel.apply(
@@ -231,6 +280,7 @@ int main(int argc, char **argv) {
     check_scalar_editor();
     check_slider_steps();
     check_daily_time_limit();
+    check_date_confirmation();
     check_repeated_image_source();
     omochi::Panel panel;
     QWidget window;

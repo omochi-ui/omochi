@@ -2,11 +2,13 @@
 #include "qt_media.hpp"
 #include <QAccessibleWidget>
 #include <QApplication>
+#include <QCalendarWidget>
 #include <QCheckBox>
 #include <QDateTimeEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleValidator>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
@@ -63,6 +65,19 @@ class QtPanel : public QWidget {
     std::string minimum, maximum;
     QString suffix;
     QDateTime committed;
+    bool clamped = false;
+
+    // Selecting the date already on screen need not emit dateTimeChanged.
+    // A refresh or focus loss alone must never confirm the projected date.
+    void confirm(QDate day) {
+      if (clamped && day == date() && !signalsBlocked())
+        submit(dateTime());
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+      QDateTimeEdit::keyPressEvent(event);
+      if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        confirm(date());
+    }
 
     // Use a fixed calendar so local DST cannot shift the projected fields.
     QDateTime editorValue(QString wall) const {
@@ -75,11 +90,12 @@ class QtPanel : public QWidget {
 
   public:
     using QDateTimeEdit::QDateTimeEdit;
+    std::function<void(QDateTime)> submit;
     void stepBy(int steps) override {
       QScopedValueRollback<bool> guard(stepping, true);
       QDateTimeEdit::stepBy(steps);
     }
-    void configure(const Json::Value &p, const Json::Value &clock) {
+    QString configure(const Json::Value &p, const Json::Value &clock) {
       dateEnabled = flag(p, "enableDate");
       timeEnabled = flag(p, "enableTime");
       auto format = dateEnabled && timeEnabled ? "yyyy-MM-dd HH:mm:ss"
@@ -111,6 +127,18 @@ class QtPanel : public QWidget {
       setSpecialValueText(selected.isValid() ? QString() : " ");
       setDateTime(selected.isValid() ? selected : minimumDateTime());
       committed = dateTime();
+      clamped = dateEnabled && selected.isValid() && selected.date() != date();
+      if (!clamped)
+        return {};
+      auto *calendar = calendarWidget();
+      connect(calendar, &QCalendarWidget::clicked, this, &ClockEdit::confirm,
+              Qt::UniqueConnection);
+      connect(calendar, &QCalendarWidget::activated, this, &ClockEdit::confirm,
+              Qt::UniqueConnection);
+      return tr("%1 is outside the allowed range. Select a date or press Enter "
+                "to confirm %2.")
+          .arg(selected.date().toString(Qt::ISODate),
+               date().toString(Qt::ISODate));
     }
     std::string candidate(Panel &panel, const QDateTime &dt) const {
       auto value = dateEnabled && timeEnabled
@@ -125,6 +153,7 @@ class QtPanel : public QWidget {
     }
 
     void accept(const QDateTime &dt, const std::string &next) {
+      clamped = false;
       committed = dt;
       if (timeEnabled && stepping) {
         // Use the bounded wall clock without converting its zone.
@@ -299,7 +328,13 @@ class QtPanel : public QWidget {
       slot.label->setText(label);
       slot.label->setBuddy(control);
     }
+    const QSignalBlocker blocker(control);
     QStringList errors;
+    if (kind == "DateTimeInput") {
+      auto *date = static_cast<ClockEdit *>(control);
+      if (auto notice = date->configure(p, node["clock"]); !notice.isEmpty())
+        errors << notice;
+    }
     if (auto error = control->property("a2uiEditError"); error.isValid()) {
       errors << error.toString();
       control->setProperty("a2uiEditError", {});
@@ -318,7 +353,6 @@ class QtPanel : public QWidget {
       description = qtext(p, "description");
     control->setAccessibleDescription(
         description + (errors.empty() ? QString() : " " + errors.join(' ')));
-    const QSignalBlocker blocker(control);
     if (kind == "TextField" || kind == "Slider" || kind == "ChoicePicker" ||
         kind == "CheckBox" || kind == "DateTimeInput")
       control->setEnabled(flag(node, "enabled"));
@@ -469,9 +503,7 @@ class QtPanel : public QWidget {
     } else if (kind == "ChoicePicker") {
       configure_choices(slot, p);
     } else if (kind == "DateTimeInput") {
-      auto *date = static_cast<ClockEdit *>(control);
-      date->configure(p, node["clock"]);
-      focusable(date);
+      focusable(control);
     }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     // Announce changed content once. Never include editable text, which
@@ -677,14 +709,14 @@ class QtPanel : public QWidget {
 #else
       picker->setTimeSpec(Qt::UTC);
 #endif
-      connect(picker, &QDateTimeEdit::dateTimeChanged, this,
-              [this, key, picker](QDateTime dt) {
-                const auto next = picker->candidate(panel, dt);
-                if (edit(*key, next))
-                  picker->accept(dt, next);
-                else
-                  picker->reject(panel.edit_error());
-              });
+      picker->submit = [this, key, picker](QDateTime dt) {
+        const auto next = picker->candidate(panel, dt);
+        if (edit(*key, next))
+          picker->accept(dt, next);
+        else
+          picker->reject(panel.edit_error());
+      };
+      connect(picker, &QDateTimeEdit::dateTimeChanged, this, picker->submit);
       return picker;
     }
     return new QWidget(parent);
