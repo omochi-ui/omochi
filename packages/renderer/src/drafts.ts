@@ -321,6 +321,11 @@ type Field = Ownership & {
   incomplete: boolean;
 };
 
+function clearFieldOwnership(field: Field) {
+  field.localIds = new Set();
+  field.maps = new Set();
+}
+
 function inherited(edits: Map<string, Draft>, base: DataModel, path: string) {
   for (let at = path; at;) {
     at = parentPath(at);
@@ -843,10 +848,7 @@ class SurfaceDrafts {
               this.fields.delete(previous);
         }
         if (value) Object.assign(field, this.ownership(field.path, owners));
-        else {
-          field.localIds = new Set();
-          field.maps = new Set();
-        }
+        else clearFieldOwnership(field);
         field.incomplete = value;
       },
     };
@@ -1121,8 +1123,7 @@ class SurfaceDrafts {
     for (const field of fields) {
       if (!field.mounted) this.fields.delete(field);
       field.incomplete = false;
-      field.localIds = new Set();
-      field.maps = new Set();
+      clearFieldOwnership(field);
       setValue(field.revision, peekValue(field.revision) + 1);
     }
   }

@@ -49,15 +49,9 @@ function restoreClock(
   }
 }
 
-const displayFields = new Map<WebComponentImplementation, readonly string[]>([
-  [v1.A2uiTextField, ['value', 'label', 'placeholder']],
-  [v1.A2uiCheckBox, ['label']],
-  [v1.A2uiSlider, ['label']],
-  [v1.A2uiDateTimeInput, ['label']],
-  [v1.A2uiChoicePicker, ['label']],
-  [v1.A2uiImage, ['description']],
-]);
-
+// Lit resolves the display props independently of React. Adapt the same
+// snapshot for controls in BasicView and elements hosted by upstream Lit
+// (including Button and Tabs). Never change the input setter or model.
 function displayLabels(value: unknown) {
   if (!value || typeof value !== 'object') return value;
   return {
@@ -66,8 +60,48 @@ function displayLabels(value: unknown) {
     ...('description' in value && {
       description: displayText(value.description),
     }),
+    ...('title' in value && { title: displayText(value.title) }),
   };
 }
+
+function displayElement(
+  api: WebComponentImplementation,
+): WebComponentImplementation {
+  const Base = api.element as new () => HTMLElement & {
+    controller?: { props: Record<string, unknown> };
+    addController(c: { hostUpdate(): void }): void;
+  };
+  class DisplayElement extends Base {
+    constructor() {
+      super();
+      this.addController({
+        hostUpdate: () => {
+          const props = this.controller?.props;
+          if (!props) return;
+          for (const key of ['label', 'description', 'placeholder'])
+            if (key in props) props[key] = displayText(props[key]);
+          if (api === v1.A2uiTextField && 'value' in props)
+            props.value = displayText(props.value);
+          if (props.accessibility)
+            props.accessibility = displayLabels(props.accessibility);
+          if (Array.isArray(props.options))
+            props.options = props.options.map(displayLabels);
+          if (Array.isArray(props.tabs))
+            props.tabs = props.tabs.map(displayLabels);
+        },
+      });
+    }
+  }
+  return { ...api, tagName: 'omochi-' + api.tagName, element: DisplayElement };
+}
+
+// Custom element constructors must be stable across catalogs and surfaces.
+const displayElements = new Map<
+  WebComponentImplementation,
+  WebComponentImplementation
+>();
+for (const api of v1.basicCatalog.components.values())
+  displayElements.set(api, displayElement(api));
 
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
@@ -92,31 +126,7 @@ function BasicView({
   const host = useRef<
     (HTMLElement & { updateComplete?: Promise<unknown> }) | null
   >(null);
-  // Lit resolves its own display props independently of React. Coerce
-  // only that snapshot, leaving the model and the input setter typed.
-  useLayoutEffect(() => {
-    const keys = displayFields.get(implementation);
-    if (!keys || !host.current) return;
-    const element = host.current as HTMLElement & {
-      controller?: { props: Record<string, unknown> };
-      addController(c: { hostUpdate(): void }): void;
-      removeController(c: { hostUpdate(): void }): void;
-    };
-    const controller = {
-      hostUpdate() {
-        const props = element.controller?.props;
-        if (!props) return;
-        for (const key of keys)
-          if (key in props) props[key] = displayText(props[key]);
-        if (props.accessibility)
-          props.accessibility = displayLabels(props.accessibility);
-        if (Array.isArray(props.options))
-          props.options = props.options.map(displayLabels);
-      },
-    };
-    element.addController(controller);
-    return () => element.removeController(controller);
-  }, [implementation]);
+  implementation = displayElements.get(implementation) ?? implementation;
   // Lit also renders when a filter changes without a React update.
   // Scope the group to the mounted occurrence, even for non-ASCII row keys.
   useLayoutEffect(() => {
@@ -838,7 +848,7 @@ export function createV1Catalog(policy: ImagePolicy) {
     catalog.id,
     catalog.protocolVersion,
     [...catalog.components].map(
-      ([name, component]) => views.get(name) ?? component,
+      ([name, component]) => views.get(name) ?? displayElements.get(component)!,
     ),
     [
       ...[...catalog.functions.values()]

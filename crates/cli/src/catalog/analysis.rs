@@ -29,6 +29,11 @@ const NUMBER: Kinds = 8;
 const BOOLEAN: Kinds = 16;
 pub(super) const ALL: Kinds = OBJECT | ARRAY | STRING | NUMBER | BOOLEAN;
 
+// Bit positions in the pair passed to required_masks.
+const FIRST_KEY: u8 = 1;
+const SECOND_KEY: u8 = 2;
+const BOTH_KEYS: u8 = FIRST_KEY | SECOND_KEY;
+
 // One description drives both the SDK key names and the encoder's traversal.
 // Only fields and expression consume an entire object.
 #[derive(Clone, Copy)]
@@ -261,7 +266,13 @@ impl<'a> Constraints<'a> {
                     )
                 })
         };
-        let mask = u8::from(required(keys[0])) | (u8::from(required(keys[1])) << 1);
+        let mut mask = 0;
+        if required(keys[0]) {
+            mask |= FIRST_KEY;
+        }
+        if required(keys[1]) {
+            mask |= SECOND_KEY;
+        }
         self.combine_masks(mask, |branch| branch.required_masks(keys))
     }
 
@@ -272,17 +283,33 @@ impl<'a> Constraints<'a> {
         if out.get(&component) != Some(&"child") || self.kinds() & OBJECT == 0 {
             return Ok(());
         }
+        // A standalone child reference can have its own path property.
+        // Require an actual child-array alternative, even if an adjacent
+        // constraint has since narrowed the union to the template alone.
+        let item = format!("{path}.*");
+        if out.get(&item) != Some(&"child") {
+            let child_array = self.alternatives.iter().any(|(_, branches)| {
+                branches.iter().any(|(_, branch)| {
+                    branch.kinds() & ARRAY != 0
+                        && branch
+                            .child(Position::Item)
+                            .has_role(STRING, |w| matches!(w, WireType::Child))
+                })
+            });
+            if !child_array {
+                return Ok(());
+            }
+        }
         // Check the original alternatives, including guards in other allOf
         // layers, before treating an inline child reference as a template.
         let masks = self.required_masks(["componentId", "path"]);
-        if !masks.contains(&3) {
+        if !masks.contains(&BOTH_KEYS) {
             return Ok(());
         }
         let binding = self.child(Position::Property("path"));
         if masks.len() != 1 || binding.nullable || binding.kinds() != STRING {
             bail!("{path}: ambiguous template path");
         }
-        let item = format!("{path}.*");
         if self.kinds() & ARRAY != 0 && out.get(&item) != Some(&"child") {
             bail!("{path}: ambiguous child array conversion");
         }
@@ -409,9 +436,9 @@ impl<'a> Constraints<'a> {
         if kind == OBJECT && self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue)) {
             let masks = self.required_masks(["@path", "@call"]);
             if !masks.is_empty() && !masks.contains(&0) {
-                return Some(if masks.iter().all(|mask| mask & 1 != 0) {
+                return Some(if masks.iter().all(|mask| mask & FIRST_KEY != 0) {
                     Expression::Binding
-                } else if masks.iter().all(|mask| mask & 2 != 0) {
+                } else if masks.iter().all(|mask| mask & SECOND_KEY != 0) {
                     Expression::Call
                 } else {
                     Expression::BindingOrCall

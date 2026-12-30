@@ -660,7 +660,20 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     {
       id: 'root',
       component: 'Column',
-      children: ['when', 'image', 'box', 'level', 'choice', 'save'],
+      children: ['when', 'image', 'box', 'level', 'choice', 'save', 'tabs'],
+    },
+    {
+      id: 'tabs',
+      component: 'Tabs',
+      tabs: [{ title: label, child: 'label' }],
+      '@accessibility': { label, description: label },
+    },
+    {
+      id: 'save',
+      component: 'Button',
+      child: 'label',
+      action: { event: { name: 'save', context: { input: label } } },
+      '@accessibility': { label, description: label },
     },
     { id: 'box', component: 'CheckBox', label, value: false },
     { id: 'level', component: 'Slider', label, value: 1, max: 5 },
@@ -685,8 +698,18 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     const input = view.container.querySelector('input')!;
     expect(input.value).toBe(text);
     expect(input.placeholder).toBe(text);
-    expect(input.getAttribute('aria-label')).toBe(text);
-    expect(input.getAttribute('aria-description')).toBe(text);
+    for (const selector of [
+      'input',
+      'button:not([role=tab])',
+      '[role=tablist]',
+    ]) {
+      const control = view.container.querySelector(selector)!;
+      expect(control.getAttribute('aria-label')).toBe(text);
+      expect(control.getAttribute('aria-description')).toBe(text);
+    }
+    expect(
+      view.container.querySelector('[role=tab]')?.textContent?.trim(),
+    ).toBe(text);
     expect(view.container.querySelector('label')?.textContent).toBe(text);
     expect(view.container.querySelector('img')?.alt).toBe(text);
     expect(view.container.querySelector('.a2ui-option-text')?.textContent).toBe(

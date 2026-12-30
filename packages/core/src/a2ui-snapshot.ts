@@ -416,28 +416,7 @@ function compatibleProviders(
     }
     uses.delete(path);
   }
-  // Each remaining pair needs opposite choices. A cycle with an odd
-  // number of edges cannot supply exactly one valid key in every merge.
-  const sides = new Map<string, boolean>();
-  for (const start of uses.keys()) {
-    if (sides.has(start)) continue;
-    sides.set(start, false);
-    pending.push(start);
-    while (pending.length) {
-      const path = pending.pop()!;
-      const opposite = !sides.get(path);
-      for (const group of uses.get(path) ?? []) {
-        if (!checks.has(group) || group.size !== 2) continue;
-        for (const peer of group) {
-          if (peer === path) continue;
-          if (!sides.has(peer)) {
-            sides.set(peer, opposite);
-            pending.push(peer);
-          } else if (sides.get(peer) !== opposite) return false;
-        }
-      }
-    }
-  }
+  if (!compatiblePairs(required, exclusive)) return false;
   return required.every((candidates) => {
     const groups: Set<string>[] = [];
     for (const path of candidates) {
@@ -447,6 +426,72 @@ function compatibleProviders(
     }
     return groups.length > 0 && !together?.(groups);
   });
+}
+
+// A required pair needs at least one provider. Every merge (including a
+// plain object merge) needs at most one. Encode these binary constraints
+// as implications. Each node and its negation occupy adjacent indices.
+function compatiblePairs(required: Set<string>[], exclusive: Set<string>[]) {
+  if (!required.some((group) => group.size === 2)) return true;
+  const edges: number[][] = [];
+  const ids = new Map<string, number>();
+  function variable() {
+    return edges.push([], []) - 2;
+  }
+  function imply(a: number, b: number) {
+    edges[a]!.push(b);
+    edges[b ^ 1]!.push(a ^ 1);
+  }
+  const groups = [...required, ...exclusive];
+  for (const [i, group] of groups.entries()) {
+    if (group.size < 2) continue;
+    const paths = Array.from(group, (path) => {
+      if (!ids.has(path)) ids.set(path, variable());
+      return ids.get(path)!;
+    });
+    if (i < required.length && paths.length === 2)
+      imply(paths[0]! ^ 1, paths[1]!);
+    // A prefix flag avoids generating every pair of a large group.
+    let prior = paths[0]!;
+    for (let j = 1; j < paths.length; j++) {
+      const path = paths[j]!;
+      imply(prior, path ^ 1);
+      if (j + 1 < paths.length) {
+        const prefix = variable();
+        imply(prior, prefix);
+        imply(path, prefix);
+        prior = prefix;
+      }
+    }
+  }
+  // Iterative Kosaraju. The contrapositive of every edge is already
+  // present, so complementing both ends gives the transpose.
+  const order: number[] = [];
+  const seen = new Set<number>();
+  for (const start of edges.keys()) {
+    const stack = [start];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (node < 0) order.push(~node);
+      else if (!seen.has(node)) {
+        seen.add(node);
+        stack.push(~node);
+        for (const next of edges[node]!) stack.push(next);
+      }
+    }
+  }
+  const components = new Map<number, number>();
+  for (const start of order.reverse()) {
+    const stack = [start];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (components.has(node)) continue;
+      if (components.get(node ^ 1) === start) return false;
+      components.set(node, start);
+      for (const next of edges[node ^ 1]!) stack.push(next ^ 1);
+    }
+  }
+  return true;
 }
 
 export function isNonConditionCall(
