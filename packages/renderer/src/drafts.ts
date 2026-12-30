@@ -234,6 +234,7 @@ function equal(a: unknown, b: unknown): boolean {
 
 type Ownership = {
   owners: Owners;
+  maps: ReadonlySet<string>;
   localIds: ReadonlySet<string>;
 };
 type Editor = {
@@ -360,7 +361,7 @@ function remember(
   base: DataModel,
   path: string,
   value: unknown,
-  { owners, localIds, editors }: Ownership & { editors: Editor[] },
+  { owners, maps, localIds, editors }: Ownership & { editors: Editor[] },
 ) {
   const original = inherited(edits, base, path);
   if (equal(original, value)) {
@@ -374,6 +375,7 @@ function remember(
       jsonStringBytes(template) +
       jsonStringBytes(binding) +
       jsonStringBytes(row);
+  for (const map of maps) bytes += jsonStringBytes(map);
   for (const id of localIds) bytes += jsonStringBytes(id);
   // Reuse every unchanged subtree of the detached baseline, including
   // siblings nested inside list selections. Do not retain old baselines.
@@ -405,7 +407,7 @@ function remember(
   for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
   if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
     throw new SessionFault('CapacityExceeded');
-  edits.set(path, { value: stored, bytes, owners, localIds, editors });
+  edits.set(path, { value: stored, bytes, owners, maps, localIds, editors });
 }
 
 // When a leaf update makes two anonymous rows identical either position
@@ -443,16 +445,23 @@ function invalidatedBranches(
       !next ||
       typeof next !== 'object' ||
       Array.isArray(next) ||
-      (!dictionary(prefix, collections) &&
-        'id' in next &&
-        recordId(next.id) !== undefined) ||
       equal(before.get(prefix), next)
     )
       continue;
+    const identified =
+      'id' in next &&
+      recordId(next.id) !== undefined &&
+      !dictionary(prefix, collections);
     for (const [index, other] of siblings.entries()) {
-      if (String(index) !== key && equal(next, other)) {
+      const sibling = parent + '/' + index;
+      if (
+        String(index) === key ||
+        (identified && !dictionary(sibling, collections))
+      )
+        continue;
+      if (equal(next, other)) {
         rows.add(prefix);
-        rows.add(parent + '/' + index);
+        rows.add(sibling);
       }
     }
   }
@@ -510,13 +519,15 @@ class SurfaceDrafts {
   // A sibling edited after an ID change belongs to the displayed record.
   private ownership(path: string, owners: Owners): Ownership {
     const localIds = new Set<string>();
-    if (!this.base) return { localIds, owners };
+    const maps = new Set<string>();
     const collections = this.collections();
     for (const { row } of owners) collections.add(parentPath(row));
     for (let record of [path, ...owners.map((owner) => owner.row)]) {
       for (;;) {
         const id = record + '/id';
-        if (
+        if (collections.has(record)) maps.add(record);
+        else if (
+          this.base &&
           !dictionary(record, collections) &&
           id !== path &&
           recordId(this.base.get(id)) !== recordId(this.model.get(id))
@@ -526,7 +537,7 @@ class SurfaceDrafts {
         record = parentPath(record);
       }
     }
-    return { localIds, owners };
+    return { localIds, maps, owners };
   }
 
   // Bind just the mounted editor. Other writes to the public model have
@@ -796,6 +807,7 @@ class SurfaceDrafts {
       editor,
       owners,
       localIds: new Set(),
+      maps: new Set(),
       mounted: false,
       revision: signal(0),
       incomplete: false,
@@ -831,7 +843,10 @@ class SurfaceDrafts {
               this.fields.delete(previous);
         }
         if (value) Object.assign(field, this.ownership(field.path, owners));
-        else field.localIds = new Set();
+        else {
+          field.localIds = new Set();
+          field.maps = new Set();
+        }
         field.incomplete = value;
       },
     };
@@ -984,6 +999,15 @@ class SurfaceDrafts {
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
+    // Old map roles still matter when two confirmed rows become identical.
+    // Keep these out of affectedIdPath so later edits use the current schema.
+    for (const draft of this.edits.values()) {
+      for (const map of draft.maps) collections.add(map);
+      for (const editor of draft.editors)
+        for (const { row } of editor.owners) collections.add(parentPath(row));
+    }
+    for (const field of this.fields)
+      if (field.incomplete) for (const map of field.maps) collections.add(map);
     const invalidated =
       update && (this.base || this.fields.size)
         ? invalidatedBranches(
@@ -996,11 +1020,16 @@ class SurfaceDrafts {
           )
         : new Set<string>();
     const remount = invalidated.size > 0 || affected !== update;
-    // Only edits captured inside the old template still own its map keys
-    // after a static replacement. Later standalone edits see a record ID.
-    function affectedFor(owners: Owners) {
+    function affectedFor({
+      owners,
+      maps,
+    }: {
+      owners: Owners;
+      maps?: ReadonlySet<string>;
+    }) {
       return affected !== update &&
-        owners.some(({ row }) => parentPath(row) === affected)
+        (maps?.has(affected) ||
+          owners.some(({ row }) => parentPath(row) === affected))
         ? update
         : affected;
     }
@@ -1011,28 +1040,28 @@ class SurfaceDrafts {
         path = parentPath(path);
       }
     }
-    const lostRow = (owners: Owners, target = affectedFor(owners)) =>
+    const lostRow = (owners: Owners, target: string) =>
       owners.some(({ row }) => invalidates(row, target));
-    const expired = (path: string, { owners, localIds }: Ownership) => {
-      const target = affectedFor(owners);
+    const expired = (path: string, edit: Ownership) => {
+      const target = affectedFor(edit);
       return (
         invalidates(path, target) ||
-        lostRow(owners, target) ||
-        localIds.has(update)
+        lostRow(edit.owners, target) ||
+        edit.localIds.has(update)
       );
     };
     const fields = new Set(
       [...this.fields].filter((field) => expired(field.path, field)),
     );
     const edits = new Map(this.edits);
-    dropEditors(edits, (editor) => lostRow(editor.owners));
+    dropEditors(edits, (editor) => lostRow(editor.owners, affectedFor(editor)));
     for (const [key, draft] of edits) {
       if (expired(key, draft)) {
         edits.delete(key);
       } else {
         // Apply authoritative descendants to the parent itself, without
         // folding later edits or their ownership into that parent.
-        const replacements = [...invalidated, affectedFor(draft.owners)].filter(
+        const replacements = [...invalidated, affectedFor(draft)].filter(
           (row) => covers(key, row),
         );
         if (!replacements.length) continue;
@@ -1093,6 +1122,7 @@ class SurfaceDrafts {
       if (!field.mounted) this.fields.delete(field);
       field.incomplete = false;
       field.localIds = new Set();
+      field.maps = new Set();
       setValue(field.revision, peekValue(field.revision) + 1);
     }
   }

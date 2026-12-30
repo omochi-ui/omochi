@@ -60,6 +60,26 @@ function restoreClock(
   }
 }
 
+const displayFields = new Map<WebComponentImplementation, readonly string[]>([
+  [v1.A2uiTextField, ['value', 'label', 'placeholder']],
+  [v1.A2uiCheckBox, ['label']],
+  [v1.A2uiSlider, ['label']],
+  [v1.A2uiDateTimeInput, ['label']],
+  [v1.A2uiChoicePicker, ['label']],
+  [v1.A2uiImage, ['description']],
+]);
+
+function displayLabels(value: unknown) {
+  if (!value || typeof value !== 'object') return value;
+  return {
+    ...value,
+    ...('label' in value && { label: displayText(value.label) }),
+    ...('description' in value && {
+      description: displayText(value.description),
+    }),
+  };
+}
+
 /** Host an upstream basic element while retaining React resource-policy wrappers. */
 function BasicView({
   implementation,
@@ -86,12 +106,7 @@ function BasicView({
   // Lit resolves its own display props independently of React. Coerce
   // only that snapshot, leaving the model and the input setter typed.
   useLayoutEffect(() => {
-    const keys =
-      implementation === v1.A2uiTextField
-        ? ['value', 'label', 'placeholder']
-        : implementation === v1.A2uiImage
-          ? ['description']
-          : undefined;
+    const keys = displayFields.get(implementation);
     if (!keys || !host.current) return;
     const element = host.current as HTMLElement & {
       controller?: { props: Record<string, unknown> };
@@ -104,6 +119,10 @@ function BasicView({
         if (!props) return;
         for (const key of keys)
           if (key in props) props[key] = displayText(props[key]);
+        if (props.accessibility)
+          props.accessibility = displayLabels(props.accessibility);
+        if (Array.isArray(props.options))
+          props.options = props.options.map(displayLabels);
       },
     };
     element.addController(controller);
