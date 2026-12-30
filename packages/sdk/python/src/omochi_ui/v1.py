@@ -399,19 +399,59 @@ def validate_index_scopes(scopes: dict[str, IndexScope]) -> None:
         pending.extend(scope.children)
 
 
+def _finite_number(v: Any) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        # A Python int can exceed the finite range of a wire number.
+        return False
+
+
+def _wire_expression(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "@path" in value:
+        return isinstance(value["@path"], str) and len(value) == 1
+    name = value.get("@call")
+    if name == "@index":
+        args = value.get("args", {})
+        if not isinstance(args, dict) or args.keys() - {"offset"}:
+            return False
+        if "offset" in args:
+            offset = args["offset"]
+            if not (
+                _finite_number(offset)
+                or (
+                    _wire_expression(offset)
+                    and offset.get("@call") != "omochiMergeObjects"
+                )
+            ):
+                return False
+    return (
+        isinstance(name, str)
+        and (
+            IDENTIFIER.fullmatch(name) is not None
+            or (name == "@index" and "catalogId" not in value)
+        )
+        and isinstance(value.get("args", {}), dict)
+        and all(
+            isinstance(k, str) and IDENTIFIER.fullmatch(k)
+            for k in value.get("args", {})
+        )
+        and isinstance(value.get("catalogId", ""), str)
+        and value.keys() <= {"@call", "catalogId", "args"}
+    )
+
+
 def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
     if isinstance(value, dict):
         if "@call" in value:
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
-                args = value["args"]
-                offset = args.get("offset", 0)
-                if args.keys() - {"offset"} or not (
-                    type(offset) in (int, float)
-                    or isinstance(offset, dict)
-                    and ("@path" in offset or "@call" in offset)
-                ):
+                if not _wire_expression(value):
                     raise DeclarationError("invalid @index arguments")
                 scope.uses_index = True
             elif not IDENTIFIER.fullmatch(value["@call"]):

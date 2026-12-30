@@ -567,7 +567,7 @@ fn calls(value: &Value, catalog: &Value, action: bool) -> bool {
         _ => true,
     }
 }
-fn expression(value: &Value) -> bool {
+pub(crate) fn expression(value: &Value) -> bool {
     let Some(obj) = value.as_object() else {
         return false;
     };
@@ -577,8 +577,10 @@ fn expression(value: &Value) -> bool {
     if value["@call"] == "@index"
         && obj.get("args").is_some_and(|args| {
             !args.as_object().is_some_and(|args| {
-                args.iter()
-                    .all(|(k, v)| k == "offset" && (v.is_number() || expression(v)))
+                args.iter().all(|(k, v)| {
+                    k == "offset"
+                        && (v.is_number() || (v["@call"] != "omochiMergeObjects" && expression(v)))
+                })
             })
         })
     {
