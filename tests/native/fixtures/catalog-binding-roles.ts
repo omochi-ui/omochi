@@ -48,12 +48,15 @@ ui.component('Panel', {
   targets: ['a'],
   choice: { label: 'Tea' },
 });
+const target = { componentId: 'a', path: '/rows' };
 ui.component('Panel', {
   key: 'c',
+  details: { label: 'Tea', title: 'One' },
+  layout: { single: target, nested: target, shared: target },
   caption,
   label,
   name: { svgPath: { path: '/svg' } },
-  targets: { componentId: 'a', path: '/rows' },
+  targets: target,
 });
 const messages = new Reconciler([], '1.0').render(
   ui.build(),
