@@ -227,12 +227,12 @@ class DraftState {
   // confirmed row must survive typing and then reverting a temporary ID.
   Iterable<String> localRecordIds(
     core.DataModel live,
-    Iterable<String> rows,
+    List<DraftOwner> owners,
     Set<String> collections, {
-    Iterable<DraftOwner> owners = const [],
+    String? target,
   }) sync* {
     final seen = <String>{};
-    for (var record in rows) {
+    for (var record in [?target, for (final owner in owners) owner.row]) {
       while (seen.add(record)) {
         final id = '$record/id';
         if (isRecordPath(record, owners, collections) &&
@@ -256,9 +256,9 @@ class DraftState {
     final result = <String, String>{};
     for (final id in localRecordIds(
       live,
-      [target, for (final owner in owners) owner.row],
+      owners,
       collections,
-      owners: owners,
+      target: target,
     )) {
       if (_covers(target, id)) continue;
       final provider = _nearest(id, changes.containsKey);

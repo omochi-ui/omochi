@@ -674,7 +674,30 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     {
       id: 'root',
       component: 'Column',
-      children: ['when', 'image', 'box', 'level', 'choice', 'save', 'tabs'],
+      children: [
+        'when',
+        'image',
+        'box',
+        'level',
+        'choice',
+        'save',
+        'tabs',
+        'price',
+        'heading',
+      ],
+    },
+    {
+      id: 'price',
+      component: 'Text',
+      text: '$$$$',
+      '@accessibility': { label, description: label },
+    },
+    {
+      id: 'heading',
+      component: 'Text',
+      text: 'Total',
+      '@accessibility': { label, description: label },
+      '@metadata': { extensions: { omochiHeading: 'h2' } },
     },
     {
       id: 'tabs',
@@ -714,11 +737,13 @@ test('DynamicString presentation preserves the typed action input', async (t) =>
     expect(input.placeholder).toBe(text);
     expect(
       view.container.querySelectorAll('[aria-label][aria-description]'),
-    ).toHaveLength(3);
+    ).toHaveLength(5);
     for (const selector of [
       'input',
       'button:not([role=tab])',
       '[role=tablist]',
+      'span[role=note]',
+      'h2:not([role])',
     ]) {
       const control = view.container.querySelector(selector)!;
       expect(control.getAttribute('aria-label')).toBe(text);
@@ -866,8 +891,10 @@ test('a number edited through a text alias must be complete', async (t) => {
     { id: 'root', component: 'Column', children: ['when', 'alias', 'save'] },
     rawInput(),
   ]);
-  await view.type('1e');
-  await view.submit('1e', true);
+  for (const invalid of ['1e', '+12', ' 12 ']) {
+    await view.type(invalid);
+    await view.submit(invalid, true);
+  }
   await view.type('1e2');
   await view.submit('1e2');
 });

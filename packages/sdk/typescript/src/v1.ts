@@ -2,6 +2,7 @@ import {
   a2uiIdentifier,
   basicCallKind,
   booleanArgument,
+  numberArgument,
   isNonConditionCall,
   validCheckPattern,
   validIndex,
@@ -276,13 +277,7 @@ type Role =
 function argumentRole(name: string, key: string): Role {
   if (key === booleanArgument(name)) return 'boolean';
   if (name === 'length' && key === 'value') return 'length';
-  if (
-    (name === '@index' && key === 'offset') ||
-    ((name === 'formatNumber' || name === 'formatCurrency') &&
-      (key === 'decimals' || key === 'value')) ||
-    ((name === 'numeric' || name === 'pluralize') && key === 'value')
-  )
-    return 'number';
+  if (numberArgument(name, key)) return 'number';
   return 'value';
 }
 
@@ -326,8 +321,7 @@ function validateHints(
     if (!Array.isArray(args.objects))
       throw new DeclarationError('invalid merge objects array');
     const sourceRole =
-      catalog === BASIC_V1 &&
-      (role === 'condition' || role === 'boolean' || role === 'source')
+      role === 'condition' || role === 'boolean' || role === 'source'
         ? 'source'
         : 'object';
     for (const source of args.objects)
@@ -381,8 +375,9 @@ function validateCheckCall(
 ): void {
   if (
     record(value) &&
-    (value['@call'] === '@index' ||
-      (catalog === BASIC_V1 && isNonConditionCall(value['@call'], value.args)))
+    isNonConditionCall(value['@call'], value.args, {
+      basic: catalog === BASIC_V1,
+    })
   )
     throw new DeclarationError('invalid check condition return type');
   if (

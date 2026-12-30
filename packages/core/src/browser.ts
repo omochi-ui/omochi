@@ -29,6 +29,7 @@ export {
   validateBasicTree,
   basicCallKind,
   booleanArgument,
+  numberArgument,
   isNonConditionCall,
   validIndex,
   validMetadata,

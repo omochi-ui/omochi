@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Container
+from collections.abc import Callable, Collection, Container, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -527,9 +527,7 @@ def _validate_hints(
         if not isinstance(args.get("objects"), list):
             raise DeclarationError("invalid merge objects array")
         source_role: _Role = (
-            "source"
-            if catalog == BASIC_V1 and role in ("condition", "boolean", "source")
-            else "object"
+            "source" if role in ("condition", "boolean", "source") else "object"
         )
         for source in args["objects"]:
             _validate_hints(source, catalog, scope, source_role)
@@ -592,9 +590,7 @@ def _argument_role(name: str, key: str) -> _Role:
 def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
-    if value.get("@call") == "@index" or (
-        catalog == BASIC_V1 and _non_condition_call(value)
-    ):
+    if _non_condition_call(value, basic=catalog == BASIC_V1):
         raise DeclarationError("invalid check condition return type")
 
 
@@ -615,7 +611,7 @@ NON_CONDITION_CALLS = (
 _VALIDATION_CALLS = ("required", "regex", "length", "numeric", "email")
 
 
-def _can_be_boolean(value: Any) -> bool:
+def _can_be_boolean(value: Any, basic: bool) -> bool:
     if isinstance(value, bool):
         return True
     if not isinstance(value, dict):
@@ -623,9 +619,11 @@ def _can_be_boolean(value: Any) -> bool:
     call = value.get("@call")
     return "@path" in value or (
         isinstance(call, str)
-        and call not in NON_CONDITION_CALLS
-        and call not in _VALIDATION_CALLS
-        and call != "omochiMergeObjects"
+        and call not in ("@index", "omochiMergeObjects")
+        and (
+            not basic
+            or (call not in NON_CONDITION_CALLS and call not in _VALIDATION_CALLS)
+        )
     )
 
 
@@ -646,16 +644,20 @@ _MountTest = Callable[[list[set[_Path]]], bool]
 def _non_condition_call(
     condition: dict[str, Any],
     *,
+    basic: bool = True,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
 ) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
-        return condition.get("@call") in NON_CONDITION_CALLS
+        return condition.get("@call") == "@index" or (
+            basic and condition.get("@call") in NON_CONDITION_CALLS
+        )
 
     return _invalid_merge(
         condition.get("args"),
         validation=True,
+        basic=basic,
         at_root=at_root,
         collections=collections,
         together=together,
@@ -684,6 +686,7 @@ def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
 class _MergeBindings:
     reads: set[_Path] = field(default_factory=set)
     objects: set[_Path] = field(default_factory=set)
+    numbers: set[_Path] = field(default_factory=set)
     forbidden: set[_Path] = field(default_factory=set)
     excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
     required: list[set[_Path]] = field(default_factory=list)
@@ -821,41 +824,72 @@ def _prune_incompatible_providers(
     return True
 
 
+@dataclass
+class _Decision:
+    index: int
+    checkpoint: int
+    paths: Iterator[int]
+    conflicts: set[int] = field(default_factory=set)
+
+
 def _can_supply(
     edges: list[list[int]], choices: list[list[int]], start: int | None = None
 ) -> bool:
-    # Each alternative remembers where to roll back its implications.
-    selected: set[int] = set()
+    # Every implication has a single cause. Track the decision that forced
+    # each literal, so a failed group skips all unrelated choices.
+    selected: dict[int, int] = {}
     trail: list[int] = []
-    pending = [(0, 0, start)]
-    while pending:
-        index, checkpoint, provider = pending.pop()
-        while len(trail) > checkpoint:
-            selected.remove(trail.pop())
-        stack = [] if provider is None else [provider]
+
+    def force(provider: int, level: int) -> int | None:
+        stack = [provider]
         while stack:
             node = stack.pop()
             if node ^ 1 in selected:
-                break
+                return selected[node ^ 1]
             if node not in selected:
-                selected.add(node)
+                selected[node] = level
                 trail.append(node)
                 stack.extend(edges[node])
-        else:
-            while index < len(choices) and not selected.isdisjoint(choices[index]):
-                index += 1
-            if index == len(choices):
-                return True
-            for path_id in choices[index]:
-                if path_id ^ 1 not in selected:
-                    pending.append((index + 1, len(trail), path_id))
-    return False
+        return None
+
+    if start is not None and force(start, 0) is not None:
+        return False
+
+    decisions: list[_Decision] = []
+    index = 0
+    while True:
+        while index < len(choices) and any(p in selected for p in choices[index]):
+            index += 1
+        if index == len(choices):
+            return True
+        decisions.append(_Decision(index, len(trail), iter(choices[index])))
+        while True:
+            current = decisions[-1]
+            for path in current.paths:
+                while len(trail) > current.checkpoint:
+                    del selected[trail.pop()]
+                cause = force(path, len(decisions))
+                if cause is None:
+                    index = current.index + 1
+                    break
+                if 0 < cause < len(decisions):
+                    current.conflicts.add(cause)
+            else:
+                if not current.conflicts:
+                    return False
+                latest = max(current.conflicts)
+                current.conflicts.remove(latest)
+                del decisions[latest:]
+                decisions[-1].conflicts.update(current.conflicts)
+                continue
+            break
 
 
 def _invalid_merge(
     args: Any,
     *,
     validation: bool = False,
+    basic: bool = True,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
@@ -882,12 +916,16 @@ def _invalid_merge(
             if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
                 return True
             pending.extend(args["objects"])
-        elif call in _VALIDATION_CALLS:
+        elif basic and call in _VALIDATION_CALLS:
             if "valid" in keys:
                 return True
             keys.add("valid")
         elif isinstance(call, str):
-            if call in NON_CONDITION_CALLS or call in ("and", "or", "not"):
+            if (
+                call == "@index"
+                or basic
+                and (call in NON_CONDITION_CALLS or call in ("and", "or", "not"))
+            ):
                 return True
             extension = True
         elif isinstance(item.get("@path"), str):
@@ -896,7 +934,7 @@ def _invalid_merge(
             for wire, value in item.items():
                 key = wire[1:] if wire.startswith("@@") else wire
                 if key in keys or (
-                    validation and key == "valid" and not _can_be_boolean(value)
+                    validation and key == "valid" and not _can_be_boolean(value, basic)
                 ):
                     return True
                 if (
@@ -911,7 +949,7 @@ def _invalid_merge(
         return True
     # Every operand is resolved recursively, including call arguments.
     bindings = shared or _MergeBindings(objects=set(paths))
-    reads, objects = bindings.reads, bindings.objects
+    reads, objects, numbers = bindings.reads, bindings.objects, bindings.numbers
     nested: list[tuple[Any, bool]] = []
     checks: set[int] = set()
     if shared is None:
@@ -920,7 +958,20 @@ def _invalid_merge(
         item = pending.pop()
         if isinstance(item, dict):
             args = item.get("args")
-            if validation:
+            name = item.get("@call")
+            if (
+                isinstance(name, str)
+                and (basic or name == "@index")
+                and isinstance(args, dict)
+            ):
+                for key, arg in args.items():
+                    if (
+                        _argument_role(name, key) == "number"
+                        and isinstance(arg, dict)
+                        and isinstance(path := arg.get("@path"), str)
+                    ):
+                        numbers.add(_merge_path(path, at_root))
+            if validation and basic:
                 checks.update(map(id, _boolean_operands(item.get("@call"), args)))
             if item.get("@call") == "omochiMergeObjects":
                 if validation:
@@ -937,12 +988,13 @@ def _invalid_merge(
                 pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
-    if valid in objects:
+    if valid in objects or valid in numbers:
         return True
     for child, check in nested:
         if _invalid_merge(
             child,
             validation=check,
+            basic=basic,
             at_root=at_root,
             collections=collections,
             together=together,
@@ -957,6 +1009,8 @@ def _invalid_merge(
     for source in (*reads, *collections):
         # Mounting a template requires a nonempty collection.
         collection = source in collections
+        if source in numbers and (collection or source in objects or source == ("/",)):
+            return True
         if collection and (source == valid or paths[source] > 1):
             return True
         if (
@@ -966,6 +1020,8 @@ def _invalid_merge(
         ):
             return True
         for i in range(1, len(source)):
+            if numbers and source[:i] in numbers:
+                return True
             if i not in lengths:
                 continue
             parent = source[:i]
@@ -977,7 +1033,12 @@ def _invalid_merge(
                 or (
                     validation
                     and key == "valid"
-                    and (collection or source in objects or len(source) > i + 1)
+                    and (
+                        collection
+                        or source in objects
+                        or source in numbers
+                        or len(source) > i + 1
+                    )
                 )
                 or key in keys
                 or forced.get(key, parent) != parent

@@ -80,24 +80,24 @@ class _Bindings {
   final editors = <String, Set<_Editor>>{};
   final templates = <TemplateScope>{};
   final _identities = <_Editor, Map<String, Object?>>{};
-  late final collections = {for (final scope in templates) scope.collection};
+  // Freeze the ownership index only after merging visible and retained
+  // bindings. An unrelated editor must not observe a partial set of maps.
+  final collections = <String>{};
+  final rows = <String>{};
 
-  // A hidden editor can constrain an edit made outside its owning row.
-  late final rows = {
-    for (final group in editors.values)
-      for (final editor in group) ...{
-        if (editor.base != '/') canonicalPointer(editor.base),
-        ..._ownerRows(editor.scope),
-      },
-    for (final scope in templates) ..._ownerRows(scope),
-  };
-
-  // A nested absolute collection still belongs to its enclosing rows,
-  // even after a static replacement has retired the collection itself.
-  Iterable<String> _ownerRows(TemplateScope? scope) sync* {
-    for (var owner = scope; owner != null; owner = owner.parent) {
-      if (owner.base != '/') yield canonicalPointer(owner.base);
+  // Convert the expansion chain to the same row owners used by draft edits.
+  // An absolute inner collection can still belong to an outer row.
+  List<DraftOwner> _owners(String base, TemplateScope? scope) {
+    final owners = <DraftOwner>[];
+    for (var template = scope; template != null; template = template.parent) {
+      owners.add((
+        template: template.id,
+        collection: template.collection,
+        row: canonicalPointer(base),
+      ));
+      base = template.base;
     }
+    return owners;
   }
 
   // A confirmation screen may hide any subset of the editors. Keep
@@ -111,22 +111,6 @@ class _Bindings {
     final model = surface.dataModel;
     final previous = _bindings[model];
     final pending = state?.changes.keys.toSet() ?? <String>{};
-    if (state != null && pending.isNotEmpty) {
-      for (final group in editors.values) {
-        for (final editor in group) {
-          if (editor.base == '/') continue;
-          final rows = [
-            canonicalPointer(editor.base),
-            ..._ownerRows(editor.scope),
-          ];
-          final ids = {
-            for (final id in state.localRecordIds(model, rows, collections))
-              id: recordId(model.get(id)),
-          };
-          if (ids.isNotEmpty) _identities[editor] = ids;
-        }
-      }
-    }
     if (previous != null) {
       bool live(String base) =>
           base == '/' ||
@@ -183,16 +167,43 @@ class _Bindings {
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
-            if (ids == null) {
-              _identities.remove(editor);
-            } else {
-              _identities[editor] = ids;
-            }
+            // An empty map pins a confirmed editor through a temporary ID.
+            _identities[editor] = ids ?? const {};
           }
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
       templates.addAll(previous.templates.where(retained));
+    }
+    // A hidden constraint keeps its own map even when static children
+    // replace the template. Retiring the rule releases that registration.
+    for (final editor in _identities.keys) {
+      for (var scope = editor.scope; scope != null; scope = scope.parent) {
+        collections.add(scope.collection);
+      }
+    }
+    for (final scope in templates) {
+      collections.add(scope.collection);
+      for (final owner in _owners(scope.base, scope.parent)) {
+        rows.add(owner.row);
+      }
+    }
+    for (final group in editors.values) {
+      for (final editor in group) {
+        final owners = _owners(editor.base, editor.scope);
+        rows.addAll(owners.map((owner) => owner.row));
+        if (state == null ||
+            state.changes.isEmpty ||
+            owners.isEmpty ||
+            _identities.containsKey(editor)) {
+          continue;
+        }
+        final ids = {
+          for (final id in state.localRecordIds(model, owners, collections))
+            id: recordId(model.get(id)),
+        };
+        if (ids.isNotEmpty) _identities[editor] = ids;
+      }
     }
     _bindings[model] = this;
   }

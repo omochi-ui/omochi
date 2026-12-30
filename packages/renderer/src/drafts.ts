@@ -271,7 +271,8 @@ function validInput(context: DataContext, editor: Editor) {
         value === '' ||
         Number.isFinite(value) ||
         (typeof value === 'string' &&
-          /^[+-]?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) &&
+          // HTML number inputs sanitize whitespace and a leading + to ''.
+          /^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value) &&
           Number.isFinite(Number(value)))
       );
     case 'Slider':

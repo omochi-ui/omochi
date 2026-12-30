@@ -51,7 +51,7 @@ fn expression_constraints_follow_nested_conjuncts_but_not_union_alternatives() {
         let union = json!({"oneOf":[reference, alternative]});
         assert_eq!(
             ty(&union, Language::Ts).unwrap(),
-            format!(r#"{name} | {{ "{wire}": unknown }}"#)
+            format!(r#"ExpressionChoice<{name}, {{ "{wire}": unknown }}>"#)
         );
     }
 }

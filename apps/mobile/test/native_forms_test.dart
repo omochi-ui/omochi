@@ -3307,9 +3307,28 @@ void _ownershipTests() {
         final nested = shared || rebind == "outer";
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
+          // Indexing an unrelated editor must not freeze the set of maps
+          // before the hidden templates have been retained.
+          data['ratings'] = [
+            {'rating': 1},
+          ];
+          components.addAll([
+            {
+              'id': 'ratings',
+              'component': 'List',
+              'children': {'path': '/ratings', 'componentId': 'rating'},
+            },
+            {
+              'id': 'rating',
+              'component': 'Slider',
+              'max': 5,
+              'value': {'@path': 'rating'},
+            },
+          ]);
           component('root').addAll({
             'component': 'Column',
             'children': [
+              'ratings',
               nested ? 'outer' : 'inner',
               if (shared) 'second',
               'field',
@@ -3379,7 +3398,7 @@ void _ownershipTests() {
         if (hidden) {
           replace({
             ...component('root'),
-            'children': [if (shared) 'second', 'field', 'save'],
+            'children': ['ratings', if (shared) 'second', 'field', 'save'],
           });
         }
         if (hideFirst) {
