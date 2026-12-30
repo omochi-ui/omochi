@@ -22,7 +22,13 @@ const summary: PanelProps['summary'] = {
 const wrongPath: PanelProps['source'] = { path: '/title' };
 // @ts-expect-error The adjacent enum restricts the SDK call name.
 const wrongCall: PanelProps['summary'] = { ...summary, call: 'other' };
-void [other, wire, wrongPath, wrongCall];
+// @ts-expect-error Without args the SDK would send a literal object.
+const missingArgs: PanelProps['lookup'] = { call: 'now' };
+// @ts-expect-error A call cannot use the path branch to omit its args.
+const mixed: PanelProps['lookup'] = { call: 'now', path: '/name' };
+// @ts-expect-error A binding cannot carry fields from the closed literal.
+const mixedLabel: PanelProps['choice'] = { path: '/name', label: 'Tea' };
+void [other, wire, wrongPath, wrongCall, missingArgs, mixed, mixedLabel];
 ui.component('Panel', {
   key: 'a',
   caption,
@@ -30,6 +36,8 @@ ui.component('Panel', {
   name: 'add',
   targets: false,
   source,
+  choice: { path: '/name' },
+  lookup: { call: 'now', args: {} },
   summary,
 });
 ui.component('Panel', {
@@ -38,6 +46,7 @@ ui.component('Panel', {
   label,
   name: { path: '/icon' },
   targets: ['a'],
+  choice: { label: 'Tea' },
 });
 ui.component('Panel', {
   key: 'c',

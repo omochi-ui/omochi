@@ -14,6 +14,8 @@ ui.component(
     name="add",
     targets=False,
     source={"path": "/name"},
+    choice={"path": "/name"},
+    lookup={"call": "now", "args": {}},
     summary={"call": "getName", "args": {}, "returnType": "string"},
 )
 ui.component(
@@ -23,6 +25,7 @@ ui.component(
     label=label,
     name={"path": "/icon"},
     targets=["a"],
+    choice={"label": "Tea"},
 )
 ui.component(
     "Panel",
