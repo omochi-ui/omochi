@@ -4,6 +4,13 @@
   "title": "BindingRoles",
   "catalogId": "urn:test:binding-roles",
   "$defs": {
+    "ChildRef": {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"},
+    "ChildArray": {"type":"array","items":{"$ref":"#/$defs/ChildRef"}},
+    "Template": {
+      "type":"object",
+      "properties":{"componentId":{"$ref":"#/$defs/ChildRef"},"path":{"type":"string"}},
+      "required":["componentId","path"]
+    },
     "library": {
       "$id": "https://example.com/library.json",
       "$defs": {
@@ -131,30 +138,9 @@
         },
         "targets": {
           "oneOf": [
-            {
-              "type": "array",
-              "items": {
-                "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"
-              }
-            },
-            {
-              "type": "object",
-              "properties": {
-                "componentId": {
-                  "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"
-                },
-                "path": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "componentId",
-                "path"
-              ]
-            },
-            {
-              "type": "boolean"
-            }
+            {"$ref":"#/$defs/ChildArray"},
+            {"$ref":"#/$defs/Template"},
+            {"type":"boolean"}
           ]
         },
         "source": {
@@ -192,6 +178,31 @@
           "type": "object",
           "properties": {"@call":{"type":"string"},"@path":{"type":"string"},"args":{"type":"object"}},
           "oneOf": [{"required":["@path"]},{"required":["@call"]}]
+        },
+        "details": {
+          "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type":"object",
+          "anyOf":[
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
+            {"type":"object","properties":{"label":{"type":"string"}},"required":["label"]},
+            {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
+          ]
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "single": {"$ref":"#/$defs/Template","items":{"$ref":"#/$defs/ChildRef"}},
+            "nested": {
+              "anyOf":[
+                {"type":"object","anyOf":[{"$ref":"#/$defs/ChildArray"},{"$ref":"#/$defs/Template"}]},
+                {"type":"boolean"}
+              ]
+            },
+            "shared": {
+              "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList",
+              "anyOf":[{"$ref":"#/$defs/ChildArray"},{"type":"object","properties":{"componentId":{"$ref":"#/$defs/ChildRef"}}}]
+            }
+          }
         },
         "summary": {
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
