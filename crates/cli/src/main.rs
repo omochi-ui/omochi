@@ -140,6 +140,8 @@ enum GenerateCommand {
     /// that collide after unescaping. Typed dictionary entries count as
     /// possible fields. A child array or template union keeps its row scope.
     /// The template must require a non-null string path.
+    /// For a DynamicValue call, include args ({} for no arguments)
+    /// so the SDK can distinguish it from a literal object.
     /// Object branches that disagree on whether a child has a row index
     /// are ambiguous and cannot be generated.
     Catalog(catalog::Options),
