@@ -418,6 +418,28 @@ function compatibleProviders(
     }
     uses.delete(path);
   }
+  // Each remaining pair needs opposite choices. A cycle with an odd
+  // number of edges cannot supply exactly one valid key in every merge.
+  const sides = new Map<string, boolean>();
+  for (const start of uses.keys()) {
+    if (sides.has(start)) continue;
+    sides.set(start, false);
+    pending.push(start);
+    while (pending.length) {
+      const path = pending.pop()!;
+      const opposite = !sides.get(path);
+      for (const group of uses.get(path) ?? []) {
+        if (!checks.has(group) || group.size !== 2) continue;
+        for (const peer of group) {
+          if (peer === path) continue;
+          if (!sides.has(peer)) {
+            sides.set(peer, opposite);
+            pending.push(peer);
+          } else if (sides.get(peer) !== opposite) return false;
+        }
+      }
+    }
+  }
   return required.every((candidates) => {
     const groups: Set<string>[] = [];
     for (const path of candidates) {
@@ -968,7 +990,7 @@ function validateScopedCalls(
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
-      booleanOperands(name, value.args).forEach(operand);
+      if (booleanArgument(name)) operand(value);
     }
     Object.values(value).forEach(visit);
   }
@@ -1014,9 +1036,13 @@ export function validateBasicTree(
   const parents = new Map<string, [string, string | undefined][]>();
   for (const id of [...done].reverse()) {
     const collections = owners.get(id);
-    if (!collections) continue;
-    owners.delete(id);
     const node = nodes.get(id)!;
+    if (!collections) {
+      // Unmounted definitions still have constraints independent of row scope.
+      validateScopedCalls(node, {}, hintedChecks?.(id));
+      continue;
+    }
+    owners.delete(id);
     const atRoot = ordinary.has(id);
     // Memoize by component and unsatisfied groups, not every mount chain.
     function together(groups: Set<string>[]) {
@@ -1042,7 +1068,7 @@ export function validateBasicTree(
     }
     const hints = hintedChecks?.(id);
     if (atRoot) validateScopedCalls(node, { atRoot: true }, hints);
-    if (collections.size)
+    if (!atRoot || collections.size)
       validateScopedCalls(node, { collections, together }, hints);
     basicChildren(node, (child, path) => {
       const paths = owners.get(child) ?? new Set<string>();

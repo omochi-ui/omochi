@@ -233,7 +233,22 @@ type Role =
   | 'source'
   | 'object'
   | 'valid'
-  | 'length';
+  | 'length'
+  | 'number'
+  | 'array';
+
+function argumentRole(name: string, key: string): Role {
+  if (key === booleanArgument(name)) return 'boolean';
+  if (name === 'length' && key === 'value') return 'length';
+  if (
+    (name === '@index' && key === 'offset') ||
+    ((name === 'formatNumber' || name === 'formatCurrency') &&
+      (key === 'decimals' || key === 'value')) ||
+    ((name === 'numeric' || name === 'pluralize') && key === 'value')
+  )
+    return 'number';
+  return 'value';
+}
 
 // Distinguish arbitrary object sources from validation result sources.
 function validateHints(
@@ -269,13 +284,10 @@ function validateHints(
     (hint === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
   )
     throw new DeclarationError('void call outside Action.functionCall');
-  if (catalog !== BASIC_V1) {
-    for (const item of Object.values(args)) validateHints(item, catalog, scope);
-    return;
-  }
   if (name === 'omochiMergeObjects' && Array.isArray(args.objects)) {
     const sourceRole =
-      role === 'condition' || role === 'boolean' || role === 'source'
+      catalog === BASIC_V1 &&
+      (role === 'condition' || role === 'boolean' || role === 'source')
         ? 'source'
         : 'object';
     for (const source of args.objects)
@@ -283,26 +295,26 @@ function validateHints(
     return;
   }
   for (const [key, item] of Object.entries(args)) {
-    if (
-      key === booleanArgument(name) &&
-      key === 'values' &&
-      Array.isArray(item)
-    ) {
+    const expected = catalog === BASIC_V1 ? argumentRole(name, key) : 'value';
+    if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
       for (const operand of item)
         validateHints(operand, catalog, scope, 'boolean');
-    } else if (key === booleanArgument(name))
-      validateHints(item, catalog, scope, 'boolean');
-    else
-      validateHints(
-        item,
-        catalog,
-        scope,
-        name === 'length' && key === 'value' ? 'length' : 'value',
-      );
+    } else validateHints(item, catalog, scope, expected);
   }
-  if (basicCallKind(name)) return;
+  if (catalog === BASIC_V1 ? basicCallKind(name) : role !== 'object') return;
   const source = role === 'source' || role === 'object';
   if (
+    (role === 'number' &&
+      (hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult' ||
+        hint === 'array')) ||
+    (role === 'array' &&
+      (hint === 'boolean' ||
+        hint === 'object' ||
+        hint === 'validationResult' ||
+        hint === 'number' ||
+        hint === 'string')) ||
     ((role === 'condition' || source || role === 'valid') &&
       (hint === 'string' || hint === 'number' || hint === 'array')) ||
     (source && hint === 'boolean') ||
@@ -314,7 +326,7 @@ function validateHints(
         hint === 'validationResult'))
   )
     throw new DeclarationError('invalid function return type');
-  if (source && hint === 'validationResult')
+  if (catalog === BASIC_V1 && source && hint === 'validationResult')
     scope.providers = (scope.providers ?? 0) + 1;
 }
 
@@ -438,6 +450,9 @@ export function properties(
         path === 'accessibility.hidden'
       )
         role = 'boolean';
+      else if (catalog === BASIC_V1 && site === 'Slider.value') role = 'number';
+      else if (catalog === BASIC_V1 && site === 'ChoicePicker.value')
+        role = 'array';
       const before = scope.providers;
       validateHints(value, catalog, scope, role);
       if (before !== scope.providers) {
