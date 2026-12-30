@@ -170,14 +170,17 @@ function sameRecord(
   path: string,
   before: JsonObject,
   after: JsonObject,
+  mapDepths?: number[],
 ) {
   if (
     (lookup(before, path) !== undefined && lookup(after, path) === undefined) ||
     removedRow(inputs, path, before, after)
   )
     return false;
-  return ['', ...ancestorsOf(path), path].every((key) =>
-    sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
+  return ['', ...ancestorsOf(path), path].every(
+    (key, depth) =>
+      mapDepths?.includes(depth) ||
+      sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
   );
 }
 
@@ -468,6 +471,41 @@ function protectInputs(
     );
   };
   const parents = new Set<string>();
+  // An absolute binding can belong to any row mounted by a sparse write.
+  // Scan each collection once, stopping at the first surviving gap.
+  const firstOwner = new Map<string, number>();
+  for (const row of inputs.rows) {
+    const position = arrayRow(row);
+    if (!position) continue;
+    const { collection, index: end } = position;
+    const prior = lookup(previous.data, collection);
+    if (prior != null && !Array.isArray(prior)) continue;
+    const start = prior?.length ?? 0;
+    const rows = lookup(data, collection);
+    if (
+      end <= start ||
+      !Array.isArray(rows) ||
+      !sameRecord(inputs, collection, previous.data, data)
+    )
+      continue;
+    let first = firstOwner.get(collection) ?? start;
+    while (
+      first < Math.min(end, rows.length) &&
+      !sameRecord(inputs, collection + '/' + first, previous.data, data)
+    )
+      first++;
+    firstOwner.set(collection, first);
+  }
+
+  function sameOwner(row: string) {
+    if (sameRecord(inputs, row, previous.data, data)) return true;
+    const position = arrayRow(row);
+    return (
+      position !== undefined &&
+      (firstOwner.get(position.collection) ?? position.index) < position.index
+    );
+  }
+
   function protectOwners(
     path: string,
     source?: string,
@@ -487,11 +525,7 @@ function protectInputs(
       }
       // The addressed gap replaces the endpoint row. Keep outer owners.
       const outer = chain.slice(0, endpoint);
-      if (
-        hidden &&
-        outer.some(({ row }) => !sameRecord(inputs, row, previous.data, data))
-      )
-        continue;
+      if (hidden && outer.some(({ row }) => !sameOwner(row))) continue;
       retained = true;
       for (const { row } of outer) {
         parents.add(row);
@@ -595,14 +629,6 @@ function protectInputs(
       );
     });
   }
-  function populated(collection: string, start: number, end: number) {
-    const rows = lookup(data, collection);
-    const result = new Set<number>();
-    if (Array.isArray(rows))
-      for (let i = start; i < Math.min(end, rows.length); i++)
-        if (arrayItem(rows, i) !== null) result.add(i);
-    return result;
-  }
   // Identity changes retire an edit even on a loading screen. Only a
   // read in the collection can confirm a field or an explicit vacant slot.
   for (const [collection, fields] of inputs.ranges) {
@@ -615,28 +641,46 @@ function protectInputs(
     const prior = lookup(previous.data, collection);
     const start = Array.isArray(prior) ? prior.length : 0;
     const after = lookup(data, collection);
+    const read = readParents.has(collection);
+    function unconfirmed(parent: string, lo: number, hi: number) {
+      const rows = lookup(data, parent);
+      const result = new Set<number>();
+      if (Array.isArray(rows))
+        for (let i = lo; i < Math.min(hi, rows.length); i++)
+          if (!read || arrayItem(rows, i) !== null) result.add(i);
+      return result;
+    }
     for (const [suffix, ends] of fields) {
-      let first = start;
-      const last = Math.max(...ends);
-      if (Array.isArray(after)) {
-        while (first < Math.min(after.length, last + 1)) {
-          const row = arrayItem(after, first);
-          if (
-            (!readParents.has(collection) ||
-              (row !== null && lookup(row, suffix) === undefined)) &&
-            sameRecord(
-              inputs,
-              collection + '/' + first + suffix,
-              previous.data,
-              data,
-            )
-          )
-            break;
-          first++;
-        }
-      }
+      // A relative map occupies the same depth at every sparse position.
+      const firstByMaps = new Map<string, number>();
       for (const end of ends) {
         const source = collection + '/' + end;
+        const field = source + suffix;
+        const maps = ['', ...ancestorsOf(field), field].flatMap((key, depth) =>
+          key.length >= source.length && inputs.collections.has(key)
+            ? [depth]
+            : [],
+        );
+        const signature = maps.join(',');
+        let first = firstByMaps.get(signature) ?? start;
+        if (Array.isArray(after)) {
+          while (first < Math.min(after.length, end + 1)) {
+            const row = arrayItem(after, first);
+            if (
+              (!read || (row !== null && lookup(row, suffix) === undefined)) &&
+              sameRecord(
+                inputs,
+                collection + '/' + first + suffix,
+                previous.data,
+                data,
+                maps,
+              )
+            )
+              break;
+            first++;
+          }
+        }
+        firstByMaps.set(signature, first);
         // Each new row, including the endpoint, has its own identity.
         let needed = first <= end;
         if (!needed) {
@@ -645,29 +689,24 @@ function protectInputs(
             suffix,
             start,
             inputs.ranges,
-            populated,
+            unconfirmed,
           )) {
             if (
               lookup(data, field) === undefined &&
-              sameRecord(inputs, field, previous.data, data)
+              sameRecord(inputs, field, previous.data, data, maps)
             ) {
               needed = true;
               break;
             }
           }
         }
-        if (!needed || !protectOwners(source + suffix, source, 'hidden'))
-          continue;
+        if (!needed || !protectOwners(field, source, 'hidden')) continue;
         parents.add(collection);
         for (const parent of ancestorsOf(collection)) parents.add(parent);
       }
     }
   }
-  pruneOwners(
-    inputs,
-    (owner) =>
-      rebound(owner) || !sameRecord(inputs, owner.row, previous.data, data),
-  );
+  pruneOwners(inputs, (owner) => rebound(owner) || !sameOwner(owner.row));
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {

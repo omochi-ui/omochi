@@ -40,6 +40,7 @@ const BOTH_KEYS: u8 = FIRST_KEY | SECOND_KEY;
 pub(super) enum WireType {
     Child,
     Children,
+    Text,
     Binding,
     Call,
     Dynamic(Kinds),
@@ -81,7 +82,7 @@ impl WireType {
 
     fn kinds(self) -> Kinds {
         match self {
-            Self::Child => STRING,
+            Self::Child | Self::Text => STRING,
             Self::Children => ARRAY | OBJECT,
             Self::Dynamic(literal) => literal | OBJECT,
             Self::DynamicValue => ALL,
@@ -93,6 +94,7 @@ impl WireType {
         use Position::*;
         match (self, position) {
             (Self::Children, Item | Property("componentId")) => Some(Self::Child),
+            (Self::Children, Property("path")) => Some(Self::Text),
             (Self::Children, Extra(named)) if named.get("componentId").is_none() => {
                 Some(Self::Child)
             }
@@ -109,6 +111,7 @@ impl WireType {
 
     pub(super) fn sites(self, path: &str, out: &mut Sites) -> Result<()> {
         let role = match self {
+            Self::Text => return Ok(()),
             Self::Child => "child",
             Self::Children => "children",
             Self::Fields => "fields",
@@ -251,8 +254,18 @@ impl<'a> Constraints<'a> {
 
     // Only the presence of two keys matters. A conjunction of many unions
     // still has at most four possible masks, independent of branch order.
-    fn required_masks(&self, keys: [&str; 2]) -> BTreeSet<u8> {
-        if self.kinds() & OBJECT == 0 {
+    fn required_masks(&self, keys: [&str; 2], present: Option<&str>) -> BTreeSet<u8> {
+        if self.kinds() & OBJECT == 0
+            || present.is_some_and(|name| {
+                self.layers.iter().any(|s| {
+                    s["additionalProperties"] == false
+                        && s["properties"].get(name).is_none()
+                        && s.get("patternProperties").is_none()
+                }) || self
+                    .wire_types()
+                    .any(|w| matches!(w, WireType::Binding) && name != "@path")
+            })
+        {
             return BTreeSet::new();
         }
         let required = |key: &str| {
@@ -273,36 +286,36 @@ impl<'a> Constraints<'a> {
         if required(keys[1]) {
             mask |= SECOND_KEY;
         }
-        self.combine_masks(mask, |branch| branch.required_masks(keys))
+        self.combine_masks(mask, |branch| branch.required_masks(keys, present))
+    }
+
+    // Keep the child-list origin through nested narrowing. A stray items
+    // keyword on an object cannot establish a template.
+    fn has_child_array(&self) -> bool {
+        (self.kinds() & ARRAY != 0
+            && self
+                .child(Position::Item)
+                .has_role(STRING, |w| matches!(w, WireType::Child)))
+            || self
+                .alternatives
+                .iter()
+                .any(|(_, branches)| branches.iter().any(|(_, b)| b.has_child_array()))
     }
 
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
         let layers = self.conversions(path, Vec::new(), ALL)?;
-        layer_sites(&layers, path, out)?;
-        let component = format!("{path}.componentId");
-        if out.get(&component) != Some(&"child") || self.kinds() & OBJECT == 0 {
-            return Ok(());
-        }
-        // A standalone child reference can have its own path property.
-        // Require an actual child-array alternative, even if an adjacent
-        // constraint has since narrowed the union to the template alone.
+        layer_sites(&layers, path, out, self.kinds())?;
         let item = format!("{path}.*");
-        if out.get(&item) != Some(&"child") {
-            let child_array = self.alternatives.iter().any(|(_, branches)| {
-                branches.iter().any(|(_, branch)| {
-                    branch.kinds() & ARRAY != 0
-                        && branch
-                            .child(Position::Item)
-                            .has_role(STRING, |w| matches!(w, WireType::Child))
-                })
-            });
-            if !child_array {
-                return Ok(());
-            }
+        let component = format!("{path}.componentId");
+        if out.get(&component) != Some(&"child")
+            || self.kinds() & OBJECT == 0
+            || !self.has_child_array()
+        {
+            return Ok(());
         }
         // Check the original alternatives, including guards in other allOf
         // layers, before treating an inline child reference as a template.
-        let masks = self.required_masks(["componentId", "path"]);
+        let masks = self.required_masks(["componentId", "path"], None);
         if !masks.contains(&BOTH_KEYS) {
             return Ok(());
         }
@@ -434,7 +447,7 @@ impl<'a> Constraints<'a> {
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
         let kind = self.kinds() & inherited;
         if kind == OBJECT && self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue)) {
-            let masks = self.required_masks(["@path", "@call"]);
+            let masks = self.required_masks(["@path", "@call"], None);
             if !masks.is_empty() && !masks.contains(&0) {
                 return Some(if masks.iter().all(|mask| mask & FIRST_KEY != 0) {
                     Expression::Binding
@@ -473,15 +486,31 @@ impl<'a> Constraints<'a> {
             })
     }
 
+    // A common property constrains only branches which can contain it.
+    // Closed literal objects cannot turn a binding key into a literal key.
+    fn expression_key(&self, key: &str) -> bool {
+        let bit = match key {
+            "@path" => FIRST_KEY,
+            "@call" | "args" => SECOND_KEY,
+            _ => return false,
+        };
+        self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue))
+            && self
+                .required_masks(["@path", "@call"], Some(key))
+                .iter()
+                .all(|m| m & bit != 0)
+    }
+
     fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
         // The call's args is a field map. A closed binding has no args.
         // Object discriminators never narrow the role of array elements.
         child.inherited = if matches!(position, Position::Property("args"))
-            && matches!(
+            && (matches!(
                 self.expression(OBJECT),
                 Some(Expression::Call | Expression::BindingOrCall)
-            ) {
+            ) || self.expression_key("args"))
+        {
             Some(WireType::Fields)
         } else {
             self.wire_types().find_map(|wire| wire.child(position))
@@ -688,6 +717,9 @@ impl Type {
                 let keys = expression.map_or(&[][..], Expression::keys);
                 let literal = expression.is_none() && scope.literal_expression()?;
                 let sdk_key = |name: &str| {
+                    if literal && matches!(name, "@path" | "@call") && scope.expression_key(name) {
+                        return name[1..].to_owned();
+                    }
                     if literal && name.starts_with("@@") {
                         return name[1..].to_owned();
                     }
@@ -701,6 +733,16 @@ impl Type {
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
+                // The SDK recognizes a call by the presence of both call and
+                // an argument map, even when the wire schema omits args.
+                let call = required.contains("@call")
+                    && sdk_key("@call") == "call"
+                    && !scope
+                        .wire_types()
+                        .any(|wire| matches!(wire, WireType::Call));
+                if call {
+                    required.insert("args");
+                }
                 // Check actual SDK names across the entire conjunction, including
                 // aliases introduced by expression conversion and literal unescaping.
                 let mut names = BTreeMap::new();
@@ -742,7 +784,7 @@ impl Type {
                     fields.push(Field {
                         name: sdk_key(name),
                         required: true,
-                        kind: None,
+                        kind: (call && name == "args").then(|| Self::Object(Vec::new(), None)),
                     });
                 }
                 let extra = schema

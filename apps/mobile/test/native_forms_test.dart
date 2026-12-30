@@ -2953,11 +2953,13 @@ void _ownershipTests() {
     'choice',
     'nested choice',
     'rollback',
+    'vacant',
     'detached',
   ]) {
     final row = change != 'field';
     final nested = change == 'nested choice';
-    final rollback = change == 'rollback';
+    final vacant = change == 'vacant';
+    final rollback = vacant || change == 'rollback';
     final choice = nested || change == 'choice';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
@@ -2986,7 +2988,7 @@ void _ownershipTests() {
           });
         }
         if (rollback) {
-          data['options'] = ['Red'];
+          data['options'] = [vacant ? null : 'Red'];
           components.addAll([
             {
               'id': 'orders',
@@ -2997,7 +2999,7 @@ void _ownershipTests() {
               'id': 'option',
               'component': 'TextField',
               'label': 'Color',
-              'value': {'@path': '/options/0'},
+              'value': {'@path': vacant ? '/options/0/name' : '/options/0'},
             },
           ]);
         }
@@ -3054,7 +3056,7 @@ void _ownershipTests() {
           if (rollback) {
             expect(
               hub.contextForSurface(counterId).dataModel.get('/options/0'),
-              'Red',
+              vacant ? null : 'Red',
             );
           }
         } else if (row) {

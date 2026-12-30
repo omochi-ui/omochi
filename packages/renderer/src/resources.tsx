@@ -726,20 +726,32 @@ export function createV1Catalog(policy: ImagePolicy) {
             ('direction' in props && props.direction === 'horizontal')
               ? 'row'
               : 'column';
+          const aria = accessible(props.accessibility);
           const occurrences = new Map<string, number>();
           return createElement(
             tag,
             {
-              ref: accessibilityRef,
+              ref: (node: HTMLElement | null) => {
+                // Keep the group as the sole target. The host ref forwards raw
+                // bindings via String(), so restore the rendered text last.
+                accessibilityRef?.(node);
+                if (!node) return;
+                for (const key of ['aria-label', 'aria-description'] as const) {
+                  const text = aria[key];
+                  if (text === undefined) node.removeAttribute(key);
+                  else if (node.getAttribute(key) !== text)
+                    node.setAttribute(key, text);
+                }
+              },
               role:
                 tag !== 'div'
                   ? undefined
                   : isList
                     ? 'list'
-                    : props.accessibility?.label
+                    : aria['aria-label']
                       ? 'group'
                       : undefined,
-              ...accessible(props.accessibility),
+              ...aria,
               style: layoutStyle(props, direction),
             },
             Array.isArray(props.children) &&
