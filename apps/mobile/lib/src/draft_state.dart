@@ -223,6 +223,28 @@ class DraftState {
     );
   }
 
+  // Only temporary identities depend on local edits. A constraint from the
+  // confirmed row must survive typing and then reverting a temporary ID.
+  Iterable<String> localRecordIds(
+    core.DataModel live,
+    Iterable<String> rows,
+    Set<String> collections, {
+    Iterable<DraftOwner> owners = const [],
+  }) sync* {
+    final seen = <String>{};
+    for (var record in rows) {
+      while (seen.add(record)) {
+        final id = '$record/id';
+        if (isRecordPath(record, owners, collections) &&
+            recordId(confirmed.get(id)) != recordId(live.get(id))) {
+          yield id;
+        }
+        if (record.isEmpty) break;
+        record = _parent(record);
+      }
+    }
+  }
+
   // Each dependency records both the observed path and the edit supplying
   // it. Replacing either invalidates only fields entered under that owner.
   Map<String, String> _dependencies(
@@ -232,18 +254,15 @@ class DraftState {
     Set<String> collections = const {},
   ]) {
     final result = <String, String>{};
-    for (var record in {target, for (final owner in owners) owner.row}) {
-      while (true) {
-        final id = '$record/id';
-        if (!_covers(target, id) &&
-            isRecordPath(record, owners, collections) &&
-            recordId(confirmed.get(id)) != recordId(live.get(id))) {
-          final provider = _nearest(id, changes.containsKey);
-          if (provider != null) result[id] = provider;
-        }
-        if (record.isEmpty) break;
-        record = _parent(record);
-      }
+    for (final id in localRecordIds(
+      live,
+      [target, for (final owner in owners) owner.row],
+      collections,
+      owners: owners,
+    )) {
+      if (_covers(target, id)) continue;
+      final provider = _nearest(id, changes.containsKey);
+      if (provider != null) result[id] = provider;
     }
     for (final owner in owners) {
       final provider = _nearest(owner.row, changes.containsKey);
