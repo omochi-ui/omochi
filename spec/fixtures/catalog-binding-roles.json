@@ -190,11 +190,11 @@
           "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
           "type":"object",
           "anyOf":[
-            {"anyOf":[
+            {"type":"object","anyOf":[
               {"required":["@path"]},
               {"type":"object","properties":{"label":{"type":"string"},"path":{"type":"string"}},"required":["label","path"]}
             ]},
-            {"anyOf":[
+            {"type":"object","anyOf":[
               {"required":["@call"]},
               {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
             ]}
