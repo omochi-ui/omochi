@@ -172,6 +172,9 @@ enum CheckRole {
 
 fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
     use CheckRole::*;
+    if !value.is_object() {
+        return matches!(role, Source | Object);
+    }
     if !value.as_object().is_some_and(is_call) {
         return role == Source && invalid_check_hint(&value["valid"], Valid);
     }
@@ -201,6 +204,12 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     // Basic formatters and @index may supply arguments, but the condition
     // itself must return a boolean or validation result regardless of IR hints.
     if value["call"] == "@index"
+        || (catalog != BASIC_V1
+            && value.as_object().is_some_and(is_call)
+            && matches!(
+                value["returnType"].as_str(),
+                Some("string" | "number" | "array")
+            ))
         || catalog == BASIC_V1
             && match value["call"].as_str() {
                 Some(

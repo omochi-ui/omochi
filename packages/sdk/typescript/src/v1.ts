@@ -252,7 +252,7 @@ function invalidCheckHint(
   value: JsonValue | undefined,
   role: 'condition' | 'source' | 'valid' | 'object' = 'condition',
 ): boolean {
-  if (!record(value)) return false;
+  if (!record(value)) return role === 'source' || role === 'object';
   if (
     !isCall(
       value,
@@ -289,6 +289,14 @@ function validateCheckCall(value: JsonValue, catalog: string): void {
     record(value) &&
     typeof value.call === 'string' &&
     (value.call === '@index' ||
+      (catalog !== BASIC_V1 &&
+        isCall(
+          value,
+          definedEntries(value).map(([k]) => k),
+        ) &&
+        (value.returnType === 'string' ||
+          value.returnType === 'number' ||
+          value.returnType === 'array')) ||
       (catalog === BASIC_V1 &&
         (nonConditionCalls.has(value.call) || invalidCheckHint(value))))
   )

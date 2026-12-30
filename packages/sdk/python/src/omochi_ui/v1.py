@@ -429,7 +429,7 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 # shallow merge contributes keys to this particular validation result.
 def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
     if not isinstance(value, dict):
-        return False
+        return role in ("object", "source")
     if not _is_call(value):
         return role == "source" and _invalid_check_hint(value.get("valid"), "valid")
     if value["call"] == "omochiMergeObjects":
@@ -458,18 +458,26 @@ def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
     call = value.get("call")
-    if call == "@index" or (
-        catalog == BASIC_V1
-        and (
-            call
-            in (
-                "formatString",
-                "formatNumber",
-                "formatCurrency",
-                "formatDate",
-                "pluralize",
+    if (
+        call == "@index"
+        or (
+            catalog != BASIC_V1
+            and _is_call(value)
+            and value.get("returnType") in ("string", "number", "array")
+        )
+        or (
+            catalog == BASIC_V1
+            and (
+                call
+                in (
+                    "formatString",
+                    "formatNumber",
+                    "formatCurrency",
+                    "formatDate",
+                    "pluralize",
+                )
+                or _invalid_check_hint(value)
             )
-            or _invalid_check_hint(value)
         )
     ):
         raise DeclarationError("invalid check condition return type")
