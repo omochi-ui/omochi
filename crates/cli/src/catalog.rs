@@ -1140,9 +1140,9 @@ fn select_conversions<'a>(
             continue;
         }
         // Scalar siblings do not change which container a nested site consumes.
-        let containers = shapes & (analysis::ARRAY | analysis::OBJECT);
-        let shapes = if containers != 0 && !sites.contains_key(path) {
-            containers
+        let container_kinds = shapes & (analysis::ARRAY | analysis::OBJECT);
+        let shapes = if container_kinds != 0 && !sites.contains_key(path) {
+            container_kinds
         } else {
             shapes
         };
@@ -1151,7 +1151,7 @@ fn select_conversions<'a>(
 
     // Ignore conversion-free scalars before dispatching by shape. Array
     // items and object fields occupy disjoint paths in all three SDKs.
-    let containers = candidates
+    let split_by_container = candidates
         .iter()
         .all(|(kind, _, _)| matches!(*kind, analysis::ARRAY | analysis::OBJECT))
         && candidates
@@ -1163,7 +1163,7 @@ fn select_conversions<'a>(
     let mut selected = BTreeMap::new();
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
-        let array = containers && kind == analysis::ARRAY;
+        let array = split_by_container && kind == analysis::ARRAY;
         if let Some(common) = selected.get(&array) {
             if common != &sites {
                 bail!("{path}: ambiguous {keyword} wire roles");
@@ -1174,7 +1174,7 @@ fn select_conversions<'a>(
             bail!("{path}: ambiguous {keyword} wire roles");
         }
         let added = &candidate[layers.len()..];
-        if containers {
+        if split_by_container {
             // A root conversion would consume both shapes before the SDK
             // visits their fields.
             for site in conversion_sites(added, path)?.keys() {
@@ -1687,6 +1687,12 @@ mod tests {
         let child = common_ref("Child");
         let array = json!({"type":"array","items":child});
         let object = json!({"type":"object","properties":{"componentId":child,"path":{"type":"string"}},"required":["componentId","path"]});
+        let mut standalone = Sites::new();
+        wire_sites(&object, "value", &mut standalone).unwrap();
+        assert_eq!(
+            standalone,
+            Sites::from([("value.componentId".into(), "child")])
+        );
         for keyword in ["oneOf", "anyOf"] {
             for branches in [
                 json!([array, object]),
