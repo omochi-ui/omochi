@@ -58,7 +58,6 @@ function hasInvalidCall(
     )
       return true;
     if (
-      catalog === BASIC_V1 &&
       value.call === 'omochiMergeObjects' &&
       Array.isArray(value.args.objects) &&
       value.args.objects.some((item) => invalidCheckHint(item, 'object'))
@@ -268,13 +267,20 @@ function invalidCheckHint(
         (Array.isArray(value.args.objects) &&
           value.args.objects.some((item) => invalidCheckHint(item, 'source'))))
     );
-  if (conditionCalls.has(value.call)) return false;
   const hint = value.returnType;
+  if (role === 'object')
+    return (
+      hint === 'string' ||
+      hint === 'number' ||
+      hint === 'array' ||
+      hint === 'boolean'
+    );
+  if (conditionCalls.has(value.call)) return false;
   return (
     hint === 'number' ||
     hint === 'string' ||
     hint === 'array' ||
-    ((role === 'source' || role === 'object') && hint === 'boolean') ||
+    (role === 'source' && hint === 'boolean') ||
     (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
   );
 }
@@ -385,6 +391,32 @@ export function properties(
             custom.get(
               path.slice(0, -'.functionCall'.length) + '.event.context',
             ) === 'fields';
+      if (
+        catalog === BASIC_V1 &&
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        isCall(
+          value,
+          definedEntries(value).map(([key]) => key),
+        )
+      ) {
+        const hint = value.returnType;
+        if (
+          (site === 'Slider.value' &&
+            (hint === 'boolean' ||
+              hint === 'object' ||
+              hint === 'validationResult' ||
+              hint === 'array')) ||
+          (site === 'ChoicePicker.value' &&
+            (hint === 'boolean' ||
+              hint === 'object' ||
+              hint === 'validationResult' ||
+              hint === 'number' ||
+              hint === 'string'))
+        )
+          throw new DeclarationError('invalid function return type');
+      }
       if (hasInvalidCall(value, catalog, action))
         throw new DeclarationError('invalid expression call');
       const result = expression(value, scope);

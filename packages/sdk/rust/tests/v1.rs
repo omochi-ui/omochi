@@ -43,7 +43,10 @@ fn catalog_sites() {
         .render(&mut Reconciler::with_version([], WireVersion::V1))
         .unwrap();
     let (declaration, sites) = build_ui().build_with_sites();
-    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut reconciler = Reconciler::with_version(
+        [omochi_ui::MERGE_OBJECTS_CAPABILITY.into()],
+        WireVersion::V1,
+    );
     assert_eq!(
         reconciler
             .render_with_sites(declaration.clone(), &sites)

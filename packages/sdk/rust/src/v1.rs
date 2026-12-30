@@ -30,8 +30,7 @@ fn has_invalid_call(value: &Value, catalog: &str, action: bool) -> bool {
             (!action
                 && (value["returnType"] == "void"
                     || (catalog == BASIC_V1 && value["call"] == "openUrl")))
-                || (catalog == BASIC_V1
-                    && value["call"] == "omochiMergeObjects"
+                || (value["call"] == "omochiMergeObjects"
                     && value["args"]["objects"].as_array().is_some_and(|a| {
                         a.iter()
                             .any(|item| invalid_check_hint(item, CheckRole::Object))
@@ -184,10 +183,14 @@ fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
                     .as_array()
                     .is_some_and(|items| items.iter().any(|item| invalid_check_hint(item, Source)))
         }
+        _ if role == Object => matches!(
+            value["returnType"].as_str(),
+            Some("string" | "number" | "array" | "boolean")
+        ),
         Some("and" | "or" | "not" | "required" | "regex" | "length" | "numeric" | "email") => false,
         _ => match value["returnType"].as_str() {
             Some("string" | "number" | "array") => true,
-            Some("boolean") => matches!(role, Source | Object),
+            Some("boolean") => role == Source,
             Some("object" | "validationResult") => role == Valid,
             _ => false,
         },
@@ -303,6 +306,21 @@ fn encode(
                 roles.contains(&(context.as_str(), "fields"))
             })
         };
+        if catalog == BASIC_V1
+            && value.as_object().is_some_and(is_call)
+            && matches!(
+                (site.as_str(), value["returnType"].as_str()),
+                (
+                    "Slider.value",
+                    Some("boolean" | "object" | "validationResult" | "array")
+                ) | (
+                    "ChoicePicker.value",
+                    Some("boolean" | "object" | "validationResult" | "number" | "string")
+                )
+            )
+        {
+            return Err(Error::Declaration("invalid function return type".into()));
+        }
         if has_invalid_call(value, catalog, action) {
             return Err(Error::Declaration("invalid expression call".into()));
         }

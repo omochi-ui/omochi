@@ -52,7 +52,7 @@ class WireTests(unittest.TestCase):
         children = [Node("a", "Empty"), Node("b", "Badge", custom["props"])]
         root = Node("root", "Column", {}, [Slot("/children", "list", children)])
         declaration = Declaration("main", "urn:test:catalog", root, {})
-        r = Reconciler(version="1.0")
+        r = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
         sites = (
             ("Badge", "metadata", "literal"),
             ("Badge", "targets.*", "child"),

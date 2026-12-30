@@ -46,7 +46,7 @@ def _has_invalid_call(value: Any, catalog: str, *, action: bool = False) -> bool
             or (catalog == BASIC_V1 and value["call"] == "openUrl")
         ):
             return True
-        if catalog == BASIC_V1 and value["call"] == "omochiMergeObjects":
+        if value["call"] == "omochiMergeObjects":
             items = value["args"].get("objects")
             if isinstance(items, list) and any(
                 _invalid_check_hint(item, "object") for item in items
@@ -440,12 +440,14 @@ def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
             isinstance(items, list)
             and any(_invalid_check_hint(item, "source") for item in items)
         )
+    hint = value.get("returnType")
+    if role == "object":
+        return hint in ("string", "number", "array", "boolean")
     if value["call"] in _CONDITION_CALLS:
         return False
-    hint = value.get("returnType")
     return (
         hint in ("string", "number", "array")
-        or (role in ("source", "object") and hint == "boolean")
+        or (role == "source" and hint == "boolean")
         or (role == "valid" and hint in ("object", "validationResult"))
     )
 
@@ -541,6 +543,17 @@ def properties(
                 and custom.get(path.removesuffix(".functionCall") + ".event.context")
                 == "fields"
             )
+            if catalog == BASIC_V1 and isinstance(value, dict) and _is_call(value):
+                hint = value.get("returnType")
+                if (
+                    site == "Slider.value"
+                    and hint in ("boolean", "object", "validationResult", "array")
+                ) or (
+                    site == "ChoicePicker.value"
+                    and hint
+                    in ("boolean", "object", "validationResult", "number", "string")
+                ):
+                    raise DeclarationError("invalid function return type")
             if _has_invalid_call(value, catalog, action=action):
                 raise DeclarationError("invalid expression call")
             encoded = expression(value, scope)
