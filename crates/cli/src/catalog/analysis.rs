@@ -261,9 +261,11 @@ impl<'a> Constraints<'a> {
                     s["additionalProperties"] == false
                         && s["properties"].get(name).is_none()
                         && s.get("patternProperties").is_none()
-                }) || self
-                    .wire_types()
-                    .any(|w| matches!(w, WireType::Binding) && name != "@path")
+                }) || self.wire_types().any(|w| match w {
+                    WireType::Binding => name != "@path",
+                    WireType::Call => name == "@path",
+                    _ => false,
+                })
             })
         {
             return BTreeSet::new();
@@ -608,6 +610,7 @@ pub(super) enum Type {
     Enum(Vec<Value>),
     Intersection(Vec<Type>),
     Union(Vec<Type>),
+    ExpressionChoice(Box<Type>),
     Array(Box<Type>),
     Object(Vec<Field>, Option<Box<Type>>),
 }
@@ -673,7 +676,20 @@ impl Type {
             if choices.is_empty() {
                 bail!("no applicable union branches");
             }
-            return Ok(Self::Union(choices));
+            let choice = Self::Union(choices);
+            // A structural union can otherwise mix the discriminator of
+            // one expression with fields from another branch.
+            if scope.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue))
+                && union.iter().any(|s| {
+                    Constraints::new(&[s])
+                        .required_masks(["@path", "@call"], None)
+                        .iter()
+                        .any(|&m| m != 0)
+                })
+            {
+                return Ok(Self::ExpressionChoice(Box::new(choice)));
+            }
+            return Ok(choice);
         }
         if let Some(values) = schema["enum"].as_array() {
             // A nullable child may still have a separate enum: [null] branch.

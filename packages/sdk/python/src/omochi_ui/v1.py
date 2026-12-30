@@ -628,7 +628,9 @@ class _MergeBindings:
                         groups[j].remove(peer)
                         if j < len(self.required) and len(groups[j]) == 1:
                             pending.extend(groups[j])
-        if not _compatible_providers(groups, len(self.required), self.excluded_by):
+        if not _prune_incompatible_providers(
+            groups, len(self.required), self.excluded_by
+        ):
             return True
         for candidates in self.required:
             if not candidates or (
@@ -640,7 +642,7 @@ class _MergeBindings:
         return False
 
 
-def _compatible_providers(
+def _prune_incompatible_providers(
     groups: list[set[_Path]], required: int, excluded_by: Container[_Path]
 ) -> bool:
     """Require at least one provider in each required pair, at most one in every merge."""
