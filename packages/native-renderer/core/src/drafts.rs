@@ -125,6 +125,13 @@ fn id(value: Option<&Value>) -> Option<&Value> {
 // Do not keep either one's edits when their identities become ambiguous.
 fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
+    let edited_maps: BTreeSet<_> = drafts
+        .edits
+        .values()
+        .flat_map(|edit| &edit.ownership.maps)
+        .map(String::as_str)
+        .collect();
+    let record = |row: &str| drafts.record_id(row) && !edited_maps.contains(row);
     for (end, _) in path.match_indices('/').skip(1).chain([(path.len(), "")]) {
         let prefix = &path[..end];
         let Some((parent, index)) = prefix.rsplit_once('/') else {
@@ -136,17 +143,20 @@ fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) ->
         let Some(row) = after.pointer(prefix).filter(|v| v.is_object()) else {
             continue;
         };
-        if (drafts.record_id(prefix)
-            && !drafts.edited_as_map(prefix)
-            && id(row.get("id")).is_some())
-            || optional_equal(before.pointer(prefix), Some(row))
-        {
+        if optional_equal(before.pointer(prefix), Some(row)) {
             continue;
         }
+        // Either occurrence can be a former map. Its "id" was a row key
+        // even if the template disappeared before the sibling changed.
+        let identified = record(prefix) && id(row.get("id")).is_some();
         for (i, sibling) in rows.iter().enumerate() {
-            if json_equal(row, sibling) && index != i.to_string() {
+            if !json_equal(row, sibling) || index == i.to_string() {
+                continue;
+            }
+            let other = format!("{parent}/{i}");
+            if !identified || !record(&other) {
                 ambiguous.insert(prefix.to_owned());
-                ambiguous.insert(format!("{parent}/{i}"));
+                ambiguous.insert(other);
             }
         }
     }
@@ -762,6 +772,9 @@ impl Drafts {
         if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
+        // A hidden rule belongs to its original row even when the surviving
+        // edit came from an unrelated alias outside that row.
+        reset.extend(changed_record.map(str::to_owned));
         for binding in &self.rules {
             if next.touches(&binding.path)
                 && !binding.scopes().any(|scope| invalidated(&reset, scope))
@@ -769,7 +782,6 @@ impl Drafts {
                 next.rules.insert(binding.clone());
             }
         }
-        reset.extend(changed_record.map(str::to_owned));
         next.check_size()?;
         Ok((next, reset))
     }

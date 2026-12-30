@@ -723,14 +723,15 @@ fn redirecting_a_template_releases_bound_and_unbound_inputs_of_the_old_row() {
 
 #[test]
 fn external_edits_follow_the_owning_template_paths() {
-    let mut panel = Panel::default();
-    panel.apply(&json!({"version":"1.0","createSurface":{
+    let create = |items: Value, fields: Value| {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
-        "dataModel":{"items":[{"id":"common","ja":"A"},{"id":"common","ja":"B"}],"other":[],"selection":"0"},
+        "dataModel":{"items":items,"other":[],"selection":"0"},
         "components":[
             {"id":"root","component":"Column","children":["rows","field","alias","save"]},
             {"id":"rows","component":"List","children":{"path":"/items","componentId":"fields"}},
-            {"id":"fields","component":"Column","children":["map","limit"]},
+            {"id":"fields","component":"Column","children":fields},
             {"id":"map","component":"List","children":{"path":".","componentId":"text"}},
             {"id":"text","component":"Text","text":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Name","value":{"@path":"/items/0/ja"}},
@@ -740,22 +741,50 @@ fn external_edits_follow_the_owning_template_paths() {
             {"id":"label","component":"Text","text":"Save"}
         ]
     }})).unwrap();
-    panel.edit("main", "field", json!("draft")).unwrap();
-    panel.apply(&patch("/items/1/ja", json!("A"))).unwrap();
-    assert_eq!(panel.tree("main").unwrap().children[1].props["value"], "A");
-    panel.edit("main", "alias", json!("abc")).unwrap();
+        panel
+    };
     let update = |node: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[node]}});
+    let close = || update(json!({"id":"rows","component":"List","children":[]}));
+    let maps = || {
+        create(
+            json!([{"id":"common","ja":"A"},{"id":"common","ja":"B"}]),
+            json!(["map", "limit"]),
+        )
+    };
+    for hidden in [false, true] {
+        let mut panel = maps();
+        panel.edit("main", "field", json!("draft")).unwrap();
+        if hidden {
+            panel.apply(&close()).unwrap();
+        }
+        panel.apply(&patch("/items/1/ja", json!("A"))).unwrap();
+        assert_eq!(panel.tree("main").unwrap().children[1].props["value"], "A");
+    }
+
+    for change in [
+        patch("/items/0/id", json!("B")),
+        patch("/items/0", json!({"id":"B","title":"one"})),
+    ] {
+        let mut panel = create(json!([{"id":"A","title":"one"}]), json!(["limit"]));
+        panel.edit("main", "alias", json!("abc")).unwrap();
+        panel.apply(&close()).unwrap();
+        assert!(!panel.can_activate("main", "save"));
+        panel.apply(&change).unwrap();
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            "abc"
+        );
+    }
+
+    let mut panel = maps();
+    panel.edit("main", "alias", json!("abc")).unwrap();
     panel
         .apply(&update(
             json!({"id":"root","component":"Column","children":["alias","save"]}),
         ))
         .unwrap();
     assert!(!panel.can_activate("main", "save"));
-    panel
-        .apply(&update(
-            json!({"id":"rows","component":"List","children":[]}),
-        ))
-        .unwrap();
+    panel.apply(&close()).unwrap();
     assert!(!panel.can_activate("main", "save"));
     panel.apply(&update(json!({"id":"rows","component":"List","children":{"path":"/other","componentId":"fields"}}))).unwrap();
     assert_eq!(
