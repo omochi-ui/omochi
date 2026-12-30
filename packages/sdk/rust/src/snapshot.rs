@@ -755,6 +755,79 @@ struct MergeBindings {
     exclusive: Vec<MountGroup>,
 }
 
+// A required pair needs at least one provider. Every merge, including
+// ordinary object merges, can have at most one. Adjacent indices represent
+// a variable and its negation in the implication graph.
+fn compatible_pairs(groups: &[MountGroup], required: usize) -> bool {
+    if !groups[..required].iter().any(|group| group.len() == 2) {
+        return true;
+    }
+    fn variable(edges: &mut Vec<Vec<usize>>) -> usize {
+        edges.extend([Vec::new(), Vec::new()]);
+        edges.len() - 2
+    }
+    fn imply(edges: &mut [Vec<usize>], a: usize, b: usize) {
+        edges[a].push(b);
+        edges[b ^ 1].push(a ^ 1);
+    }
+    let mut ids = HashMap::new();
+    let mut edges = Vec::new();
+    for (i, group) in groups.iter().enumerate() {
+        if group.len() < 2 {
+            continue;
+        }
+        let paths: Vec<_> = group
+            .iter()
+            .map(|path| *ids.entry(path).or_insert_with(|| variable(&mut edges)))
+            .collect();
+        if i < required && paths.len() == 2 {
+            imply(&mut edges, paths[0] ^ 1, paths[1]);
+        }
+        // Prefix flags keep the number of exclusions linear.
+        let mut prior = paths[0];
+        for (j, &current) in paths.iter().enumerate().skip(1) {
+            imply(&mut edges, prior, current ^ 1);
+            if j + 1 < paths.len() {
+                let prefix = variable(&mut edges);
+                imply(&mut edges, prior, prefix);
+                imply(&mut edges, current, prefix);
+                prior = prefix;
+            }
+        }
+    }
+    // Iterative Kosaraju. The contrapositive of every edge is already
+    // present, so complementing both ends gives the transpose.
+    let mut order = Vec::new();
+    let mut seen = vec![false; edges.len()];
+    for start in 0..edges.len() {
+        let mut stack = vec![(start, false)];
+        while let Some((node, leaving)) = stack.pop() {
+            if leaving {
+                order.push(node);
+            } else if !seen[node] {
+                seen[node] = true;
+                stack.push((node, true));
+                stack.extend(edges[node].iter().map(|&next| (next, false)));
+            }
+        }
+    }
+    let mut components = vec![None; edges.len()];
+    for start in order.into_iter().rev() {
+        let mut stack = vec![start];
+        while let Some(node) = stack.pop() {
+            if components[node].is_some() {
+                continue;
+            }
+            if components[node ^ 1] == Some(start) {
+                return false;
+            }
+            components[node] = Some(start);
+            stack.extend(edges[node ^ 1].iter().map(|&next| next ^ 1));
+        }
+    }
+    true
+}
+
 impl MergeBindings {
     fn incompatible(&mut self, together: &dyn Fn(&[MountGroup]) -> bool) -> bool {
         // When a check has one choice left, exclude its peers in every merge.
@@ -785,35 +858,8 @@ impl MergeBindings {
                 }
             }
         }
-        // A required pair needs opposite choices, even without a singleton.
-        let mut sides = HashMap::new();
-        for start in uses.keys() {
-            if sides.contains_key(start) {
-                continue;
-            }
-            sides.insert(start.clone(), false);
-            pending.push(start.clone());
-            while let Some(path) = pending.pop() {
-                let opposite = !sides[&path];
-                for &i in &uses[&path] {
-                    if i >= count || groups[i].len() != 2 {
-                        continue;
-                    }
-                    for peer in &groups[i] {
-                        if peer == &path {
-                            continue;
-                        }
-                        if let Some(&side) = sides.get(peer) {
-                            if side != opposite {
-                                return true;
-                            }
-                        } else {
-                            sides.insert(peer.clone(), opposite);
-                            pending.push(peer.clone());
-                        }
-                    }
-                }
-            }
+        if !compatible_pairs(groups, count) {
+            return true;
         }
         groups[..count].iter().any(|candidates| {
             let mut mounts = Vec::new();
