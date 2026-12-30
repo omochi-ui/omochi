@@ -502,9 +502,7 @@ def _validate_hints(
         if not isinstance(args.get("objects"), list):
             raise DeclarationError("invalid merge objects array")
         source_role: _Role = (
-            "source"
-            if catalog == BASIC_V1 and role in ("condition", "boolean", "source")
-            else "object"
+            "source" if role in ("condition", "boolean", "source") else "object"
         )
         for source in args["objects"]:
             _validate_hints(source, catalog, scope, source_role)
@@ -567,9 +565,7 @@ def _argument_role(name: str, key: str) -> _Role:
 def _validate_check_call(value: Any, catalog: str) -> None:
     if not isinstance(value, dict):
         return
-    if value.get("@call") == "@index" or (
-        catalog == BASIC_V1 and _non_condition_call(value)
-    ):
+    if _non_condition_call(value, basic=catalog == BASIC_V1):
         raise DeclarationError("invalid check condition return type")
 
 
@@ -590,7 +586,7 @@ NON_CONDITION_CALLS = (
 _VALIDATION_CALLS = ("required", "regex", "length", "numeric", "email")
 
 
-def _can_be_boolean(value: Any) -> bool:
+def _can_be_boolean(value: Any, basic: bool) -> bool:
     if isinstance(value, bool):
         return True
     if not isinstance(value, dict):
@@ -598,9 +594,11 @@ def _can_be_boolean(value: Any) -> bool:
     call = value.get("@call")
     return "@path" in value or (
         isinstance(call, str)
-        and call not in NON_CONDITION_CALLS
-        and call not in _VALIDATION_CALLS
-        and call != "omochiMergeObjects"
+        and call not in ("@index", "omochiMergeObjects")
+        and (
+            not basic
+            or (call not in NON_CONDITION_CALLS and call not in _VALIDATION_CALLS)
+        )
     )
 
 
@@ -621,16 +619,20 @@ _MountTest = Callable[[list[set[_Path]]], bool]
 def _non_condition_call(
     condition: dict[str, Any],
     *,
+    basic: bool = True,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
 ) -> bool:
     if condition.get("@call") != "omochiMergeObjects":
-        return condition.get("@call") in NON_CONDITION_CALLS
+        return condition.get("@call") == "@index" or (
+            basic and condition.get("@call") in NON_CONDITION_CALLS
+        )
 
     return _invalid_merge(
         condition.get("args"),
         validation=True,
+        basic=basic,
         at_root=at_root,
         collections=collections,
         together=together,
@@ -831,6 +833,7 @@ def _invalid_merge(
     args: Any,
     *,
     validation: bool = False,
+    basic: bool = True,
     at_root: bool = False,
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
@@ -857,12 +860,16 @@ def _invalid_merge(
             if not isinstance(args, dict) or not isinstance(args.get("objects"), list):
                 return True
             pending.extend(args["objects"])
-        elif call in _VALIDATION_CALLS:
+        elif basic and call in _VALIDATION_CALLS:
             if "valid" in keys:
                 return True
             keys.add("valid")
         elif isinstance(call, str):
-            if call in NON_CONDITION_CALLS or call in ("and", "or", "not"):
+            if (
+                call == "@index"
+                or basic
+                and (call in NON_CONDITION_CALLS or call in ("and", "or", "not"))
+            ):
                 return True
             extension = True
         elif isinstance(item.get("@path"), str):
@@ -871,7 +878,7 @@ def _invalid_merge(
             for wire, value in item.items():
                 key = wire[1:] if wire.startswith("@@") else wire
                 if key in keys or (
-                    validation and key == "valid" and not _can_be_boolean(value)
+                    validation and key == "valid" and not _can_be_boolean(value, basic)
                 ):
                     return True
                 if (
@@ -895,7 +902,7 @@ def _invalid_merge(
         item = pending.pop()
         if isinstance(item, dict):
             args = item.get("args")
-            if validation:
+            if validation and basic:
                 checks.update(map(id, _boolean_operands(item.get("@call"), args)))
             if item.get("@call") == "omochiMergeObjects":
                 if validation:
@@ -918,6 +925,7 @@ def _invalid_merge(
         if _invalid_merge(
             child,
             validation=check,
+            basic=basic,
             at_root=at_root,
             collections=collections,
             together=together,

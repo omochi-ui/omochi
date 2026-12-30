@@ -256,7 +256,7 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
             Some("openUrl") => false,
             _ if expected == "string" => true,
             Some("omochiMergeObjects") => {
-                expected == "boolean" && !non_condition_call(value, false)
+                expected == "boolean" && !non_condition_call(value, false, true)
             }
             _ if expected == "boolean" => true,
             Some("@index") => expected == "number",
@@ -351,7 +351,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         }
         "omochiMergeObjects" => {
             only(&["objects"])
-                && !invalid_merge(args, false, false, &HashSet::new(), &|_| false, None)
+                && !invalid_merge(args, false, true, false, &HashSet::new(), &|_| false, None)
         }
         "and" | "or" => {
             only(&["values"])
@@ -692,11 +692,12 @@ pub(crate) fn validation_call(name: &str) -> bool {
     matches!(name, "required" | "regex" | "length" | "numeric" | "email")
 }
 
-fn can_be_boolean(value: &Value) -> bool {
+fn can_be_boolean(value: &Value, basic: bool) -> bool {
     value.is_boolean()
         || value.get("@path").is_some()
         || value["@call"].as_str().is_some_and(|name| {
-            !non_condition_scalar(name) && !validation_call(name) && name != "omochiMergeObjects"
+            !matches!(name, "@index" | "omochiMergeObjects")
+                && (!basic || !non_condition_scalar(name) && !validation_call(name))
         })
 }
 
@@ -719,27 +720,21 @@ fn merge_path(path: &str, at_root: bool) -> Vec<String> {
 }
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
-    invalid_condition(condition, at_root, &HashSet::new(), |_| false)
-}
-
-fn invalid_condition(
-    condition: &Value,
-    at_root: bool,
-    collections: &HashSet<Vec<String>>,
-    together: impl Fn(&[MountGroup]) -> bool,
-) -> bool {
+pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
-        return condition["@call"]
-            .as_str()
-            .is_some_and(non_condition_scalar);
+        return condition["@call"] == "@index"
+            || basic
+                && condition["@call"]
+                    .as_str()
+                    .is_some_and(non_condition_scalar);
     }
     invalid_merge(
         &condition["args"],
         true,
+        basic,
         at_root,
-        collections,
-        &together,
+        &HashSet::new(),
+        &|_| false,
         None,
     )
 }
@@ -989,6 +984,7 @@ fn boolean_operands(value: &Value) -> &[Value] {
 fn invalid_merge(
     args: &Value,
     validation: bool,
+    basic: bool,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
     together: &dyn Fn(&[MountGroup]) -> bool,
@@ -1014,12 +1010,16 @@ fn invalid_merge(
                 };
                 pending.extend(objects);
             }
-            Some(name) if validation_call(name) => {
+            Some(name) if basic && validation_call(name) => {
                 if !keys.insert("valid") {
                     return true;
                 }
             }
-            Some(name) if non_condition_scalar(name) || matches!(name, "and" | "or" | "not") => {
+            Some(name)
+                if name == "@index"
+                    || basic
+                        && (non_condition_scalar(name) || matches!(name, "and" | "or" | "not")) =>
+            {
                 return true;
             }
             Some(_) => extension = true,
@@ -1039,7 +1039,8 @@ fn invalid_merge(
                             .as_str()
                             .map(|path| merge_path(path, at_root));
                     }
-                    if !keys.insert(key) || (validation && key == "valid" && !can_be_boolean(value))
+                    if !keys.insert(key)
+                        || (validation && key == "valid" && !can_be_boolean(value, basic))
                     {
                         return true;
                     }
@@ -1063,7 +1064,7 @@ fn invalid_merge(
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(o) => {
-                if validation {
+                if validation && basic {
                     checks.extend(boolean_operands(item).iter().map(std::ptr::from_ref));
                 }
                 if item["@call"] == "omochiMergeObjects"
@@ -1096,7 +1097,15 @@ fn invalid_merge(
         return true;
     }
     for (child, check) in nested {
-        if invalid_merge(child, check, at_root, collections, together, Some(bindings)) {
+        if invalid_merge(
+            child,
+            check,
+            basic,
+            at_root,
+            collections,
+            together,
+            Some(bindings),
+        ) {
             return true;
         }
     }
@@ -1204,8 +1213,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !checks.as_array().is_some_and(|items| {
                 items.iter().all(|c| {
                     expression(&c["condition"])
-                        && c["condition"]["@call"] != "@index"
-                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"], false))
+                        && !non_condition_call(&c["condition"], false, catalog == BASIC_V1)
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()
@@ -1272,10 +1280,19 @@ fn validate_scoped_calls(
 ) -> std::result::Result<(), &'static str> {
     let invalid = |value: &Value| {
         match value["@call"].as_str() {
-            Some("omochiMergeObjects") => invalid_condition(value, at_root, collections, &together),
+            Some("omochiMergeObjects") => invalid_merge(
+                &value["args"],
+                true,
+                true,
+                at_root,
+                collections,
+                &together,
+                None,
+            ),
             // A non-merge consumer can impose constraints across its arguments.
             Some(_) => invalid_merge(
                 &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
+                true,
                 true,
                 at_root,
                 collections,

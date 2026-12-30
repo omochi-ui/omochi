@@ -505,6 +505,12 @@
                 "@checks": [
                   {
                     "condition": {
+                      "call": "omochiMergeObjects",
+                      "args": {"objects":[{"valid":true}]}
+                    }
+                  },
+                  {
+                    "condition": {
                       "call": "validRow",
                       "args": {
                         "source": {"call":"omochiMergeObjects","args":{"objects":[{"pos":{"call":"@index","args":{"offset":1}}}]}},
@@ -551,6 +557,12 @@
       "@checks": [
         {
           "condition": {
+            "@call": "omochiMergeObjects",
+            "args": {"objects":[{"valid":true}]}
+          }
+        },
+        {
+          "condition": {
             "@call": "validRow",
             "args": {
               "source": {"@call":"omochiMergeObjects","args":{"objects":[{"pos":{"@call":"@index","args":{"offset":1}}}]}},
@@ -577,6 +589,8 @@
     },
     "invalidProps": [
       {"label":{"call":"@index","args":{"offset":"oops"}}},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"meta":{"valid":true}},{"call":"omochiMergeObjects","args":{"objects":[]}}]}}}]},
       {"label":{"call":"@index","args":{"other":1}}},
       {"label":{"call":"@index","args":{"offset":{"call":"omochiMergeObjects","args":{"objects":[]}}}}},
       {"label":{"call":"omochiMergeObjects","args":{}}},

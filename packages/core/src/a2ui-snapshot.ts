@@ -163,15 +163,16 @@ export function basicCallKind(name: string) {
   return undefined;
 }
 
-function canBeBoolean(value: unknown): boolean {
+function canBeBoolean(value: unknown, basic: boolean): boolean {
   if (typeof value === 'boolean') return true;
   if (!record(value)) return false;
   const call = value['@call'];
   return (
     '@path' in value ||
     (typeof call === 'string' &&
-      !nonConditionCalls.has(call) &&
-      !validationCalls.has(call) &&
+      call !== '@index' &&
+      (!basic ||
+        (!nonConditionCalls.has(call) && !validationCalls.has(call))) &&
       call !== 'omochiMergeObjects')
   );
 }
@@ -191,6 +192,7 @@ function mergePath(path: string, atRoot: boolean): string {
 }
 
 type CheckScope = {
+  basic?: boolean;
   atRoot?: boolean;
   collections?: ReadonlySet<string>;
   together?: (groups: Set<string>[]) => boolean;
@@ -225,7 +227,7 @@ function canMerge(
   scope: CheckScope = {},
   shared?: MergeBindings,
 ): boolean {
-  const { atRoot = false, collections, together } = scope;
+  const { basic = true, atRoot = false, collections, together } = scope;
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
@@ -241,11 +243,15 @@ function canMerge(
     if (call === 'omochiMergeObjects') {
       if (!record(item.args) || !Array.isArray(item.args.objects)) return false;
       for (const child of item.args.objects) pending.push(child);
-    } else if (typeof call === 'string' && validationCalls.has(call)) {
+    } else if (basic && typeof call === 'string' && validationCalls.has(call)) {
       if (keys.has('valid')) return false;
       keys.add('valid');
     } else if (typeof call === 'string') {
-      if (nonConditionCalls.has(call) || booleanCalls.has(call)) return false;
+      if (
+        call === '@index' ||
+        (basic && (nonConditionCalls.has(call) || booleanCalls.has(call)))
+      )
+        return false;
       extension = true;
     } else if (typeof item['@path'] === 'string') {
       const path = mergePath(item['@path'], atRoot);
@@ -255,7 +261,7 @@ function canMerge(
         const key = wire.startsWith('@@') ? wire.slice(1) : wire;
         if (
           keys.has(key) ||
-          (validation && key === 'valid' && !canBeBoolean(value))
+          (validation && key === 'valid' && !canBeBoolean(value, basic))
         )
           return false;
         if (
@@ -286,7 +292,7 @@ function canMerge(
   while (pending.length) {
     const value = pending.pop();
     if (record(value)) {
-      if (validation) {
+      if (validation && basic) {
         for (const operand of booleanOperands(value['@call'], value.args))
           checks.add(operand);
       }
@@ -572,7 +578,8 @@ export function isNonConditionCall(
   const { hint } = scope;
   return (
     typeof name === 'string' &&
-    (nonConditionCalls.has(name) ||
+    (name === '@index' ||
+      (scope.basic !== false && nonConditionCalls.has(name)) ||
       (!basicCallKind(name) &&
         (hint === 'string' || hint === 'number' || hint === 'array')) ||
       (name === 'omochiMergeObjects' && !canMerge(args, true, scope)))
@@ -617,12 +624,11 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
             record(check) &&
             expression(check.condition) &&
             record(check.condition) &&
-            check.condition['@call'] !== '@index' &&
-            (catalog !== basicCatalog ||
-              !isNonConditionCall(
-                check.condition['@call'],
-                check.condition.args,
-              )) &&
+            !isNonConditionCall(
+              check.condition['@call'],
+              check.condition.args,
+              { basic: catalog === basicCatalog },
+            ) &&
             (!('message' in check) || typeof check.message === 'string') &&
             Object.keys(check).every(
               (k) => k === 'condition' || k === 'message',

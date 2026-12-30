@@ -669,8 +669,7 @@ def _common(node: dict[str, Any], catalog: str) -> None:
         or any(
             not isinstance(c, dict)
             or not _wire_expression(c.get("condition"))
-            or c["condition"].get("@call") == "@index"
-            or (catalog == BASIC_V1 and _non_condition_call(c["condition"]))
+            or _non_condition_call(c["condition"], basic=catalog == BASIC_V1)
             or not isinstance(c.get("message", ""), str)
             or not c.keys() <= {"condition", "message"}
             for c in checks
