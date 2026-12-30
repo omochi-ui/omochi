@@ -75,6 +75,16 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
                 if call == "@index" && !o.contains_key("catalogId") {
+                    if !value["args"].as_object().is_some_and(|args| {
+                        args.iter().all(|(key, offset)| {
+                            key == "offset"
+                                && (offset.is_number()
+                                    || offset["@path"].is_string()
+                                    || offset["@call"].is_string())
+                        })
+                    }) {
+                        return Err(Error::Declaration("invalid @index arguments".into()));
+                    }
                     scope.uses_index = true;
                 } else if !crate::valid_identifier(call) {
                     return Err(Error::Declaration("invalid function name".into()));

@@ -157,9 +157,24 @@ function validateCalls(
   if (!Array.isArray(value) && typeof value['@call'] === 'string') {
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
-    if (value['@call'] === '@index' && !('catalogId' in value))
+    if (value['@call'] === '@index' && !('catalogId' in value)) {
+      const args = value.args as JsonObject;
+      const offset = args.offset;
+      if (
+        Object.keys(args).some((k) => k !== 'offset') ||
+        ('offset' in args &&
+          !Number.isFinite(offset) &&
+          !(
+            offset &&
+            typeof offset === 'object' &&
+            !Array.isArray(offset) &&
+            (typeof offset['@path'] === 'string' ||
+              typeof offset['@call'] === 'string')
+          ))
+      )
+        throw new DeclarationError('invalid @index arguments');
       scope.usesIndex = true;
-    else if (!a2uiIdentifier.test(value['@call']))
+    } else if (!a2uiIdentifier.test(value['@call']))
       throw new DeclarationError('invalid function name');
     if (Object.keys(value.args ?? {}).some((key) => !a2uiIdentifier.test(key)))
       throw new DeclarationError('invalid argument name');

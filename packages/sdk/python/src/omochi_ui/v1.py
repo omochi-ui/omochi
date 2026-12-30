@@ -138,6 +138,14 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
+                args = value["args"]
+                offset = args.get("offset", 0)
+                if args.keys() - {"offset"} or not (
+                    type(offset) in (int, float)
+                    or isinstance(offset, dict)
+                    and ("@path" in offset or "@call" in offset)
+                ):
+                    raise DeclarationError("invalid @index arguments")
                 scope.uses_index = True
             elif not IDENTIFIER.fullmatch(value["@call"]):
                 raise DeclarationError("invalid function name")
