@@ -398,20 +398,31 @@ for (const [first, second] of [
 
 test('a labelled Row or Column renders a single accessible group', (t) => {
   for (const component of ['Row', 'Column']) {
-    const view = render([
-      {
-        id: 'root',
-        component,
-        children: ['item'],
-        '@accessibility': { label: 'Groceries' },
-      },
-      { id: 'item', component: 'Text', text: 'Tea' },
-    ]);
+    const binding = { '@path': '/name' };
+    const view = render(
+      [
+        {
+          id: 'root',
+          component,
+          children: ['item'],
+          '@accessibility': { label: binding, description: binding },
+        },
+        { id: 'item', component: 'Text', text: 'Tea' },
+      ],
+      { name: 0 },
+    );
     t.after(view.dispose);
-    const groups = view.container.querySelectorAll('[aria-label="Groceries"]');
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.getAttribute('role')).toBe('group');
-    expect(groups[0]!.textContent).toBe('Tea');
+    for (const name of [0, false, { k: 1 }, 'Groceries']) {
+      if (name !== 0) view.update('/name', name);
+      const groups = view.container.querySelectorAll('[aria-label]');
+      expect(groups).toHaveLength(1);
+      const group = groups[0]!;
+      expect(group.getAttribute('role')).toBe('group');
+      const expected = typeof name === 'string' ? name : JSON.stringify(name);
+      expect(group.getAttribute('aria-label')).toBe(expected);
+      expect(group.getAttribute('aria-description')).toBe(expected);
+      expect(group.textContent).toBe('Tea');
+    }
   }
 });
 
