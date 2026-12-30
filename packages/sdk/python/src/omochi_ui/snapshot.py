@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import re
 from datetime import date
 from graphlib import TopologicalSorter
@@ -12,12 +11,14 @@ from .v1 import (
     _VALIDATION_CALLS,
     BASIC_V1,
     _boolean_argument,
+    _finite_number,
     _invalid_merge,
     _merge_path,
     _MountTest,
     _non_condition_call,
     _Path,
     _valid_pattern,
+    _wire_expression,
     valid_metadata,
 )
 
@@ -44,7 +45,7 @@ def _clone(value: Any, depth: int = 0, *, finite: bool = False) -> Any:
 
 
 def _basic_expression(value: Any, expected: str) -> bool:
-    if not _expression(value):
+    if not _wire_expression(value):
         return False
     name = value.get("@call")
     if name == "openUrl":
@@ -70,16 +71,6 @@ def _basic_expression(value: Any, expected: str) -> bool:
 
 def _string(v: Any) -> bool:
     return isinstance(v, str) or _basic_expression(v, "string")
-
-
-def _finite_number(v: Any) -> bool:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return False
-    try:
-        return math.isfinite(v)
-    except OverflowError:
-        # A Python int can exceed the finite range of a wire number.
-        return False
 
 
 def _number(v: Any) -> bool:
@@ -406,7 +397,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
                 isinstance(icon, dict)
                 and (
                     (len(icon) == 1 and _string(icon.get("svgPath")))
-                    or ("@path" in icon and _expression(icon))
+                    or ("@path" in icon and _wire_expression(icon))
                 )
             )
         case _:
@@ -416,7 +407,7 @@ def _valid_basic_properties(kind: str, node: dict[str, Any]) -> bool:
 def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
     if isinstance(value, dict):
         if "@path" in value or "@call" in value:
-            if not _expression(value):
+            if not _wire_expression(value):
                 raise ValueError("invalid expression")
         elif any(k.startswith("@") and not k.startswith("@@") for k in value):
             raise ValueError("invalid expression")
@@ -590,42 +581,12 @@ _FIELDS = {
 }
 
 
-def _expression(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if "@path" in value:
-        return isinstance(value["@path"], str) and len(value) == 1
-    name = value.get("@call")
-    if name == "@index":
-        args = value.get("args", {})
-        if not isinstance(args, dict) or args.keys() - {"offset"}:
-            return False
-        if "offset" in args:
-            offset = args["offset"]
-            if not (_finite_number(offset) or _expression(offset)):
-                return False
-    return (
-        isinstance(name, str)
-        and (
-            IDENTIFIER.fullmatch(name) is not None
-            or (name == "@index" and "catalogId" not in value)
-        )
-        and isinstance(value.get("args", {}), dict)
-        and all(
-            isinstance(k, str) and IDENTIFIER.fullmatch(k)
-            for k in value.get("args", {})
-        )
-        and isinstance(value.get("catalogId", ""), str)
-        and value.keys() <= {"@call", "catalogId", "args"}
-    )
-
-
 def _valid_action(action: Any) -> bool:
     if not isinstance(action, dict) or len(action) != 1:
         return False
     if "functionCall" in action:
         call = action["functionCall"]
-        return _expression(call) and "@call" in call
+        return _wire_expression(call) and "@call" in call
     event = action.get("event")
     return (
         isinstance(event, dict)
@@ -636,7 +597,7 @@ def _valid_action(action: Any) -> bool:
             entry is not None
             and (
                 not isinstance(entry, dict)
-                or _expression(entry)
+                or _wire_expression(entry)
                 or all(not key.startswith("@") or key.startswith("@@") for key in entry)
             )
             for entry in event.get("context", {}).values()
@@ -700,14 +661,14 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             not (_boolean if k == "hidden" else _string)(access[k])
             if catalog == BASIC_V1
             else not isinstance(access[k], bool if k == "hidden" else str)
-            and not _expression(access[k])
+            and not _wire_expression(access[k])
             for k in access
             if k != "live"
         )
         or not isinstance(checks, list)
         or any(
             not isinstance(c, dict)
-            or not _expression(c.get("condition"))
+            or not _wire_expression(c.get("condition"))
             or c["condition"].get("@call") == "@index"
             or (catalog == BASIC_V1 and _non_condition_call(c["condition"]))
             or not isinstance(c.get("message", ""), str)
