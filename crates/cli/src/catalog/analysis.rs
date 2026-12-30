@@ -293,15 +293,16 @@ impl<'a> Constraints<'a> {
 
     // Keep the child-list origin through nested narrowing. A stray items
     // keyword on an object cannot establish a template.
-    fn has_child_array(&self) -> bool {
-        (self.kinds() & ARRAY != 0
-            && self
+    fn has_child_array(&self, inherited_items: bool) -> bool {
+        let child_items = inherited_items
+            || self
                 .child(Position::Item)
-                .has_role(STRING, |w| matches!(w, WireType::Child)))
+                .has_role(STRING, |w| matches!(w, WireType::Child));
+        (self.kinds() & ARRAY != 0 && child_items)
             || self
                 .alternatives
                 .iter()
-                .any(|(_, branches)| branches.iter().any(|(_, b)| b.has_child_array()))
+                .any(|(_, branches)| branches.iter().any(|(_, b)| b.has_child_array(child_items)))
     }
 
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
@@ -311,7 +312,7 @@ impl<'a> Constraints<'a> {
         let component = format!("{path}.componentId");
         if out.get(&component) != Some(&"child")
             || self.kinds() & OBJECT == 0
-            || !self.has_child_array()
+            || !self.has_child_array(false)
         {
             return Ok(());
         }
@@ -610,7 +611,10 @@ pub(super) enum Type {
     Enum(Vec<Value>),
     Intersection(Vec<Type>),
     Union(Vec<Type>),
-    ExpressionChoice(Box<Type>),
+    ExpressionChoice {
+        expressions: Box<Type>,
+        literals: Box<Type>,
+    },
     Array(Box<Type>),
     Object(Vec<Field>, Option<Box<Type>>),
 }
@@ -652,44 +656,46 @@ impl Type {
             .and_then(Value::as_array)
         {
             let kinds = scope.kinds();
-            let choices = union
-                .iter()
-                .map(|s| (s, Constraints::new(&[s])))
-                .filter(|(_, branch)| {
-                    branch.kinds() & kinds != 0 || (scope.nullable && branch.nullable)
-                })
-                .map(|(s, mut branch)| {
-                    if s["type"] == "null" {
-                        return Ok(Self::Enum(vec![Value::Null]));
-                    }
-                    branch.inherited = scope.inherited;
-                    branch.layers.extend_from_slice(&scope.layers);
-                    // Preserve constraints shared by the other union groups
-                    // without materializing combinations of alternatives.
-                    branch
-                        .alternatives
-                        .extend(scope.alternatives.iter().cloned());
-                    branch.nullable &= scope.nullable;
-                    Self::parse(s, &branch)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if choices.is_empty() {
+            let mut expressions = Vec::new();
+            let mut literals = Vec::new();
+            let dynamic = scope.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue));
+            for (s, mut branch) in
+                union
+                    .iter()
+                    .map(|s| (s, Constraints::new(&[s])))
+                    .filter(|(_, branch)| {
+                        branch.kinds() & kinds != 0 || (scope.nullable && branch.nullable)
+                    })
+            {
+                if s["type"] == "null" {
+                    literals.push(Self::Enum(vec![Value::Null]));
+                    continue;
+                }
+                branch.inherited = scope.inherited;
+                branch.layers.extend_from_slice(&scope.layers);
+                // Preserve constraints shared by the other union groups
+                // without materializing combinations of alternatives.
+                branch
+                    .alternatives
+                    .extend(scope.alternatives.iter().cloned());
+                branch.nullable &= scope.nullable;
+                let ty = Self::parse(s, &branch)?;
+                if dynamic && branch.expression(OBJECT).is_some() {
+                    expressions.push(ty);
+                } else {
+                    literals.push(ty);
+                }
+            }
+            if !expressions.is_empty() {
+                return Ok(Self::ExpressionChoice {
+                    expressions: Box::new(Self::Union(expressions)),
+                    literals: Box::new(Self::Union(literals)),
+                });
+            }
+            if literals.is_empty() {
                 bail!("no applicable union branches");
             }
-            let choice = Self::Union(choices);
-            // A structural union can otherwise mix the discriminator of
-            // one expression with fields from another branch.
-            if scope.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue))
-                && union.iter().any(|s| {
-                    Constraints::new(&[s])
-                        .required_masks(["@path", "@call"], None)
-                        .iter()
-                        .any(|&m| m != 0)
-                })
-            {
-                return Ok(Self::ExpressionChoice(Box::new(choice)));
-            }
-            return Ok(choice);
+            return Ok(Self::Union(literals));
         }
         if let Some(values) = schema["enum"].as_array() {
             // A nullable child may still have a separate enum: [null] branch.
@@ -800,7 +806,13 @@ impl Type {
                     fields.push(Field {
                         name: sdk_key(name),
                         required: true,
-                        kind: (call && name == "args").then(|| Self::Object(Vec::new(), None)),
+                        kind: match name {
+                            "args" if call => Some(Self::Object(Vec::new(), None)),
+                            "@path" | "@call" if sdk_key(name) != name => {
+                                Some(Self::Named(["string", "str", "String"]))
+                            }
+                            _ => None,
+                        },
                     });
                 }
                 let extra = schema

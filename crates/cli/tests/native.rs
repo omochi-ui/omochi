@@ -942,10 +942,15 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
                     "b" => Some(json!({"label":"Tea"})),
                     _ => None,
                 },
+                selection: match key {
+                    "a" => Some(json!({"path":"/name"})),
+                    "b" => Some(json!(["abc"])),
+                    _ => None,
+                },
                 lookup: (key == "a").then(|| json!({"call":"now","args":{}})),
-                details: (key == "c").then(|| json!({"label":"Tea","title":"One"})),
+                details: (key == "c").then(|| json!({"label":"Tea","path":"/url","title":"One"})),
                 layout: (key == "c")
-                    .then(|| json!({"single":targets,"nested":targets,"shared":targets})),
+                    .then(|| json!({"filtered":targets,"single":targets,"nested":targets,"shared":targets})),
                 summary: (key == "a")
                     .then(|| json!({"call":"getName","args":{},"returnType":"string"})),
                 targets,
