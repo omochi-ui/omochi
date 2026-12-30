@@ -363,6 +363,70 @@ def _nested_gaps(
         anchor = row
 
 
+def _owner_matcher(
+    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
+) -> tuple[Callable[[str], tuple[int, ...]], Callable[[_Chain], bool]]:
+    # Each render or sync has its own projection. Endpoints in the same
+    # collection share a sorted prefix of surviving sparse positions.
+    cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
+
+    def map_depths(path: str) -> tuple[int, ...]:
+        return tuple(
+            sorted(
+                p.count("/") for p in (_ancestors(path) | {path}) & inputs.collections
+            )
+        )
+
+    def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
+        if position := _array_row(row):
+            parent, end = position
+            prior = _lookup(before, parent)
+            current = _lookup(after, parent)
+            start = len(prior) if isinstance(prior, (list, tuple)) else 0
+            if (
+                end >= start
+                and isinstance(current, (list, tuple))
+                and (isinstance(prior, (list, tuple)) or prior in (..., None))
+            ):
+                # One missing row represents the unobserved remainder.
+                stop = max(start, min(end, len(current)))
+                key = (parent, maps)
+                cursor, rows = cache.get(key, (start, []))
+                if cursor <= stop:
+                    for index in range(cursor, stop + 1):
+                        if inputs.same_record(f"{parent}/{index}", before, after, maps):
+                            rows.append(index)
+                    cache[key] = (stop + 1, rows)
+                for index in rows:
+                    if index > stop:
+                        break
+                    yield f"{parent}/{index}"
+                return
+        if inputs.same_record(row, before, after, maps):
+            yield row
+
+    def same_owners(chain: _Chain) -> bool:
+        if all(inputs.same_record(o.row, before, after) for o in chain):
+            return True
+        bases = [""]
+        for i, owner in enumerate(chain):
+            maps = map_depths(owner.row)
+            suffix = owner.row[len(owner.base) :] if owner.relative else owner.row
+            rows = (
+                row
+                for base in (bases if owner.relative else [""])
+                for row in surviving(base + suffix, maps)
+            )
+            if i + 1 == len(chain):
+                return any(rows)
+            bases = list(rows)
+            if not bases:
+                return False
+        return True
+
+    return map_depths, same_owners
+
+
 def _protect_inputs(
     previous: SurfaceSnapshot,
     components: dict[str, dict[str, Any]],
@@ -483,48 +547,7 @@ def _protect_inputs(
             )
         )
 
-    def map_depths(path: str) -> tuple[int, ...]:
-        return tuple(
-            sorted(
-                p.count("/") for p in (_ancestors(path) | {path}) & inputs.collections
-            )
-        )
-
-    def candidates_for(row: str) -> Iterator[str]:
-        if position := _array_row(row):
-            parent, end = position
-            prior = _lookup(previous.data, parent)
-            current = _lookup(data, parent)
-            if isinstance(current, (list, tuple)) and (
-                isinstance(prior, (list, tuple)) or prior in (..., None)
-            ):
-                start = min(end, len(prior) if isinstance(prior, (list, tuple)) else 0)
-                # One missing row represents the unobserved remainder.
-                stop = max(start, min(end, len(current)))
-                for index in range(start, stop + 1):
-                    yield f"{parent}/{index}"
-                return
-        yield row
-
-    def same_owners(chain: _Chain) -> bool:
-        if all(inputs.same_record(o.row, previous.data, data) for o in chain):
-            return True
-        # An absolute input can come from any row mounted by a sparse write.
-        # Resolve relative owners under the surviving parent positions only.
-        bases = [""]
-        for owner in chain:
-            maps = map_depths(owner.row)
-            suffix = owner.row[len(owner.base) :] if owner.relative else owner.row
-            rows = [
-                row
-                for base in (bases if owner.relative else [""])
-                for row in candidates_for(base + suffix)
-                if inputs.same_record(row, previous.data, data, maps)
-            ]
-            if not rows:
-                return False
-            bases = rows
-        return True
+    map_depths, same_owners = _owner_matcher(inputs, previous.data, data)
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -612,15 +635,19 @@ def _protect_inputs(
             rows = _lookup(data, parent)
             if not isinstance(rows, (list, tuple)):
                 return set()
-            # A read outside the inner list cannot confirm its vacancies
-            # when even the endpoint field was not supplied.
-            acknowledged = parent in read_parents or (
-                read and hi <= len(rows) and _lookup(rows[hi - 1], rest) is not ...
+            # Within this list only the addressed fields count. For an outer
+            # read, a completed sparse write must supply the endpoint field.
+            supplied = (
+                read
+                and parent not in read_parents
+                and hi <= len(rows)
+                and _lookup(rows[hi - 1], rest) is not ...
             )
             return {
                 i
                 for i in range(lo, min(hi, len(rows)))
-                if not acknowledged or rows[i] is not None
+                if rows[i] is not None
+                or not (supplied or _submits_path(reads, f"{parent}/{i}{rest}"))
             }
 
         for suffix, ends in fields.items():
@@ -929,10 +956,6 @@ class Reconciler:
                                 del paths[path]
                             else:
                                 paths.remove(path)
-                history.prune_owners(
-                    lambda chain: any(
-                        not history.same_record(o.row, surface.data, data)
-                        for o in chain
-                    )
-                )
+                _, same_owners = _owner_matcher(history, surface.data, data)
+                history.prune_owners(lambda chain: not same_owners(chain))
             surface.data = deepcopy(data)

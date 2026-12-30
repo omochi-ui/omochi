@@ -315,11 +315,8 @@ impl Reconciler {
                         same(key)
                     }
                 });
-                inputs.prune_owners(|chain, collections| {
-                    chain
-                        .iter()
-                        .any(|owner| !same_record(collections, &owner.row, &surface.data, &data))
-                });
+                let same_owners = owner_matcher(&surface.data, &data);
+                inputs.prune_owners(|chain, collections| !same_owners(collections, chain));
             }
             surface.data = data;
         }
@@ -448,6 +445,80 @@ fn nested_gaps(
         }
         *rows = nested;
         anchor = offset;
+    }
+}
+
+// One projection shares the sorted prefix of surviving positions across
+// endpoints of the same collection and map layout.
+fn owner_matcher<'a>(
+    before: &'a Value,
+    after: &'a Value,
+) -> impl Fn(&BTreeSet<String>, &[Owner]) -> bool + 'a {
+    let cache = std::cell::RefCell::new(BTreeMap::new());
+    move |collections, chain| {
+        if chain
+            .iter()
+            .all(|owner| same_record(collections, &owner.row, before, after))
+        {
+            return true;
+        }
+        let mut cache = cache.borrow_mut();
+        let mut bases = vec![String::new()];
+        for (i, owner) in chain.iter().enumerate() {
+            let mut rows = Vec::new();
+            let maps = map_depths(collections, &owner.row);
+            let suffix = if owner.relative {
+                &owner.row[owner.base.len()..]
+            } else {
+                bases = vec![String::new()];
+                &owner.row
+            };
+            let last = i + 1 == chain.len();
+            for base in &bases {
+                let row = format!("{base}{suffix}");
+                if let Some((parent, end)) = array_row(&row)
+                    && let Some(current) = after.pointer(parent).and_then(Value::as_array)
+                    && let prior = before.pointer(parent)
+                    && matches!(prior, Some(Value::Array(_) | Value::Null) | None)
+                    && let start = prior.and_then(Value::as_array).map_or(0, Vec::len)
+                    && end >= start
+                {
+                    // One missing row represents the unobserved remainder.
+                    let stop = start.max(end.min(current.len()));
+                    let (cursor, survivors) = cache
+                        .entry((parent.to_owned(), maps.clone()))
+                        .or_insert_with(|| (start, Vec::new()));
+                    while *cursor <= stop {
+                        if same_record_with_maps(
+                            collections,
+                            &format!("{parent}/{cursor}"),
+                            before,
+                            after,
+                            &maps,
+                        ) {
+                            survivors.push(*cursor);
+                        }
+                        *cursor += 1;
+                    }
+                    for &index in survivors.iter().take_while(|&&index| index <= stop) {
+                        if last {
+                            return true;
+                        }
+                        rows.push(format!("{parent}/{index}"));
+                    }
+                } else if same_record_with_maps(collections, &row, before, after, &maps) {
+                    if last {
+                        return true;
+                    }
+                    rows.push(row);
+                }
+            }
+            if rows.is_empty() {
+                return false;
+            }
+            bases = rows;
+        }
+        true
     }
 }
 
@@ -617,52 +688,7 @@ fn protect_inputs(
                 })
         })
     };
-    // Resolve relative owners under the surviving parent positions only.
-    let same_owners = |collections: &BTreeSet<String>, chain: &[Owner]| {
-        if chain
-            .iter()
-            .all(|owner| same_record(collections, &owner.row, before, after))
-        {
-            return true;
-        }
-        let mut bases = vec![String::new()];
-        for owner in chain {
-            let mut rows = Vec::new();
-            let maps = map_depths(collections, &owner.row);
-            let suffix = if owner.relative {
-                &owner.row[owner.base.len()..]
-            } else {
-                bases = vec![String::new()];
-                &owner.row
-            };
-            for base in &bases {
-                let row = format!("{base}{suffix}");
-                let mut keep = |candidate: String| {
-                    if same_record_with_maps(collections, &candidate, before, after, &maps) {
-                        rows.push(candidate);
-                    }
-                };
-                if let Some((parent, end)) = array_row(&row)
-                    && let Some(current) = after.pointer(parent).and_then(Value::as_array)
-                    && let prior = before.pointer(parent)
-                    && matches!(prior, Some(Value::Array(_) | Value::Null) | None)
-                {
-                    let start = end.min(prior.and_then(Value::as_array).map_or(0, Vec::len));
-                    // One missing row represents the unobserved remainder.
-                    for index in start..=start.max(end.min(current.len())) {
-                        keep(format!("{parent}/{index}"));
-                    }
-                } else {
-                    keep(row);
-                }
-            }
-            if rows.is_empty() {
-                return false;
-            }
-            bases = rows;
-        }
-        true
-    };
+    let same_owners = owner_matcher(before, after);
 
     enum Exposure {
         Visible,
@@ -793,11 +819,16 @@ fn protect_inputs(
                 .pointer(parent)
                 .and_then(Value::as_array)
                 .map_or(&[][..], Vec::as_slice);
-            // An outer read cannot confirm vacancies under an unconfirmed endpoint.
-            let acknowledged = read_parents.contains(parent)
-                || (read && rows.get(hi - 1).and_then(|row| row.pointer(rest)).is_some());
+            // Within this list only the addressed fields count. For an outer
+            // read, a completed sparse write must supply the endpoint field.
+            let supplied = read
+                && !read_parents.contains(parent)
+                && rows.get(hi - 1).and_then(|row| row.pointer(rest)).is_some();
             (lo..hi.min(rows.len()))
-                .filter(|&i| !acknowledged || !rows[i].is_null())
+                .filter(|&i| {
+                    !rows[i].is_null()
+                        || !(supplied || submits_path(&reads, &format!("{parent}/{i}{rest}")))
+                })
                 .collect()
         };
         for (suffix, ends) in fields {

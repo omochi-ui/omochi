@@ -2393,11 +2393,18 @@ void main() {
     });
   }
 
-  for (final change in ['none', 'default', 'parent', 'before retract']) {
+  for (final change in [
+    'none',
+    'default',
+    'parent',
+    'before retract',
+    'absent',
+    'added null',
+  ]) {
     testWidgets('review unsent edits after reconnect with change=$change', (
       tester,
     ) async {
-      final changed = change != 'none';
+      final changed = change != 'none' && change != 'absent';
       final client = TestClient();
       final hub = session(client);
       await tester.pumpWidget(
@@ -2440,7 +2447,12 @@ void main() {
               },
               {'id': 'label', 'component': 'Text', 'text': 'Run'},
             ],
-            data: {'note': initial},
+            data: {
+              'id': 'stable',
+              if (change == 'added null' && scope.renderId == 'new')
+                'note': null,
+              if (change != 'absent' && change != 'added null') 'note': initial,
+            },
           ),
         );
       }
@@ -2471,7 +2483,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Reconnecting'), findsOneWidget);
       final fresh = TestScope('new');
-      final initial = change == 'default' ? 'Changed' : 'Original';
+      final initial = change == 'default'
+          ? 'Changed'
+          : change == 'added null'
+          ? ''
+          : 'Original';
       show(fresh, initial);
       await tester.pumpAndSettle();
       expect(find.text('Run'), findsNothing);
@@ -2953,13 +2969,18 @@ void _ownershipTests() {
     'choice',
     'nested choice',
     'rollback',
+    'ancestor rollback',
+    'temporary id',
     'vacant',
     'detached',
   ]) {
     final row = change != 'field';
     final nested = change == 'nested choice';
     final vacant = change == 'vacant';
-    final rollback = vacant || change == 'rollback';
+    final ancestor = change == 'ancestor rollback';
+    final temporary = change == 'temporary id';
+    final rollback = vacant || change == 'rollback' || ancestor;
+    final withId = ancestor || temporary;
     final choice = nested || change == 'choice';
     testWidgets(
       'a hidden constraint applies until the owner changes ($change)',
@@ -2969,7 +2990,7 @@ void _ownershipTests() {
         component('root')['children'] = [
           'field',
           if (row) 'inner' else 'limit',
-          if (rollback) 'orders',
+          if (rollback || temporary) 'orders',
           'save',
           'cancel',
         ];
@@ -2987,8 +3008,17 @@ void _ownershipTests() {
             ],
           });
         }
-        if (rollback) {
-          data['options'] = [vacant ? null : 'Red'];
+        if (rollback || temporary) {
+          if (withId) {
+            data['group'] = {
+              'id': 'A',
+              'options': [
+                {'id': 'item'},
+              ],
+            };
+          } else {
+            data['options'] = [vacant ? null : 'Red'];
+          }
           components.addAll([
             {
               'id': 'orders',
@@ -2999,7 +3029,15 @@ void _ownershipTests() {
               'id': 'option',
               'component': 'TextField',
               'label': 'Color',
-              'value': {'@path': vacant ? '/options/0/name' : '/options/0'},
+              'value': {
+                '@path': ancestor
+                    ? '/group/id'
+                    : temporary
+                    ? '/group/options/0/id'
+                    : vacant
+                    ? '/options/0/name'
+                    : '/options/0',
+              },
             },
           ]);
         }
@@ -3015,7 +3053,11 @@ void _ownershipTests() {
         if (row) {
           component('inner')['children'] = {
             'componentId': nested ? 'inside' : 'limit',
-            'path': rollback ? '/options' : '/orders',
+            'path': withId
+                ? '/group/options'
+                : rollback
+                ? '/options'
+                : '/orders',
           };
         }
         await mount(tester);
@@ -3031,13 +3073,19 @@ void _ownershipTests() {
             'field',
             if (choice) 'choice',
             if (change == 'detached') 'layer0',
+            if (temporary) 'orders',
             'save',
             'cancel',
           ],
         });
         if (nested) replace({...component('inner'), 'children': <String>[]});
         await onlyCancel(tester);
-        if (choice) {
+        if (temporary) {
+          await edit(tester, value: 'Blue');
+          await edit(tester, value: 'item');
+          await onlyCancel(tester);
+          update('/group/options/0/id', 'replacement');
+        } else if (choice) {
           await tester.tap(find.text('B'));
           await tester.pumpAndSettle();
           expect(hub.contextForSurface(counterId).dataModel.get('/orders'), [
@@ -3055,8 +3103,15 @@ void _ownershipTests() {
           update('/orders/0/id', 'B');
           if (rollback) {
             expect(
-              hub.contextForSurface(counterId).dataModel.get('/options/0'),
-              vacant ? null : 'Red',
+              hub
+                  .contextForSurface(counterId)
+                  .dataModel
+                  .get(ancestor ? '/group/id' : '/options/0'),
+              ancestor
+                  ? 'A'
+                  : vacant
+                  ? null
+                  : 'Red',
             );
           }
         } else if (row) {

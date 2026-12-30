@@ -55,10 +55,6 @@ Set<String> _invalidatedRows(
             !sameValue(live.get(row), next.get(row))) {
           invalidated.add(row);
         }
-      } else if (removed.contains('$row/id') &&
-          isRecordPath(row, const [], bindings.collections) &&
-          recordId(live.get('$row/id')) != recordId(next.get('$row/id'))) {
-        invalidated.add(row);
       }
     }
     return invalidated;
@@ -83,6 +79,7 @@ String? _editorPath(String type, String base, Map props) =>
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
   final templates = <TemplateScope>{};
+  final _identities = <_Editor, Map<String, Object?>>{};
   late final collections = {for (final scope in templates) scope.collection};
 
   // A hidden editor can constrain an edit made outside its owning row.
@@ -107,12 +104,29 @@ class _Bindings {
   // constraints from earlier projections only while the edit survives.
   void install(
     core.SurfaceModel surface,
-    Iterable<String> edits, {
+    DraftState? state, {
     String? edited,
     Set<String> invalidated = const {},
   }) {
     final model = surface.dataModel;
     final previous = _bindings[model];
+    final pending = state?.changes.keys.toSet() ?? <String>{};
+    if (state != null && pending.isNotEmpty) {
+      for (final group in editors.values) {
+        for (final editor in group) {
+          if (editor.base == '/') continue;
+          final rows = [
+            canonicalPointer(editor.base),
+            ..._ownerRows(editor.scope),
+          ];
+          final ids = {
+            for (final id in state.localRecordIds(model, rows, collections))
+              id: recordId(model.get(id)),
+          };
+          if (ids.isNotEmpty) _identities[editor] = ids;
+        }
+      }
+    }
     if (previous != null) {
       bool live(String base) =>
           base == '/' ||
@@ -140,7 +154,6 @@ class _Bindings {
         return true;
       }
 
-      final pending = edits.toSet();
       if (edited != null) pending.remove(edited);
       final ancestors = <String>{};
       for (var path in pending) {
@@ -154,6 +167,12 @@ class _Bindings {
       for (final entry in previous.editors.entries) {
         if (!touches(entry.key)) continue;
         for (final editor in entry.value) {
+          if (editors[entry.key]?.contains(editor) ?? false) continue;
+          final ids = previous._identities[editor];
+          if (ids != null &&
+              ids.entries.any((id) => recordId(model.get(id.key)) != id.value)) {
+            continue;
+          }
           final field = surface.componentsModel.get(editor.component);
           if (field != null &&
               live(editor.base) &&
@@ -161,6 +180,7 @@ class _Bindings {
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
+            if (ids != null) _identities[editor] = ids;
           }
         }
       }
@@ -200,6 +220,14 @@ DraftBinding draftBinding(
   collections ??= _bindings[model]?.collections ?? const {};
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
+  // A missing optional field is stable only inside an existing object.
+  // An absent row, a gap in a list or a missing parent has no such owner.
+  if (!present &&
+      snapshots != null &&
+      (path.isEmpty ||
+          model.get(path.substring(0, path.lastIndexOf('/'))) is! Map)) {
+    return (rows: null, present: false);
+  }
   var size = 0;
   final id = recordId(model.get('/id'));
   if (id != null && isRecordPath('', owners, collections)) {
@@ -301,7 +329,7 @@ class FormDrafts {
     final bindings = _index(surface, components: components, data: data);
     return (accepted) => bindings.install(
       accepted,
-      _active[id]?.state.changes.keys ?? const [],
+      _active[id]?.state,
       invalidated: invalidated,
     );
   }
@@ -313,11 +341,7 @@ class FormDrafts {
     core.SurfaceModel surface,
     Set<String> invalidated,
   ) {
-    _Bindings().install(
-      surface,
-      _active[id]?.state.changes.keys ?? const [],
-      invalidated: invalidated,
-    );
+    _Bindings().install(surface, _active[id]?.state, invalidated: invalidated);
   }
 
   // A detached resolver continues to receive updates for the same form.
@@ -417,7 +441,7 @@ class FormDrafts {
       _accept(id, active, plan.state);
       bindings.install(
         surface,
-        plan.state.changes.keys,
+        plan.state,
         edited: canonicalPointer(path),
         invalidated: invalidated,
       );
@@ -535,7 +559,6 @@ class FormDrafts {
           : v is String || v is num || v is bool;
       final safe =
           source.eligible &&
-          binding.present &&
           binding.rows != null &&
           path.isNotEmpty &&
           (original == null || supported(original)) &&
@@ -588,7 +611,7 @@ class FormDrafts {
       );
       if (component == null ||
           _target(binding, change.source.base) != entry.key ||
-          !current.present ||
+          current.present != edit.binding.present ||
           !sameDraftRows(current.rows, edit.binding.rows) ||
           !sameValue(surface.dataModel.get(entry.key), edit.original)) {
         continue;
@@ -760,7 +783,7 @@ class FormDrafts {
       core.batch(() {
         model.set('/', plan.data);
         _active[id] = _LiveForm(_pending[id]!.form, plan.state);
-        bindings.install(surface, plan.state.changes.keys);
+        bindings.install(surface, plan.state);
         advanceDraftVersion(model);
       });
     }

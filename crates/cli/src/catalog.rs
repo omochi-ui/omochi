@@ -716,10 +716,22 @@ impl Type {
                         .join(" & "),
                 }
             }
-            Self::ExpressionChoice(choice) if lang == Ts => {
-                format!("ExpressionChoice<{}>", choice.render(lang))
+            Self::ExpressionChoice {
+                expressions,
+                literals,
+            } => {
+                if lang == Rs {
+                    return "Value".into();
+                }
+                let e = expressions.render(lang);
+                let l = literals.render(lang);
+                match (lang, l.is_empty()) {
+                    (Ts, true) => format!("ExpressionChoice<{e}>"),
+                    (Ts, false) => format!("ExpressionChoice<{e}, {l}>"),
+                    (_, true) => e,
+                    _ => format!("{e} | {l}"),
+                }
             }
-            Self::ExpressionChoice(choice) => choice.render(lang),
             Self::Union(branches) if lang != Rs => branches
                 .iter()
                 .map(|item| item.render(lang))
@@ -1148,6 +1160,7 @@ fn select_conversions<'a>(
         && candidates
             .iter()
             .any(|(kind, _, _)| *kind == analysis::OBJECT);
+    let inherited = conversion_sites(layers, path)?;
     let mut selected = BTreeMap::new();
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
@@ -1165,7 +1178,10 @@ fn select_conversions<'a>(
         if split_by_container {
             // A root conversion would consume both shapes before the SDK
             // visits their fields.
-            for site in conversion_sites(added, path)?.keys() {
+            for (site, role) in &sites {
+                if inherited.get(site) == Some(role) {
+                    continue;
+                }
                 let suffix = &site[path.len()..];
                 if suffix.is_empty() || suffix.starts_with(".*") != array {
                     bail!("{path}: ambiguous {keyword} wire roles");
@@ -1487,10 +1503,11 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             let choice = if typescript_symbols.contains("ExpressionChoice") {
                 // A structural union otherwise accepts a mixture of a path
                 // and a call. Literal alternatives can still share fields.
-                r#"type ChoiceKeys<T> = T extends object ? string extends keyof T ? never : keyof T : never
-type ReservedKeys<T, Keys> = T extends { path: unknown } | { call: unknown } ? Keys : Extract<Keys, 'path' | 'call'>
-type ExpressionChoice<T, Keys extends PropertyKey = ChoiceKeys<T>> =
-  T extends object ? T & { [K in Exclude<ReservedKeys<T, Keys>, keyof T>]?: never } : T
+                r#"type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
+type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
+  T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
+type ExpressionChoice<E, L = never> =
+  ExcludeFields<E, ChoiceKeys<E | L>> | ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
 "#
             } else {
@@ -1938,7 +1955,7 @@ mod tests {
             ),
             (
                 json!({"allOf":[common_ref("Action"),{"type":"object","properties":{"functionCall":{"type":"object","required":["@call"]}}}]}),
-                r#""call": unknown"#,
+                r#""call": string"#,
             ),
             (
                 json!({"anyOf":[binding,{"allOf":[{"type":"string"}]}],"properties":{"@path":{"enum":["/a"]}},"required":["@path"]}),

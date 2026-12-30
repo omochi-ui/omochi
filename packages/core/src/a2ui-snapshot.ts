@@ -437,7 +437,7 @@ function pruneIncompatibleProviders(
   exclusive: Set<string>[],
   excludedBy: MergeBindings['excludedBy'],
 ) {
-  if (!required.some((group) => group.size === 2)) return true;
+  if (!required.some((group) => group.size >= 2)) return true;
   const edges: number[][] = [];
   const ids = new Map<string, number>();
   function variable() {
@@ -496,35 +496,69 @@ function pruneIncompatibleProviders(
       for (const next of edges[node ^ 1]!) stack.push(next ^ 1);
     }
   }
-  // In a larger required group, a candidate is impossible if choosing it
-  // implies its own negation. Drop it before checking mount exclusions.
-  const impossible = new Map<number, boolean>();
-  function excluded(start: number) {
-    const known = impossible.get(start);
-    if (known !== undefined) return known;
-    const stack = [start];
-    seen.clear();
-    while (stack.length) {
-      const node = stack.pop()!;
-      if (node === (start ^ 1)) {
-        impossible.set(start, true);
-        return true;
-      }
-      if (seen.has(node)) continue;
-      seen.add(node);
-      for (const next of edges[node]!) stack.push(next);
-    }
-    impossible.set(start, false);
-    return false;
-  }
+  // Force one provider per larger group on top of the binary solution.
+  // Split independent components so conflicts cannot replay unrelated choices.
+  const owner = new Map<number, number[][]>();
+  const partitions = new Set<number[][]>();
   for (const group of required) {
     if (group.size < 3) continue;
-    for (const path of group) {
-      if (excluded(ids.get(path)!)) group.delete(path);
-      else if (!excludedBy.has(path)) break;
+    const paths = Array.from(group, (path) => ids.get(path)!);
+    const root = paths[0]!;
+    const choices = owner.get(root) ?? [];
+    const stack = [root];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (owner.has(node)) continue;
+      owner.set(node, choices);
+      for (const next of edges[node]!) stack.push(next);
+      stack.push(node ^ 1);
+    }
+    choices.push(paths);
+    partitions.add(choices);
+  }
+  for (const choices of partitions)
+    if (!canSupply(edges, choices)) return false;
+  if (excludedBy.size) {
+    const viable = new Map<number, boolean>();
+    for (const group of required) {
+      if (group.size < 2) continue;
+      for (const path of group) {
+        const start = ids.get(path)!;
+        if (!viable.has(start))
+          viable.set(start, canSupply(edges, owner.get(start) ?? [], start));
+        if (!viable.get(start)) group.delete(path);
+        else if (!excludedBy.has(path)) break;
+      }
     }
   }
   return true;
+}
+
+function canSupply(edges: number[][], choices: number[][], start?: number) {
+  // Each alternative remembers where to roll back its implications.
+  const selected = new Set<number>();
+  const trail: number[] = [];
+  const pending: [number, number, number | undefined][] = [[0, 0, start]];
+  search: while (pending.length) {
+    const [index, checkpoint, provider] = pending.pop()!;
+    while (trail.length > checkpoint) selected.delete(trail.pop()!);
+    const stack = provider === undefined ? [] : [provider];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (selected.has(node ^ 1)) continue search;
+      if (selected.has(node)) continue;
+      selected.add(node);
+      trail.push(node);
+      for (const next of edges[node]!) stack.push(next);
+    }
+    let i = index;
+    while (i < choices.length && choices[i]!.some((id) => selected.has(id)))
+      i++;
+    if (i === choices.length) return true;
+    for (const id of choices[i]!)
+      if (!selected.has(id ^ 1)) pending.push([i + 1, trail.length, id]);
+  }
+  return false;
 }
 
 export function isNonConditionCall(

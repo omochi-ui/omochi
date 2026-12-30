@@ -28,6 +28,7 @@ import {
   emptyRange,
 } from './clock.js';
 import { draftsFor, inputPath, pointer, type DraftOwner } from './drafts.js';
+import { innerView } from './templates.js';
 import { ScopedImage } from './image_view.js';
 import { ScopedMarkdown } from './markdown.js';
 import { type BrowserImageScope } from './images.js';
@@ -52,14 +53,30 @@ function restoreClock(
 // Lit resolves the display props independently of React. Adapt the same
 // snapshot for controls in BasicView and elements hosted by upstream Lit
 // (including Button and Tabs). Never change the input setter or model.
+function displayName(value: object) {
+  const label =
+    'innerLabel' in value
+      ? value.innerLabel
+      : 'label' in value
+        ? value.label
+        : undefined;
+  const description =
+    'innerDescription' in value
+      ? value.innerDescription
+      : 'description' in value
+        ? value.description
+        : undefined;
+  return {
+    ...(label !== undefined && { label: displayText(label) }),
+    ...(description !== undefined && { description: displayText(description) }),
+  };
+}
+
 function displayLabels(value: unknown) {
   if (!value || typeof value !== 'object') return value;
   return {
     ...value,
-    ...('label' in value && { label: displayText(value.label) }),
-    ...('description' in value && {
-      description: displayText(value.description),
-    }),
+    ...displayName(value),
     ...('title' in value && { title: displayText(value.title) }),
   };
 }
@@ -500,18 +517,16 @@ export function createV1Catalog(policy: ImagePolicy) {
   views.set(
     'Image',
     createComponentImplementation(v1.A2uiImage, ({ props, context }) => {
+      const aria = accessible(props.accessibility);
       const images = useContext(ResourceContext);
       if (typeof props.url !== 'string' || !props.url) return null;
       if (policy !== 'native' || images.scopedImages || images.imageScope)
         return (
           <ScopedImage
             scope={images.imageScope}
-            aria={accessible(props.accessibility)}
+            aria={aria}
             uri={props.url}
-            description={
-              displayText(props.accessibility?.label) ||
-              displayText(props.description)
-            }
+            description={aria['aria-label'] || displayText(props.description)}
             style={imageStyle(props)}
           />
         );
@@ -522,11 +537,8 @@ export function createV1Catalog(policy: ImagePolicy) {
             props.url.startsWith('omochi:') ||
             props.accessibility ? (
               <img
-                {...accessible(props.accessibility)}
-                alt={
-                  displayText(props.accessibility?.label) ||
-                  displayText(props.description)
-                }
+                {...aria}
+                alt={aria['aria-label'] || displayText(props.description)}
                 src={src || undefined}
                 style={imageStyle(props)}
               />
@@ -702,7 +714,8 @@ export function createV1Catalog(policy: ImagePolicy) {
       api.name,
       createComponentImplementation(
         api,
-        ({ props, context, buildChild, accessibilityRef }) => {
+        // The group owns its name. React's host only applies hidden/live.
+        ({ props, context, buildChild }) => {
           const extensions = useSignalValue(
             context.componentModel.metadataSignal,
           )?.extensions;
@@ -731,18 +744,6 @@ export function createV1Catalog(policy: ImagePolicy) {
           return createElement(
             tag,
             {
-              ref: (node: HTMLElement | null) => {
-                // Keep the group as the sole target. The host ref forwards raw
-                // bindings via String(), so restore the rendered text last.
-                accessibilityRef?.(node);
-                if (!node) return;
-                for (const key of ['aria-label', 'aria-description'] as const) {
-                  const text = aria[key];
-                  if (text === undefined) node.removeAttribute(key);
-                  else if (node.getAttribute(key) !== text)
-                    node.setAttribute(key, text);
-                }
-              },
               role:
                 tag !== 'div'
                   ? undefined
@@ -834,6 +835,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           </span>
         );
       const description = displayText(props.description);
+      const aria = accessible(props.accessibility);
       return (
         <NativeResource uri={props.url}>
           {(src) => (
@@ -841,12 +843,8 @@ export function createV1Catalog(policy: ImagePolicy) {
               <audio
                 style={{ maxWidth: '100%' }}
                 controls
-                {...accessible(props.accessibility)}
-                aria-label={
-                  displayText(props.accessibility?.label) ||
-                  description ||
-                  undefined
-                }
+                {...aria}
+                aria-label={aria['aria-label'] || description || undefined}
                 src={src || undefined}
               />
               {description && <p>{description}</p>}
@@ -859,9 +857,12 @@ export function createV1Catalog(policy: ImagePolicy) {
   const result = new Catalog<ReactCatalogComponent>(
     catalog.id,
     catalog.protocolVersion,
-    [...catalog.components].map(
-      ([name, component]) => views.get(name) ?? displayElements.get(component)!,
-    ),
+    [...catalog.components].map(([name, component]) => {
+      const view = views.get(name);
+      return view
+        ? { ...view, [innerView]: true }
+        : displayElements.get(component)!;
+    }),
     [
       ...[...catalog.functions.values()]
         .filter((fn) => !modernBooleans.some((b) => b.name === fn.name))
@@ -893,9 +894,10 @@ function accessible(value?: {
   live?: 'assertive' | 'off' | 'polite';
   hidden?: boolean;
 }) {
+  const { label, description } = displayName(value ?? {});
   return {
-    'aria-label': displayText(value?.label) || undefined,
-    'aria-description': displayText(value?.description) || undefined,
+    'aria-label': label || undefined,
+    'aria-description': description || undefined,
     'aria-live': value?.live,
     'aria-hidden':
       typeof value?.hidden === 'boolean' ? value.hidden : undefined,

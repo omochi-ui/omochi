@@ -39,18 +39,56 @@ const basicLayouts = new Set<z.ZodTypeAny>([
   A2uiList.schema,
 ]);
 const layouts = new WeakSet<z.ZodTypeAny>();
+// React wraps its views in a second host. Only the semantic element inside
+// owns the name and description. Leave live/hidden on the host for inertness.
+export const innerView = Symbol('innerView');
+
+export function bindInnerLabels(
+  api: ComponentApi | undefined,
+  node: Record<string, unknown>,
+) {
+  const value = node['@accessibility'];
+  if (!api || !(innerView in api) || !value || typeof value !== 'object')
+    return node;
+  const { label, description, ...host } = value as Record<string, unknown>;
+  return {
+    ...node,
+    '@accessibility': {
+      ...host,
+      ...(label !== undefined && { innerLabel: label }),
+      ...(description !== undefined && { innerDescription: description }),
+    },
+  };
+}
+
 export function withTemplateRows<T extends ComponentApi>(
   catalog: Catalog<T>,
 ): Catalog<T> {
   if (catalog.protocolVersion !== '1.0') return catalog;
   let adapted = false;
   const components = Array.from(catalog.components.values(), (api) => {
-    if (!basicLayouts.has(api.schema)) return api;
+    const layout = basicLayouts.has(api.schema);
+    if (!layout && !(innerView in api)) return api;
     const schema = api.schema.describe(api.schema.description ?? '');
     const behavior = scrapeComponentBehavior(schema, V10_CHILD_REF_OPTIONS);
     if (behavior.type !== 'OBJECT') throw new Error('missing layout behavior');
-    behavior.shape.children = { type: 'DYNAMIC' };
-    layouts.add(schema);
+    if (layout) {
+      behavior.shape.children = { type: 'DYNAMIC' };
+      layouts.add(schema);
+    }
+    if (innerView in api) {
+      const attrs = behavior.shape['@accessibility'];
+      if (attrs?.type !== 'OBJECT')
+        throw new Error('missing accessibility behavior');
+      behavior.shape['@accessibility'] = {
+        ...attrs,
+        shape: {
+          ...attrs.shape,
+          innerLabel: { type: 'DYNAMIC' },
+          innerDescription: { type: 'DYNAMIC' },
+        },
+      };
+    }
     adapted = true;
     return { ...api, schema };
   });

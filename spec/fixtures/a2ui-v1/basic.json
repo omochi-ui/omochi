@@ -525,6 +525,8 @@
                     "condition": {
                       "call": "validRow",
                       "args": {
+                        "source": {"call":"omochiMergeObjects","args":{"objects":[{"pos":{"call":"@index","args":{"offset":1}}}]}},
+                        "empty": {"call":"omochiMergeObjects","args":{"objects":[]}},
                         "index": {
                           "call": "@index",
                           "args": {},
@@ -569,6 +571,8 @@
           "condition": {
             "@call": "validRow",
             "args": {
+              "source": {"@call":"omochiMergeObjects","args":{"objects":[{"pos":{"@call":"@index","args":{"offset":1}}}]}},
+              "empty": {"@call":"omochiMergeObjects","args":{"objects":[]}},
               "index": {
                 "@call": "@index",
                 "args": {}
@@ -590,6 +594,11 @@
       }
     },
     "invalidProps": [
+      {"label":{"call":"@index","args":{"offset":"oops"}}},
+      {"label":{"call":"@index","args":{"other":1}}},
+      {"label":{"call":"omochiMergeObjects","args":{}}},
+      {"label":{"call":"omochiMergeObjects","args":{"objects":false}}},
+      {"label":{"call":"omochiMergeObjects","args":{"objects":[{"call":"@index","args":{}}]}}},
       {
         "@checks": [
           {

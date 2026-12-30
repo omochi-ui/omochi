@@ -12,12 +12,22 @@
     },
     {
       "source": "sparseSelection", "loading": 1,
-      "before": { "profile": { "rows": [] }, "selection": "initial" },
+      "before": { "profile": { "rows": [] }, "form": {"selection": "initial"} },
       "error": "replacement would reset an input",
-      "unsafeVia": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "selection": "initial" },
-      "via": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "selection": "initial" },
-      "retry": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "selection": "initial" },
+      "unsafeVia": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form": {"selection": "initial"} },
+      "via": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "form": {"selection": "initial"} },
+      "retry": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "form": {"selection": "initial"} },
       "patches": []
+    },
+    {
+      "source": "sparseSelection", "loading": 1,
+      "before": { "profile": { "rows": [] }, "form":{"selection":"initial"} },
+      "sync": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial"} },
+      "error": "unrepresentable data patch",
+      "unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading"}},
+      "unsafe": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial","extra":null} },
+      "retry": { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial","extra":"ok"} },
+      "patches": [["/form/extra","ok"]]
     },
     {
       "source": "nestedSelection", "loading": 1,
@@ -26,6 +36,15 @@
       "unsafeVia": { "profile": { "rows": [{"id":"A"},{"items":[null,null,null,{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
       "via": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
       "retry": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"P"},{"id":"Q"},{"id":"R"},{"id":"T"}]},{"id":"C"},{"id":"D"}] }, "selection":"initial" },
+      "patches": []
+    },
+    {
+      "source": "twoGaps", "loading": 1,
+      "before": { "profile": { "rows": [] } },
+      "viaRoot": {"key":"root","component":"TextField","props":{"label":"Other","value":{"path":"/profile/rows/1/items/0/other"}}},
+      "error": "replacement would reset an input",
+      "unsafeVia": { "profile": { "rows": [{"id":"A"},{"items":[{"id":"A","other":"OK"},null,null,{"id":"T"}]},{"id":"C"},{"id":"D"}] } },
+      "retry": { "profile": { "rows": [] } },
       "patches": []
     },
     {
@@ -1504,7 +1523,7 @@
           { "key": "sku", "component": "TextField", "props": { "label": "SKU", "value": { "path": "/profile/rows/2/sku" } } },
           { "key": "list", "component": "List", "props": {},
             "slots": [{ "kind": "template", "path": "/children", "dataPath": "/profile/rows", "nodes": [
-              { "key": "selection", "component": "TextField", "props": { "label": "Selection", "value": { "path": "/selection" } } }
+              { "key": "selection", "component": "TextField", "props": { "label": "Selection", "value": { "path": "/form/selection" } } }
             ] }]
           }
         ] }]

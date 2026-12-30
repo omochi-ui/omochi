@@ -241,9 +241,24 @@ function validateCalls(
   if (!Array.isArray(value) && typeof value['@call'] === 'string') {
     if ('catalogId' in value && value.catalogId !== catalog)
       throw new DeclarationError('function catalog mismatch');
-    if (value['@call'] === '@index' && !('catalogId' in value))
+    if (value['@call'] === '@index' && !('catalogId' in value)) {
+      const args = value.args as JsonObject;
+      const offset = args.offset;
+      if (
+        Object.keys(args).some((k) => k !== 'offset') ||
+        ('offset' in args &&
+          !Number.isFinite(offset) &&
+          !(
+            offset &&
+            typeof offset === 'object' &&
+            !Array.isArray(offset) &&
+            (typeof offset['@path'] === 'string' ||
+              typeof offset['@call'] === 'string')
+          ))
+      )
+        throw new DeclarationError('invalid @index arguments');
       scope.usesIndex = true;
-    else if (!a2uiIdentifier.test(value['@call']))
+    } else if (!a2uiIdentifier.test(value['@call']))
       throw new DeclarationError('invalid function name');
     if (Object.keys(value.args ?? {}).some((key) => !a2uiIdentifier.test(key)))
       throw new DeclarationError('invalid argument name');
@@ -313,13 +328,15 @@ function validateHints(
       );
     return;
   }
-  const { call: name, args, returnType: hint } = value;
+  const { call: name, args, returnType } = value;
   if (
     role !== 'action' &&
-    (hint === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
+    (returnType === 'void' || (catalog === BASIC_V1 && name === 'openUrl'))
   )
     throw new DeclarationError('void call outside Action.functionCall');
-  if (name === 'omochiMergeObjects' && Array.isArray(args.objects)) {
+  if (name === 'omochiMergeObjects') {
+    if (!Array.isArray(args.objects))
+      throw new DeclarationError('invalid merge objects array');
     const sourceRole =
       catalog === BASIC_V1 &&
       (role === 'condition' || role === 'boolean' || role === 'source')
@@ -330,13 +347,17 @@ function validateHints(
     return;
   }
   for (const [key, item] of Object.entries(args)) {
-    const expected = catalog === BASIC_V1 ? argumentRole(name, key) : 'value';
+    const expected =
+      catalog === BASIC_V1 || name === '@index'
+        ? argumentRole(name, key)
+        : 'value';
     if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
       for (const operand of item)
         validateHints(operand, catalog, scope, 'boolean');
     } else validateHints(item, catalog, scope, expected);
   }
-  if (catalog === BASIC_V1 && basicCallKind(name)) return;
+  if (name !== '@index' && catalog === BASIC_V1 && basicCallKind(name)) return;
+  const hint = name === '@index' ? 'number' : returnType;
   const source = role === 'source' || role === 'object';
   if (
     (role === 'number' &&
