@@ -625,24 +625,8 @@ class _MergeBindings:
                         groups[j].remove(peer)
                         if j < len(self.required) and len(groups[j]) == 1:
                             pending.extend(groups[j])
-        # A required pair needs opposite choices, even without a singleton.
-        sides: dict[_Path, bool] = {}
-        for start in uses:
-            if start in sides:
-                continue
-            sides[start] = False
-            pending.append(start)
-            while pending:
-                path = pending.pop()
-                for i in uses[path]:
-                    if i >= len(self.required) or len(groups[i]) != 2:
-                        continue
-                    (peer,) = groups[i] - {path}
-                    if peer not in sides:
-                        sides[peer] = not sides[path]
-                        pending.append(peer)
-                    elif sides[peer] == sides[path]:
-                        return True
+        if not _compatible_pairs(groups, len(self.required)):
+            return True
         for candidates in self.required:
             if not candidates or (
                 candidates <= self.excluded_by.keys()
@@ -651,6 +635,67 @@ class _MergeBindings:
             ):
                 return True
         return False
+
+
+def _compatible_pairs(groups: list[set[_Path]], required: int) -> bool:
+    """Require at least one provider in each required pair, at most one in every merge."""
+    if not any(len(group) == 2 for group in groups[:required]):
+        return True
+    edges: list[list[int]] = []
+    ids: dict[_Path, int] = {}
+
+    def variable() -> int:
+        edges.extend(([], []))
+        return len(edges) - 2
+
+    def imply(a: int, b: int) -> None:
+        edges[a].append(b)
+        edges[b ^ 1].append(a ^ 1)
+
+    for i, group in enumerate(groups):
+        if len(group) < 2:
+            continue
+        for path in group:
+            if path not in ids:
+                ids[path] = variable()
+        paths = [ids[path] for path in group]
+        if i < required and len(paths) == 2:
+            imply(paths[0] ^ 1, paths[1])
+        # Use a prefix flag instead of a quadratic list of exclusions.
+        prior = paths[0]
+        for j, current in enumerate(paths[1:], 1):
+            imply(prior, current ^ 1)
+            if j + 1 < len(paths):
+                prefix = variable()
+                imply(prior, prefix)
+                imply(current, prefix)
+                prior = prefix
+    # Iterative Kosaraju. Toggling the low bit negates a node, so we can
+    # traverse the transpose using the contrapositives already in edges.
+    order: list[int] = []
+    seen: set[int] = set()
+    for start in range(len(edges)):
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node < 0:
+                order.append(~node)
+            elif node not in seen:
+                seen.add(node)
+                stack.append(~node)
+                stack.extend(edges[node])
+    components: dict[int, int] = {}
+    for start in reversed(order):
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node in components:
+                continue
+            if components.get(node ^ 1) == start:
+                return False
+            components[node] = start
+            stack.extend(n ^ 1 for n in edges[node ^ 1])
+    return True
 
 
 def _invalid_merge(
