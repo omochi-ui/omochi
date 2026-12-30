@@ -48,7 +48,7 @@ def _has_invalid_call(value: Any, catalog: str, *, action: bool = False) -> bool
             return True
         if value["call"] == "omochiMergeObjects":
             items = value["args"].get("objects")
-            if isinstance(items, list) and any(
+            if not isinstance(items, list) or any(
                 _invalid_check_hint(item, "object") for item in items
             ):
                 return True
@@ -448,7 +448,7 @@ def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
             isinstance(items, list)
             and any(_invalid_check_hint(item, "source") for item in items)
         )
-    hint = value.get("returnType")
+    hint = "number" if value["call"] == "@index" else value.get("returnType")
     if role == "object":
         return hint in ("string", "number", "array", "boolean")
     if value["call"] in _CONDITION_CALLS:

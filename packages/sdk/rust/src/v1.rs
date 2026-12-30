@@ -31,7 +31,7 @@ fn has_invalid_call(value: &Value, catalog: &str, action: bool) -> bool {
                 && (value["returnType"] == "void"
                     || (catalog == BASIC_V1 && value["call"] == "openUrl")))
                 || (value["call"] == "omochiMergeObjects"
-                    && value["args"]["objects"].as_array().is_some_and(|a| {
+                    && value["args"]["objects"].as_array().is_none_or(|a| {
                         a.iter()
                             .any(|item| invalid_check_hint(item, CheckRole::Object))
                     }))
@@ -189,6 +189,7 @@ fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
         return role == Source && invalid_check_hint(&value["valid"], Valid);
     }
     match value["call"].as_str() {
+        Some("@index") => true,
         Some("omochiMergeObjects") if role == Object => false,
         Some("omochiMergeObjects") => {
             role == Valid

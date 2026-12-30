@@ -86,7 +86,7 @@ class WireTests(unittest.TestCase):
             ("Badge", "tap.functionCall", "expression"),
             ("Badge", "tap.event.context", "fields"),
         )
-        reconciler = Reconciler(version="1.0")
+        reconciler = Reconciler({MERGE_OBJECTS_CAPABILITY}, version="1.0")
         messages = reconciler.render(declaration, sites)
         self.assertEqual(
             messages[1]["updateComponents"]["components"][0], case["expected"]

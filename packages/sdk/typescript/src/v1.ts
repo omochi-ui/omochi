@@ -59,8 +59,8 @@ function hasInvalidCall(
       return true;
     if (
       value.call === 'omochiMergeObjects' &&
-      Array.isArray(value.args.objects) &&
-      value.args.objects.some((item) => invalidCheckHint(item, 'object'))
+      (!Array.isArray(value.args.objects) ||
+        value.args.objects.some((item) => invalidCheckHint(item, 'object')))
     )
       return true;
     value = value.args;
@@ -282,7 +282,7 @@ function invalidCheckHint(
         (Array.isArray(value.args.objects) &&
           value.args.objects.some((item) => invalidCheckHint(item, 'source'))))
     );
-  const hint = value.returnType;
+  const hint = value.call === '@index' ? 'number' : value.returnType;
   if (role === 'object')
     return (
       hint === 'string' ||
