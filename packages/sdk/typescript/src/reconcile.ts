@@ -407,6 +407,87 @@ function* nestedGaps(
   }
 }
 
+function ownerMatcher(
+  inputs: InputHistory,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  // A projection shares the sorted prefix of surviving positions across
+  // endpoints of the same collection and map layout.
+  const cache = new Map<string, { cursor: number; rows: number[] }>();
+  function mapDepths(path: string) {
+    return prefixes(path).flatMap((key, depth) =>
+      inputs.collections.has(key) ? [depth] : [],
+    );
+  }
+
+  function* surviving(row: string, maps: number[]) {
+    const position = arrayRow(row);
+    if (position) {
+      const { collection, index: end } = position;
+      const prior = lookup(before, collection);
+      const current = lookup(after, collection);
+      if (
+        Array.isArray(current) &&
+        (prior == null || Array.isArray(prior)) &&
+        end >= (prior?.length ?? 0)
+      ) {
+        const start = prior?.length ?? 0;
+        const stop = Math.max(start, Math.min(end, current.length));
+        const key = JSON.stringify([collection, maps]);
+        const prefix = cache.get(key) ?? {
+          cursor: start,
+          rows: [] as number[],
+        };
+        cache.set(key, prefix);
+        // One missing row represents the unobserved remainder.
+        for (; prefix.cursor <= stop; prefix.cursor++) {
+          if (
+            sameRecord(
+              inputs,
+              collection + '/' + prefix.cursor,
+              before,
+              after,
+              maps,
+            )
+          )
+            prefix.rows.push(prefix.cursor);
+        }
+        for (const i of prefix.rows) {
+          if (i > stop) break;
+          yield collection + '/' + i;
+        }
+        return;
+      }
+    }
+    if (sameRecord(inputs, row, before, after, maps)) yield row;
+  }
+
+  function sameOwners(chain: Owner[]) {
+    if (chain.every(({ row }) => sameRecord(inputs, row, before, after)))
+      return true;
+    let bases = [''];
+    for (const [i, owner] of chain.entries()) {
+      const rows: string[] = [];
+      const maps = mapDepths(owner.row);
+      const suffix = owner.relative
+        ? owner.row.slice(owner.base.length)
+        : owner.row;
+      for (const base of owner.relative ? bases : ['']) {
+        for (const row of surviving(base + suffix, maps)) {
+          if (i + 1 === chain.length) return true;
+          rows.push(row);
+        }
+      }
+      if (!rows.length) return false;
+      bases = rows;
+    }
+    return true;
+  }
+
+  return { mapDepths, sameOwners };
+}
+
 // Expand only rows addressed by the new screen, or rows the server now
 // declares. One absent row covers the rest of a submitted sparse range.
 function protectInputs(
@@ -476,51 +557,7 @@ function protectInputs(
     );
   };
   const parents = new Set<string>();
-  function mapDepths(path: string) {
-    return prefixes(path).flatMap((key, depth) =>
-      inputs.collections.has(key) ? [depth] : [],
-    );
-  }
-
-  function* candidatesFor(row: string) {
-    const position = arrayRow(row);
-    if (position) {
-      const { collection, index: end } = position;
-      const prior = lookup(previous.data, collection);
-      const current = lookup(data, collection);
-      if (Array.isArray(current) && (prior == null || Array.isArray(prior))) {
-        const start = Math.min(end, prior?.length ?? 0);
-        // One missing row represents the unobserved remainder.
-        const stop = Math.max(start, Math.min(end, current.length));
-        for (let i = start; i <= stop; i++) yield collection + '/' + i;
-        return;
-      }
-    }
-    yield row;
-  }
-
-  function sameOwners(chain: Owner[]) {
-    if (chain.every(({ row }) => sameRecord(inputs, row, previous.data, data)))
-      return true;
-    // Resolve relative owners under the surviving parent positions only.
-    let bases = [''];
-    for (const owner of chain) {
-      const rows: string[] = [];
-      const maps = mapDepths(owner.row);
-      const suffix = owner.relative
-        ? owner.row.slice(owner.base.length)
-        : owner.row;
-      for (const base of owner.relative ? bases : ['']) {
-        for (const row of candidatesFor(base + suffix)) {
-          if (sameRecord(inputs, row, previous.data, data, maps))
-            rows.push(row);
-        }
-      }
-      if (!rows.length) return false;
-      bases = rows;
-    }
-    return true;
-  }
+  const { mapDepths, sameOwners } = ownerMatcher(inputs, previous.data, data);
 
   function protectOwners(
     path: string,
@@ -662,14 +699,19 @@ function protectInputs(
       const rows = lookup(data, parent);
       const result = new Set<number>();
       if (!Array.isArray(rows)) return result;
-      // An outer read cannot confirm vacancies under an unconfirmed endpoint.
-      const acknowledged =
-        readParents.has(parent) ||
-        (read &&
-          hi <= rows.length &&
-          lookup(arrayItem(rows, hi - 1), rest) !== undefined);
+      // Within this list only the addressed fields count. For an outer
+      // read, a completed sparse write must supply the endpoint field.
+      const supplied =
+        read &&
+        !readParents.has(parent) &&
+        hi <= rows.length &&
+        lookup(arrayItem(rows, hi - 1), rest) !== undefined;
       for (let i = lo; i < Math.min(hi, rows.length); i++)
-        if (!acknowledged || arrayItem(rows, i) !== null) result.add(i);
+        if (
+          arrayItem(rows, i) !== null ||
+          !(supplied || submitsPath(reads, parent + '/' + i + rest))
+        )
+          result.add(i);
       return result;
     }
     for (const [suffix, ends] of fields) {
@@ -1089,11 +1131,8 @@ export class Reconciler {
             )
               group.delete(path);
           }
-        pruneOwners(surface.inputs, (chain) =>
-          chain.some(
-            ({ row }) => !sameRecord(surface.inputs, row, surface.data, data),
-          ),
-        );
+        const { sameOwners } = ownerMatcher(surface.inputs, surface.data, data);
+        pruneOwners(surface.inputs, (chain) => !sameOwners(chain));
       }
       surface.data = clone(data);
     }
