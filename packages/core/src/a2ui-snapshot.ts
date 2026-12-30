@@ -418,7 +418,7 @@ function compatibleProviders(
     }
     uses.delete(path);
   }
-  if (!compatibleProvidersByImplication(required, exclusive, excludedBy))
+  if (!pruneIncompatibleProviders(required, exclusive, excludedBy))
     return false;
   return required.every((candidates) => {
     const groups: Set<string>[] = [];
@@ -434,7 +434,7 @@ function compatibleProviders(
 // A required pair needs at least one provider. Every merge (including a
 // plain object merge) needs at most one. Encode these binary constraints
 // as implications. Each node and its negation occupy adjacent indices.
-function compatibleProvidersByImplication(
+function pruneIncompatibleProviders(
   required: Set<string>[],
   exclusive: Set<string>[],
   excludedBy: MergeBindings['excludedBy'],
