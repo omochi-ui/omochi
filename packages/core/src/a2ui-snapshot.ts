@@ -422,7 +422,8 @@ function compatibleProviders(
     }
     uses.delete(path);
   }
-  if (!compatiblePairs(required, exclusive)) return false;
+  if (!compatibleProvidersByImplication(required, exclusive, excludedBy))
+    return false;
   return required.every((candidates) => {
     const groups: Set<string>[] = [];
     for (const path of candidates) {
@@ -437,7 +438,11 @@ function compatibleProviders(
 // A required pair needs at least one provider. Every merge (including a
 // plain object merge) needs at most one. Encode these binary constraints
 // as implications. Each node and its negation occupy adjacent indices.
-function compatiblePairs(required: Set<string>[], exclusive: Set<string>[]) {
+function compatibleProvidersByImplication(
+  required: Set<string>[],
+  exclusive: Set<string>[],
+  excludedBy: MergeBindings['excludedBy'],
+) {
   if (!required.some((group) => group.size === 2)) return true;
   const edges: number[][] = [];
   const ids = new Map<string, number>();
@@ -495,6 +500,34 @@ function compatiblePairs(required: Set<string>[], exclusive: Set<string>[]) {
       if (components.get(node ^ 1) === start) return false;
       components.set(node, start);
       for (const next of edges[node ^ 1]!) stack.push(next ^ 1);
+    }
+  }
+  // In a larger required group, a candidate is impossible if choosing it
+  // implies its own negation. Drop it before checking mount exclusions.
+  const impossible = new Map<number, boolean>();
+  function excluded(start: number) {
+    const known = impossible.get(start);
+    if (known !== undefined) return known;
+    const stack = [start];
+    seen.clear();
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (node === (start ^ 1)) {
+        impossible.set(start, true);
+        return true;
+      }
+      if (seen.has(node)) continue;
+      seen.add(node);
+      for (const next of edges[node]!) stack.push(next);
+    }
+    impossible.set(start, false);
+    return false;
+  }
+  for (const group of required) {
+    if (group.size < 3) continue;
+    for (const path of group) {
+      if (excluded(ids.get(path)!)) group.delete(path);
+      else if (!excludedBy.has(path)) break;
     }
   }
   return true;
