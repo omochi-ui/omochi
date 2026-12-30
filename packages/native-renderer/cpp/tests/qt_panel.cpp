@@ -89,15 +89,16 @@ static void check_daily_time_limit() {
   view.show();
   picker->setFocus();
   QApplication::processEvents();
-  auto step = [&](Qt::Key key, const char *expected) {
+  auto step = [&](Qt::Key key, const QString &expected) {
     const auto section = picker->currentSection();
     press(key);
     QApplication::processEvents();
     check(picker->currentSection() == section,
           "refresh moved the active section");
-    check(picker->dateTime().toString(Qt::ISODate) == expected &&
+    const auto wall = picker->dateTime().toString(picker->displayFormat());
+    check(wall == expected.left(wall.size()).replace('T', ' ') &&
               omochi::parse_json(panel.tree_json("main"))["props"]["value"] ==
-                  expected,
+                  expected.toStdString(),
           "date/time step changed the wrong field or lost the bound");
   };
   picker->setCurrentSection(QDateTimeEdit::MinuteSection);
@@ -108,6 +109,38 @@ static void check_daily_time_limit() {
   picker->setCurrentSection(QDateTimeEdit::HourSection);
   step(Qt::Key_Up, "2026-12-21T10:15:00Z");
   step(Qt::Key_Down, "2026-12-21T09:45:00Z");
+
+  auto range = [&](bool date, const QString &lo, const QString &hi) {
+    Json::Value message = omochi::parse_json(
+        R"({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"DateTimeInput","enableTime":true}]}})");
+    auto &field = message["updateComponents"]["components"][0];
+    field["enableDate"] = date;
+    field["value"] = field["min"] = lo.toStdString();
+    field["max"] = hi.toStdString();
+    panel.apply(message.toStyledString());
+    view.refresh();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    picker = view.findChild<QDateTimeEdit *>();
+    check(picker, "clock editor lost after update");
+    picker->setFocus();
+    QApplication::processEvents();
+  };
+  for (bool date : {false, true}) {
+    const QString prefix = date ? "2026-12-21T" : "";
+    range(date, prefix + "09:45:00Z", prefix + "10:15:00Z");
+    picker->setCurrentSection(QDateTimeEdit::HourSection);
+    step(Qt::Key_Up, prefix + "10:15:00Z");
+    picker->setTime(QTime(9, 30));
+    QApplication::processEvents();
+    check(picker->time() == QTime(10, 15) &&
+              picker->accessibleDescription().contains("outside"),
+          "direct edit outside the limit was not rejected");
+    step(Qt::Key_Down, prefix + "09:45:00Z");
+    range(date, prefix + "09:45:00.900Z", prefix + "09:45:01.500Z");
+    picker->setCurrentSection(QDateTimeEdit::SecondSection);
+    step(Qt::Key_Up, prefix + "09:45:01.500Z");
+    step(Qt::Key_Down, prefix + "09:45:00.900Z");
+  }
 }
 
 static void check_slider_steps() {
