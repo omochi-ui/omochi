@@ -68,6 +68,8 @@ struct Edit {
     // An edit made before a temporary ID change still belongs to the
     // confirmed record. Only later edits depend on the temporary ID.
     local_ids: BTreeSet<String>,
+    // A standalone editor can also write inside a template collection.
+    maps: BTreeSet<String>,
     value: Value,
 }
 
@@ -128,7 +130,9 @@ fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) ->
         let Some(row) = after.pointer(prefix).filter(|v| v.is_object()) else {
             continue;
         };
-        if (drafts.record_id(prefix) && id(row.get("id")).is_some())
+        if (drafts.record_id(prefix)
+            && !drafts.edits.values().any(|edit| edit.maps.contains(prefix))
+            && id(row.get("id")).is_some())
             || optional_equal(before.pointer(prefix), Some(row))
         {
             continue;
@@ -219,18 +223,8 @@ impl Drafts {
         }
     }
 
-    fn is_collection(&self, path: &str) -> bool {
-        // Even when a confirmation screen replaces the entire list, an
-        // existing row edit retains its original template until it expires.
-        self.collections.contains_key(path)
-            || self
-                .edits
-                .values()
-                .any(|edit| edit.templates.iter().any(|owner| owner.path == path))
-    }
-
     fn record_id(&self, record: &str) -> bool {
-        !matches!(record, "/inputs" | "/$local") && !self.is_collection(record)
+        !matches!(record, "/inputs" | "/$local") && !self.collections.contains_key(record)
     }
 
     pub fn touches(&self, path: &str) -> bool {
@@ -370,11 +364,22 @@ impl Drafts {
         confirmed: &Value,
         owners: impl Iterator<Item = &'a str>,
     ) -> BTreeSet<String> {
+        self.ownership(confirmed, owners).0
+    }
+
+    fn ownership<'a>(
+        &self,
+        confirmed: &Value,
+        owners: impl Iterator<Item = &'a str>,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
         let mut ids = BTreeSet::new();
+        let mut maps = BTreeSet::new();
         for owner in owners {
             for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
                 let record = &owner[..end];
-                if self.record_id(record) {
+                if self.collections.contains_key(record) {
+                    maps.insert(record.to_owned());
+                } else if self.record_id(record) {
                     let path = format!("{record}/id");
                     if !optional_equal(
                         id(confirmed.pointer(&path)),
@@ -385,7 +390,7 @@ impl Drafts {
                 }
             }
         }
-        ids
+        (ids, maps)
     }
 
     pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, ids: &BTreeSet<String>) -> bool {
@@ -571,14 +576,18 @@ impl Drafts {
             .into_iter()
             .filter(|binding| self.touches(&binding.path))
             .collect();
-        let mut edit = Edit {
+        let (mut local_ids, maps) = self.ownership(
+            confirmed,
+            owning_rows(scope, &templates).chain([path.as_str()]),
+        );
+        local_ids.remove(&path);
+        let edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),
             templates,
-            local_ids: BTreeSet::new(),
+            local_ids,
+            maps,
         };
-        edit.local_ids = self.local_ids(confirmed, edit.scopes().chain([path.as_str()]));
-        edit.local_ids.remove(&path);
         self.remember(confirmed, path.clone(), edit);
         self.drop_redundant_branch(confirmed, &visible, &path);
         self.check_size()?;
@@ -620,6 +629,7 @@ impl Drafts {
             Some(self.compose(before.clone())?)
         };
         let mut reset = ambiguous_rows(self, before, after, &path);
+        let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && self.record_id(record)
         {
@@ -629,7 +639,7 @@ impl Drafts {
                 || (!before.pointer(record).is_some_and(Value::is_object)
                     && self.changes_identity(before, &path, &body["value"]))
             {
-                reset.insert(record.into());
+                changed_record = Some(record);
             }
         }
         let container = |v: &Value| v.is_object() || v.is_array();
@@ -641,7 +651,8 @@ impl Drafts {
                 .is_some_and(container)
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
-            || self.is_collection(parent)
+            || self.collections.contains_key(parent)
+            || self.edits.values().any(|edit| edit.maps.contains(parent))
             || self
                 .edits
                 .values()
@@ -650,6 +661,7 @@ impl Drafts {
             reset.insert(path.clone());
         }
         let Some(live) = live else {
+            reset.extend(changed_record.map(str::to_owned));
             return Ok((next, reset));
         };
         // The snapshot has already validated this write on the confirmed
@@ -674,10 +686,17 @@ impl Drafts {
             }
         }
         for (key, edit) in &self.edits {
-            if covers(&path, key)
+            // A former map and a new record can have simultaneous edits.
+            // Only the latter treats a sibling /id patch as a replacement.
+            let affected = changed_record
+                .filter(|record| !edit.maps.contains(*record))
+                .unwrap_or(&path);
+            if covers(affected, key)
                 || edit.local_ids.contains(&path)
                 || invalidated(&reset, key)
-                || edit.scopes().any(|owner| invalidated(&reset, owner))
+                || edit
+                    .scopes()
+                    .any(|owner| covers(affected, owner) || invalidated(&reset, owner))
             {
                 continue;
             }
@@ -700,8 +719,8 @@ impl Drafts {
                     continue;
                 }
             }
-            for row in &reset {
-                if row != &path && covers(key, row) {
+            for row in reset.iter().map(String::as_str).chain([affected]) {
+                if row != path && covers(key, row) {
                     let suffix = &row[key.len()..];
                     if let Some(value) = after.pointer(row) {
                         if let Some(slot) = edit.value.pointer_mut(suffix) {
@@ -744,6 +763,7 @@ impl Drafts {
                 next.rules.insert(binding.clone());
             }
         }
+        reset.extend(changed_record.map(str::to_owned));
         next.check_size()?;
         Ok((next, reset))
     }

@@ -782,15 +782,16 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
         let mut panel = Panel::default();
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
-        "dataModel":{"groups":[{}],"other":[],"labels":{"id":"A","ja":"氏名"}},
+        "dataModel":{"groups":[{}],"other":[],"labels":{"id":"A","ja":"氏名","es":"Nombre"}},
         "components":[
             {"id":"root","component":"Column","children":["list","field","save","second"]},
             list("list","/labels"), list("nested","/labels"),
             {"id":"second","component":"List","children":{"path":"/groups","componentId":"nested"}},
             {"id":"text","component":"Text","text":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
+            {"id":"spanish","component":"TextField","label":"Spanish","value":{"@path":"/labels/es"}},
             {"id":"save","component":"Button","child":"label","action":{"event":{
-                "name":"save","context":{"input":{"@path":"/labels/ja"}}}}},
+                "name":"save","context":{"input":{"@path":"/labels"}}}}},
             {"id":"label","component":"Text","text":"Save"}
         ]
     }})).unwrap();
@@ -810,7 +811,7 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
         }
         panel
             .apply(&update(json!([
-                {"id":"root","component":"Column","children":["field","save"]}
+                {"id":"root","component":"Column","children":["field","save","spanish"]}
             ])))
             .unwrap();
         if hide_first {
@@ -829,11 +830,21 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
                     list(source, "/other")
                 };
                 panel.apply(&update(json!([change]))).unwrap();
+                if source == "second" {
+                    // The existing edit saw a map. A new edit at the same time
+                    // sees a record after the last template has gone.
+                    panel.edit("main", "spanish", json!("nuevo")).unwrap();
+                    panel.apply(&patch("/labels/id", json!("new"))).unwrap();
+                    let saved = panel.action("main", "save").unwrap();
+                    let labels = &saved["action"]["context"]["input"];
+                    assert_eq!(labels["ja"], "お名前");
+                    assert_eq!(labels["es"], "Nombre");
+                }
                 panel.edit("main", "field", json!(edit)).unwrap();
             }
             panel.apply(&patch("/labels/id", json!(id))).unwrap();
             assert_eq!(
-                panel.action("main", "save").unwrap()["action"]["context"]["input"],
+                panel.action("main", "save").unwrap()["action"]["context"]["input"]["ja"],
                 expected
             );
         }
