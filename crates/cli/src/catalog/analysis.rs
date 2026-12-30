@@ -237,30 +237,59 @@ impl<'a> Constraints<'a> {
         }
     }
 
-    fn requires_object_key(&self, name: &str) -> bool {
-        requires(&self.layers, name)
-            || self.alternatives.iter().any(|(_, branches)| {
-                let mut objects = branches
-                    .iter()
-                    .map(|(_, b)| b)
-                    .filter(|b| b.kinds() & OBJECT != 0)
-                    .peekable();
-                objects.peek().is_some() && objects.all(|b| b.requires_object_key(name))
-            })
-    }
-
     fn wire_types(&self) -> impl Iterator<Item = WireType> {
-        // DynamicValue also admits literal objects. An ordinary "args" field
-        // becomes an argument map only when the object must be a call.
         self.layers
             .iter()
             .filter_map(|s| WireType::of(s))
             .chain(self.inherited)
-            .map(move |wire| match wire {
-                WireType::DynamicValue if self.requires_object_key("@call") => WireType::Call,
-                WireType::DynamicValue if self.requires_object_key("@path") => WireType::Binding,
-                other => other,
-            })
+    }
+
+    // Only the presence of two keys matters. A conjunction of many unions
+    // still has at most four possible masks, independent of branch order.
+    fn required_masks(&self, keys: [&str; 2]) -> BTreeSet<u8> {
+        if self.kinds() & OBJECT == 0 {
+            return BTreeSet::new();
+        }
+        let required = |key: &str| {
+            requires(&self.layers, key)
+                || self.wire_types().any(|w| {
+                    matches!(
+                        (w, key),
+                        (WireType::Call, "@call" | "args")
+                            | (WireType::Binding, "@path")
+                            | (WireType::Children, "componentId" | "path")
+                    )
+                })
+        };
+        let mask = u8::from(required(keys[0])) | (u8::from(required(keys[1])) << 1);
+        self.combine_masks(mask, |branch| branch.required_masks(keys))
+    }
+
+    pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
+        let layers = self.conversions(path, Vec::new(), ALL)?;
+        layer_sites(&layers, path, out)?;
+        let component = format!("{path}.componentId");
+        if out.get(&component) != Some(&"child") || self.kinds() & OBJECT == 0 {
+            return Ok(());
+        }
+        // Check the original alternatives, including guards in other allOf
+        // layers, before treating an inline child reference as a template.
+        let masks = self.required_masks(["componentId", "path"]);
+        if !masks.contains(&3) {
+            return Ok(());
+        }
+        let binding = self.child(Position::Property("path"));
+        if masks.len() != 1 || binding.nullable || binding.kinds() != STRING {
+            bail!("{path}: ambiguous template path");
+        }
+        let item = format!("{path}.*");
+        if self.kinds() & ARRAY != 0 && out.get(&item) != Some(&"child") {
+            bail!("{path}: ambiguous child array conversion");
+        }
+        add_site(out, path.to_owned(), "children")?;
+        out.remove(&item);
+        out.remove(&component);
+        Ok(())
     }
 
     pub(super) fn kinds(&self) -> Kinds {
@@ -314,12 +343,13 @@ impl<'a> Constraints<'a> {
                 mask |= 1 << i;
             }
         }
+        self.combine_masks(mask, |branch| branch.generated_shapes(fields))
+    }
+
+    fn combine_masks(&self, mask: u8, project: impl Fn(&Self) -> BTreeSet<u8>) -> BTreeSet<u8> {
         let mut masks = BTreeSet::from([mask]);
         for (_, branches) in &self.alternatives {
-            let options: BTreeSet<_> = branches
-                .iter()
-                .flat_map(|(_, b)| b.generated_shapes(fields))
-                .collect();
+            let options: BTreeSet<_> = branches.iter().flat_map(|(_, b)| project(b)).collect();
             masks = masks
                 .iter()
                 .flat_map(|a| options.iter().map(move |b| a | b))
@@ -376,6 +406,18 @@ impl<'a> Constraints<'a> {
 
     fn expression(&self, inherited: Kinds) -> Option<Expression> {
         let kind = self.kinds() & inherited;
+        if kind == OBJECT && self.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue)) {
+            let masks = self.required_masks(["@path", "@call"]);
+            if !masks.is_empty() && !masks.contains(&0) {
+                return Some(if masks.iter().all(|mask| mask & 1 != 0) {
+                    Expression::Binding
+                } else if masks.iter().all(|mask| mask & 2 != 0) {
+                    Expression::Call
+                } else {
+                    Expression::BindingOrCall
+                });
+            }
+        }
         self.wire_types()
             .find_map(|wire| match wire {
                 WireType::Binding => Some(Expression::Binding),
@@ -406,7 +448,17 @@ impl<'a> Constraints<'a> {
 
     fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
-        child.inherited = self.wire_types().find_map(|wire| wire.child(position));
+        // The call's args is a field map. A closed binding has no args.
+        // Object discriminators never narrow the role of array elements.
+        child.inherited = if matches!(position, Position::Property("args"))
+            && matches!(
+                self.expression(OBJECT),
+                Some(Expression::Call | Expression::BindingOrCall)
+            ) {
+            Some(WireType::Fields)
+        } else {
+            self.wire_types().find_map(|wire| wire.child(position))
+        };
         if !matches!(child.inherited, None | Some(WireType::DynamicValue)) {
             child.nullable = false;
         }
@@ -713,11 +765,7 @@ impl Property {
         if literal {
             sites.insert(path.clone(), "literal");
         }
-        layer_sites(
-            &scope.conversions(&path, Vec::new(), ALL)?,
-            &path,
-            &mut sites,
-        )?;
+        scope.sites(&path, &mut sites)?;
         // Encoders consume a whole value at a conversion site. Descendant
         // roles requiring a different conversion would silently be skipped.
         let mut inherited = BTreeSet::new();
