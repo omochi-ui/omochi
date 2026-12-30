@@ -193,6 +193,9 @@ fn extension(name: &str) -> bool {
 fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Role) -> Result<()> {
     use Role::*;
     let Some(obj) = value.as_object() else {
+        if matches!(role, Source | Object) {
+            return Err(Error::Declaration("invalid merge operand".into()));
+        }
         if let Some(items) = value.as_array() {
             for item in items {
                 validate_hints(item, catalog, scope, Input)?;
@@ -257,7 +260,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             validate_hints(item, catalog, scope, expected)?;
         }
     }
-    if (catalog == BASIC_V1 && !extension(name)) || (catalog != BASIC_V1 && role != Object) {
+    if catalog == BASIC_V1 && !extension(name) {
         return Ok(());
     }
     if matches!(
