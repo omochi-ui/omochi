@@ -13,6 +13,7 @@ ui.component(
     label=label,
     name="add",
     targets=False,
+    selection={"path": "/name"},
     source={"path": "/name"},
     choice={"path": "/name"},
     lookup={"call": "now", "args": {}},
@@ -25,14 +26,15 @@ ui.component(
     label=label,
     name={"path": "/icon"},
     targets=["a"],
+    selection=["abc"],
     choice={"label": "Tea"},
 )
 target = {"componentId": "a", "path": "/rows"}
 ui.component(
     "Panel",
     key="c",
-    details={"label": "Tea", "title": "One"},
-    layout={"single": target, "nested": target, "shared": target},
+    details={"label": "Tea", "path": "/url", "title": "One"},
+    layout={"filtered": target, "single": target, "nested": target, "shared": target},
     caption=caption,
     label=label,
     name={"svgPath": {"path": "/svg"}},

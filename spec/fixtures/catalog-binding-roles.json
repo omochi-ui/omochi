@@ -6,6 +6,7 @@
   "$defs": {
     "ChildRef": {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/Child"},
     "ChildArray": {"type":"array","items":{"$ref":"#/$defs/ChildRef"}},
+    "Rows": {"items":{"$ref":"#/$defs/ChildRef"},"anyOf":[{"type":"array"},{"$ref":"#/$defs/Template"}]},
     "Template": {
       "type":"object",
       "properties":{"componentId":{"$ref":"#/$defs/ChildRef"},"path":{"type":"string"}},
@@ -176,21 +177,28 @@
         "lookup": {
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
           "type": "object",
-          "properties": {"@call":{"type":"string"},"@path":{"type":"string"},"args":{"type":"object"}},
           "oneOf": [{"required":["@path"]},{"required":["@call"]}]
+        },
+        "selection": {
+          "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "oneOf":[
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
+            {"type":"array","items":{"type":"string"}}
+          ]
         },
         "details": {
           "$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
           "type":"object",
           "anyOf":[
             {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
-            {"type":"object","properties":{"label":{"type":"string"}},"required":["label"]},
+            {"type":"object","properties":{"label":{"type":"string"},"path":{"type":"string"}},"required":["label","path"]},
             {"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}
           ]
         },
         "layout": {
           "type": "object",
           "properties": {
+            "filtered": {"$ref":"#/$defs/Rows","type":"object"},
             "single": {"$ref":"#/$defs/Template","items":{"$ref":"#/$defs/ChildRef"}},
             "nested": {
               "anyOf":[
