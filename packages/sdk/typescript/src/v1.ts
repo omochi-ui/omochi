@@ -255,6 +255,8 @@ function validateHints(
   scope: IndexScope,
   role: Role = 'value',
 ): void {
+  if ((role === 'object' || role === 'source') && !record(value))
+    throw new DeclarationError('invalid merge operand');
   if (Array.isArray(value)) {
     for (const item of value) validateHints(item, catalog, scope);
     return;
@@ -299,7 +301,7 @@ function validateHints(
         validateHints(operand, catalog, scope, 'boolean');
     } else validateHints(item, catalog, scope, expected);
   }
-  if (catalog === BASIC_V1 ? basicCallKind(name) : role !== 'object') return;
+  if (catalog === BASIC_V1 && basicCallKind(name)) return;
   const source = role === 'source' || role === 'object';
   if (
     (role === 'number' &&

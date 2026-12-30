@@ -429,6 +429,8 @@ def _validate_hints(
     value: Any, catalog: str, scope: IndexScope, role: _Role = "value"
 ) -> None:
     """Distinguish arbitrary object sources from validation result sources."""
+    if role in ("object", "source") and not isinstance(value, dict):
+        raise DeclarationError("invalid merge operand")
     if isinstance(value, list):
         for item in value:
             _validate_hints(item, catalog, scope)
@@ -466,7 +468,7 @@ def _validate_hints(
                 _validate_hints(operand, catalog, scope, "boolean")
         else:
             _validate_hints(item, catalog, scope, expected)
-    if not (_extension(name) if catalog == BASIC_V1 else role == "object"):
+    if catalog == BASIC_V1 and not _extension(name):
         return
     if (
         role == "number"
@@ -626,7 +628,7 @@ class _MergeBindings:
                         groups[j].remove(peer)
                         if j < len(self.required) and len(groups[j]) == 1:
                             pending.extend(groups[j])
-        if not _compatible_pairs(groups, len(self.required)):
+        if not _compatible_providers(groups, len(self.required), self.excluded_by):
             return True
         for candidates in self.required:
             if not candidates or (
@@ -638,7 +640,9 @@ class _MergeBindings:
         return False
 
 
-def _compatible_pairs(groups: list[set[_Path]], required: int) -> bool:
+def _compatible_providers(
+    groups: list[set[_Path]], required: int, excluded_by: Container[_Path]
+) -> bool:
     """Require at least one provider in each required pair, at most one in every merge."""
     if not any(len(group) == 2 for group in groups[:required]):
         return True
@@ -696,6 +700,34 @@ def _compatible_pairs(groups: list[set[_Path]], required: int) -> bool:
                 return False
             components[node] = start
             stack.extend(n ^ 1 for n in edges[node ^ 1])
+    # A larger required group loses a candidate when choosing that path
+    # implies its own negation. Filter before testing mount exclusions.
+    impossible: dict[int, bool] = {}
+
+    def excluded(start: int) -> bool:
+        if start in impossible:
+            return impossible[start]
+        stack = [start]
+        seen.clear()
+        while stack:
+            node = stack.pop()
+            if node == start ^ 1:
+                impossible[start] = True
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(edges[node])
+        impossible[start] = False
+        return False
+
+    for group in groups[:required]:
+        if len(group) < 3:
+            continue
+        for path in list(group):
+            if excluded(ids[path]):
+                group.remove(path)
+            elif path not in excluded_by:
+                break
     return True
 
 
