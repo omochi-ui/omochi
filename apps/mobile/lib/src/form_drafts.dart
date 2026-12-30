@@ -170,7 +170,9 @@ class _Bindings {
           if (editors[entry.key]?.contains(editor) ?? false) continue;
           final ids = previous._identities[editor];
           if (ids != null &&
-              ids.entries.any((id) => recordId(model.get(id.key)) != id.value)) {
+              ids.entries.any(
+                (id) => recordId(model.get(id.key)) != id.value,
+              )) {
             continue;
           }
           final field = surface.componentsModel.get(editor.component);
