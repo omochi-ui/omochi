@@ -53,6 +53,7 @@ function renderMedia(
             id: 'video',
             component: 'Video',
             url: clip,
+            '@accessibility': { description: { '@path': '/description' } },
             posterUrl: 'asset:poster',
           },
           {
@@ -231,14 +232,21 @@ test('a native video resolves a poster even when the clip URL is unchanged', (t)
   );
 });
 
-test('nonprimitive audio descriptions and labels do not unmount siblings', (t) => {
-  const view = renderMedia('native');
-  t.after(view.dispose);
-  const audio = view.container.querySelector('audio');
-  expect(audio?.getAttribute('aria-label')).toBe('Description');
-  view.changeLabel({ label: 'invalid' }, '/description');
-  expect(view.container.querySelector('audio')).toBe(audio);
-  expect(audio?.getAttribute('aria-label')).toBe('{"label":"invalid"}');
-  expect(view.container.textContent).not.toContain('Description');
-  expect(view.container.textContent).toContain('Ready');
+test('dynamic media labels survive updates on players and unavailable notices', (t) => {
+  for (const policy of ['native', 'hub'] as const) {
+    const view = renderMedia(policy);
+    t.after(view.dispose);
+    const media = () =>
+      policy === 'native'
+        ? view.container.querySelectorAll('video, audio')
+        : view.container.querySelectorAll('span[role=status]');
+    const [video, audio] = media();
+    expect(audio?.getAttribute('aria-label')).toBe('Description');
+    view.changeLabel({ label: 'invalid' }, '/description');
+    expect(media()[1]).toBe(audio);
+    expect(audio?.getAttribute('aria-label')).toBe('{"label":"invalid"}');
+    expect(video?.getAttribute('aria-description')).toBe('{"label":"invalid"}');
+    expect(view.container.textContent).not.toContain('Description');
+    expect(view.container.textContent).toContain('Ready');
+  }
 });
