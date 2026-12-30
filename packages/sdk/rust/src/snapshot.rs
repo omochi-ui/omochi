@@ -756,7 +756,11 @@ struct MergeBindings {
 // A required pair needs at least one provider. Every merge, including
 // ordinary object merges, can have at most one. Adjacent indices represent
 // a variable and its negation in the implication graph.
-fn compatible_pairs(groups: &[MountGroup], required: usize) -> bool {
+fn compatible_providers(
+    groups: &mut [MountGroup],
+    required: usize,
+    excluded_by: &HashMap<Vec<String>, MountGroup>,
+) -> bool {
     if !groups[..required].iter().any(|group| group.len() == 2) {
         return true;
     }
@@ -776,7 +780,10 @@ fn compatible_pairs(groups: &[MountGroup], required: usize) -> bool {
         }
         let paths: Vec<_> = group
             .iter()
-            .map(|path| *ids.entry(path).or_insert_with(|| variable(&mut edges)))
+            .map(|path| {
+                *ids.entry(path.clone())
+                    .or_insert_with(|| variable(&mut edges))
+            })
             .collect();
         if i < required && paths.len() == 2 {
             imply(&mut edges, paths[0] ^ 1, paths[1]);
@@ -823,6 +830,37 @@ fn compatible_pairs(groups: &[MountGroup], required: usize) -> bool {
             stack.extend(edges[node ^ 1].iter().map(|&next| next ^ 1));
         }
     }
+    // A path which implies its own negation cannot supply a larger group.
+    // Filter these candidates before testing mount exclusions.
+    let mut impossible = HashMap::new();
+    let mut visited = HashSet::new();
+    for group in &mut groups[..required] {
+        if group.len() < 3 {
+            continue;
+        }
+        let mut viable = false;
+        group.retain(|path| {
+            if viable {
+                return true;
+            }
+            let start = ids[path];
+            let blocked = *impossible.entry(start).or_insert_with(|| {
+                let mut stack = vec![start];
+                visited.clear();
+                while let Some(node) = stack.pop() {
+                    if node == start ^ 1 {
+                        return true;
+                    }
+                    if visited.insert(node) {
+                        stack.extend(edges[node].iter().copied());
+                    }
+                }
+                false
+            });
+            viable = !blocked && !excluded_by.contains_key(path);
+            !blocked
+        });
+    }
     true
 }
 
@@ -856,7 +894,7 @@ impl MergeBindings {
                 }
             }
         }
-        if !compatible_pairs(groups, count) {
+        if !compatible_providers(groups, count, &self.excluded_by) {
             return true;
         }
         groups[..count].iter().any(|candidates| {
