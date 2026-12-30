@@ -26,6 +26,9 @@ const wrongCall: PanelProps['summary'] = { ...summary, call: 'other' };
 const missingArgs: PanelProps['lookup'] = { call: 'now' };
 // @ts-expect-error A call cannot use the path branch to omit its args.
 const mixed: PanelProps['lookup'] = { call: 'now', path: '/name' };
+const pathAndCall = { path: '/name', call: 'now', args: {} };
+// @ts-expect-error Both expression branches are exclusive even in nested alternatives.
+const nestedMixed: PanelProps['details'] = pathAndCall;
 // @ts-expect-error A binding cannot carry fields from the closed literal.
 const mixedLabel: PanelProps['choice'] = { path: '/name', label: 'Tea' };
 // @ts-expect-error The encoder needs a string path even without properties.
@@ -41,6 +44,7 @@ void [
   wrongCall,
   missingArgs,
   mixed,
+  nestedMixed,
   mixedLabel,
 ];
 ui.component('Panel', {
