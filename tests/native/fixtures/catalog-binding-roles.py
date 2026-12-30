@@ -27,13 +27,16 @@ ui.component(
     targets=["a"],
     choice={"label": "Tea"},
 )
+target = {"componentId": "a", "path": "/rows"}
 ui.component(
     "Panel",
     key="c",
+    details={"label": "Tea", "title": "One"},
+    layout={"single": target, "nested": target, "shared": target},
     caption=caption,
     label=label,
     name={"svgPath": {"path": "/svg"}},
-    targets={"componentId": "a", "path": "/rows"},
+    targets=target,
 )
 messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)
 print(json.dumps(messages[1]["updateComponents"]))
