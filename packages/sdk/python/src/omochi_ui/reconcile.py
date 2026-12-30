@@ -75,14 +75,19 @@ class _InputHistory:
         return False
 
     def same_record(
-        self, path: str, before: dict[str, Any], after: dict[str, Any]
+        self,
+        path: str,
+        before: dict[str, Any],
+        after: dict[str, Any],
+        map_depths: tuple[int, ...] = (),
     ) -> bool:
         if (
             _lookup(before, path) is not ... and _lookup(after, path) is ...
         ) or self.removed_row(path, before, after):
             return False
         return all(
-            self.same_identity(key, _lookup(before, key), _lookup(after, key))
+            key.count("/") in map_depths
+            or self.same_identity(key, _lookup(before, key), _lookup(after, key))
             for key in _ancestors(path) | {"", path}
         )
 
@@ -476,6 +481,41 @@ def _protect_inputs(
             )
         )
 
+    # A sparse endpoint stands for every newly mounted row, even when
+    # the edit targets an absolute path outside the collection.
+    first_owner: dict[str, int] = {}
+
+    for row in inputs.rows:
+        if not (position := _array_row(row)):
+            continue
+        collection, end = position
+        prior = _lookup(previous.data, collection)
+        if prior not in (..., None) and not isinstance(prior, (list, tuple)):
+            continue
+        start = len(prior) if isinstance(prior, (list, tuple)) else 0
+        rows = _lookup(data, collection)
+        if (
+            end <= start
+            or not isinstance(rows, (list, tuple))
+            or not inputs.same_record(collection, previous.data, data)
+        ):
+            continue
+        first = first_owner.get(collection, start)
+        while first < min(end, len(rows)) and not inputs.same_record(
+            f"{collection}/{first}", previous.data, data
+        ):
+            first += 1
+        first_owner[collection] = first
+
+    def same_owner(row: str) -> bool:
+        if inputs.same_record(row, previous.data, data):
+            return True
+        position = _array_row(row)
+        if not position:
+            return False
+        collection, index = position
+        return first_owner.get(collection, index) < index
+
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
     ) -> bool:
@@ -493,10 +533,7 @@ def _protect_inputs(
                 if hidden:
                     continue
                 raise DeclarationError("replacement would rebind an input")
-            if hidden and any(
-                not inputs.same_record(owner.row, previous.data, data)
-                for owner in outer
-            ):
+            if hidden and any(not same_owner(owner.row) for owner in outer):
                 continue
             retained = True
             # The addressed gap replaces the endpoint row. Keep outer owners.
@@ -545,12 +582,6 @@ def _protect_inputs(
                 return True
         return False
 
-    def populated(collection: str, start: int, end: int) -> set[int]:
-        rows = _lookup(data, collection)
-        if not isinstance(rows, (list, tuple)):
-            return set()
-        return {i for i in range(start, min(end, len(rows))) if rows[i] is not None}
-
     # Identity changes retire an edit even on a loading screen. Only a
     # read in the collection can confirm a field or an explicit vacant slot.
     for collection, fields in inputs.ranges.items():
@@ -563,31 +594,53 @@ def _protect_inputs(
         prior = _lookup(previous.data, collection)
         start = len(prior) if isinstance(prior, (list, tuple)) else 0
         after = _lookup(data, collection)
+        read = collection in read_parents
+
+        def unconfirmed(parent: str, lo: int, hi: int, read: bool = read) -> set[int]:
+            rows = _lookup(data, parent)
+            if not isinstance(rows, (list, tuple)):
+                return set()
+            return {
+                i
+                for i in range(lo, min(hi, len(rows)))
+                if not read or rows[i] is not None
+            }
+
         for suffix, ends in fields.items():
-            first = start
-            last = max(ends)
-            if isinstance(after, (list, tuple)):
-                while first < min(len(after), last + 1) and (
-                    (
-                        collection in read_parents
-                        and (
-                            after[first] is None
-                            or _lookup(after[first], suffix) is not ...
-                        )
-                    )
-                    or not inputs.same_record(
-                        f"{collection}/{first}{suffix}", previous.data, data
-                    )
-                ):
-                    first += 1
+            # Align collection ancestors by depth so relative map keys keep
+            # their meaning when any sparse index changes width or position.
+            first_by_maps: dict[tuple[int, ...], int] = {}
             for end in ends:
                 source = f"{collection}/{end}"
-                # Each new row, including the endpoint, has its own identity.
+                field = source + suffix
+                maps = tuple(
+                    sorted(
+                        key.count("/")
+                        for key in (_ancestors(field) | {field}) & inputs.collections
+                        if len(key) >= len(source)
+                    )
+                )
+                first = first_by_maps.get(maps, start)
+                if isinstance(after, (list, tuple)):
+                    while first < min(len(after), end + 1) and (
+                        (
+                            read
+                            and (
+                                after[first] is None
+                                or _lookup(after[first], suffix) is not ...
+                            )
+                        )
+                        or not inputs.same_record(
+                            f"{collection}/{first}{suffix}", previous.data, data, maps
+                        )
+                    ):
+                        first += 1
+                first_by_maps[maps] = first
                 if first > end and not any(
-                    _lookup(data, field) is ...
-                    and inputs.same_record(field, previous.data, data)
-                    for _, field in _nested_gaps(
-                        source, suffix, start, inputs.ranges, populated
+                    _lookup(data, candidate) is ...
+                    and inputs.same_record(candidate, previous.data, data, maps)
+                    for _, candidate in _nested_gaps(
+                        source, suffix, start, inputs.ranges, unconfirmed
                     )
                 ):
                     continue
@@ -595,11 +648,7 @@ def _protect_inputs(
                     parents.add(collection)
                     parents.update(_ancestors(collection))
 
-    inputs.prune_owners(
-        lambda owner: (
-            rebound(owner) or not inputs.same_record(owner.row, previous.data, data)
-        )
-    )
+    inputs.prune_owners(lambda owner: rebound(owner) or not same_owner(owner.row))
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.
     for path in inputs.paths - protected:

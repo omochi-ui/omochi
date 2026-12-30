@@ -660,6 +660,45 @@ fn protect_inputs(
                 })
         })
     };
+    // An absolute binding can belong to any row mounted by a sparse write.
+    // Scan each collection once, stopping at the first surviving gap.
+    let mut first_owner = BTreeMap::new();
+    for row in &inputs.rows {
+        let Some((collection, end)) = array_row(row) else {
+            continue;
+        };
+        let start = match before.pointer(collection) {
+            Some(Value::Array(rows)) => rows.len(),
+            None | Some(Value::Null) => 0,
+            _ => continue,
+        };
+        let Some(rows) = after.pointer(collection).and_then(Value::as_array) else {
+            continue;
+        };
+        if end <= start || !same_record(&inputs.collections, collection, before, after) {
+            continue;
+        }
+        let first = first_owner.entry(collection.to_owned()).or_insert(start);
+        while *first < end.min(rows.len())
+            && !same_record(
+                &inputs.collections,
+                &format!("{collection}/{first}"),
+                before,
+                after,
+            )
+        {
+            *first += 1;
+        }
+    }
+    let same_owner = |collections: &BTreeSet<String>, row: &str| {
+        same_record(collections, row, before, after)
+            || array_row(row).is_some_and(|(collection, index)| {
+                first_owner
+                    .get(collection)
+                    .is_some_and(|&first| first < index)
+            })
+    };
+
     enum Exposure {
         Visible,
         Hidden,
@@ -693,7 +732,7 @@ fn protect_inputs(
             if hidden
                 && owners
                     .iter()
-                    .any(|owner| !same_record(&inputs.collections, &owner.row, before, after))
+                    .any(|owner| !same_owner(&inputs.collections, &owner.row))
             {
                 continue;
             }
@@ -773,15 +812,6 @@ fn protect_inputs(
                         .all(|chain| chain.iter().any(|owner| owner.row == row))
             })
     };
-    let populated = |collection: &str, start: usize, end: usize| {
-        let rows = after
-            .pointer(collection)
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        (start..end.min(rows.len()))
-            .filter(|&i| !rows[i].is_null())
-            .collect()
-    };
     // Identity changes retire an edit even on a loading screen. Only a
     // read in the collection can confirm a field or an explicit vacant slot.
     for (collection, fields) in &inputs.ranges {
@@ -797,25 +827,44 @@ fn protect_inputs(
             .map_or(0, Vec::len);
         let rows = after.pointer(collection).and_then(Value::as_array);
         let read = read_parents.contains(collection.as_str());
+        let unconfirmed = |parent: &str, lo: usize, hi: usize| {
+            let rows = after
+                .pointer(parent)
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            (lo..hi.min(rows.len()))
+                .filter(|&i| !read || !rows[i].is_null())
+                .collect()
+        };
         for (suffix, ends) in fields {
-            let last = *ends.last().unwrap();
-            let mut first = start;
-            while first <= last
-                && rows.and_then(|a| a.get(first)).is_some_and(|row| {
-                    (read && (row.is_null() || row.pointer(suffix).is_some()))
-                        || !same_record(
-                            &inputs.collections,
-                            &format!("{collection}/{first}{suffix}"),
-                            before,
-                            after,
-                        )
-                })
-            {
-                first += 1;
-            }
+            // A relative map occupies the same depth at every sparse position.
+            let mut first_by_maps = BTreeMap::new();
             for &end in ends {
                 let source = format!("{collection}/{end}");
                 let field = format!("{source}{suffix}");
+                let maps: Vec<_> = prefixes(&field)
+                    .enumerate()
+                    .filter(|(_, key)| {
+                        key.len() >= source.len() && inputs.collections.contains(*key)
+                    })
+                    .map(|(depth, _)| depth)
+                    .collect();
+                let mut first = first_by_maps.get(&maps).copied().unwrap_or(start);
+                while first <= end
+                    && rows.and_then(|a| a.get(first)).is_some_and(|row| {
+                        (read && (row.is_null() || row.pointer(suffix).is_some()))
+                            || !same_record_with_maps(
+                                &inputs.collections,
+                                &format!("{collection}/{first}{suffix}"),
+                                before,
+                                after,
+                                &maps,
+                            )
+                    })
+                {
+                    first += 1;
+                }
+                first_by_maps.insert(maps.clone(), first);
                 // Each new row, including the endpoint, has its own identity.
                 let mut needed = first <= end;
                 if !needed {
@@ -824,10 +873,16 @@ fn protect_inputs(
                         &field,
                         start,
                         &inputs.ranges,
-                        populated,
+                        unconfirmed,
                         |_, path| {
                             needed |= after.pointer(&path).is_none()
-                                && same_record(&inputs.collections, &path, before, after);
+                                && same_record_with_maps(
+                                    &inputs.collections,
+                                    &path,
+                                    before,
+                                    after,
+                                    &maps,
+                                );
                         },
                     );
                 }
@@ -852,9 +907,8 @@ fn protect_inputs(
             }
         }
     }
-    inputs.prune_owners(|owner, collections| {
-        rebound(owner) || !same_record(collections, &owner.row, before, after)
-    });
+    inputs
+        .prune_owners(|owner, collections| rebound(owner) || !same_owner(collections, &owner.row));
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
     for path in inputs.paths.difference(&candidates) {
@@ -1122,16 +1176,32 @@ fn removed_row(collections: &BTreeSet<String>, path: &str, before: &Value, after
         })
 }
 
+fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .chain([path])
+}
+
 fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
+    same_record_with_maps(collections, path, before, after, &[])
+}
+
+fn same_record_with_maps(
+    collections: &BTreeSet<String>,
+    path: &str,
+    before: &Value,
+    after: &Value,
+    map_depths: &[usize],
+) -> bool {
     if (before.pointer(path).is_some() && after.pointer(path).is_none())
         || removed_row(collections, path, before, after)
     {
         return false;
     }
-    path.match_indices('/')
-        .map(|(i, _)| &path[..i])
-        .chain([path])
-        .all(|key| same_identity(collections, key, before.pointer(key), after.pointer(key)))
+    prefixes(path).enumerate().all(|(depth, key)| {
+        map_depths.contains(&depth)
+            || same_identity(collections, key, before.pointer(key), after.pointer(key))
+    })
 }
 
 // A null patch deletes a field. Empty keys cannot be addressed by a pointer.
