@@ -22,11 +22,15 @@ from .wire import (
 __all__ = ["PROTOCOL_VERSION", "STANDARD_CATALOG", "Reconciler"]
 
 
+_HISTORY_LIMIT = 100_000
+
+
 class _Owner(NamedTuple):
     template: str
     base: str
     row: str
     relative: bool
+    relative_field: bool = False
 
 
 _Chain = tuple[_Owner, ...]
@@ -51,6 +55,7 @@ class _Template(NamedTuple):
 class _InputHistory:
     # Possible writes, never user values. A sparse write to index n
     # mounts rows [length, n) with the same relative template fields.
+    overflow: bool = False
     paths: set[str] = field(default_factory=set)
     rows: set[str] = field(default_factory=set)
     # Distinct screens can mount different owners at different endpoints.
@@ -232,13 +237,16 @@ def _bindings(
         # Nested absolute collections can otherwise expand into a Cartesian product.
         if scope.binding is not None or scope.templates:
             occurrences += 1
-            if occurrences > 100000:
+            if occurrences > _HISTORY_LIMIT:
                 raise DeclarationError("draft history limit exceeded")
         if scope.binding is not None:
             binding = _resolve(base, scope.binding)
             paths.add(binding)
             if history is not None:
-                history.owners.setdefault(binding, set()).add(owners)
+                chain = owners
+                if owners and not scope.binding.startswith("/"):
+                    chain = (*owners[:-1], owners[-1]._replace(relative_field=True))
+                history.owners.setdefault(binding, set()).add(chain)
                 # Relative descendants mount in every enclosing gap, up to
                 # the first absolutely bound collection.
                 if not scope.binding.startswith("/"):
@@ -364,6 +372,22 @@ def _nested_gaps(
         anchor = row
 
 
+def _sparse_positions(
+    row: str, before: dict[str, Any], after: dict[str, Any]
+) -> tuple[str, int, int, int] | None:
+    if position := _array_row(row):
+        parent, end = position
+        prior = _lookup(before, parent)
+        current = _lookup(after, parent)
+        if isinstance(current, (list, tuple)) and (
+            prior in (..., None) or isinstance(prior, (list, tuple))
+        ):
+            start = len(prior) if isinstance(prior, (list, tuple)) else 0
+            if end >= start:
+                return parent, start, end, len(current)
+    return None
+
+
 def _owner_matcher(
     inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
 ) -> tuple[
@@ -381,34 +405,29 @@ def _owner_matcher(
         )
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
-        if position := _array_row(row):
-            parent, end = position
-            prior = _lookup(before, parent)
-            current = _lookup(after, parent)
-            start = len(prior) if isinstance(prior, (list, tuple)) else 0
-            if (
-                end >= start
-                and isinstance(current, (list, tuple))
-                and (isinstance(prior, (list, tuple)) or prior in (..., None))
-            ):
-                # One missing row represents the unobserved remainder.
-                stop = max(start, min(end, len(current)))
-                key = (parent, maps)
-                cursor, rows = cache.get(key, (start, []))
-                if cursor <= stop:
-                    for index in range(cursor, stop + 1):
-                        if inputs.same_record(f"{parent}/{index}", before, after, maps):
-                            rows.append(index)
-                    cache[key] = (stop + 1, rows)
-                for index in rows:
-                    if index > stop:
-                        break
-                    yield row if index == len(current) else f"{parent}/{index}"
-                return
+        if positions := _sparse_positions(row, before, after):
+            parent, start, end, length = positions
+            # One missing row represents the unobserved remainder.
+            stop = max(start, min(end, length))
+            key = (parent, maps)
+            cursor, rows = cache.get(key, (start, []))
+            if cursor <= stop:
+                for index in range(cursor, stop + 1):
+                    if inputs.same_record(f"{parent}/{index}", before, after, maps):
+                        rows.append(index)
+                cache[key] = (stop + 1, rows)
+            for index in rows:
+                if index > stop:
+                    break
+                yield row if index == length else f"{parent}/{index}"
+            return
         if inputs.same_record(row, before, after, maps):
             yield row
 
+    projected = 0
+
     def same_owners(chain: _Chain, confirmed: set[_Chain] | None) -> bool:
+        nonlocal projected
         if confirmed is None and all(
             inputs.same_record(o.row, before, after) for o in chain
         ):
@@ -424,6 +443,11 @@ def _owner_matcher(
                 for row in surviving(target, maps):
                     if confirmed is None and i + 1 == len(chain):
                         return True
+                    if confirmed is not None:
+                        projected += 1
+                        if projected > _HISTORY_LIMIT:
+                            inputs.overflow = True
+                            return False
                     rows.append((*prefix, owner._replace(base=base, row=row)))
                 if confirmed is None and not owner.relative:
                     break
@@ -444,6 +468,8 @@ def _protect_inputs(
     data: dict[str, Any],
     resets: set[str],
 ) -> _InputProtection:
+    if previous.inputs.overflow:
+        raise DeclarationError("draft history limit exceeded")
     inputs = _InputHistory(
         ranges=deepcopy(previous.inputs.ranges),
         owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
@@ -733,7 +759,7 @@ def _finish_inputs(
         for suffix, ends in fields.items():
             count += len(ends)
             size += len(suffix.encode()) * len(ends)
-    if count > 100000 or size > 4 * 1024 * 1024:
+    if count > _HISTORY_LIMIT or size > 4 * 1024 * 1024:
         raise DeclarationError("draft history limit exceeded")
 
 
@@ -954,30 +980,56 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
 
-                for paths in (history.paths, history.rows, history.ranges):
-                    for path in list(paths):
-                        old, new = _lookup(surface.data, path), _lookup(data, path)
-                        gaps = (
-                            paths is history.ranges
-                            and isinstance(old, (list, tuple))
-                            and isinstance(new, (list, tuple))
-                            and len(old) == len(new)
-                        )
-                        if not history.same_record(path, surface.data, data) or (
-                            not gaps and not _json_equal(old, new)
-                        ):
-                            if isinstance(paths, dict):
-                                del paths[path]
-                            else:
-                                paths.remove(path)
+                def unchanged(path: str) -> bool:
+                    return history.same_record(
+                        path, surface.data, data
+                    ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+
+                history.rows = {p for p in history.rows if unchanged(p)}
                 _, same_owners = _owner_matcher(history, surface.data, data)
-                # Once the server's array grows, the old endpoint no longer
-                # represents its gaps. Keep their actual positions for later syncs.
+                # An endpoint stands for the entire prefix of new positions.
+                # Project each shared binding only once, at its furthest endpoint.
+                selected: dict[tuple[str, _Chain, bool], tuple[int, _Chain]] = {}
                 for path, chains in history.owners.items():
-                    confirmed: set[_Chain] = set()
-                    if path in history.paths:
-                        for chain in chains:
-                            same_owners(chain, confirmed)
-                    history.owners[path] = confirmed
-                history.prune_owners()
+                    for chain in chains:
+                        binding = (
+                            path[len(chain[-1].row) :]
+                            if chain and chain[-1].relative_field
+                            else path
+                        )
+                        pattern, end = chain, -1
+                        if chain and (
+                            positions := _sparse_positions(
+                                chain[-1].row, surface.data, data
+                            )
+                        ):
+                            parent, _, end, _ = positions
+                            pattern = (*chain[:-1], chain[-1]._replace(row=parent))
+                        key = binding, pattern, end >= 0
+                        if key not in selected or selected[key][0] < end:
+                            selected[key] = end, chain
+
+                owners: dict[str, set[_Chain]] = {}
+                for (binding, _, _), (_, chain) in selected.items():
+                    if history.overflow:
+                        break
+                    projected: set[_Chain] = set()
+                    same_owners(chain, projected)
+                    for current in projected:
+                        target = (
+                            current[-1].row + binding
+                            if current and current[-1].relative_field
+                            else binding
+                        )
+                        if unchanged(target):
+                            owners.setdefault(target, set()).add(current)
+                history.paths = {
+                    p for p in history.paths if p not in history.owners and unchanged(p)
+                } | owners.keys()
+                history.owners = owners
+                # sync_data is infallible. Never publish a partial projection.
+                if history.overflow:
+                    surface.inputs = _InputHistory(overflow=True)
+                else:
+                    history.prune_owners()
             surface.data = deepcopy(data)
