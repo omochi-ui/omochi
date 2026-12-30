@@ -68,8 +68,8 @@ test('Button checks input expression depth separately from bound data', async (t
     ),
   );
   const hosts = container.querySelectorAll<
-    HTMLElement & { updateComplete: Promise<boolean> }
-  >('a2ui-basic-button');
+    HTMLElement & { updateComplete?: Promise<boolean> }
+  >('*');
   await Promise.all(Array.from(hosts, (host) => host.updateComplete));
   const buttons = container.querySelectorAll('button');
   expect(buttons).toHaveLength(4);
