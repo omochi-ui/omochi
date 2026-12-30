@@ -658,7 +658,6 @@ impl Type {
             let kinds = scope.kinds();
             let mut expressions = Vec::new();
             let mut literals = Vec::new();
-            let dynamic = scope.has_role(OBJECT, |w| matches!(w, WireType::DynamicValue));
             for (s, mut branch) in
                 union
                     .iter()
@@ -685,11 +684,11 @@ impl Type {
                     Self::ExpressionChoice {
                         expressions: nested,
                         literals: data,
-                    } if dynamic => {
+                    } => {
                         expressions.extend(nested);
                         literals.extend(data);
                     }
-                    ty if dynamic && branch.expression(OBJECT).is_some() => expressions.push(ty),
+                    ty if branch.expression(OBJECT).is_some() => expressions.push(ty),
                     ty => literals.push(ty),
                 }
             }

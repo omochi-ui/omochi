@@ -179,9 +179,7 @@ fn argument_role(name: &str, key: &str) -> Role {
     }
     match (name, key) {
         ("length", "value") => Role::Length,
-        ("@index", "offset")
-        | ("formatNumber" | "formatCurrency", "decimals" | "value")
-        | ("numeric" | "pluralize", "value") => Role::Number,
+        _ if crate::snapshot::number_argument(name, key) => Role::Number,
         _ => Role::Input,
     }
 }
@@ -239,7 +237,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
                 source,
                 catalog,
                 scope,
-                if catalog == BASIC_V1 && matches!(role, Condition | Boolean | Source) {
+                if matches!(role, Condition | Boolean | Source) {
                     Source
                 } else {
                     Object
@@ -299,9 +297,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
 }
 
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
-    if value["@call"] == "@index"
-        || catalog == BASIC_V1 && crate::snapshot::non_condition_call(value, false)
-    {
+    if crate::snapshot::non_condition_call(value, false, catalog == BASIC_V1) {
         return Err(Error::Declaration(
             "invalid check condition return type".into(),
         ));
@@ -426,7 +422,7 @@ fn encode(
         if check {
             validate_check_call(&encoded, catalog)?;
             scope.rejects_root_check |=
-                catalog == BASIC_V1 && crate::snapshot::non_condition_call(&encoded, true);
+                catalog == BASIC_V1 && crate::snapshot::non_condition_call(&encoded, true, true);
         }
         *value = encoded;
         return validate_calls(value, catalog, scope);
