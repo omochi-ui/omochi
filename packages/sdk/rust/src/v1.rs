@@ -102,6 +102,16 @@ fn validate_calls(value: &Value, catalog: &str, scope: &mut IndexScope) -> Resul
                     return Err(Error::Declaration("function catalog mismatch".into()));
                 }
                 if call == "@index" && !o.contains_key("catalogId") {
+                    if !value["args"].as_object().is_some_and(|args| {
+                        args.iter().all(|(key, offset)| {
+                            key == "offset"
+                                && (offset.is_number()
+                                    || offset["@path"].is_string()
+                                    || offset["@call"].is_string())
+                        })
+                    }) {
+                        return Err(Error::Declaration("invalid @index arguments".into()));
+                    }
                     scope.uses_index = true;
                 } else if !crate::valid_identifier(call) {
                     return Err(Error::Declaration("invalid function name".into()));
@@ -226,9 +236,11 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             "void call outside Action.functionCall".into(),
         ));
     }
-    if name == "omochiMergeObjects"
-        && let Some(items) = args.get("objects").and_then(Value::as_array)
-    {
+    if name == "omochiMergeObjects" {
+        let items = args
+            .get("objects")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::Declaration("invalid merge objects array".into()))?;
         for source in items {
             validate_hints(
                 source,
@@ -244,7 +256,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
         return Ok(());
     }
     for (key, item) in args {
-        let expected = if catalog == BASIC_V1 {
+        let expected = if catalog == BASIC_V1 || name == "@index" {
             argument_role(name, key)
         } else {
             Input
@@ -260,9 +272,13 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             validate_hints(item, catalog, scope, expected)?;
         }
     }
-    if catalog == BASIC_V1 && !extension(name) {
+    let hint = if name == "@index" {
+        Some("number")
+    } else if catalog == BASIC_V1 && !extension(name) {
         return Ok(());
-    }
+    } else {
+        hint
+    };
     if matches!(
         (&role, hint),
         (

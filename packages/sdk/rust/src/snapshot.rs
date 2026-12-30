@@ -763,7 +763,7 @@ fn prune_incompatible_providers(
     required: usize,
     excluded_by: &HashMap<Vec<String>, MountGroup>,
 ) -> bool {
-    if !groups[..required].iter().any(|group| group.len() == 2) {
+    if !groups[..required].iter().any(|group| group.len() >= 2) {
         return true;
     }
     fn variable(edges: &mut Vec<Vec<usize>>) -> usize {
@@ -832,38 +832,93 @@ fn prune_incompatible_providers(
             stack.extend(edges[node ^ 1].iter().map(|&next| next ^ 1));
         }
     }
-    // A path which implies its own negation cannot supply a larger group.
-    // Filter these candidates before testing mount exclusions.
-    let mut impossible = HashMap::new();
-    let mut visited = HashSet::new();
-    for group in &mut groups[..required] {
+    // Force a provider per larger group on top of the binary solution.
+    // Split independent components so conflicts cannot replay unrelated choices.
+    let mut owner = vec![None; edges.len()];
+    let mut partitions: Vec<Vec<Vec<usize>>> = Vec::new();
+    for group in &groups[..required] {
         if group.len() < 3 {
             continue;
         }
-        let mut viable = false;
-        group.retain(|path| {
-            if viable {
-                return true;
-            }
-            let start = ids[path];
-            let blocked = *impossible.entry(start).or_insert_with(|| {
-                let mut stack = vec![start];
-                visited.clear();
-                while let Some(node) = stack.pop() {
-                    if node == start ^ 1 {
-                        return true;
-                    }
-                    if visited.insert(node) {
-                        stack.extend(edges[node].iter().copied());
-                    }
+        let paths: Vec<_> = group.iter().map(|path| ids[path]).collect();
+        let root = paths[0];
+        let partition = owner[root].unwrap_or_else(|| {
+            let id = partitions.len();
+            partitions.push(Vec::new());
+            let mut stack = vec![root];
+            while let Some(node) = stack.pop() {
+                if owner[node].is_none() {
+                    owner[node] = Some(id);
+                    stack.extend(&edges[node]);
+                    stack.push(node ^ 1);
                 }
-                false
-            });
-            viable = !blocked && !excluded_by.contains_key(path);
-            !blocked
+            }
+            id
         });
+        partitions[partition].push(paths);
+    }
+    if !partitions
+        .iter()
+        .all(|choices| can_supply(&edges, choices, None))
+    {
+        return false;
+    }
+    if !excluded_by.is_empty() {
+        let mut viable = HashMap::new();
+        for group in &mut groups[..required] {
+            if group.len() < 2 {
+                continue;
+            }
+            let mut found = false;
+            group.retain(|path| {
+                if found {
+                    return true;
+                }
+                let start = ids[path];
+                let possible = *viable.entry(start).or_insert_with(|| {
+                    let choices = owner[start].map_or(&[][..], |i| &partitions[i][..]);
+                    can_supply(&edges, choices, Some(start))
+                });
+                found = possible && !excluded_by.contains_key(path);
+                possible
+            });
+        }
     }
     true
+}
+
+fn can_supply(edges: &[Vec<usize>], choices: &[Vec<usize>], start: Option<usize>) -> bool {
+    // Each alternative remembers where to roll back its implications.
+    let mut selected = HashSet::new();
+    let mut trail = Vec::new();
+    let mut pending = vec![(0, 0, start)];
+    'search: while let Some((mut index, checkpoint, provider)) = pending.pop() {
+        for node in trail.drain(checkpoint..) {
+            selected.remove(&node);
+        }
+        let mut stack: Vec<_> = provider.into_iter().collect();
+        while let Some(node) = stack.pop() {
+            if selected.contains(&(node ^ 1)) {
+                continue 'search;
+            }
+            if selected.insert(node) {
+                trail.push(node);
+                stack.extend(&edges[node]);
+            }
+        }
+        while index < choices.len() && choices[index].iter().any(|id| selected.contains(id)) {
+            index += 1;
+        }
+        let Some(group) = choices.get(index) else {
+            return true;
+        };
+        for &id in group {
+            if !selected.contains(&(id ^ 1)) {
+                pending.push((index + 1, trail.len(), Some(id)));
+            }
+        }
+    }
+    false
 }
 
 impl MergeBindings {
