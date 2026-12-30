@@ -578,6 +578,7 @@
     "invalidProps": [
       {"label":{"call":"@index","args":{"offset":"oops"}}},
       {"label":{"call":"@index","args":{"other":1}}},
+      {"label":{"call":"@index","args":{"offset":{"call":"omochiMergeObjects","args":{"objects":[]}}}}},
       {"label":{"call":"omochiMergeObjects","args":{}}},
       {"label":{"call":"omochiMergeObjects","args":{"objects":false}}},
       {"label":{"call":"omochiMergeObjects","args":{"objects":[{"call":"@index","args":{}}]}}},

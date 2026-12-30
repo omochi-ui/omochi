@@ -28,6 +28,7 @@ export {
   basicCallKind,
   booleanArgument,
   isNonConditionCall,
+  validIndex,
   validMetadata,
   validateReplayDepth,
   type V1Message,
