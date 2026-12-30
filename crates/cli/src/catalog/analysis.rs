@@ -283,6 +283,23 @@ impl<'a> Constraints<'a> {
         if out.get(&component) != Some(&"child") || self.kinds() & OBJECT == 0 {
             return Ok(());
         }
+        // A standalone child reference can have its own path property.
+        // Require an actual child-array alternative, even if an adjacent
+        // constraint has since narrowed the union to the template alone.
+        let item = format!("{path}.*");
+        if out.get(&item) != Some(&"child") {
+            let child_array = self.alternatives.iter().any(|(_, branches)| {
+                branches.iter().any(|(_, branch)| {
+                    branch.kinds() & ARRAY != 0
+                        && branch
+                            .child(Position::Item)
+                            .has_role(STRING, |w| matches!(w, WireType::Child))
+                })
+            });
+            if !child_array {
+                return Ok(());
+            }
+        }
         // Check the original alternatives, including guards in other allOf
         // layers, before treating an inline child reference as a template.
         let masks = self.required_masks(["componentId", "path"]);
@@ -293,7 +310,6 @@ impl<'a> Constraints<'a> {
         if masks.len() != 1 || binding.nullable || binding.kinds() != STRING {
             bail!("{path}: ambiguous template path");
         }
-        let item = format!("{path}.*");
         if self.kinds() & ARRAY != 0 && out.get(&item) != Some(&"child") {
             bail!("{path}: ambiguous child array conversion");
         }
