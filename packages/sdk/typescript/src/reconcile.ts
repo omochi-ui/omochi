@@ -21,9 +21,17 @@ import type {
   JsonValue,
 } from './types.js';
 
+const HISTORY_LIMIT = 100_000;
+
 // Keep possible writes, never the user's values. A sparse write to index n
 // mounts rows [length, n) with the same relative template fields.
-type Owner = { template: string; base: string; row: string; relative: boolean };
+type Owner = {
+  template: string;
+  base: string;
+  row: string;
+  relative: boolean;
+  relativeField?: boolean;
+};
 type Template = {
   target: string;
   owners: Owner[];
@@ -33,6 +41,7 @@ type Template = {
 };
 
 interface InputHistory {
+  overflow?: boolean;
   paths: Set<string>;
   rows: Set<string>;
   // Distinct screens can mount different owners at different endpoints.
@@ -252,7 +261,7 @@ function inputPaths(
     // Nested absolute collections can otherwise expand into a Cartesian product.
     if (
       (scope.binding !== undefined || scope.templates.length) &&
-      ++occurrences > 100000
+      ++occurrences > HISTORY_LIMIT
     )
       throw new DeclarationError('draft history limit exceeded');
     if (scope.binding !== undefined) {
@@ -260,7 +269,12 @@ function inputPaths(
       paths.add(bound);
       if (history) {
         const chains = history.owners.get(bound) ?? new Map<string, Owner[]>();
-        chains.set(JSON.stringify(owners), owners);
+        const last = owners.at(-1);
+        const chain =
+          last && !scope.binding.startsWith('/')
+            ? [...owners.slice(0, -1), { ...last, relativeField: true }]
+            : owners;
+        chains.set(JSON.stringify(chain), chain);
         history.owners.set(bound, chains);
       }
       if (history && !scope.binding.startsWith('/')) {
@@ -425,7 +439,7 @@ function ownerMatcher(
     );
   }
 
-  function* surviving(row: string, maps: number[]) {
+  function sparsePositions(row: string) {
     const position = arrayRow(row);
     if (position) {
       const { collection, index: end } = position;
@@ -436,37 +450,50 @@ function ownerMatcher(
         (prior == null || Array.isArray(prior)) &&
         end >= (prior?.length ?? 0)
       ) {
-        const start = prior?.length ?? 0;
-        const stop = Math.max(start, Math.min(end, current.length));
-        const key = JSON.stringify([collection, maps]);
-        const prefix = cache.get(key) ?? {
-          cursor: start,
-          rows: [] as number[],
+        return {
+          collection,
+          end,
+          start: prior?.length ?? 0,
+          length: current.length,
         };
-        cache.set(key, prefix);
-        // One missing row represents the unobserved remainder.
-        for (; prefix.cursor <= stop; prefix.cursor++) {
-          if (
-            sameRecord(
-              inputs,
-              collection + '/' + prefix.cursor,
-              before,
-              after,
-              maps,
-            )
-          )
-            prefix.rows.push(prefix.cursor);
-        }
-        for (const i of prefix.rows) {
-          if (i > stop) break;
-          yield i === current.length ? row : collection + '/' + i;
-        }
-        return;
       }
+    }
+  }
+
+  function* surviving(row: string, maps: number[]) {
+    const positions = sparsePositions(row);
+    if (positions) {
+      const { collection, end, start, length } = positions;
+      const stop = Math.max(start, Math.min(end, length));
+      const key = JSON.stringify([collection, maps]);
+      const prefix = cache.get(key) ?? {
+        cursor: start,
+        rows: [] as number[],
+      };
+      cache.set(key, prefix);
+      // One missing row represents the unobserved remainder.
+      for (; prefix.cursor <= stop; prefix.cursor++) {
+        if (
+          sameRecord(
+            inputs,
+            collection + '/' + prefix.cursor,
+            before,
+            after,
+            maps,
+          )
+        )
+          prefix.rows.push(prefix.cursor);
+      }
+      for (const i of prefix.rows) {
+        if (i > stop) break;
+        yield i === length ? row : collection + '/' + i;
+      }
+      return;
     }
     if (sameRecord(inputs, row, before, after, maps)) yield row;
   }
 
+  let projected = 0;
   function sameOwners(chain: Owner[], confirmed?: Map<string, Owner[]>) {
     if (
       !confirmed &&
@@ -487,6 +514,10 @@ function ownerMatcher(
           maps,
         )) {
           if (!confirmed && i + 1 === chain.length) return true;
+          if (confirmed && ++projected > HISTORY_LIMIT) {
+            inputs.overflow = true;
+            return false;
+          }
           rows.push([...prefix, { ...owner, base, row }]);
         }
         if (!confirmed && !owner.relative) break;
@@ -500,7 +531,7 @@ function ownerMatcher(
     return true;
   }
 
-  return { mapDepths, sameOwners };
+  return { mapDepths, sameOwners, sparsePositions };
 }
 
 // Expand only rows addressed by the new screen, or rows the server now
@@ -512,6 +543,8 @@ function protectInputs(
   data: JsonObject,
   resets: Set<string>,
 ) {
+  if (previous.inputs.overflow)
+    throw new DeclarationError('draft history limit exceeded');
   const inputs = emptyInputs();
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
@@ -856,7 +889,7 @@ function finishInputs(
   const encoder = new TextEncoder();
   function charge(path: string) {
     size += encoder.encode(path).length;
-    if (++count > 100000 || size > 4 * 1024 * 1024)
+    if (++count > HISTORY_LIMIT || size > 4 * 1024 * 1024)
       throw new DeclarationError('draft history limit exceeded');
   }
   retireWrites(inputs, writes);
@@ -1102,32 +1135,67 @@ export class Reconciler {
       if (!equal(surface.data, data)) {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
-        const { paths, rows, ranges } = surface.inputs;
-        for (const group of [paths, rows, ranges])
-          for (const path of group.keys()) {
-            const old = lookup(surface.data, path),
-              next = lookup(data, path);
-            const gaps =
-              group === ranges &&
-              Array.isArray(old) &&
-              Array.isArray(next) &&
-              old.length === next.length;
-            if (
-              !sameRecord(surface.inputs, path, surface.data, data) ||
-              (!gaps && !equal(old, next))
-            )
-              group.delete(path);
+        const inputs = surface.inputs;
+        const unchanged = (path: string) =>
+          sameRecord(inputs, path, surface.data, data) &&
+          equal(lookup(surface.data, path), lookup(data, path));
+        for (const row of inputs.rows)
+          if (!unchanged(row)) inputs.rows.delete(row);
+        for (const path of inputs.paths)
+          if (inputs.owners.has(path) || !unchanged(path))
+            inputs.paths.delete(path);
+        const { sameOwners, sparsePositions } = ownerMatcher(
+          inputs,
+          surface.data,
+          data,
+        );
+        // An endpoint stands for the entire prefix of new positions.
+        // Project each shared binding only once, at its furthest endpoint.
+        const selected = new Map<
+          string,
+          { binding: string; end: number; chain: Owner[] }
+        >();
+        for (const [path, chains] of inputs.owners) {
+          for (const chain of chains.values()) {
+            const last = chain.at(-1);
+            const binding = last?.relativeField
+              ? path.slice(last.row.length)
+              : path;
+            let pattern = chain,
+              end = -1;
+            const pos = last && sparsePositions(last.row);
+            if (last && pos) {
+              pattern = [
+                ...chain.slice(0, -1),
+                { ...last, row: pos.collection },
+              ];
+              end = pos.end;
+            }
+            const key = JSON.stringify([binding, pattern, end >= 0]);
+            if ((selected.get(key)?.end ?? -2) < end)
+              selected.set(key, { binding, end, chain });
           }
-        const { sameOwners } = ownerMatcher(surface.inputs, surface.data, data);
-        // After growth, the old endpoint no longer represents its gaps.
-        // Keep their actual positions across subsequent synchronizations.
-        for (const [path, chains] of surface.inputs.owners) {
-          const confirmed = new Map<string, Owner[]>();
-          if (paths.has(path))
-            for (const chain of chains.values()) sameOwners(chain, confirmed);
-          surface.inputs.owners.set(path, confirmed);
         }
-        pruneOwners(surface.inputs);
+        inputs.owners.clear();
+        for (const { binding, chain } of selected.values()) {
+          if (inputs.overflow) break;
+          const projected = new Map<string, Owner[]>();
+          sameOwners(chain, projected);
+          for (const [key, current] of projected) {
+            const owner = current.at(-1);
+            const target = owner?.relativeField ? owner.row + binding : binding;
+            if (!unchanged(target)) continue;
+            const owners =
+              inputs.owners.get(target) ?? new Map<string, Owner[]>();
+            owners.set(key, current);
+            inputs.owners.set(target, owners);
+            inputs.paths.add(target);
+          }
+        }
+        // syncData is infallible. Never publish a partial projection.
+        if (inputs.overflow)
+          surface.inputs = { ...emptyInputs(), overflow: true };
+        else pruneOwners(surface.inputs);
       }
       surface.data = clone(data);
     }

@@ -33,6 +33,15 @@
       "patches": [["/form/extra","ok"]]
     },
     {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1, "before": {"profile":{"rows":[]}},
+      "syncs": [{"profile":{"rows":[{"id":"A"},null,{"id":"T","sku":"T"}]}}],
+      "unsafeRoot":"skuOnly", "error":"unrepresentable data patch",
+      "unsafe":{"profile":{"rows":[{"id":"A"},null,{"id":"T","sku":"T"}],"extra":null}},
+      "retry":{"profile":{"rows":[{"id":"A"},null,{"id":"T","sku":"T"}],"extra":"ok"}},
+      "patches":[["/profile/extra","ok"]]
+    },
+    {
       "source": "nestedSelection", "loading": 1,
       "before": { "profile": { "rows": [] }, "selection": "initial" },
       "error": "replacement would reset an input",

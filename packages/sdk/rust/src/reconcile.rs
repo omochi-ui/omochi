@@ -15,7 +15,10 @@ struct Owner {
     base: String,
     row: String,
     relative: bool,
+    relative_field: bool,
 }
+
+const HISTORY_LIMIT: usize = 100_000;
 
 type Chain = Vec<Owner>;
 // Distinct screens can mount different owners at different endpoints.
@@ -24,6 +27,7 @@ type SparseRanges = BTreeMap<String, BTreeMap<String, BTreeSet<usize>>>;
 // The SDK knows which declarations may still read a draft, not its value.
 #[derive(Clone, Default)]
 struct InputHistory {
+    overflow: bool,
     paths: BTreeSet<String>,
     rows: BTreeSet<String>,
     // A sparse write to n mounts [length, n) with the same relative fields.
@@ -300,32 +304,59 @@ impl Reconciler {
                     same_record(collections, path, &surface.data, &data)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
-                inputs.paths.retain(same);
                 inputs.rows.retain(same);
-                inputs.ranges.retain(|key, _| {
-                    let gaps = surface
-                        .data
-                        .pointer(key)
-                        .and_then(Value::as_array)
-                        .zip(data.pointer(key).and_then(Value::as_array))
-                        .is_some_and(|(a, b)| a.len() == b.len());
-                    if gaps {
-                        same_record(collections, key, &surface.data, &data)
-                    } else {
-                        same(key)
-                    }
-                });
+                let owners = std::mem::take(&mut inputs.owners);
+                inputs.paths.retain(|p| !owners.contains_key(p) && same(p));
                 let same_owners = owner_matcher(&surface.data, &data);
-                // After growth the endpoint no longer represents its gaps.
-                // Keep their actual positions across subsequent synchronizations.
-                for (path, chains) in &mut inputs.owners {
-                    let mut confirmed = BTreeSet::new();
-                    if inputs.paths.contains(path) {
-                        for chain in chains.iter() {
-                            same_owners(collections, chain, Some(&mut confirmed));
+                // An endpoint stands for the entire prefix of new positions.
+                // Project each shared binding only once, at its furthest endpoint.
+                let mut selected = BTreeMap::new();
+                for (path, chains) in owners {
+                    for chain in chains {
+                        let mut pattern = chain.clone();
+                        let binding = match chain.last() {
+                            Some(owner) if owner.relative_field => {
+                                path[owner.row.len()..].to_owned()
+                            }
+                            _ => path.clone(),
+                        };
+                        let mut end = None;
+                        if let Some(last) = pattern.last_mut()
+                            && let Some((parent, _, index, _)) =
+                                sparse_positions(&last.row, &surface.data, &data)
+                        {
+                            last.row = parent.to_owned();
+                            end = Some(index);
+                        }
+                        let key = (binding, pattern, end.is_some());
+                        if selected.get(&key).is_none_or(|(prior, _)| *prior < end) {
+                            selected.insert(key, (end, chain));
                         }
                     }
-                    *chains = confirmed;
+                }
+                let mut projection = Projection::default();
+                for ((binding, _, _), (_, chain)) in selected {
+                    same_owners(collections, &chain, Some(&mut projection));
+                    if projection.count > HISTORY_LIMIT {
+                        // sync_data is infallible. Never publish a partial projection.
+                        *inputs = InputHistory {
+                            overflow: true,
+                            ..Default::default()
+                        };
+                        break;
+                    }
+                    for current in std::mem::take(&mut projection.chains) {
+                        let target = match current.last() {
+                            Some(owner) if owner.relative_field => {
+                                format!("{}{binding}", owner.row)
+                            }
+                            _ => binding.clone(),
+                        };
+                        if same(&target) {
+                            inputs.paths.insert(target.clone());
+                            inputs.owners.entry(target).or_default().insert(current);
+                        }
+                    }
                 }
                 inputs.prune_owners(|_, _| false);
             }
@@ -390,6 +421,7 @@ impl<'a> Template<'a> {
             base: self.base.clone(),
             row: row.clone(),
             relative: self.relative,
+            relative_field: false,
         });
         (self.target, row, nested)
     }
@@ -459,14 +491,35 @@ fn nested_gaps(
     }
 }
 
+#[derive(Default)]
+struct Projection {
+    chains: BTreeSet<Chain>,
+    count: usize,
+}
+
+fn sparse_positions<'a>(
+    row: &'a str,
+    before: &Value,
+    after: &Value,
+) -> Option<(&'a str, usize, usize, usize)> {
+    let (parent, end) = array_row(row)?;
+    let start = match before.pointer(parent) {
+        Some(Value::Array(rows)) => rows.len(),
+        None | Some(Value::Null) => 0,
+        _ => return None,
+    };
+    let len = after.pointer(parent)?.as_array()?.len();
+    (end >= start).then_some((parent, start, end, len))
+}
+
 // One projection shares the sorted prefix of surviving positions across
 // endpoints of the same collection and map layout.
 fn owner_matcher<'a>(
     before: &'a Value,
     after: &'a Value,
-) -> impl Fn(&BTreeSet<String>, &[Owner], Option<&mut BTreeSet<Chain>>) -> bool + 'a {
+) -> impl Fn(&BTreeSet<String>, &[Owner], Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
-    move |collections, chain, confirmed| {
+    move |collections, chain, mut confirmed| {
         if confirmed.is_none()
             && chain
                 .iter()
@@ -488,6 +541,12 @@ fn owner_matcher<'a>(
                     owner.row.clone()
                 };
                 let mut keep = |row| {
+                    if let Some(projection) = &mut confirmed {
+                        projection.count += 1;
+                        if projection.count > HISTORY_LIMIT {
+                            return false;
+                        }
+                    }
                     let mut next = prefix.clone();
                     next.push(Owner {
                         base: base.to_owned(),
@@ -495,16 +554,11 @@ fn owner_matcher<'a>(
                         ..owner.clone()
                     });
                     rows.push(next);
+                    true
                 };
-                if let Some((parent, end)) = array_row(&row)
-                    && let Some(current) = after.pointer(parent).and_then(Value::as_array)
-                    && let prior = before.pointer(parent)
-                    && matches!(prior, Some(Value::Array(_) | Value::Null) | None)
-                    && let start = prior.and_then(Value::as_array).map_or(0, Vec::len)
-                    && end >= start
-                {
+                if let Some((parent, start, end, len)) = sparse_positions(&row, before, after) {
                     // One missing row represents the unobserved remainder.
-                    let stop = start.max(end.min(current.len()));
+                    let stop = start.max(end.min(len));
                     let (cursor, survivors) = cache
                         .entry((parent.to_owned(), maps.clone()))
                         .or_insert_with(|| (start, Vec::new()));
@@ -524,17 +578,21 @@ fn owner_matcher<'a>(
                         if last {
                             return true;
                         }
-                        keep(if index == current.len() {
+                        if !keep(if index == len {
                             row.clone()
                         } else {
                             format!("{parent}/{index}")
-                        });
+                        }) {
+                            return false;
+                        }
                     }
                 } else if same_record_with_maps(collections, &row, before, after, &maps) {
                     if last {
                         return true;
                     }
-                    keep(row);
+                    if !keep(row) {
+                        return false;
+                    }
                 }
                 if confirmed.is_none() && !owner.relative {
                     break;
@@ -546,7 +604,7 @@ fn owner_matcher<'a>(
             prefixes = rows;
         }
         if let Some(out) = confirmed {
-            out.extend(prefixes);
+            out.chains.extend(prefixes);
         }
         true
     }
@@ -560,6 +618,9 @@ fn protect_inputs(
     resets: &BTreeSet<String>,
 ) -> Result<InputProtection> {
     let before = &previous.data;
+    if previous.inputs.overflow {
+        return Err(Error::Declaration("draft history limit exceeded".into()));
+    }
     let mut inputs = previous.inputs.clone();
     // Rebuild this index from surviving occurrences and the two screens.
     // An editor can still own a draft after its template is hidden.
@@ -984,7 +1045,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .enumerate()
     {
         size += key.len();
-        if i >= 100000 || size > 4 * 1024 * 1024 {
+        if i >= HISTORY_LIMIT || size > 4 * 1024 * 1024 {
             return Err(Error::Declaration("draft history limit exceeded".into()));
         }
     }
@@ -1032,17 +1093,21 @@ fn input_paths(
         // Nested absolute collections can otherwise expand into a Cartesian product.
         if scope.binding.is_some() || !scope.templates.is_empty() {
             occurrences += 1;
-            if occurrences > 100000 {
+            if occurrences > HISTORY_LIMIT {
                 return Err(Error::Declaration("draft history limit exceeded".into()));
             }
         }
         if let Some(path) = &scope.binding {
             let binding = resolve(&base, path);
+            let mut chain = owners.clone();
+            if let Some(last) = chain.last_mut() {
+                last.relative_field = !path.starts_with('/');
+            }
             bindings
                 .owners
                 .entry(binding.clone())
                 .or_default()
-                .insert(owners.clone());
+                .insert(chain);
             if !path.starts_with('/') {
                 // Relative descendants mount in every enclosing gap, up to
                 // the first absolutely bound collection.
