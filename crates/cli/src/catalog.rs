@@ -1687,6 +1687,12 @@ mod tests {
         let child = common_ref("Child");
         let array = json!({"type":"array","items":child});
         let object = json!({"type":"object","properties":{"componentId":child,"path":{"type":"string"}},"required":["componentId","path"]});
+        let mut standalone = Sites::new();
+        wire_sites(&object, "value", &mut standalone).unwrap();
+        assert_eq!(
+            standalone,
+            Sites::from([("value.componentId".into(), "child")])
+        );
         for keyword in ["oneOf", "anyOf"] {
             for branches in [
                 json!([array, object]),
