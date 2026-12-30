@@ -425,7 +425,16 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
 
 
 _Role = Literal[
-    "value", "action", "condition", "boolean", "source", "object", "valid", "length"
+    "value",
+    "action",
+    "condition",
+    "boolean",
+    "source",
+    "object",
+    "valid",
+    "length",
+    "number",
+    "array",
 ]
 
 
@@ -464,40 +473,31 @@ def _validate_hints(
         hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
     ):
         raise DeclarationError("void call outside Action.functionCall")
-    if catalog != BASIC_V1:
-        for item in args.values():
-            _validate_hints(item, catalog, scope)
-        return
-
     if name == "omochiMergeObjects" and isinstance(args.get("objects"), list):
         source_role: _Role = (
-            "source" if role in ("condition", "boolean", "source") else "object"
+            "source"
+            if catalog == BASIC_V1 and role in ("condition", "boolean", "source")
+            else "object"
         )
         for source in args["objects"]:
             _validate_hints(source, catalog, scope, source_role)
         return
 
     for key, item in args.items():
-        if (
-            key == _boolean_argument(name)
-            and key == "values"
-            and isinstance(item, list)
-        ):
+        expected = _argument_role(name, key) if catalog == BASIC_V1 else "value"
+        if expected == "boolean" and key == "values" and isinstance(item, list):
             for operand in item:
                 _validate_hints(operand, catalog, scope, "boolean")
-        elif key == _boolean_argument(name):
-            _validate_hints(item, catalog, scope, "boolean")
         else:
-            _validate_hints(
-                item,
-                catalog,
-                scope,
-                "length" if name == "length" and key == "value" else "value",
-            )
-    if not _extension(name):
+            _validate_hints(item, catalog, scope, expected)
+    if not (_extension(name) if catalog == BASIC_V1 else role == "object"):
         return
     if (
-        (
+        role == "number"
+        and hint in ("boolean", "object", "validationResult", "array")
+        or role == "array"
+        and hint in ("string", "number", "boolean", "object", "validationResult")
+        or (
             role in ("condition", "source", "object", "valid")
             and hint in ("string", "number", "array")
         )
@@ -509,8 +509,26 @@ def _validate_hints(
         )
     ):
         raise DeclarationError("invalid function return type")
-    if role in ("source", "object") and hint == "validationResult":
+    if (
+        catalog == BASIC_V1
+        and role in ("source", "object")
+        and hint == "validationResult"
+    ):
         scope.providers += 1
+
+
+def _argument_role(name: str, key: str) -> _Role:
+    if key == _boolean_argument(name):
+        return "boolean"
+    if name == "length" and key == "value":
+        return "length"
+    if (
+        (name == "@index" and key == "offset")
+        or (name in ("formatNumber", "formatCurrency") and key in ("decimals", "value"))
+        or (name in ("numeric", "pluralize") and key == "value")
+    ):
+        return "number"
+    return "value"
 
 
 def _validate_check_call(value: Any, catalog: str) -> None:
@@ -632,6 +650,24 @@ class _MergeBindings:
                         groups[j].remove(peer)
                         if j < len(self.required) and len(groups[j]) == 1:
                             pending.extend(groups[j])
+        # A required pair needs opposite choices, even without a singleton.
+        sides: dict[_Path, bool] = {}
+        for start in uses:
+            if start in sides:
+                continue
+            sides[start] = False
+            pending.append(start)
+            while pending:
+                path = pending.pop()
+                for i in uses[path]:
+                    if i >= len(self.required) or len(groups[i]) != 2:
+                        continue
+                    (peer,) = groups[i] - {path}
+                    if peer not in sides:
+                        sides[peer] = not sides[path]
+                        pending.append(peer)
+                    elif sides[peer] == sides[path]:
+                        return True
         for candidates in self.required:
             if not candidates or (
                 candidates <= self.excluded_by.keys()
@@ -889,6 +925,10 @@ def properties(
                 "accessibility.hidden",
             ):
                 role = "boolean"
+            elif catalog == BASIC_V1 and site == "Slider.value":
+                role = "number"
+            elif catalog == BASIC_V1 and site == "ChoicePicker.value":
+                role = "array"
             before = scope.providers
             _validate_hints(value, catalog, scope, role)
             if before != scope.providers:

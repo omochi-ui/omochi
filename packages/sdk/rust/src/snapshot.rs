@@ -810,6 +810,36 @@ impl MergeBindings {
                 }
             }
         }
+        // A required pair needs opposite choices, even without a singleton.
+        let mut sides = HashMap::new();
+        for start in uses.keys() {
+            if sides.contains_key(start) {
+                continue;
+            }
+            sides.insert(start.clone(), false);
+            pending.push(start.clone());
+            while let Some(path) = pending.pop() {
+                let opposite = !sides[&path];
+                for &i in &uses[&path] {
+                    if i >= count || groups[i].len() != 2 {
+                        continue;
+                    }
+                    for peer in &groups[i] {
+                        if peer == &path {
+                            continue;
+                        }
+                        if let Some(&side) = sides.get(peer) {
+                            if side != opposite {
+                                return true;
+                            }
+                        } else {
+                            sides.insert(peer.clone(), opposite);
+                            pending.push(peer.clone());
+                        }
+                    }
+                }
+            }
+        }
         groups[..count].iter().any(|candidates| {
             let mut mounts = Vec::new();
             for path in candidates {
@@ -1172,7 +1202,7 @@ fn validate_scoped_calls(
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
                 }
-                if boolean_operands(value).iter().any(invalid) {
+                if value["@call"].as_str().and_then(boolean_argument).is_some() && invalid(value) {
                     return Err("invalid check condition");
                 }
                 pending.extend(o.values());
@@ -1226,10 +1256,11 @@ pub(crate) fn validate_basic_tree<'a>(
     type Edge<'a> = (&'a str, Option<Vec<String>>);
     let mut parents: HashMap<&str, Vec<Edge>> = HashMap::new();
     for id in order.into_iter().rev() {
+        let node = nodes[id];
         let Some(collections) = owners.remove(id) else {
+            validate_scoped_calls(node, hinted_checks(id), false, &HashSet::new(), |_| false)?;
             continue;
         };
-        let node = nodes[id];
         let at_root = ordinary.contains(id);
         // Memoize by component and unsatisfied groups, not every mount chain.
         let together = |groups: &[MountGroup]| {
@@ -1256,7 +1287,7 @@ pub(crate) fn validate_basic_tree<'a>(
         if at_root {
             validate_scoped_calls(node, hinted_checks(id), true, &HashSet::new(), |_| false)?;
         }
-        if !collections.is_empty() {
+        if !at_root || !collections.is_empty() {
             validate_scoped_calls(node, hinted_checks(id), false, &collections, together)?;
         }
         for child in ordinary_children(node) {

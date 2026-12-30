@@ -551,9 +551,8 @@ def _protect_inputs(
             return set()
         return {i for i in range(start, min(end, len(rows))) if rows[i] is not None}
 
-    # A read of a sibling cannot confirm a sparse input. Recheck surviving
-    # occurrences before retiring endpoints. Explicit vacant slots outside
-    # the read are holes, while an omitted field on a live row may be edited.
+    # Identity changes retire an edit even on a loading screen. Only a
+    # read in the collection can confirm a field or an explicit vacant slot.
     for collection, fields in inputs.ranges.items():
         if (
             _submits_path(reads, collection)
@@ -567,12 +566,17 @@ def _protect_inputs(
         for suffix, ends in fields.items():
             first = start
             last = max(ends)
-            if collection in read_parents and isinstance(after, (list, tuple)):
+            if isinstance(after, (list, tuple)):
                 while first < min(len(after), last + 1) and (
-                    after[first] is None
-                    or _lookup(after[first], suffix) is not ...
-                    or not inputs.same_identity(
-                        f"{collection}/{first}", ..., after[first]
+                    (
+                        collection in read_parents
+                        and (
+                            after[first] is None
+                            or _lookup(after[first], suffix) is not ...
+                        )
+                    )
+                    or not inputs.same_record(
+                        f"{collection}/{first}{suffix}", previous.data, data
                     )
                 ):
                     first += 1

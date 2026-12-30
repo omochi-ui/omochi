@@ -30,6 +30,41 @@ class _LiveForm {
 // single item of a constrained collection.
 final _bindings = Expando<_Bindings>();
 
+// A rollback can replace rows outside the directly changed subtree.
+// Check the final projection after dependent edits have also gone.
+Set<String> _invalidatedRows(
+  core.DataModel live,
+  DraftState previous,
+  DraftPlan plan,
+) {
+  final bindings = _bindings[live];
+  if (bindings == null || bindings.rows.isEmpty) return plan.invalidated;
+  final removed = previous.changes.keys
+      .where((key) => !plan.state.changes.containsKey(key))
+      .toSet();
+  if (removed.isEmpty) return plan.invalidated;
+  final invalidated = {...plan.invalidated};
+  final next = core.DataModel(plan.data);
+  try {
+    for (final row in bindings.rows) {
+      if (invalidatesDraft(invalidated, row)) continue;
+      if (invalidatesDraft(removed, row)) {
+        if (live.hasPath(row) != next.hasPath(row) ||
+            !sameValue(live.get(row), next.get(row))) {
+          invalidated.add(row);
+        }
+      } else if (removed.contains('$row/id') &&
+          isRecordPath(row, const [], bindings.collections) &&
+          recordId(live.get('$row/id')) != recordId(next.get('$row/id'))) {
+        invalidated.add(row);
+      }
+    }
+    return invalidated;
+  } finally {
+    next.dispose();
+  }
+}
+
 String? _target(Object? binding, String base) =>
     binding is Map && binding['@path'] is String
     ? canonicalPointer(
@@ -370,6 +405,7 @@ class FormDrafts {
     // Check the final projection, including any removed owners, before
     // either the live data or the set of edits becomes observable.
     final bindings = _index(surface, data: plan.data);
+    final invalidated = _invalidatedRows(model, active.state, plan);
     core.batch(() {
       if (plan.rebuild) {
         model.set('/', plan.data);
@@ -381,7 +417,7 @@ class FormDrafts {
         surface,
         plan.state.changes.keys,
         edited: canonicalPointer(path),
-        invalidated: plan.invalidated,
+        invalidated: invalidated,
       );
       advanceDraftVersion(model);
     });
@@ -421,7 +457,7 @@ class FormDrafts {
     if (active == null || plan == null) return null;
     return (
       data: plan.data,
-      invalidated: plan.invalidated,
+      invalidated: _invalidatedRows(currentModel(), active.state, plan),
       commit: () {
         // A transient cycle in the batch can detach and replace the model.
         currentModel().set('/', plan.data);
@@ -448,7 +484,7 @@ class FormDrafts {
     );
     return (
       data: plan.data,
-      invalidated: plan.invalidated,
+      invalidated: _invalidatedRows(model, state, plan),
       commit: () {
         if (active != null) _accept(id, active, plan.state);
       },

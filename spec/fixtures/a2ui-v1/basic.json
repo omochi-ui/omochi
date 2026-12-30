@@ -353,6 +353,13 @@
   ],
   "custom": {
     "invalidProps": [
+      {
+        "action": { "event": { "name": "save", "context": {
+          "input": { "call": "omochiMergeObjects", "args": { "objects": [
+            { "call": "getRecord", "args": {}, "returnType": "string" }, { "count": 1 }
+          ] } }
+        } } }
+      },
       { "dynamic": { "call": "bad:name", "args": {} } },
       { "dynamic": { "call": "valid", "args": { "bad:name": true } } },
       { "children": ["b"] },

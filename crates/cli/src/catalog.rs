@@ -1123,6 +1123,13 @@ fn select_conversions<'a>(
         if binding && expression_fields(branch, &sites, path) {
             continue;
         }
+        // Scalar siblings do not change which container a nested site consumes.
+        let containers = shapes & (analysis::ARRAY | analysis::OBJECT);
+        let shapes = if containers != 0 && !sites.contains_key(path) {
+            containers
+        } else {
+            shapes
+        };
         candidates.push((shapes, candidate, sites));
     }
 
@@ -1141,11 +1148,8 @@ fn select_conversions<'a>(
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
         let array = containers && kind == analysis::ARRAY;
-        // Identical child conversion paths can still disagree about whether
-        // the child has a template index. Compare before dropping a branch.
-        let template = kind & analysis::OBJECT != 0 && inline_template(&candidate, path, &sites);
-        if let Some((common, indexed)) = selected.get(&array) {
-            if common != &sites || *indexed != template {
+        if let Some(common) = selected.get(&array) {
+            if common != &sites {
                 bail!("{path}: ambiguous {keyword} wire roles");
             }
             continue;
@@ -1164,7 +1168,7 @@ fn select_conversions<'a>(
                 }
             }
         }
-        selected.insert(array, (sites, template));
+        selected.insert(array, sites);
         combined.extend_from_slice(added);
     }
     Ok((combined.len() > layers.len()).then_some(combined))
@@ -1175,8 +1179,7 @@ fn wire_sites(schema: &Value, path: &str, out: &mut Sites) -> Result<()> {
 }
 
 fn path_sites(schemas: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
-    let layers = Constraints::new(schemas).conversions(path, Vec::new(), analysis::ALL)?;
-    layer_sites(&layers, path, out)
+    Constraints::new(schemas).sites(path, out)
 }
 
 // Generated paths support all array elements and unmatched dictionary keys,
@@ -1206,19 +1209,6 @@ fn validate_wire_positions(schema: &Value, path: &str) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn inline_template(layers: &[&Value], path: &str, sites: &Sites) -> bool {
-    sites.get(&format!("{path}.componentId")) == Some(&"child")
-        && ["componentId", "path"]
-            .iter()
-            .all(|key| analysis::requires(layers, key))
-        && Constraints::new(&child_constraints(
-            layers,
-            analysis::Position::Property("path"),
-        ))
-        .kinds()
-            == analysis::STRING
 }
 
 fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
@@ -1257,15 +1247,6 @@ fn layer_sites(layers: &[&Value], path: &str, out: &mut Sites) -> Result<()> {
             add_site(out, field.clone(), "literal")?;
         }
         path_sites(&constraints, &field, out)?;
-    }
-    // Inline ChildList unions need the same template scope as the common
-    // reference. A static child array still has no index of its own.
-    let item = format!("{path}.*");
-    let component = format!("{path}.componentId");
-    if out.get(&item) == Some(&"child") && inline_template(layers, path, out) {
-        add_site(out, path.to_owned(), "children")?;
-        out.remove(&item);
-        out.remove(&component);
     }
     Ok(())
 }
@@ -1696,11 +1677,38 @@ mod tests {
                 json!([array, {"type":"object","properties":object["properties"],"allOf":[{"required":["componentId"]},{"required":["path"]}]}]),
                 json!([object, array]),
                 json!([object, {"type":"boolean"}, array]),
+                json!([array,{keyword:[object,{"type":"boolean"}]}]),
+                json!([{keyword:[array,{"type":"boolean"}]},object]),
                 json!([{"enum":[true, false]}, array, object]),
             ] {
                 let mut sites = Sites::new();
                 wire_sites(&json!({keyword:branches}), "value", &mut sites).unwrap();
                 assert_eq!(sites, Sites::from([("value".into(), "children")]));
+            }
+            let narrowed = json!({"type":"object",keyword:[array,object]});
+            let mut sites = Sites::new();
+            wire_sites(&narrowed, "value", &mut sites).unwrap();
+            assert_eq!(sites, Sites::from([("value".into(), "children")]));
+
+            let mut nullable = object.clone();
+            nullable["properties"]["path"] = json!({keyword:[{"type":"string"},{"enum":[null]}]});
+            assert!(
+                wire_sites(
+                    &json!({keyword:[array,nullable]}),
+                    "value",
+                    &mut Sites::new()
+                )
+                .is_err()
+            );
+
+            let fields = json!({keyword:[array,{"type":"object","required":["componentId"],"properties":{"componentId":child,"path":{"type":"string"},"label":{"type":"string"}}}]});
+            for (a, b) in [("path", "label"), ("label", "path")] {
+                let guards = json!({keyword:[{"type":"array"},{"type":"object","required":[a]},{"type":"object","required":[b]}]});
+                for parts in [json!([guards, fields]), json!([fields, guards])] {
+                    assert!(
+                        wire_sites(&json!({"allOf":parts}), "value", &mut Sites::new()).is_err()
+                    );
+                }
             }
             let reference = json!({"type":"object","properties":{"componentId":child},"required":["componentId"],"additionalProperties":false});
             for branches in [
@@ -1926,8 +1934,34 @@ mod tests {
 
         let call = common_ref("FunctionCall");
         let binding = common_ref("DataBinding");
+        let analyze = |schema| {
+            Property::analyze("payload".into(), schema, false, false)
+                .map(|p| p.kind.render(Language::Ts))
+        };
+        let file = json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"}},"additionalProperties":false});
+        for required in [json!(["@call", "args"]), json!(["@path"])] {
+            let mut schema = common_ref("DynamicValue");
+            schema["anyOf"] =
+                json!([{"type":"object","required":required},{"type":"array","items":file}]);
+            let error = analyze(schema).unwrap_err();
+            assert!(
+                error.to_string().contains("ambiguous SDK key path"),
+                "{error:#}"
+            );
+        }
         for branches in [json!([binding, call]), json!([call, binding])] {
-            let schema = json!({"anyOf":branches,"properties":{"args":{"type":"object","properties":{"file":{"type":"object","required":["path"],"properties":{"path":{"type":"string"}},"additionalProperties":false}}}}});
+            let mut schema = common_ref("DynamicValue");
+            schema["anyOf"] = branches.clone();
+            schema["properties"] = json!({"args":file});
+            assert!(analyze(schema).unwrap().contains("\"path\""));
+            let schema = json!({"anyOf":branches,"properties":{"args":{"type":"object","properties":{"file":file}}}});
+            let mut dynamic = schema.clone();
+            dynamic["properties"]["args"]["properties"]["file"] = json!({"type":"object","required":["@path"],"properties":{"@path":{"type":"string"}},"additionalProperties":false});
+            let output = analyze(dynamic).unwrap();
+            assert!(
+                output.contains("\"path\"") && !output.contains("@path"),
+                "{output}"
+            );
             let error = Property::analyze("payload".into(), schema, false, false)
                 .err()
                 .unwrap();
@@ -2031,6 +2065,20 @@ mod tests {
             .unwrap()
             .push(json!({"type":"object","required":["other"]}));
         assert!(ty(&schema, Language::Ts).is_err());
+
+        let mut mixed = common_ref("DynamicValue");
+        mixed["type"] = json!("object");
+        mixed["properties"] =
+            json!({"@call":{"type":"string"},"@path":{"type":"string"},"args":{"type":"object"}});
+        mixed["oneOf"] = json!([{"required":["@path"]},{"required":["@call","args"]}]);
+        let output = Property::analyze("payload".into(), mixed, false, false)
+            .unwrap()
+            .kind
+            .render(Language::Ts);
+        assert!(
+            output.contains("\"path\"") && output.contains("\"call\"") && !output.contains('@'),
+            "{output}"
+        );
 
         let string = json!({"type":"string"});
         let binding = common_ref("DataBinding");

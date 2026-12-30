@@ -206,6 +206,21 @@ enum Role {
     Object,
     Valid,
     Length,
+    Number,
+    Array,
+}
+
+fn argument_role(name: &str, key: &str) -> Role {
+    if crate::snapshot::boolean_argument(name) == Some(key) {
+        return Role::Boolean;
+    }
+    match (name, key) {
+        ("length", "value") => Role::Length,
+        ("@index", "offset")
+        | ("formatNumber" | "formatCurrency", "decimals" | "value")
+        | ("numeric" | "pluralize", "value") => Role::Number,
+        _ => Role::Input,
+    }
 }
 
 fn extension(name: &str) -> bool {
@@ -248,12 +263,6 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
             "void call outside Action.functionCall".into(),
         ));
     }
-    if catalog != BASIC_V1 {
-        for item in args.values() {
-            validate_hints(item, catalog, scope, Input)?;
-        }
-        return Ok(());
-    }
     if name == "omochiMergeObjects"
         && let Some(items) = args.get("objects").and_then(Value::as_array)
     {
@@ -262,7 +271,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
                 source,
                 catalog,
                 scope,
-                if matches!(role, Condition | Boolean | Source) {
+                if catalog == BASIC_V1 && matches!(role, Condition | Boolean | Source) {
                     Source
                 } else {
                     Object
@@ -272,29 +281,34 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
         return Ok(());
     }
     for (key, item) in args {
-        let expected = if crate::snapshot::boolean_argument(name) == Some(key.as_str()) {
-            if key == "values"
-                && let Some(items) = item.as_array()
-            {
-                for operand in items {
-                    validate_hints(operand, catalog, scope, Boolean)?;
-                }
-                continue;
-            }
-            Boolean
-        } else if name == "length" && key == "value" {
-            Length
+        let expected = if catalog == BASIC_V1 {
+            argument_role(name, key)
         } else {
             Input
         };
-        validate_hints(item, catalog, scope, expected)?;
+        if expected == Boolean
+            && key == "values"
+            && let Some(items) = item.as_array()
+        {
+            for operand in items {
+                validate_hints(operand, catalog, scope, Boolean)?;
+            }
+        } else {
+            validate_hints(item, catalog, scope, expected)?;
+        }
     }
-    if !extension(name) {
+    if (catalog == BASIC_V1 && !extension(name)) || (catalog != BASIC_V1 && role != Object) {
         return Ok(());
     }
     if matches!(
         (&role, hint),
         (
+            Number,
+            Some("boolean" | "object" | "validationResult" | "array")
+        ) | (
+            Array,
+            Some("boolean" | "object" | "validationResult" | "number" | "string")
+        ) | (
             Condition | Source | Object | Valid,
             Some("string" | "number" | "array")
         ) | (Source | Object, Some("boolean"))
@@ -306,7 +320,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     ) {
         return Err(Error::Declaration("invalid function return type".into()));
     }
-    if matches!(role, Source | Object) && hint == Some("validationResult") {
+    if catalog == BASIC_V1 && matches!(role, Source | Object) && hint == Some("validationResult") {
         scope.providers += 1;
     }
     Ok(())
@@ -420,6 +434,10 @@ fn encode(
             || matches!(path, "@accessibility.hidden" | "accessibility.hidden")
         {
             Role::Boolean
+        } else if catalog == BASIC_V1 && site == "Slider.value" {
+            Role::Number
+        } else if catalog == BASIC_V1 && site == "ChoicePicker.value" {
+            Role::Array
         } else {
             Role::Input
         };
