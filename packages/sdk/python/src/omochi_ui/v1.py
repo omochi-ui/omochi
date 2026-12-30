@@ -380,6 +380,14 @@ def _validate_calls(value: Any, catalog: str, scope: IndexScope) -> None:
             if value.get("catalogId", catalog) != catalog:
                 raise DeclarationError("function catalog mismatch")
             if value["@call"] == "@index" and "catalogId" not in value:
+                args = value["args"]
+                offset = args.get("offset", 0)
+                if args.keys() - {"offset"} or not (
+                    type(offset) in (int, float)
+                    or isinstance(offset, dict)
+                    and ("@path" in offset or "@call" in offset)
+                ):
+                    raise DeclarationError("invalid @index arguments")
                 scope.uses_index = True
             elif not IDENTIFIER.fullmatch(value["@call"]):
                 raise DeclarationError("invalid function name")
@@ -450,7 +458,9 @@ def _validate_hints(
         hint == "void" or (catalog == BASIC_V1 and name == "openUrl")
     ):
         raise DeclarationError("void call outside Action.functionCall")
-    if name == "omochiMergeObjects" and isinstance(args.get("objects"), list):
+    if name == "omochiMergeObjects":
+        if not isinstance(args.get("objects"), list):
+            raise DeclarationError("invalid merge objects array")
         source_role: _Role = (
             "source"
             if catalog == BASIC_V1 and role in ("condition", "boolean", "source")
@@ -461,13 +471,19 @@ def _validate_hints(
         return
 
     for key, item in args.items():
-        expected = _argument_role(name, key) if catalog == BASIC_V1 else "value"
+        expected = (
+            _argument_role(name, key)
+            if catalog == BASIC_V1 or name == "@index"
+            else "value"
+        )
         if expected == "boolean" and key == "values" and isinstance(item, list):
             for operand in item:
                 _validate_hints(operand, catalog, scope, "boolean")
         else:
             _validate_hints(item, catalog, scope, expected)
-    if catalog == BASIC_V1 and not _extension(name):
+    if name == "@index":
+        hint = "number"
+    elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
         role == "number"

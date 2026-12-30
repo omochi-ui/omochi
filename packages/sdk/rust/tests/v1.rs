@@ -161,7 +161,10 @@ fn custom_template_call_positions() {
             ("tap.event.context", "fields"),
         ],
     );
-    let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+    let mut reconciler = Reconciler::with_version(
+        [omochi_ui::MERGE_OBJECTS_CAPABILITY.into()],
+        WireVersion::V1,
+    );
     let messages = reconciler
         .render_with_sites(declaration.clone(), &sites)
         .unwrap();
