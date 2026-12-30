@@ -177,6 +177,22 @@
             }
           ]
         },
+        "choice": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type": "object",
+          "properties": {"@path":{"enum":["/name"]}},
+          "oneOf": [
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"},
+            {"$ref":"https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall"},
+            {"type":"object","properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}
+          ]
+        },
+        "lookup": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue",
+          "type": "object",
+          "properties": {"@call":{"type":"string"},"@path":{"type":"string"},"args":{"type":"object"}},
+          "oneOf": [{"required":["@path"]},{"required":["@call"]}]
+        },
         "summary": {
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
           "type": "object",
