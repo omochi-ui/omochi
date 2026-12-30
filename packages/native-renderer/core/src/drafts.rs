@@ -65,12 +65,18 @@ struct Edit {
     // The editing list can disappear during confirmation and come back
     // bound to a different collection before it has any rows or inputs.
     templates: Vec<Template>,
+    value: Value,
+    #[serde(flatten)]
+    ownership: Ownership,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+struct Ownership {
     // An edit made before a temporary ID change still belongs to the
     // confirmed record. Only later edits depend on the temporary ID.
     local_ids: BTreeSet<String>,
     // A standalone editor can also write inside a template collection.
     maps: BTreeSet<String>,
-    value: Value,
 }
 
 fn owning_rows<'a>(scope: &'a str, templates: &'a [Template]) -> impl Iterator<Item = &'a str> {
@@ -131,7 +137,7 @@ fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) ->
             continue;
         };
         if (drafts.record_id(prefix)
-            && !drafts.edits.values().any(|edit| edit.maps.contains(prefix))
+            && !drafts.edited_as_map(prefix)
             && id(row.get("id")).is_some())
             || optional_equal(before.pointer(prefix), Some(row))
         {
@@ -221,6 +227,12 @@ impl Drafts {
                     .insert(chain);
             }
         }
+    }
+
+    fn edited_as_map(&self, path: &str) -> bool {
+        self.edits
+            .values()
+            .any(|edit| edit.ownership.maps.contains(path))
     }
 
     fn record_id(&self, record: &str) -> bool {
@@ -364,33 +376,28 @@ impl Drafts {
         confirmed: &Value,
         owners: impl Iterator<Item = &'a str>,
     ) -> BTreeSet<String> {
-        self.ownership(confirmed, owners).0
+        self.ownership(confirmed, owners).local_ids
     }
 
-    fn ownership<'a>(
-        &self,
-        confirmed: &Value,
-        owners: impl Iterator<Item = &'a str>,
-    ) -> (BTreeSet<String>, BTreeSet<String>) {
-        let mut ids = BTreeSet::new();
-        let mut maps = BTreeSet::new();
+    fn ownership<'a>(&self, confirmed: &Value, owners: impl Iterator<Item = &'a str>) -> Ownership {
+        let mut ownership = Ownership::default();
         for owner in owners {
             for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
                 let record = &owner[..end];
                 if self.collections.contains_key(record) {
-                    maps.insert(record.to_owned());
+                    ownership.maps.insert(record.to_owned());
                 } else if self.record_id(record) {
                     let path = format!("{record}/id");
                     if !optional_equal(
                         id(confirmed.pointer(&path)),
                         id(self.current(confirmed, &path)),
                     ) {
-                        ids.insert(path);
+                        ownership.local_ids.insert(path);
                     }
                 }
             }
         }
-        (ids, maps)
+        ownership
     }
 
     pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, ids: &BTreeSet<String>) -> bool {
@@ -566,7 +573,7 @@ impl Drafts {
         }
         let changed = self.changes_identity(confirmed, &path, value);
         self.edits.retain(|key, edit| {
-            !covers(&path, key) && !(changed && edit.local_ids.contains(&path))
+            !covers(&path, key) && !(changed && edit.ownership.local_ids.contains(&path))
         });
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
@@ -576,17 +583,16 @@ impl Drafts {
             .into_iter()
             .filter(|binding| self.touches(&binding.path))
             .collect();
-        let (mut local_ids, maps) = self.ownership(
+        let mut ownership = self.ownership(
             confirmed,
             owning_rows(scope, &templates).chain([path.as_str()]),
         );
-        local_ids.remove(&path);
+        ownership.local_ids.remove(&path);
         let edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),
             templates,
-            local_ids,
-            maps,
+            ownership,
         };
         self.remember(confirmed, path.clone(), edit);
         self.drop_redundant_branch(confirmed, &visible, &path);
@@ -652,7 +658,7 @@ impl Drafts {
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
             || self.collections.contains_key(parent)
-            || self.edits.values().any(|edit| edit.maps.contains(parent))
+            || self.edited_as_map(parent)
             || self
                 .edits
                 .values()
@@ -689,10 +695,10 @@ impl Drafts {
             // A former map and a new record can have simultaneous edits.
             // Only the latter treats a sibling /id patch as a replacement.
             let affected = changed_record
-                .filter(|record| !edit.maps.contains(*record))
+                .filter(|record| !edit.ownership.maps.contains(*record))
                 .unwrap_or(&path);
             if covers(affected, key)
-                || edit.local_ids.contains(&path)
+                || edit.ownership.local_ids.contains(&path)
                 || invalidated(&reset, key)
                 || edit
                     .scopes()
@@ -814,7 +820,7 @@ impl Drafts {
                 // The ID can itself be an absolute write owned by a row
                 // that just disappeared. Recheck the displayed ID on each
                 // pass without discarding edits made before it changed.
-                !edit.local_ids.iter().any(|path| {
+                !edit.ownership.local_ids.iter().any(|path| {
                     prior.changes_identity(
                         confirmed,
                         path,
