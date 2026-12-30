@@ -299,11 +299,29 @@ function invalidCheckHint(
     (role === 'valid' && (hint === 'object' || hint === 'validationResult'))
   );
 }
+
+// Only direct operands supply keys. A binding or extension is resolved at runtime.
+function maySupplyValid(value: JsonValue): boolean {
+  if (!record(value)) return false;
+  const keys = definedEntries(value).map(([key]) => key);
+  if (isCall(value, keys))
+    return (
+      value.call !== 'omochiMergeObjects' ||
+      (Array.isArray(value.args.objects) &&
+        value.args.objects.some(maySupplyValid))
+    );
+  return (
+    keys.includes('valid') ||
+    (keys.length === 1 && typeof value.path === 'string')
+  );
+}
+
 function validateCheckCall(value: JsonValue, catalog: string): void {
   if (
     record(value) &&
     typeof value.call === 'string' &&
     (value.call === '@index' ||
+      (value.call === 'omochiMergeObjects' && !maySupplyValid(value)) ||
       (catalog !== BASIC_V1 &&
         isCall(
           value,

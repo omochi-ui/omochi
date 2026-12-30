@@ -460,6 +460,20 @@ def _invalid_check_hint(value: Any, role: str = "condition") -> bool:
     )
 
 
+# Only direct operands supply keys. A binding or extension is resolved at runtime.
+def _may_supply_valid(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if _is_call(value):
+        if value["call"] != "omochiMergeObjects":
+            return True
+        items = value["args"].get("objects")
+        return isinstance(items, list) and any(map(_may_supply_valid, items))
+    return "valid" in value or (
+        value.keys() == {"path"} and isinstance(value["path"], str)
+    )
+
+
 def _validate_check_call(value: Any, catalog: str) -> None:
     # Basic formatters and @index may supply arguments, but the condition
     # itself must return a boolean or validation result regardless of IR hints.
@@ -468,6 +482,7 @@ def _validate_check_call(value: Any, catalog: str) -> None:
     call = value.get("call")
     if (
         call == "@index"
+        or (call == "omochiMergeObjects" and not _may_supply_valid(value))
         or (
             catalog != BASIC_V1
             and _is_call(value)

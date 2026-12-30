@@ -211,10 +211,25 @@ fn invalid_check_hint(value: &Value, role: CheckRole) -> bool {
     }
 }
 
+// Only direct operands supply keys. A binding or extension is resolved at runtime.
+fn may_supply_valid(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if is_call(obj) {
+        return value["call"] != "omochiMergeObjects"
+            || value["args"]["objects"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(may_supply_valid));
+    }
+    obj.contains_key("valid") || (obj.len() == 1 && value["path"].is_string())
+}
+
 fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     // Basic formatters and @index may supply arguments, but the condition
     // itself must return a boolean or validation result regardless of IR hints.
     if value["call"] == "@index"
+        || (value["call"] == "omochiMergeObjects" && !may_supply_valid(value))
         || (catalog != BASIC_V1
             && value.as_object().is_some_and(is_call)
             && matches!(
