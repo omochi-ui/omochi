@@ -59,13 +59,96 @@ class QtPanel : public QWidget {
   // A step can cross a daily bound before the next section can be edited.
   // Keep explicit out-of-range input on the normal validation path.
   class ClockEdit final : public QDateTimeEdit {
+    bool stepping = false, dateEnabled = false, timeEnabled = false;
+    std::string minimum, maximum;
+    QString suffix;
+    QDateTime committed;
+
   public:
     using QDateTimeEdit::QDateTimeEdit;
-    bool stepping = false;
-    std::string minimum, maximum;
     void stepBy(int steps) override {
       QScopedValueRollback<bool> guard(stepping, true);
       QDateTimeEdit::stepBy(steps);
+    }
+    void configure(const Json::Value &p, const Json::Value &clock) {
+      dateEnabled = flag(p, "enableDate");
+      timeEnabled = flag(p, "enableTime");
+      auto format = dateEnabled && timeEnabled ? "yyyy-MM-dd HH:mm:ss"
+                    : timeEnabled              ? "HH:mm:ss"
+                                               : "yyyy-MM-dd";
+      setVisible(dateEnabled || timeEnabled);
+      if (displayFormat() != format)
+        setDisplayFormat(format);
+      minimum = str(p, "min");
+      maximum = str(p, "max");
+      setCalendarPopup(dateEnabled);
+
+      clearMinimumDateTime();
+      clearMaximumDateTime();
+      // Core projects bounds into the editor's own wall clock. Use a
+      // fixed calendar so a local DST transition cannot shift those fields.
+
+      suffix = qtext(clock, "suffix");
+      auto stamp = [](const QString &wall) {
+        return QDateTime::fromString(wall + "Z", Qt::ISODate);
+      };
+      const auto lo = qtext(clock, "min"), hi = qtext(clock, "max");
+      auto lower = QTime::fromString(lo, Qt::ISODate),
+           upper = QTime::fromString(hi, Qt::ISODate);
+      if (!lower.isValid() || !upper.isValid() || lower <= upper) {
+        if (lower.isValid())
+          setMinimumTime(lower);
+        if (upper.isValid())
+          setMaximumTime(upper);
+      }
+      if (auto min = stamp(lo); min.isValid())
+        setMinimumDateTime(min);
+      else if (auto day = QDate::fromString(lo, Qt::ISODate); day.isValid())
+        setMinimumDate(day);
+      if (auto max = stamp(hi); max.isValid())
+        setMaximumDateTime(max);
+      else if (auto day = QDate::fromString(hi, Qt::ISODate); day.isValid())
+        setMaximumDate(day);
+      auto value = qtext(clock, "value");
+      if (timeEnabled && !dateEnabled)
+        value.prepend("2000-01-01T");
+      else if (dateEnabled && !timeEnabled)
+        value += "T00:00:00";
+      const auto selected = stamp(value);
+      setSpecialValueText(selected.isValid() ? QString() : " ");
+      setDateTime(selected.isValid() ? selected : minimumDateTime());
+      committed = dateTime();
+    }
+    std::string candidate(Panel &panel, const QDateTime &dt) const {
+      auto value = dateEnabled && timeEnabled
+                       ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
+                   : dateEnabled ? dt.date().toString(Qt::ISODate)
+                                 : dt.time().toString(Qt::ISODate);
+      if (timeEnabled)
+        value += suffix;
+      // Qt applies time limits on the calendar edges only.
+      if (dateEnabled && timeEnabled && stepping)
+        return panel.bounded_datetime(value.toStdString(), minimum, maximum);
+      return value.toStdString();
+    }
+
+    void accept(const QDateTime &dt, const std::string &next) {
+      committed = dt;
+      if (dateEnabled && timeEnabled && stepping) {
+        // Use the bounded wall clock without converting its zone.
+        const auto bounded = QString::fromStdString(next);
+        committed = QDateTime::fromString(bounded.left(19) + "Z", Qt::ISODate);
+        const QSignalBlocker blocker(this);
+        setDateTime(committed);
+        suffix = bounded.mid(19);
+      }
+      setProperty("a2uiEditError", {});
+    }
+
+    void reject(const std::string &error) {
+      setProperty("a2uiEditError", QString::fromStdString(error));
+      const QSignalBlocker blocker(this);
+      setDateTime(committed);
     }
   };
 
@@ -394,54 +477,7 @@ class QtPanel : public QWidget {
       configure_choices(slot, p);
     } else if (kind == "DateTimeInput") {
       auto *date = static_cast<ClockEdit *>(control);
-      bool d = flag(p, "enableDate"), t = flag(p, "enableTime");
-      auto format = d && t ? "yyyy-MM-dd HH:mm:ss"
-                    : t    ? "HH:mm:ss"
-                           : "yyyy-MM-dd";
-      date->setVisible(d || t);
-      if (date->displayFormat() != format)
-        date->setDisplayFormat(format);
-      date->minimum = str(p, "min");
-      date->maximum = str(p, "max");
-      date->setCalendarPopup(d);
-      date->setProperty("a2uiEnableDate", d);
-      date->setProperty("a2uiEnableTime", t);
-      date->clearMinimumDateTime();
-      date->clearMaximumDateTime();
-      // Core projects bounds into the editor's own wall clock. Use a
-      // fixed calendar so a local DST transition cannot shift those fields.
-      const auto &clock = node["clock"];
-      date->setProperty("a2uiSuffix", qtext(clock, "suffix"));
-      auto stamp = [](const QString &wall) {
-        return QDateTime::fromString(wall + "Z", Qt::ISODate);
-      };
-      const auto lo = qtext(clock, "min"), hi = qtext(clock, "max");
-      auto lower = QTime::fromString(lo, Qt::ISODate),
-           upper = QTime::fromString(hi, Qt::ISODate);
-      if (!lower.isValid() || !upper.isValid() || lower <= upper) {
-        if (lower.isValid())
-          date->setMinimumTime(lower);
-        if (upper.isValid())
-          date->setMaximumTime(upper);
-      }
-      if (auto min = stamp(lo); min.isValid())
-        date->setMinimumDateTime(min);
-      else if (auto day = QDate::fromString(lo, Qt::ISODate); day.isValid())
-        date->setMinimumDate(day);
-      if (auto max = stamp(hi); max.isValid())
-        date->setMaximumDateTime(max);
-      else if (auto day = QDate::fromString(hi, Qt::ISODate); day.isValid())
-        date->setMaximumDate(day);
-      auto value = qtext(clock, "value");
-      if (t && !d)
-        value.prepend("2000-01-01T");
-      else if (d && !t)
-        value += "T00:00:00";
-      const auto selected = stamp(value);
-      date->setSpecialValueText(selected.isValid() ? QString() : " ");
-      date->setDateTime(selected.isValid() ? selected
-                                           : date->minimumDateTime());
-      date->setProperty("a2uiCommitted", date->dateTime());
+      date->configure(p, node["clock"]);
       focusable(date);
     }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
@@ -648,42 +684,14 @@ class QtPanel : public QWidget {
 #else
       picker->setTimeSpec(Qt::UTC);
 #endif
-      connect(
-          picker, &QDateTimeEdit::dateTimeChanged, this,
-          [this, key, picker](QDateTime dt) {
-            bool d = picker->property("a2uiEnableDate").toBool(),
-                 t = picker->property("a2uiEnableTime").toBool();
-            auto value = d && t ? dt.toString("yyyy-MM-dd'T'HH:mm:ss")
-                         : d    ? dt.date().toString(Qt::ISODate)
-                                : dt.time().toString(Qt::ISODate);
-            if (t)
-              value += picker->property("a2uiSuffix").toString();
-            // QDateTimeEdit applies time limits on the calendar edges
-            // only. Core also handles recurring bounds and offsets.
-            const auto raw = value.toStdString();
-            const auto next = d && t && picker->stepping
-                                  ? panel.bounded_datetime(raw, picker->minimum,
-                                                           picker->maximum)
-                                  : raw;
-            if (edit(*key, next)) {
-              if (next != raw) {
-                const auto bounded = QString::fromStdString(next);
-                // Use the bounded wall clock without converting its zone.
-                dt = QDateTime::fromString(bounded.left(19) + "Z", Qt::ISODate);
-                const QSignalBlocker blocker(picker);
-                picker->setDateTime(dt);
-                picker->setProperty("a2uiSuffix", bounded.mid(19));
-              }
-              picker->setProperty("a2uiCommitted", dt);
-              picker->setProperty("a2uiEditError", {});
-            } else {
-              picker->setProperty("a2uiEditError",
-                                  QString::fromStdString(panel.edit_error()));
-              const QSignalBlocker blocker(picker);
-              picker->setDateTime(
-                  picker->property("a2uiCommitted").toDateTime());
-            }
-          });
+      connect(picker, &QDateTimeEdit::dateTimeChanged, this,
+              [this, key, picker](QDateTime dt) {
+                const auto next = picker->candidate(panel, dt);
+                if (edit(*key, next))
+                  picker->accept(dt, next);
+                else
+                  picker->reject(panel.edit_error());
+              });
       return picker;
     }
     return new QWidget(parent);
