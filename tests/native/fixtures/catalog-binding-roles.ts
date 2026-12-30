@@ -28,13 +28,28 @@ const missingArgs: PanelProps['lookup'] = { call: 'now' };
 const mixed: PanelProps['lookup'] = { call: 'now', path: '/name' };
 // @ts-expect-error A binding cannot carry fields from the closed literal.
 const mixedLabel: PanelProps['choice'] = { path: '/name', label: 'Tea' };
-void [other, wire, wrongPath, wrongCall, missingArgs, mixed, mixedLabel];
+// @ts-expect-error The encoder needs a string path even without properties.
+const numericPath: PanelProps['lookup'] = { path: 42 };
+// @ts-expect-error The encoder needs a string function name.
+const numericCall: PanelProps['lookup'] = { call: 42, args: {} };
+void [
+  numericPath,
+  numericCall,
+  other,
+  wire,
+  wrongPath,
+  wrongCall,
+  missingArgs,
+  mixed,
+  mixedLabel,
+];
 ui.component('Panel', {
   key: 'a',
   caption,
   label,
   name: 'add',
   targets: false,
+  selection: source,
   source,
   choice: { path: '/name' },
   lookup: { call: 'now', args: {} },
@@ -46,13 +61,14 @@ ui.component('Panel', {
   label,
   name: { path: '/icon' },
   targets: ['a'],
+  selection: ['abc'],
   choice: { label: 'Tea' },
 });
 const target = { componentId: 'a', path: '/rows' };
 ui.component('Panel', {
   key: 'c',
-  details: { label: 'Tea', title: 'One' },
-  layout: { single: target, nested: target, shared: target },
+  details: { label: 'Tea', path: '/url', title: 'One' },
+  layout: { filtered: target, single: target, nested: target, shared: target },
   caption,
   label,
   name: { svgPath: { path: '/svg' } },
