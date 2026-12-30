@@ -599,8 +599,8 @@ function protectInputs(
         if (arrayItem(rows, i) !== null) result.add(i);
     return result;
   }
-  // A sibling read cannot confirm a sparse input. Only actual fields
-  // and explicit vacant slots outside the read can close a gap.
+  // Identity changes retire an edit even on a loading screen. Only a
+  // read in the collection can confirm a field or an explicit vacant slot.
   for (const [collection, fields] of inputs.ranges) {
     if (
       submitsPath(reads, collection) ||
@@ -614,13 +614,18 @@ function protectInputs(
     for (const [suffix, ends] of fields) {
       let first = start;
       const last = Math.max(...ends);
-      if (readParents.has(collection) && Array.isArray(after)) {
+      if (Array.isArray(after)) {
         while (first < Math.min(after.length, last + 1)) {
           const row = arrayItem(after, first);
           if (
-            row !== null &&
-            lookup(row, suffix) === undefined &&
-            sameIdentity(inputs, collection + '/' + first, undefined, row)
+            (!readParents.has(collection) ||
+              (row !== null && lookup(row, suffix) === undefined)) &&
+            sameRecord(
+              inputs,
+              collection + '/' + first + suffix,
+              previous.data,
+              data,
+            )
           )
             break;
           first++;

@@ -1,6 +1,27 @@
 {
   "transitions": [
     {
+      "source": "retain a direct input in the gap when a sparse append is confirmed",
+      "loading": 1,
+      "before": {"profile": {"rows": []}},
+      "error": "replacement would reset an input",
+      "unsafeVia": {"profile": {"rows": [{"id":"A"},{},{"id":"T"}]}},
+      "via": {"profile": {"rows": [{"id":"A"},{"id":"B"},{"id":"T"}]}},
+      "loadingPatches": [["/profile/rows", [{"id":"A"},{"id":"B"},{"id":"T"}]]],
+      "retry": {"profile": {"rows": [{"id":"A"},{"id":"B"},{"id":"T"}]}},
+      "patches": []
+    },
+    {
+      "source": "confirm the parent of an edited gap field after closing a sparse list",
+      "loading": 1,
+      "before": {"profile": {"rows": []}},
+      "viaRoot": "skuOnly",
+      "via": {"profile": {"rows": [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
+      "loadingPatches": [["/profile/rows", [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]]],
+      "retry": {"profile": {"rows": [null,{"detail":{"id":"B"}},{"sku":"Tea","detail":{"id":"T"}}]}},
+      "patches": []
+    },
+    {
       "source": "unfilledName",
       "loading": 1,
       "before": {"rows": [{}, {"x": 2}]},

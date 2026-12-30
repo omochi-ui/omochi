@@ -782,8 +782,8 @@ fn protect_inputs(
             .filter(|&i| !rows[i].is_null())
             .collect()
     };
-    // A sibling read cannot confirm a sparse input. Only actual fields
-    // and explicit vacant slots outside the read can close a gap.
+    // Identity changes retire an edit even on a loading screen. Only a
+    // read in the collection can confirm a field or an explicit vacant slot.
     for (collection, fields) in &inputs.ranges {
         if submits_path(&reads, collection)
             || covered_by_range(&inputs, collection)
@@ -795,22 +795,19 @@ fn protect_inputs(
             .pointer(collection)
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        let rows = after
-            .pointer(collection)
-            .and_then(Value::as_array)
-            .filter(|_| read_parents.contains(collection.as_str()));
+        let rows = after.pointer(collection).and_then(Value::as_array);
+        let read = read_parents.contains(collection.as_str());
         for (suffix, ends) in fields {
             let last = *ends.last().unwrap();
             let mut first = start;
             while first <= last
                 && rows.and_then(|a| a.get(first)).is_some_and(|row| {
-                    row.is_null()
-                        || row.pointer(suffix).is_some()
-                        || !same_identity(
+                    (read && (row.is_null() || row.pointer(suffix).is_some()))
+                        || !same_record(
                             &inputs.collections,
-                            &format!("{collection}/{first}"),
-                            None,
-                            Some(row),
+                            &format!("{collection}/{first}{suffix}"),
+                            before,
+                            after,
                         )
                 })
             {
