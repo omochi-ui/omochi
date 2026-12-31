@@ -330,14 +330,6 @@ fn strict_expression_site(role: &str) -> bool {
     )
 }
 
-fn is_call(obj: &JsonObject) -> bool {
-    obj.get("call").is_some_and(Value::is_string)
-        && obj.get("args").is_some_and(Value::is_object)
-        && obj
-            .keys()
-            .all(|key| matches!(key.as_str(), "call" | "args" | "returnType" | "catalogId"))
-}
-
 fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
     let prefix = format!("{path}.");
     if let Some((_, role)) = roles
