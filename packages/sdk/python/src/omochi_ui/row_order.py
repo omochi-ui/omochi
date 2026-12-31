@@ -225,6 +225,20 @@ def order_rows(
             fixed.discard(index)
         ops.append((index, keys))
 
+    groups = _collision_groups(rows, after, ops, fixed)
+    if protection.prerequisites is not None:
+        # Changes in distinct collision groups commute. Pull in the whole
+        # group containing a release, including writes on other rows.
+        required = protection.prerequisites
+        for group in groups:
+            if any(changes[i][0] in required for i in group):
+                for i in group:
+                    key = changes[i][0]
+                    while key and key not in required:
+                        required.add(key)
+                        key = key.rpartition("/")[0]
+        return changes
+
     def collides(index: int, target: Any, row: Any) -> bool:
         group = occupied.get(target)
         if not group or index in group:
@@ -259,7 +273,7 @@ def order_rows(
     result = list(enumerate(changes))
     search_budget = 100_000  # extra probes for backtracking, independent of group width
     remaining = search_budget
-    for active in _collision_groups(rows, after, ops, fixed):
+    for active in groups:
         # Disjoint writes commute. Memoize the completed set, not its order.
         done = bytearray(len(active))
         failed: set[bytes] = set()

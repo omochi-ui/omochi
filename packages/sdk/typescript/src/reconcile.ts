@@ -188,6 +188,14 @@ function sameIdentity(
   return equal(rowId(before, mapped), rowId(after, mapped));
 }
 
+// A pre-existing gap can own a local edit. A newly vacant slot cannot.
+function vacated(prior: JsonValue | undefined, next: JsonValue | undefined) {
+  return (
+    prior !== undefined &&
+    (next === undefined || (next === null && prior !== null))
+  );
+}
+
 function removedRow(
   inputs: InputHistory,
   path: string,
@@ -195,8 +203,7 @@ function removedRow(
   after: JsonObject,
 ) {
   return ancestorsOf(path).some((key) => {
-    if (lookup(before, key) === undefined || lookup(after, key) !== undefined)
-      return false;
+    if (!vacated(lookup(before, key), lookup(after, key))) return false;
     const parent = key.slice(0, key.lastIndexOf('/'));
     return (
       inputs.collections.has(parent) || Array.isArray(lookup(before, parent))
@@ -216,7 +223,7 @@ function sameRecord(
   mapDepths?: number[],
 ) {
   if (
-    (lookup(before, path) !== undefined && lookup(after, path) === undefined) ||
+    vacated(lookup(before, path), lookup(after, path)) ||
     removedRow(inputs, path, before, after)
   )
     return false;
@@ -1020,11 +1027,7 @@ function retainTemplates(
       if (!base) return true;
       const next = lookup(after, base);
       const prior = lookup(before, base);
-      // An existing gap can own an input. A newly vacant slot loses its row.
-      if (
-        prior !== undefined &&
-        (next === undefined || (next === null && prior !== null))
-      ) {
+      if (vacated(prior, next)) {
         for (const key of prefixes(base)) removed.add(key);
         return false;
       }
@@ -1167,18 +1170,33 @@ function planChanges(
       error.message !== AMBIGUOUS_ROWS
     )
       throw error;
-    const stage = releaseStage(before, after, removed);
-    return [
-      ...dataDiff(before, stage, active, modern),
-      ...dataDiff(stage, after, protection, modern),
-    ];
+    let stage = releaseStage(before, after, removed);
+    let prefix: DataChange[];
+    try {
+      prefix = dataDiff(before, stage, active, modern);
+    } catch (blocked) {
+      if (
+        !(blocked instanceof DeclarationError) ||
+        blocked.message !== AMBIGUOUS_ROWS
+      )
+        throw blocked;
+      // Include writes that could unblock a release. Both halves must
+      // pass the ordinary scheduler under their own map roles.
+      const prerequisites = new Set(removed);
+      dataDiff(before, after, { ...active, prerequisites }, modern);
+      stage = releaseStage(before, after, prerequisites);
+      prefix = dataDiff(before, stage, active, modern);
+    }
+    return [...prefix, ...dataDiff(stage, after, protection, modern)];
   }
 }
 
 function dataDiff(
   before: JsonValue | undefined,
   after: JsonValue,
-  protection: ReturnType<typeof protectInputs>,
+  protection: ReturnType<typeof protectInputs> & {
+    prerequisites?: Set<string>;
+  },
   modern: boolean,
   path = '',
 ): DataChange[] {
