@@ -1237,6 +1237,16 @@ function validateScopedCalls(
     }
     Object.values(value).forEach(visit);
   }
+  // All fields of a submitted input resolve together. A sibling read can
+  // force a duplicate key in a nested merge even without a top-level call.
+  if (
+    record(context) &&
+    context.input &&
+    (!record(context.input) ||
+      context.input['@call'] !== 'omochiMergeObjects') &&
+    !canMerge({ objects: [{ input: context.input }] }, false, scope)
+  )
+    throw new Error('invalid merge input');
   hintedChecks?.forEach(operand);
   if (node.component === 'CheckBox') operand(node.value);
   if (record(node['@accessibility'])) operand(node['@accessibility'].hidden);
