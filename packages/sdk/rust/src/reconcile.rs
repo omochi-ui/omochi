@@ -1379,12 +1379,17 @@ fn needs_owner_replay(
                     .pointer(path)
                     .and_then(Value::as_array)
                     .is_some_and(|rows| {
+                        let mut anonymous = 0;
                         rows.len() > 1
-                            && rows.iter().enumerate().any(|(index, row)| {
-                                row.is_object()
-                                    && (row_id(row).is_none()
-                                        || maps.contains(format!("{path}/{index}").as_str()))
-                            })
+                            && rows
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, row)| row.is_object())
+                                .any(|(index, row)| {
+                                    anonymous += usize::from(row_id(row).is_none());
+                                    anonymous >= 2
+                                        || maps.contains(format!("{path}/{index}").as_str())
+                                })
                     })
             })
         })
