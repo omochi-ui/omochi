@@ -416,8 +416,11 @@ export function properties(
   function binding(path: string, value: JsonValue): JsonValue {
     if (value === null && custom.get(path) === 'nullable-binding') return null;
     if (
-      !value || typeof value !== 'object' || Array.isArray(value) ||
-      !Object.hasOwn(value, 'path') || Object.keys(value).length !== 1 ||
+      !value ||
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      !Object.hasOwn(value, 'path') ||
+      Object.keys(value).length !== 1 ||
       typeof value.path !== 'string'
     )
       throw new DeclarationError('invalid data binding');
@@ -547,7 +550,8 @@ export function properties(
       encode(segment(name), value);
     return props;
   }
-  return Object.fromEntries(
+  const providers = scope.providers;
+  const encoded = Object.fromEntries(
     definedEntries(props).map(([name, value]) => {
       if (name === '@catalogId' && value !== catalog)
         throw new DeclarationError('component catalog mismatch');
@@ -571,6 +575,39 @@ export function properties(
       ];
     }),
   );
+  if (
+    providers !== scope.providers &&
+    catalog === BASIC_V1 &&
+    component === 'Button' &&
+    record(props.action) &&
+    record(props.action.event)
+  ) {
+    const { context, userMessage } = props.action.event;
+    const projection: IndexScope = {
+      usesIndex: false,
+      children: [],
+      templates: [],
+      projectHints: (name) => !basicCallKind(name),
+    };
+    const values = record(context)
+      ? definedEntries(context).map(([, value]) =>
+          expression(value, projection),
+        )
+      : [];
+    if (
+      record(userMessage) &&
+      isCall(
+        userMessage,
+        definedEntries(userMessage).map(([key]) => key),
+      )
+    )
+      values.push(expression(userMessage, projection));
+    (scope.hintedChecks ??= []).push({
+      '@call': 'omochiMergeObjects',
+      args: { objects: [{ valid: true, values }] },
+    });
+  }
+  return encoded;
 }
 
 function record(v: JsonValue | undefined): v is JsonObject {

@@ -1232,6 +1232,7 @@ def properties(
             encode(segment(name), value)
         return props
 
+    providers = scope.providers
     result = {}
     for name, value in props.items():
         if name == "@catalogId" and value != catalog:
@@ -1255,6 +1256,24 @@ def properties(
                 else name
             )
         ] = encode(segment(name), value)
+    action = props.get("action")
+    if (
+        providers != scope.providers and catalog == BASIC_V1 and component == "Button"
+        and isinstance(action, dict) and isinstance(action.get("event"), dict)
+    ):
+        event = encode_input(action["event"])
+        projection = IndexScope(project_hints=_extension)
+        context = event.get("context", {})
+        values = [
+            expression(item, projection) for item in context.values()
+        ] if isinstance(context, dict) else []
+        message = event.get("userMessage")
+        if isinstance(message, dict) and _is_call(message):
+            values.append(expression(message, projection))
+        scope.hinted_checks.append({
+            "@call": "omochiMergeObjects",
+            "args": {"objects": [{"valid": True, "values": values}]},
+        })
     return result
 
 

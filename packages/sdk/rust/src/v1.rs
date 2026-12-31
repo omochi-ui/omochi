@@ -618,7 +618,8 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
-    props
+    let providers = scope.providers;
+    let encoded = props
         .iter()
         .map(|(name, v)| {
             let roles = if catalog == BASIC_V1 {
@@ -649,7 +650,33 @@ fn properties(
             };
             Ok((key, value))
         })
-        .collect()
+        .collect::<Result<JsonObject>>()?;
+    if providers != scope.providers
+        && catalog == BASIC_V1
+        && component == "Button"
+        && let Some(event) = props.get("action").and_then(|action| action.get("event"))
+    {
+        let mut projection = IndexScope {
+            project_hints: Some(extension),
+            ..Default::default()
+        };
+        let values = event.get("context").and_then(Value::as_object);
+        let mut values: Vec<_> = values
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .map(|item| expression(item, &mut projection))
+            .collect();
+        if let Some(message) = event
+            .get("userMessage")
+            .filter(|message| message.as_object().is_some_and(is_call))
+        {
+            values.push(expression(message, &mut projection));
+        }
+        scope.hinted_checks.push(json!({
+            "@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "values": values}]}
+        }));
+    }
+    Ok(encoded)
 }
 
 fn dynamic(v: &Value) -> bool {

@@ -936,7 +936,11 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
         only('url') &&
         (typeof args.url === 'string'
           ? uriLiteral.test(args.url)
-          : basicExpression(args.url, 'string'))
+          : basicExpression(args.url, 'string') &&
+            (!record(args.url) ||
+              typeof args.url['@call'] !== 'string' ||
+              stringCalls.has(args.url['@call']) ||
+              !basicCallKind(args.url['@call'])))
       );
     case 'omochiMergeObjects':
       return only('objects') && canMerge(args, false);
@@ -1246,7 +1250,9 @@ function validateScopedCalls(
       ? node.action.event
       : undefined;
   const context = event?.context;
-  const functionCall = record(node.action) ? node.action.functionCall : undefined;
+  const functionCall = record(node.action)
+    ? node.action.functionCall
+    : undefined;
   if (
     record(functionCall) &&
     !canMerge({ objects: [{ functionCall }] }, false, scope)
@@ -1257,17 +1263,22 @@ function validateScopedCalls(
     if (!validOperand(value['@call'], value.args, scope))
       throw new Error('invalid check condition');
   }
-  function visit(value: unknown) {
+  function visit(value: unknown, withinCall: boolean) {
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
+      if (typeof name === 'string' && !withinCall) {
+        if (!canMerge({ objects: [{ expression: value }] }, false, scope))
+          throw new Error('invalid function arguments');
+        withinCall = true;
+      }
       if (booleanArgument(name)) operand(value);
       if (name === 'omochiMergeObjects' && !canMerge(value.args, false, scope))
         throw new Error('invalid merge input');
     }
-    Object.values(value).forEach(visit);
+    for (const item of Object.values(value)) visit(item, withinCall);
   }
   // Context keys are literal data. A missing message binding is optional,
   // but a message call must succeed on the same click as the context.
@@ -1284,7 +1295,8 @@ function validateScopedCalls(
   if (record(node['@accessibility'])) operand(node['@accessibility'].hidden);
   if (Array.isArray(node['@checks']))
     for (const check of node['@checks']) operand(check.condition);
-  for (const [k, v] of Object.entries(node)) if (k !== '@metadata') visit(v);
+  for (const [k, v] of Object.entries(node))
+    if (k !== '@metadata') visit(v, k === 'action');
 }
 
 // Inspect only child sites in validated Basic nodes. An unreferenced
