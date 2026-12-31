@@ -16,14 +16,8 @@ def component_id(key: str) -> str:
     return key if key == "root" else "x" + key.encode().hex()
 
 
-def expression(value: Any) -> Any:
-    if isinstance(value, list):
-        return [expression(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    if value.keys() == {"path"} and isinstance(value["path"], str):
-        return {"@path": value["path"]}
-    if (
+def _is_call(value: dict[str, Any]) -> bool:
+    return (
         isinstance(value.get("call"), str)
         and isinstance(value.get("args"), dict)
         and value.keys()
@@ -33,7 +27,24 @@ def expression(value: Any) -> Any:
             "returnType",
             "catalogId",
         }
-    ):
+    )
+
+
+_STRICT_EXPRESSION_SITES = {
+    "binding", "nullable-binding", "binding-value",
+    "call", "nullable-call", "call-value",
+    "expression-object", "nullable-expression-object", "expression-value",
+}
+
+
+def expression(value: Any) -> Any:
+    if isinstance(value, list):
+        return [expression(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if value.keys() == {"path"} and isinstance(value["path"], str):
+        return {"@path": value["path"]}
+    if _is_call(value):
         result: dict[str, Any] = {"@call": value["call"]}
         result["args"] = {k: expression(v) for k, v in value["args"].items()}
         if "catalogId" in value:
@@ -191,25 +202,23 @@ def properties(
         extra = path + ".~3"
         return extra if extra in custom and exact not in custom else exact
 
-    def binding(path: str, value: Any) -> Any:
-        if value is None and custom.get(path) == "nullable-binding":
-            return None
-        if (
-            not isinstance(value, dict)
-            or value.keys() != {"path"}
-            or not isinstance(value["path"], str)
-        ):
-            raise DeclarationError("invalid data binding")
-        return {"@path": value["path"]}
-
     binding_sites = {
-        path for path, kind in custom.items() if kind in ("binding", "nullable-binding")
+        path for path, kind in custom.items() if kind in _STRICT_EXPRESSION_SITES
     }
 
     def check_bindings(path: str, value: Any) -> None:
-        if path in binding_sites:
-            binding(path, value)
-        elif any(site.startswith(path + ".") for site in binding_sites):
+        kind = custom.get(path, "")
+        if kind in _STRICT_EXPRESSION_SITES:
+            if not isinstance(value, dict):
+                if not kind.endswith("-value") and not (
+                    value is None and kind.startswith("nullable-")
+                ):
+                    raise DeclarationError("invalid expression value")
+            else:
+                binding = value.keys() == {"path"} and isinstance(value["path"], str)
+                if ("call" in kind if binding else "binding" in kind or not _is_call(value)):
+                    raise DeclarationError("invalid binding or function call")
+        if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
                 for item in value:
                     check_bindings(path + ".*", item)
@@ -219,8 +228,6 @@ def properties(
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
-        if kind in ("binding", "nullable-binding"):
-            return binding(path, value)
         if kind == "fields" and isinstance(value, dict):
             check_bindings(path, value)
             result = {k: expression(v) for k, v in value.items()}
@@ -229,7 +236,7 @@ def properties(
             return result
         site = component + "." + path
         if (
-            kind == "expression"
+            kind == "expression" or kind in _STRICT_EXPRESSION_SITES
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
