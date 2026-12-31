@@ -694,7 +694,7 @@ function validCommon(node: Record<string, unknown>, catalog?: string) {
             !isNonConditionCall(
               check.condition['@call'],
               check.condition.args,
-              { basic: catalog === basicCatalog },
+              { basic: catalog === basicCatalog, atRoot: node.id === 'root' },
             ) &&
             (!('message' in check) || typeof check.message === 'string') &&
             Object.keys(check).every(
