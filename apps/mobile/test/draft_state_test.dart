@@ -17,6 +17,32 @@ void main() {
     options: null,
     eligible: false,
   );
+  for (final wasMap in [false, true]) {
+    test('a sibling becomes identical after hiding a list (map: $wasMap)', () {
+      final live = core.DataModel({
+        'items': [
+          {'id': 'common', 'ja': 'A'},
+          {'id': 'common', 'ja': 'B'},
+        ],
+      });
+      final edit = DraftState(live.get('/')).edit(
+        live,
+        '/items/0/ja',
+        'draft',
+        source,
+        collections: {
+          if (wasMap) ...['/items/0', '/items/1'],
+        },
+      );
+      live.set('/', edit.data);
+      final plan = edit.state.server(live, {
+        'path': '/items/1/ja',
+        'value': 'A',
+      });
+      expect(plan.state.changes.containsKey('/items/0/ja'), !wasMap);
+    });
+  }
+
   test('a former map and a new record use their own id semantics', () {
     final live = core.DataModel({
       'labels': {'id': 'A', 'ja': '氏名', 'es': 'Nombre'},
