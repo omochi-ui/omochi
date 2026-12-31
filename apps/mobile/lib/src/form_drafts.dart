@@ -8,7 +8,23 @@ import 'surface_update.dart';
 import 'wall_clock.dart';
 
 typedef _Edit = ({Object? original, DraftChange? change, DraftBinding binding});
-typedef _Draft = ({String? form, Map<String, _Edit> edits, bool omitted});
+typedef _Draft = ({
+  String? form,
+  Map<String, _Edit> edits,
+  bool omitted,
+  Set<TemplateScope> templates,
+});
+
+// Only a surviving template can classify a future edit. Maps recorded
+// on a draft still describe that edit after the template is redirected.
+Set<TemplateScope> _templatesFor(
+  Iterable<TemplateScope> templates,
+  Iterable<DraftChange> edits,
+) {
+  final maps = edits.expand((change) => change.maps).toSet();
+  return templates.where((scope) => maps.contains(scope.collection)).toSet();
+}
+
 typedef _Editor = ({String component, String base, TemplateScope? scope});
 
 typedef FormUpdate = ({
@@ -216,13 +232,6 @@ class _Bindings {
       }
       // A visible occurrence under another parent cannot replace a hidden one.
       templates.addAll(previous.templates.where(retained));
-    }
-    // Restored edits can be the only surviving source of a hidden map.
-    // Include them before deriving the ownership of new edits and rules.
-    if (state != null) {
-      for (final change in state.changes.values) {
-        collections.addAll(change.maps);
-      }
     }
     for (final scope in templates) {
       collections.add(scope.collection);
@@ -649,6 +658,10 @@ class FormDrafts {
       form: draft.form,
       edits: edits,
       omitted: state.changes.length > edits.length,
+      templates: _templatesFor(
+        _bindings[surface.dataModel]?.templates ?? const {},
+        edits.values.map((edit) => edit.change).whereType<DraftChange>(),
+      ),
     );
   }
 
@@ -845,6 +858,9 @@ class FormDrafts {
       core.batch(() {
         model.set('/', plan.data);
         _active[id] = _LiveForm(_pending[id]!.form, plan.state);
+        bindings.templates.addAll(
+          _templatesFor(_pending[id]!.templates, fields.values),
+        );
         bindings.install(surface, plan.state);
         advanceDraftVersion(model);
       });
