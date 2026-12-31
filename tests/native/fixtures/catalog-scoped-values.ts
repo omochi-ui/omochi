@@ -22,6 +22,11 @@ for (const key of ['constrained', 'dynamicConstraint'] as const) {
   partial[key] = { path: '/x' };
   partial[key] = lookup;
 }
+// A constraint on an optional call argument also admits a binding.
+partial.optionalArgs = { path: '/x' };
+const annotatedPath = { path: '/x', returnType: 'string' } as const;
+// @ts-expect-error An annotated path would be encoded as literal data.
+partial.constrained = annotatedPath;
 // @ts-expect-error The partial args constraint still requires q.
 partial.constrained = { ...lookup, args: {} };
 // @ts-expect-error A path cannot be combined with a call.
