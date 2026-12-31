@@ -1442,13 +1442,15 @@ fn validate_scoped_calls(
             "@metadata" => (),
             "action" => {
                 pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
-                if let Some(context) = value["event"]["context"].as_object() {
+                if let Some(event) = value.get("event") {
                     // Context keys are data. A missing message binding is
                     // optional, but a call must succeed on the same click.
-                    let values: Vec<_> = context
-                        .values()
+                    let context = event.get("context").and_then(Value::as_object);
+                    let entries = context.into_iter().flat_map(Map::values);
+                    pending.extend(entries.clone());
+                    let values: Vec<_> = entries
                         .chain(
-                            value["event"]
+                            event
                                 .get("userMessage")
                                 .filter(|message| message["@call"].is_string()),
                         )
@@ -1461,7 +1463,6 @@ fn validate_scoped_calls(
                     ) {
                         return Err("invalid merge input");
                     }
-                    pending.extend(context.values());
                 }
             }
             _ => pending.push(value),

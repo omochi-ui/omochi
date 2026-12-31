@@ -210,6 +210,7 @@
             "display": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/form" }, { "display": { "@path": "form/name" } }] } }
           } } }
         },
+        {"id":"summary","component":"Button","child":"item","action":{"event":{"name":"summary","userMessage":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/name"}}}}}},
         { "id": "preview", "component": "Button", "child": "item", "action": { "event": {
           "name": "preview", "userMessage": {"@path":"/profile/name"},
           "context": {"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}}}
@@ -218,6 +219,7 @@
     }
   },
   "invalidComponents": [
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"summary","userMessage":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}}}},
     {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"/flag"},"detail":{"@call":"length","args":{"value":{"@path":"/flag"},"min":1}}}]}}}]},
     {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/result"},{"detail":{"@call":"length","args":{"value":{"@path":"/result/valid"},"min":1}}}]}}}]},
     {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"numeric","args":{"value":"42","min":1}}}]},
