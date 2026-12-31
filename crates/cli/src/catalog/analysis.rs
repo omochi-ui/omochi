@@ -623,7 +623,21 @@ impl Type {
 
     pub(super) fn analyze(schema: &Value, scope: &Constraints<'_>) -> Result<Self> {
         let normalized = normalize_conjunction(schema.clone(), None);
-        Self::parse(&normalized, scope)
+        let value = Self::parse(&normalized, scope)?;
+        // A partial layer may omit call or args. Apply the exclusion to the
+        // complete intersection, including a single role with no union.
+        if matches!(value, Self::Intersection(_))
+            && matches!(
+                scope.expression(OBJECT),
+                Some(Expression::Binding | Expression::Call)
+            )
+        {
+            return Ok(Self::ExpressionChoice {
+                expressions: vec![value],
+                literals: vec![],
+            });
+        }
+        Ok(value)
     }
 
     fn parse(schema: &Value, scope: &Constraints<'_>) -> Result<Self> {
@@ -690,18 +704,6 @@ impl Type {
                     ty if branch.expression(OBJECT).is_some() => expressions.push(ty),
                     ty => literals.push(ty),
                 }
-            }
-            // A union narrowing a single expression (e.g. the allowed call
-            // names) may omit fields required by the enclosing intersection.
-            // Exclude keys only between competing expression or literal shapes.
-            if !expressions.is_empty()
-                && literals.is_empty()
-                && matches!(
-                    scope.expression(OBJECT),
-                    Some(Expression::Binding | Expression::Call)
-                )
-            {
-                return Ok(Self::Union(expressions));
             }
             if !expressions.is_empty() {
                 return Ok(Self::ExpressionChoice {

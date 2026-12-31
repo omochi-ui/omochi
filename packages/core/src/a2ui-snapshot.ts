@@ -219,7 +219,8 @@ export function booleanArgument(name: unknown) {
 export function basicArgumentRole(name: unknown, key: string) {
   if (key === booleanArgument(name)) return 'boolean';
   if (name === 'length' && key === 'value') return 'length';
-  if (numberArgument(name, key)) return 'number';
+  if (numberArgument(name, key))
+    return key === 'decimals' ? 'number' : 'numeric';
   return 'value';
 }
 
@@ -258,6 +259,16 @@ type MergeBindings = {
   excludedBy: Map<string, Set<string>>;
   required: Set<string>[];
   exclusive: Set<string>[];
+};
+
+// Only certain Basic arguments coerce resolved strings. Literal numbers
+// are checked separately against the wire schema.
+const argumentTypes = {
+  number: NUMBER,
+  numeric: NUMBER | STRING,
+  length: STRING | ARRAY,
+  value: 0,
+  boolean: 0,
 };
 
 function canMerge(
@@ -339,14 +350,7 @@ function canMerge(
         for (const [key, arg] of Object.entries(value.args)) {
           if (!record(arg) || typeof arg['@path'] !== 'string') continue;
           const role = basicArgumentRole(name, key);
-          // Numeric consumers coerce resolved text fields. Wire literals
-          // still have to be numbers in validBasicArguments.
-          const allowed =
-            role === 'length'
-              ? STRING | ARRAY
-              : role === 'number'
-                ? NUMBER | STRING
-                : 0;
+          const allowed = argumentTypes[role];
           if (
             allowed &&
             !requireType(types, mergePath(arg['@path'], atRoot), allowed)
@@ -800,7 +804,7 @@ export const basicCatalog =
 // Paths and extension calls have no statically known Basic return type.
 function basicExpression(
   v: unknown,
-  expected: 'string' | 'number' | 'boolean' | 'array' | 'length',
+  expected: 'string' | 'number' | 'numeric' | 'boolean' | 'array' | 'length',
 ) {
   if (!expression(v) || !record(v)) return false;
   const name = v['@call'];
@@ -812,8 +816,12 @@ function basicExpression(
     (expected === 'boolean' && name !== 'omochiMergeObjects')
   )
     return true;
-  if (name === '@index') return expected === 'number';
-  if (expected === 'length' && stringCalls.has(name)) return true;
+  if (name === '@index') return expected === 'number' || expected === 'numeric';
+  if (
+    (expected === 'length' || expected === 'numeric') &&
+    stringCalls.has(name)
+  )
+    return true;
   if (name === 'omochiNull') return false;
   if (
     stringCalls.has(name) ||
@@ -828,8 +836,12 @@ function basicExpression(
 
 const stringValue = (v: unknown) =>
   typeof v === 'string' || basicExpression(v, 'string');
-const numberValue = (v: unknown) =>
-  (typeof v === 'number' && Number.isFinite(v)) || basicExpression(v, 'number');
+const numberValue = (v: unknown, name?: string, key = 'value') =>
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  basicExpression(
+    v,
+    basicArgumentRole(name, key) === 'numeric' ? 'numeric' : 'number',
+  );
 const booleanValue = (v: unknown) =>
   typeof v === 'boolean' || basicExpression(v, 'boolean');
 
@@ -839,7 +851,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
     Object.keys(args).every((key) => keys.includes(key));
   switch (name) {
     case '@index':
-      return !('offset' in args) || numberValue(args.offset);
+      return !('offset' in args) || numberValue(args.offset, name, 'offset');
     case 'required':
       return only('value') && Object.hasOwn(args, 'value');
     case 'regex':
@@ -867,7 +879,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
       return (
         only('value', 'min', 'max') &&
         ('min' in args || 'max' in args) &&
-        numberValue(v) &&
+        numberValue(v, name) &&
         ['min', 'max'].every((k) => !(k in args) || Number.isFinite(args[k]))
       );
     case 'email':
@@ -877,11 +889,12 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
     case 'formatCurrency':
       return (
         only('value', 'currency', 'decimals', 'grouping') &&
-        numberValue(v) &&
+        numberValue(v, name) &&
         (name === 'formatCurrency'
           ? stringValue(args.currency)
           : !('currency' in args)) &&
-        (!('decimals' in args) || numberValue(args.decimals)) &&
+        (!('decimals' in args) ||
+          numberValue(args.decimals, name, 'decimals')) &&
         (!('grouping' in args) || booleanValue(args.grouping))
       );
     case 'formatDate':
@@ -889,7 +902,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
     case 'pluralize':
       return (
         only('value', 'zero', 'one', 'two', 'few', 'many', 'other') &&
-        numberValue(v) &&
+        numberValue(v, name) &&
         stringValue(args.other) &&
         ['zero', 'one', 'two', 'few', 'many'].every(
           (k) => !(k in args) || stringValue(args[k]),
@@ -1219,6 +1232,8 @@ function validateScopedCalls(
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
       if (booleanArgument(name)) operand(value);
+      if (name === 'omochiMergeObjects' && !canMerge(value.args, false, scope))
+        throw new Error('invalid merge input');
     }
     Object.values(value).forEach(visit);
   }
