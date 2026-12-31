@@ -2756,7 +2756,7 @@ mod tests {
         );
         assert_eq!(
             ty(&properties["plain"], Language::Ts).unwrap(),
-            "DynamicString"
+            "ExpressionChoice<DynamicString>"
         );
     }
 

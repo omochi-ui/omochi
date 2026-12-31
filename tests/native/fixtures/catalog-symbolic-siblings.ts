@@ -11,10 +11,11 @@ const valid: SymbolicProps = {
   list: ['allowed'],
 };
 const plainString: SymbolicProps = { ...valid, plain: 'any string' };
-const plainFunction: SymbolicProps = {
-  ...valid,
-  plain: { call: 'label', args: {}, returnType: 'string' },
-};
+const named = { call: 'label', args: {}, returnType: 'string' } as const;
+const plainFunction: SymbolicProps = { ...valid, plain: named };
+const mixed = { path: '/label', ...named };
+// @ts-expect-error An unconstrained dynamic string still requires one expression.
+const _badPlain: SymbolicProps = { ...valid, plain: mixed };
 // @ts-expect-error A symbolic reference does not discard the adjacent enum.
 const _badLabel: SymbolicProps = { ...valid, label: 'rejected' };
 // @ts-expect-error The adjacent string type excludes dynamic binding objects.
