@@ -37,6 +37,17 @@ function isCall(
     keys.every((k) => ['call', 'args', 'returnType', 'catalogId'].includes(k))
   );
 }
+const strictExpressionSites = new Set([
+  'binding',
+  'nullable-binding',
+  'binding-value',
+  'call',
+  'nullable-call',
+  'call-value',
+  'expression-object',
+  'nullable-expression-object',
+  'expression-value',
+]);
 
 function hasInvalidCall(
   value: JsonValue,
@@ -393,35 +404,43 @@ export function properties(
     const extra = path + '.~3';
     return custom.has(extra) && !custom.has(exact) ? extra : exact;
   }
-  function binding(path: string, value: JsonValue): JsonValue {
-    if (value === null && custom.get(path) === 'nullable-binding') return null;
-    if (
-      !value || typeof value !== 'object' || Array.isArray(value) ||
-      !Object.hasOwn(value, 'path') || Object.keys(value).length !== 1 ||
-      typeof value.path !== 'string'
-    )
-      throw new DeclarationError('invalid data binding');
-    return { '@path': value.path };
-  }
   const bindingSites = [...custom]
-    .filter(([, kind]) => kind === 'binding' || kind === 'nullable-binding')
+    .filter(([, kind]) => strictExpressionSites.has(kind))
     .map(([path]) => path);
   function checkBindings(path: string, value: JsonValue): void {
-    if (bindingSites.includes(path)) {
-      binding(path, value);
-      return;
+    const kind = custom.get(path);
+    if (kind && strictExpressionSites.has(kind)) {
+      const object =
+        !!value && typeof value === 'object' && !Array.isArray(value);
+      if (!object) {
+        if (
+          !kind.endsWith('-value') &&
+          !(value === null && kind.startsWith('nullable-'))
+        )
+          throw new DeclarationError('invalid expression value');
+      } else {
+        const keys = definedEntries(value).map(([key]) => key);
+        const binding =
+          keys.length === 1 &&
+          keys[0] === 'path' &&
+          typeof value.path === 'string';
+        if (
+          binding
+            ? kind.includes('call')
+            : kind.includes('binding') || !isCall(value, keys)
+        )
+          throw new DeclarationError('invalid binding or function call');
+      }
     }
     if (!bindingSites.some((site) => site.startsWith(path + '.'))) return;
     if (Array.isArray(value))
       for (const item of value) checkBindings(path + '.*', item);
     else if (value && typeof value === 'object')
-      for (const [key, item] of Object.entries(value))
+      for (const [key, item] of definedEntries(value))
         checkBindings(fieldPath(path, key), item);
   }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
-    if (kind === 'binding' || kind === 'nullable-binding')
-      return capabilitiesOnly ? value : binding(path, value);
     if (
       kind === 'fields' &&
       value &&
@@ -444,6 +463,7 @@ export function properties(
     if (
       (common.has(path) && !custom.has(path.slice(0, path.indexOf('.')))) ||
       kind === 'expression' ||
+      (kind !== undefined && strictExpressionSites.has(kind)) ||
       (catalog === BASIC_V1 && dynamic.has(site))
     ) {
       if (capabilitiesOnly) return expression(value, scope);
