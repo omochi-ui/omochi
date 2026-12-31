@@ -615,6 +615,7 @@ function protectInputs(
   // Absolute bindings can have different maps at their target and at their owners.
   // A standalone edit can outlive its registration, even on the first update.
   inputs.mapBindings = [...maps.values()];
+  retainTemplates(inputs, previous.data, data, resets);
   function retainMaps(path: string) {
     for (const key of prefixes(path))
       if (prior.has(key)) inputs.collections.add(key);
@@ -893,15 +894,26 @@ function pruneOwners(
 }
 
 // Each nested template is bound in the row of its enclosing template.
-// A hidden registration expires with any of those rows.
-function retainTemplates(inputs: InputHistory, live: (row: string) => boolean) {
+// Replacing a parent array can leave some of those rows in place.
+// A row absent on both sides may exist only in the client's projection.
+function retainTemplates(
+  inputs: InputHistory,
+  before: JsonObject,
+  after: JsonObject,
+  resets?: Set<string>,
+) {
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
-    chain.every(([, base]) => !base || live(base)),
+    chain.every(
+      ([, base]) =>
+        !base ||
+        (!(resets && submitsPath(resets, base)) &&
+          (lookup(after, base) !== undefined ||
+            lookup(before, base) === undefined)),
+    ),
   );
 }
 
 function retireWrites(inputs: InputHistory, writes: Set<string>) {
-  retainTemplates(inputs, (row) => !submitsPath(writes, row));
   for (const paths of [inputs.paths, inputs.rows, inputs.ranges])
     for (const path of paths.keys()) {
       if (submitsPath(writes, path)) paths.delete(path);
@@ -1206,9 +1218,7 @@ export class Reconciler {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
-        retainTemplates(inputs, (row) =>
-          sameRecord(inputs, row, surface.data, data),
-        );
+        retainTemplates(inputs, surface.data, data);
         const unchanged = (path: string, maps?: number[]) =>
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
