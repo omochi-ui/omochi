@@ -131,20 +131,23 @@ class _InputHistory:
         self,
         before: dict[str, Any],
         after: dict[str, Any],
-        resets: set[str] | None = None,
-    ) -> None:
+    ) -> set[str]:
         # Parent replacement can preserve rows. A row absent on both sides
         # may exist only in the client's projection.
+        removed: set[str] = set()
+
         def live(base: str) -> bool:
-            if resets and _submits_path(resets, base):
-                return False
-            return _lookup(after, base) is not ... or _lookup(before, base) is ...
+            if _lookup(after, base) is not ... or _lookup(before, base) is ...:
+                return True
+            removed.update(_prefixes(base))
+            return False
 
         self.map_bindings = {
             chain
             for chain in self.map_bindings
             if all(not base or live(base) for _, base, _ in chain)
         }
+        return removed
 
     def prune_owners(self, expired: Callable[[_Chain], bool] | None = None) -> None:
         # Each occurrence has its own chain, including standalone editors.
@@ -177,6 +180,18 @@ class _InputHistory:
 class _InputProtection:
     parents: set[str] = field(default_factory=set)
     inputs: _InputHistory = field(default_factory=_InputHistory)
+    collections: set[str] = field(default_factory=set)
+    removed: set[str] = field(default_factory=set)
+
+    def releases(self, before: dict[str, Any], path: str) -> bool:
+        # Keep each array's planned sequence together during parent removals.
+        return bool(self.removed) and (
+            path in self.removed
+            or any(
+                isinstance(_lookup(before, p), (list, tuple))
+                for p in _ancestors(path) & self.removed
+            )
+        )
 
 
 @dataclass(slots=True)
@@ -236,11 +251,21 @@ def _indexed_below(path: str, parent: str) -> bool:
     return _is_array_index(path[len(parent) + 1 :].partition("/")[0])
 
 
+def _local_value(locals_: dict[str, dict[str, Any]], path: str) -> Any:
+    name, _, tail = path.removeprefix("/$local/").partition("/")
+    key = name.replace("~1", "/").replace("~0", "~")
+    if key not in locals_:
+        return ...
+    value = locals_[key]["initial"]
+    return _lookup(value, "/" + tail) if tail else value
+
+
 def _bindings(
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
+    locals_: dict[str, dict[str, Any]],
     register: Callable[[str, str, str, _Chain], None],
     history: _InputHistory | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
@@ -320,15 +345,18 @@ def _bindings(
             prefix = _resolve(base, path)
             register(key, base, prefix, owners)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
-            # A local template can have client-created rows. Keep absolute
-            # bindings reachable without guessing the current row count.
             if prefix == "/$local" or prefix.startswith("/$local/"):
-                pending.append(edge.occurrence(prefix + "/0"))
-                continue
-            templates.setdefault(prefix, []).append(edge)
-            for row in new_rows.get(prefix, set()):
-                visit_row(edge, row)
-            rows = _lookup(data, prefix)
+                # Keep actual map keys for resets, and a representative for
+                # arrays with client-created rows.
+                rows = _local_value(locals_, prefix)
+                if not isinstance(rows, dict):
+                    pending.append(edge.occurrence(prefix + "/0"))
+                    continue
+            else:
+                templates.setdefault(prefix, []).append(edge)
+                for row in new_rows.get(prefix, set()):
+                    visit_row(edge, row)
+                rows = _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 for i in range(len(rows)):
                     row = f"{prefix}/{i}"
@@ -497,6 +525,7 @@ def _protect_inputs(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     resets: set[str],
+    locals_: dict[str, dict[str, Any]],
 ) -> _InputProtection:
     if previous.inputs.overflow:
         raise DeclarationError("draft history limit exceeded")
@@ -523,7 +552,6 @@ def _protect_inputs(
         prior.add(collection)
         if any(rebinds(binding, registration=True) for binding in sources):
             return
-        inputs.collections.add(collection)
         inputs.map_bindings.add(sources)
 
     for sources in previous.inputs.map_bindings:
@@ -533,12 +561,32 @@ def _protect_inputs(
         previous.scopes,
         previous.data,
         previous.inputs.rows,
+        previous.locals,
         lambda template, base, path, owners: register(
             (*map(_source, owners), (template, base, path))
         ),
         inputs,
     )
-    inputs.retain_templates(previous.data, data, resets)
+    # Keep live registrations separate from maps belonging to prior edits.
+    sources = inputs.map_bindings
+    protection = _InputProtection(
+        inputs=inputs, removed=inputs.retain_templates(previous.data, data)
+    )
+    for chain in sources:
+        path = chain[-1][2]
+        if chain in inputs.map_bindings or protection.releases(previous.data, path):
+            protection.collections.add(path)
+    # Local updates follow server data and only affect the next screen.
+    if resets:
+        inputs.map_bindings = {
+            chain
+            for chain in inputs.map_bindings
+            if all(
+                not _submits_path(resets, base)
+                or _local_value(locals_, base) is not ...
+                for _, base, _ in chain
+            )
+        }
     inputs.paths = previous.inputs.paths | paths
     inputs.rows = previous.inputs.rows | rows
     if resets:
@@ -553,7 +601,8 @@ def _protect_inputs(
         scopes,
         data,
         inherited,
-        lambda _id, _base, path, _owners: inputs.collections.add(path),
+        locals_,
+        lambda _id, _base, path, _owners: protection.collections.add(path),
     )
 
     # Absolute bindings can have different maps at their target and at their owners.
@@ -771,7 +820,9 @@ def _protect_inputs(
         if covered_by_range(path):
             continue
         protect(path)
-    return _InputProtection(parents, inputs)
+    protection.parents = parents
+    protection.collections.update(inputs.collections)
+    return protection
 
 
 def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
@@ -982,12 +1033,20 @@ class Reconciler:
                     continue
                 resets.add(path)
             if self._version == "1.0":
-                protection = _protect_inputs(previous, components, scopes, data, resets)
+                protection = _protect_inputs(
+                    previous, components, scopes, data, resets, declaration.locals
+                )
             protected = protection.parents
             changes = _data_diff(
                 previous.data, data, protection, self._version == "1.0"
             )
             if self._version == "1.0":
+                if protection.removed:
+                    changes.sort(
+                        key=lambda patch: (
+                            not protection.releases(previous.data, patch[0])
+                        )
+                    )
                 _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:

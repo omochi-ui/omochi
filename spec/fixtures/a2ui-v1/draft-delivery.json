@@ -67,6 +67,48 @@
       "patches":[["/profile/rows/0/fr","b"]]
     },
     {
+      "source":"localOuterMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "locals":{"groups":{"initial":[{}],"resetKey":0}},
+      "viaRoot":"firstRowName",
+      "viaLocals":{"groups":{"initial":[{}],"resetKey":1}},
+      "loadingPatches":[["/$local/groups",[{}]]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"localOuterMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "locals":{"groups":{"initial":[{}],"resetKey":0}},
+      "viaRoot":"firstRowName",
+      "viaLocals":{"groups":{"initial":[],"resetKey":1}},
+      "loadingPatches":[["/$local/groups",[]]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "patches":[["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"firstRowName",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "patches":[["/groups",[]],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"secondRowName",
+      "via":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "unsafeRoot":"secondRowName",
+      "unsafe":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"B","fr":"b","name":"init"}]},"groups":[]},
+      "error":"edited row identity changed",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "patches":[]
+    },
+    {
       "source":"sparseMapSelection", "loading":0,
       "before":{"profile":{"rows":[{"id":"A","fr":"a"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
       "error":"ambiguous intermediate array rows",
@@ -1683,6 +1725,12 @@
     "outerMap": {
       "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
         {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}
+      ]}]},
+      "afterRoot":"firstRowName"
+    },
+    "localOuterMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/$local/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}
       ]}]},
       "afterRoot":"firstRowName"
     },

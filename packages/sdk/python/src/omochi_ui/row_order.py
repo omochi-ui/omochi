@@ -37,7 +37,7 @@ def row_id(row: Any, mapped: bool = False) -> Any:
 
 def _conflicts(protection: _InputProtection, path: str, other: str, value: Any) -> bool:
     """Equal siblings need a draft at risk and at least one side without a record ID."""
-    maps = protection.inputs.collections
+    maps = protection.collections
     return (path in protection.parents or other in protection.parents) and (
         row_id(value, path in maps) is ... or other in maps
     )
@@ -184,7 +184,7 @@ def order_rows(
     if not changes or len(before) < 2:
         return changes
     paths = [f"{path}/{i}" for i in range(len(before))]
-    mapped = {i for i, key in enumerate(paths) if key in protection.inputs.collections}
+    mapped = {i for i, key in enumerate(paths) if key in protection.collections}
     # A record can also collide with a map sibling carrying the same id key.
     map_ids = {row_id(items[i]) for i in mapped for items in (before, after)}
 
