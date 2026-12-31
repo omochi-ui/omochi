@@ -1712,11 +1712,11 @@ mod tests {
         assert_eq!(props["absolute"], props["plain"]);
         assert_eq!(
             ty(&props["caption"], Language::Ts).unwrap(),
-            r#"DataBinding & ({ "path"?: "/title" | "/name" })"#
+            r#"ExpressionChoice<DataBinding & ({ "path"?: "/title" | "/name" })>"#
         );
         assert_eq!(
             ty(&props["required"], Language::Ts).unwrap(),
-            r#"DataBinding & ({ "path": "/title" | "/name" })"#
+            r#"ExpressionChoice<DataBinding & ({ "path": "/title" | "/name" })>"#
         );
         let m = model(resolved, None, String::new()).unwrap();
         for lang in [Language::Ts, Language::Py, Language::Rs] {
@@ -2744,7 +2744,7 @@ mod tests {
         }
         assert_eq!(
             ty(&properties["binding"], Language::Ts).unwrap(),
-            r#"DataBinding & { "path": "/allowed" }"#
+            r#"ExpressionChoice<DataBinding & { "path": "/allowed" }>"#
         );
         assert_eq!(
             ty(&properties["nested"], Language::Ts).unwrap(),

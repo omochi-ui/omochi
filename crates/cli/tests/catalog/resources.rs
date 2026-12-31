@@ -45,7 +45,7 @@ fn expression_constraints_follow_nested_conjuncts_but_not_union_alternatives() {
         let layered = json!({"allOf":[constraint, {"allOf":[reference]}]});
         assert_eq!(
             ty(&layered, Language::Ts).unwrap(),
-            format!(r#"{{ "{sdk}": string }} & {name}"#)
+            format!(r#"ExpressionChoice<{{ "{sdk}": string }} & {name}>"#)
         );
         let alternative = json!({"type":"object","required":[wire]});
         let union = json!({"oneOf":[reference, alternative]});
