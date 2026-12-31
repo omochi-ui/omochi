@@ -1506,12 +1506,15 @@ fn render(m: &Model, lang: Language) -> Result<String> {
             let choice = if typescript_symbols.contains("ExpressionChoice") {
                 // A structural union otherwise accepts a mixture of a path
                 // and a call, even when an intersection hides the other
-                // expression branch. Literal alternatives can share fields.
+                // expression branch. Compare each expression against the
+                // opposite role. A partial call can get args or call from
+                // another layer of the intersection.
                 r#"type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
 type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
   T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
-type ExpressionChoice<E, L = never> =
-  ExcludeFields<E, 'path' | 'call' | 'args' | ChoiceKeys<E | L>> |
+type ExpressionChoice<E, L = never, Branch = E> =
+  (Branch extends unknown ? ExcludeFields<Branch,
+    ChoiceKeys<L> | ('path' extends keyof Branch ? 'call' | 'args' : 'path')> : never) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
 "#

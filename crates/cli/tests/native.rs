@@ -990,6 +990,8 @@ async fn catalog_scoped_values_use_the_same_types_and_wire_roles() {
     let mut ui = Ui::new("main", CATALOG_ID);
     ui.component("a", LeafProps { text: "A".into() }).unwrap();
     let binding = json!({"path":"/name"});
+    let named = json!({"call":"foo","args":{},"returnType":"string"});
+    let lookup = json!({"call":"lookup","args":{"q":"x"},"returnType":"string"});
     let summary = json!({"call":"required","args":{"value":binding},"returnType":"boolean"});
     ui.component(
         "b",
@@ -1001,6 +1003,7 @@ async fn catalog_scoped_values_use_the_same_types_and_wire_roles() {
             options: json!({"pick.*~":[{"path":"/nested"}],"byName":{"chosen":summary},
                 "choice":{"mode":"a","items":[binding]},"narrowed":binding,
                 "expression":{"call":"getName","args":{},"returnType":"string"},
+                "dynamicFirst":named,"callFirst":named,"constrained":lookup,"dynamicConstraint":lookup,
                 "dictionary":{"chosen":{"path":"/name"}},"either":{"path":"/a"}}),
             binding,
             summary,

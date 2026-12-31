@@ -109,6 +109,37 @@
       "patches":[]
     },
     {
+      "source":"nestedLocalMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "locals":{"groups":{"initial":[{"items":[]},{"items":[{}]}],"resetKey":0}},
+      "viaRoot":"firstRowName",
+      "viaLocals":{"groups":{"initial":[{"items":[]},{"items":[{}]}],"resetKey":1}},
+      "loadingPatches":[["/$local/groups",[{"items":[]},{"items":[{}]}]]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"sameArrayMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"id":"G","groups":[{}]}]}},
+      "viaRoot":"firstRowName",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"},{"id":"G","groups":[]}]}},
+      "patches":[["/profile/rows/2/groups",[]],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerEditor",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"secondRowName",
+      "via":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "unsafeRoot":"secondRowName",
+      "unsafe":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"B","fr":"b","name":"init"}]},"groups":[]},
+      "error":"edited row identity changed",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "patches":[]
+    },
+    {
       "source":"sparseMapSelection", "loading":0,
       "before":{"profile":{"rows":[{"id":"A","fr":"a"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
       "error":"ambiguous intermediate array rows",
@@ -1732,6 +1763,18 @@
       "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
         {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/$local/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}
       ]}]},
+      "afterRoot":"firstRowName"
+    },
+    "sameArrayMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/2/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}]}]},
+      "afterRoot":"firstRowName"
+    },
+    "nestedLocalMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/$local/groups","nodes":[{"key":"items","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"items","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}]}]}]}]},
+      "afterRoot":"firstRowName"
+    },
+    "outerEditor": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]},{"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/1/name"}}}]}]},
       "afterRoot":"firstRowName"
     },
     "sparseMapSelection": {

@@ -1,4 +1,6 @@
 //! Plan anonymous row updates without transient collisions.
+pub(super) const AMBIGUOUS_ROWS: &str = "ambiguous intermediate array rows";
+
 use super::{Change, InputProtection, row_id};
 use crate::{Error, Result};
 use serde_json::Value;
@@ -267,9 +269,7 @@ impl Plan<'_> {
             let mut restore = HashSet::new();
             loop {
                 let Some(pos) = order.pop() else {
-                    return Err(Error::Declaration(
-                        "ambiguous intermediate array rows".into(),
-                    ));
+                    return Err(Error::Declaration(AMBIGUOUS_ROWS.into()));
                 };
                 done[pos] = false;
                 let index = self.ops[active[pos]].index;
@@ -524,9 +524,7 @@ pub(super) fn order_rows(
         let mut row = after[i].clone();
         normalize(&mut row);
         if plan.collides(i, &row) {
-            return Err(Error::Declaration(
-                "ambiguous intermediate array rows".into(),
-            ));
+            return Err(Error::Declaration(AMBIGUOUS_ROWS.into()));
         }
         plan.rows[i] = row;
         plan.register(i);
