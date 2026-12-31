@@ -192,12 +192,26 @@ async fn two_gateway_streams_admit_eight_stably_and_withdraw_only_the_oversized_
             .all(|s| s["detail"] == "service capacity reached")
     );
     let bad = format!("{}~app0", ids[0]);
+    let mut events = hub.subscribe().await.events;
     // Six independently valid 3 MiB Surface models exceed one service's 16 MiB
     // retained snapshot. Neither a whole wire frame nor a single model is oversized.
     for index in 0..6 {
         updates.send((bad.clone(),Arc::new(json!({"version":"1.0","createSurface":{"surfaceId":format!("large{index}"),"catalogId":"test"}})))).unwrap();
         updates.send((bad.clone(),Arc::new(json!({"version":"1.0","updateDataModel":{"surfaceId":format!("large{index}"),"path":"/","value":{"payload":"x".repeat(3*1024*1024)}}})))).unwrap();
     }
+    // Keep the burst intact. Verify that the first 15 MiB were admitted,
+    // bounding each wait for progress separately from the final withdrawal.
+    for index in 0..5 {
+        let surface = format!("{bad}/large{index}");
+        for kind in ["createSurface", "updateDataModel"] {
+            let message = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for {kind} on {surface}"))
+                .unwrap();
+            assert_eq!(message[kind]["surfaceId"], surface);
+        }
+    }
+    drop(events);
     wait_for(&hub, |services| {
         services
             .iter()
