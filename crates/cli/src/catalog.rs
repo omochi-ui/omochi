@@ -1539,16 +1539,16 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 r#"type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
 type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
   T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
-// Preserve declared keys even in the JSON object branch of DynamicValue.
-// Only type-only function members (e.g. the SDK binding's result type) can remain.
-type ExpressionExtras<T> = { [K in keyof T as string extends K ? never : number extends K ? never :
-  K extends 'path' | 'call' | 'args' | 'returnType' | 'catalogId' ? never : K]?: Extract<T[K], (value: never) => unknown> }
+// Strip open JSON index signatures. Preserve the schema's declared fields,
+// including type-only bindings, but no additional wire keys.
+type ExpressionShape<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]:
+  K extends 'path' | 'call' | 'args' | 'returnType' | 'catalogId' ? T[K] : Extract<T[K], (value: never) => unknown> }
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
-    ExcludeFields<E, ChoiceKeys<L>> &
-      ExpressionExtras<E> &
-      ({ call: string; args: Record<string, unknown>; path?: never } |
-       { path: string; call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
+    ExcludeFields<ExpressionShape<E>, ChoiceKeys<L>> &
+      ((E extends { path: unknown } ? never : { call: string; args: Record<string, unknown>; path?: never }) |
+       (E extends { call: unknown } | { args: unknown } | { returnType: unknown } | { catalogId: unknown } ? never :
+        { path: string; call?: never; args?: never; returnType?: never; catalogId?: never })) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
 "#
