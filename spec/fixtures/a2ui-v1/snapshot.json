@@ -203,7 +203,8 @@
           ],
           "action": { "event": { "name": "save", "context": {
             "enabled": {"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"valid":true}]}}]}},
-            "input": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/form" }, { "display": { "@path": "form/name" } }] } }
+            "input": { "@call": "omochiMergeObjects", "args": { "objects": [] } },
+            "display": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/form" }, { "display": { "@path": "form/name" } }] } }
           } } }
         }
       ]

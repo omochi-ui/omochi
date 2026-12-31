@@ -457,7 +457,7 @@ _Role = Literal[
     "valid",
     "length",
     "number",
-    "numeric",
+    "number_or_string",
     "array",
 ]
 
@@ -529,7 +529,7 @@ def _validate_hints(
         return
     if (
         (role == "number" and hint == "string")
-        or role in ("number", "numeric")
+        or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
         or role == "array"
         and hint in ("string", "number", "boolean", "object", "validationResult")
@@ -562,7 +562,7 @@ def _argument_role(name: str, key: str) -> _Role:
         name in ("numeric", "pluralize", "formatNumber", "formatCurrency")
         and key == "value"
     ):
-        return "numeric"
+        return "number_or_string"
     return "value"
 
 
@@ -681,7 +681,7 @@ _OBJECT, _ARRAY, _STRING, _NUMBER, _BOOLEAN = 1, 2, 4, 8, 16
 # Resolved numeric text fields may supply strings, unlike wire literals.
 _ARGUMENT_TYPES = {
     "number": _NUMBER,
-    "numeric": _NUMBER | _STRING,
+    "number_or_string": _NUMBER | _STRING,
     "length": _STRING | _ARRAY,
 }
 

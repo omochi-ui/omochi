@@ -56,8 +56,8 @@ def _basic_expression(value: Any, expected: str) -> bool:
     if expected == "string" or (expected == "boolean" and name != "omochiMergeObjects"):
         return True
     if name == "@index":
-        return expected in ("number", "numeric")
-    if expected in ("length", "numeric") and name in _STRING_CALLS:
+        return expected in ("number", "number_or_string")
+    if expected in ("length", "number_or_string") and name in _STRING_CALLS:
         return True
     if name == "omochiNull":
         return False
@@ -77,7 +77,11 @@ def _string(v: Any) -> bool:
 
 
 def _number(v: Any, name: str = "", key: str = "value") -> bool:
-    expected = "numeric" if _argument_role(name, key) == "numeric" else "number"
+    expected = (
+        "number_or_string"
+        if _argument_role(name, key) == "number_or_string"
+        else "number"
+    )
     return _finite_number(v) or _basic_expression(v, expected)
 
 
@@ -744,7 +748,9 @@ def _validate_scoped_calls(
             collections=collections or (),
             together=together,
         ):
-            raise ValueError("invalid check condition")
+            raise ValueError(
+                "invalid check condition" if validation else "invalid merge input"
+            )
 
     def visit(value: Any) -> None:
         if isinstance(value, dict):
