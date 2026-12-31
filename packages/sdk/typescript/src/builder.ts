@@ -448,7 +448,7 @@ export class UI<Components extends ComponentMap = BasicComponentMap> {
       )
         ? [MERGE_OBJECTS_CAPABILITY]
         : [],
-      data: this.data,
+      data: clone(this.data),
       locals: clone(this.locals),
     };
   }

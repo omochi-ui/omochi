@@ -309,17 +309,52 @@ impl<'a> Constraints<'a> {
         let layers = self.conversions(path, Vec::new(), ALL)?;
         layer_sites(&layers, path, out, self.kinds())?;
         if out.get(path) == Some(&"expression")
-            && self.kinds() == OBJECT
-            && self.expression(OBJECT) == Some(Expression::Binding)
+            && let Some(expression) = self.expression(OBJECT)
         {
             out.insert(
                 path.to_owned(),
-                if self.nullable {
-                    "nullable-binding"
-                } else {
-                    "binding"
-                },
+                expression_site(
+                    match expression {
+                        Expression::Binding => 1,
+                        Expression::Call => 2,
+                        Expression::BindingOrCall => 3,
+                    },
+                    self.kinds() & !OBJECT != 0,
+                    self.nullable,
+                ),
             );
+        }
+        // Structurally equivalent alternatives may use different validators
+        // for the same child. Keep the union of those admissible forms.
+        for (_, branches) in &self.alternatives {
+            let mut merged = Sites::new();
+            for (_, branch) in branches.iter() {
+                if branch.kinds() & self.kinds() == 0 {
+                    continue;
+                }
+                let mut sites = Sites::new();
+                branch.sites(path, &mut sites)?;
+                for (site, role) in sites {
+                    if site == path || !is_expression_site(role) {
+                        continue;
+                    }
+                    merged
+                        .entry(site)
+                        .and_modify(|old| *old = union_site(old, role))
+                        .or_insert(role);
+                }
+            }
+            for (site, role) in merged {
+                if let Some(existing) = out.get_mut(&site) {
+                    if is_expression_site(existing) {
+                        *existing = union_site(existing, role);
+                    }
+                } else if out.get(path) == Some(&"expression") {
+                    // A disjoint literal record can share recursive encoding
+                    // with a binding. Its fields still need shape validation.
+                    out.insert(site, role);
+                }
+            }
         }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
@@ -514,6 +549,23 @@ impl<'a> Constraints<'a> {
                 .required_masks(["@path", "@call"], Some(key))
                 .iter()
                 .all(|m| m & bit != 0)
+    }
+
+    pub(super) fn sdk_property(&self, name: &str) -> Result<String> {
+        let expression = self.expression(OBJECT);
+        let literal = expression.is_none() && self.literal_expression()?;
+        if literal
+            && (name.starts_with("@@")
+                || matches!(name, "@path" | "@call") && self.expression_key(name))
+        {
+            return Ok(name[1..].to_owned());
+        }
+        Ok(expression
+            .map_or(&[][..], Expression::keys)
+            .iter()
+            .find(|(wire, _)| *wire == name)
+            .map_or(name, |(_, sdk)| *sdk)
+            .to_owned())
     }
 
     fn child(&self, position: Position<'_>) -> Self {
@@ -768,10 +820,10 @@ impl Type {
                 let keys = expression.map_or(&[][..], Expression::keys);
                 let literal = expression.is_none() && scope.literal_expression()?;
                 let sdk_key = |name: &str| {
-                    if literal && matches!(name, "@path" | "@call") && scope.expression_key(name) {
-                        return name[1..].to_owned();
-                    }
-                    if literal && name.starts_with("@@") {
+                    if literal
+                        && (name.starts_with("@@")
+                            || matches!(name, "@path" | "@call") && scope.expression_key(name))
+                    {
                         return name[1..].to_owned();
                     }
                     keys.iter()
@@ -854,7 +906,7 @@ impl Type {
                     .transpose()?;
                 // A dictionary layer constrains undeclared expression keys
                 // even when another layer names those keys explicitly.
-                if let Some(fallback) = extra.as_ref() {
+                {
                     let candidates: &[&str] = match expression {
                         Some(Expression::Binding) => &["@path"],
                         Some(Expression::Call) => &["@call", "args", "catalogId"],
@@ -881,12 +933,15 @@ impl Type {
                                 )?);
                             }
                         }
-                        if schema["properties"].get(*wire).is_none() || !pattern_types.is_empty() {
-                            let constraint = if pattern_types.is_empty() {
-                                (**fallback).clone()
-                            } else {
-                                Type::Intersection(pattern_types)
-                            };
+                        let constraint = if pattern_types.is_empty() {
+                            extra
+                                .as_deref()
+                                .filter(|_| schema["properties"].get(*wire).is_none())
+                                .cloned()
+                        } else {
+                            Some(Type::Intersection(pattern_types))
+                        };
+                        if let Some(constraint) = constraint {
                             if let Some(field) = fields.iter_mut().find(|f| f.name == name) {
                                 field.kind = Some(Type::Intersection(vec![
                                     field.kind.take().unwrap_or(Type::UNKNOWN),
@@ -952,8 +1007,8 @@ impl Property {
             for (at, _) in site.match_indices('.') {
                 if let Some(&parent) = sites.get(&site[..at])
                     && parent != "literal"
-                    && !(matches!(parent, "expression" | "fields")
-                        && matches!(*role, "expression" | "binding" | "nullable-binding"))
+                    && !((is_expression_site(parent) || parent == "fields")
+                        && is_expression_site(role))
                 {
                     if parent == "children" {
                         // The template owns componentId and array entries. Other
