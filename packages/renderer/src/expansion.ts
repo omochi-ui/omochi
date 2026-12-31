@@ -162,7 +162,7 @@ export function validateExpansion<T extends ComponentApi>(
             value.componentId,
             row,
             onTemplateInstance
-              ? [...owners, { template: id, binding: value.path, row }]
+              ? [...owners, { template: id, binding: base || '/', row }]
               : owners,
           );
       }

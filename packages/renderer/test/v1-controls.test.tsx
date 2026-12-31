@@ -1,3 +1,4 @@
+import { throws } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { expect, spyOn } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
@@ -949,6 +950,7 @@ for (const {
   rollback,
   mounted,
   outer = '/groups',
+  nested = false,
 } of [
   ...templateOwners,
   {
@@ -964,6 +966,14 @@ for (const {
     after: [null],
     expected: 'draft',
     mounted: true,
+  },
+  {
+    name: 'mounted relative list after parent replacement',
+    before: [{ id: 'X', items: ['a'] }],
+    after: [{ id: 'Y', items: ['a'] }],
+    expected: 'draft',
+    mounted: true,
+    nested: true,
   },
   {
     name: 'resent selection',
@@ -1009,7 +1019,8 @@ for (const {
       }
       view.replace([
         { ...root, children: ['groups'] },
-        template('groups', 'labels', outer),
+        template('groups', nested ? 'items' : 'labels', outer),
+        ...(nested ? [template('items', 'labels', 'items')] : []),
         template('labels', 'text', '/$local/book'),
         { id: 'text', component: 'Text', text: { '@path': '.' } },
       ]);
@@ -1122,9 +1133,10 @@ test('a draft just below the byte limit survives an oversized replacement', asyn
   const value = 'a'.repeat(4 * 1024 * 1024 - 1024);
   view.model.set('/selection', value);
   expect(view.model.get('/selection')).toBe(value);
-  expect(() => view.model.set('/selection', value + 'a'.repeat(2048))).toThrow(
-    core.SessionFault,
-  );
+  throws(() => view.model.set('/selection', value + 'a'.repeat(2048)), {
+    name: 'SessionFault',
+    code: 'CapacityExceeded',
+  });
   expect(view.model.get('/selection')).toBe(value);
 });
 
