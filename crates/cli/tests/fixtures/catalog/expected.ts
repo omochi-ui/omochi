@@ -5,10 +5,14 @@ import type { CatalogDefinition, Accessibility, CheckRule, DynamicString } from 
 type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
 type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
   T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
+// Preserve declared keys even in the JSON object branch of DynamicValue.
+// Only type-only function members (e.g. the SDK binding's result type) can remain.
+type ExpressionExtras<T> = { [K in keyof T as string extends K ? never : number extends K ? never :
+  K extends 'path' | 'call' | 'args' | 'returnType' | 'catalogId' ? never : K]?: Extract<T[K], (value: never) => unknown> }
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
     ExcludeFields<E, ChoiceKeys<L>> &
-      { [K in Exclude<ChoiceKeys<E>, 'path' | 'call' | 'args' | 'returnType' | 'catalogId' | '__value'>]?: never } &
+      ExpressionExtras<E> &
       ({ call: string; args: Record<string, unknown>; path?: never } |
        { path: string; call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
