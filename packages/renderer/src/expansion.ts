@@ -114,7 +114,7 @@ export function validateExpansion<T extends ComponentApi>(
   candidate: () => DataModel = () => surface.dataModel,
   finalOrder?: Set<string>,
   onTemplate?: (binding: string) => void,
-  onTemplateInstance?: (id: string, owners: readonly DraftOwner[]) => void,
+  onTemplateInstance?: (id: string, owners: readonly DraftOwner[], path: string) => void,
 ): number {
   const legacy = surface.protocolVersion === 'v0.9';
   const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
@@ -155,7 +155,7 @@ export function validateExpansion<T extends ComponentApi>(
         const resolved = new DataContext(model, path).resolvePath(value.path);
         const base = modern ? pointer(resolved) : resolved;
         onTemplate?.(base === '/' ? '' : base);
-        onTemplateInstance?.(id, owners);
+        onTemplateInstance?.(id, owners, base === '/' ? '' : base);
         const rows = model.get<unknown>(base || '/');
         for (const row of templateRows(base, rows, modern))
           visit(
