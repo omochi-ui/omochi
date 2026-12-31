@@ -1119,6 +1119,18 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
     assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
 
     let mut panel = Panel::default();
+    let mut surface = create(&json!([null]));
+    surface["createSurface"]["components"][1]["children"]["componentId"] = json!("field");
+    panel.apply(&surface).unwrap();
+    panel.edit("main", "field", json!("for null row")).unwrap();
+    panel.apply(&show(json!(["save"]))).unwrap();
+    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        json!({"id":"A","ja":"initial"}),
+    );
+
+    let mut panel = Panel::default();
     let mut surface = create(&json!([{}]));
     surface["createSurface"]["dataModel"]["choices"] = json!(["Red", "Blue"]);
     surface["createSurface"]["components"][0]["children"] = json!(["picker"]);

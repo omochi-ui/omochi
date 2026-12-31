@@ -845,6 +845,16 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
+        if let Some(live) = &live {
+            reset.extend(
+                self.owner_rows()
+                    .filter(|row| {
+                        covers(row, &path)
+                            && replaced_row_value(live.pointer(row), after.pointer(row))
+                    })
+                    .map(str::to_owned),
+            );
+        }
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && Self::record_candidate(record)
