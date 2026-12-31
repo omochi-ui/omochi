@@ -70,7 +70,7 @@ export function expression(value: JsonValue, scope?: IndexScope): JsonValue {
             source,
             definedEntries(source).map(([key]) => key),
           ) &&
-          !basicCallKind(source.call) &&
+          scope.projectHints(source.call) &&
           source.returnType === 'validationResult'
         )
           (result.args.objects as JsonValue[]).push({ valid: true });
@@ -149,7 +149,7 @@ export interface IndexScope {
   usesIndex: boolean;
   rejectsRootCheck?: boolean;
   hintedChecks?: JsonObject[];
-  projectHints?: boolean;
+  projectHints?: (name: string) => boolean;
   providers?: number;
   needsMerge?: boolean;
   children: string[];
@@ -286,7 +286,9 @@ function validateHints(
     if (!Array.isArray(args.objects))
       throw new DeclarationError('invalid merge objects array');
     const sourceRole =
-      role === 'condition' || role === 'boolean' || role === 'source'
+      role === 'condition' ||
+      role === 'source' ||
+      (catalog === BASIC_V1 && role === 'boolean')
         ? 'source'
         : 'object';
     for (const source of args.objects)
@@ -329,7 +331,10 @@ function validateHints(
         hint === 'validationResult'))
   )
     throw new DeclarationError('invalid function return type');
-  if (catalog === BASIC_V1 && source && hint === 'validationResult')
+  if (
+    (role === 'source' || (catalog === BASIC_V1 && role === 'object')) &&
+    hint === 'validationResult'
+  )
     scope.providers = (scope.providers ?? 0) + 1;
 }
 
@@ -346,9 +351,11 @@ function validateCheckCall(
   )
     throw new DeclarationError('invalid check condition return type');
   if (
-    catalog === BASIC_V1 &&
     record(value) &&
-    isNonConditionCall(value['@call'], value.args, { atRoot: true })
+    isNonConditionCall(value['@call'], value.args, {
+      atRoot: true,
+      basic: catalog === BASIC_V1,
+    })
   )
     scope.rejectsRootCheck = true;
 }
@@ -459,26 +466,31 @@ export function properties(
         role = 'array';
       const before = scope.providers;
       validateHints(value, catalog, scope, role);
+      let projected: JsonObject | undefined;
       if (before !== scope.providers) {
         const projection: IndexScope = {
           usesIndex: false,
           children: [],
           templates: [],
-          projectHints: true,
+          projectHints: (name) =>
+            catalog === BASIC_V1
+              ? !basicCallKind(name)
+              : name !== 'omochiMergeObjects',
         };
-        const projected = expression(value, projection) as JsonObject;
+        projected = expression(value, projection) as JsonObject;
         // A merge in an ordinary argument needs unique keys but need not supply valid.
-        (scope.hintedChecks ??= []).push(
-          role === 'condition' || role === 'boolean'
-            ? projected
-            : {
-                '@call': 'omochiMergeObjects',
-                args: { objects: [{ valid: true, expression: projected }] },
-              },
-        );
+        if (catalog === BASIC_V1)
+          (scope.hintedChecks ??= []).push(
+            role === 'condition' || role === 'boolean'
+              ? projected
+              : {
+                  '@call': 'omochiMergeObjects',
+                  args: { objects: [{ valid: true, expression: projected }] },
+                },
+          );
       }
       const result = expression(value, scope);
-      if (check) validateCheckCall(result, catalog, scope);
+      if (check) validateCheckCall(projected ?? result, catalog, scope);
       validateCalls(result, catalog, scope);
       return result;
     }
