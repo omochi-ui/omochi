@@ -365,12 +365,18 @@
           ] } }
         } } }
       },
+      {"binding": {"path":"/title","extra":"hello"}},
+      {"nullableBinding": {"path":"/title","extra":"hello"}},
+      {"wrapped": {"call":"lookup","args":{"query":{"path":"/title","extra":"hello"}}}},
       { "dynamic": { "call": "bad:name", "args": {} } },
       { "dynamic": { "call": "valid", "args": { "bad:name": true } } },
       { "children": ["b"] },
       { "children": { "componentId": "b", "path": "/rows" } }
     ],
     "props": {
+      "binding": {"path":"/title"},
+      "nullableBinding": null,
+      "wrapped": {"call":"lookup","args":{"query":{"path":"/title"}}},
       "label": "Badge",
       "dynamic": {
         "path": "/title"
@@ -426,6 +432,9 @@
       ]
     },
     "expected": {
+      "binding": {"@path":"/title"},
+      "nullableBinding": null,
+      "wrapped": {"@call":"lookup","args":{"query":{"@path":"/title"}}},
       "id": "x62",
       "component": "Badge",
       "label": "Badge",
@@ -595,6 +604,7 @@
       }
     },
     "invalidProps": [
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"valid":true}],"extra":{"call":"launch","args":{},"returnType":"void"}}}}]},
       {"label":{"call":"@index","args":{"offset":"oops"}}},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"call":"validate","args":{},"returnType":"validationResult"},{"valid":true}]}}}]},
