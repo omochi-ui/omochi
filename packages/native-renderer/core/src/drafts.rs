@@ -1,7 +1,7 @@
 //! Apply bound edits in pointer order. A child retains its own edit-time
 //! owner, and a parent replacement supersedes all earlier child writes.
 use crate::expressions::absolute;
-use omochi_ui::data_path::{json_equal, normalize_json_numbers, optional_equal, overlay_model};
+use omochi_ui::data_path::{optional_equal, overlay_model};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -199,7 +199,6 @@ fn ambiguous_rows(
     edited_maps: &BTreeSet<&str>,
 ) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
-    let record = |row: &str| drafts.record_id(row) && !edited_maps.contains(row);
     let parents = prefixes(path).chain(
         drafts
             .collections
@@ -209,36 +208,12 @@ fn ambiguous_rows(
             .filter(|p| *p != path && covers(path, p)),
     );
     for parent in parents {
-        let Some(rows) = after.pointer(parent).and_then(Value::as_array) else {
-            continue;
-        };
-        if rows.len() < 2 {
-            continue;
-        }
-        // Group post-update siblings using the same numeric equality as
-        // the SDK scheduler. A map's "id" key never identifies a record.
-        let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
-        for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
-            let mut key = row.clone();
-            normalize_json_numbers(&mut key);
-            groups.entry(key).or_default().push(i);
-        }
-        let previous = before.pointer(parent).and_then(Value::as_array);
-        for (value, indices) in groups {
-            if indices.len() < 2
-                || (id(value.get("id")).is_some()
-                    && indices.iter().all(|i| record(&format!("{parent}/{i}"))))
-            {
-                continue;
-            }
-            if indices.iter().any(|&i| {
-                !previous
-                    .and_then(|a| a.get(i))
-                    .is_some_and(|old| json_equal(old, &value))
-            }) {
-                ambiguous.extend(indices.into_iter().map(|i| format!("{parent}/{i}")));
-            }
-        }
+        ambiguous.extend(omochi_ui::data_path::ambiguous_rows(
+            parent,
+            before.pointer(parent),
+            after.pointer(parent),
+            |row| !drafts.record_id(row) || edited_maps.contains(row),
+        ));
     }
     ambiguous
 }
