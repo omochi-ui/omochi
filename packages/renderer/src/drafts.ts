@@ -10,6 +10,7 @@ import {
 } from '@a2ui/web_core';
 import {
   SessionFault,
+  canonicalRow,
   dataPath,
   isArrayIndex,
   jsonStringBytes,
@@ -559,15 +560,7 @@ function invalidatedBranches(
     >();
     next.forEach((row, index) => {
       if (!row || typeof row !== 'object' || Array.isArray(row)) return;
-      const key = JSON.stringify(row, (_, part) =>
-        part && typeof part === 'object' && !Array.isArray(part)
-          ? Object.fromEntries(
-              Object.keys(part)
-                .sort()
-                .map((k) => [k, part[k]]),
-            )
-          : part,
-      );
+      const key = canonicalRow(row);
       const group = groups.get(key) ?? {
         indices: [],
         changed: false,
@@ -1202,7 +1195,7 @@ class SurfaceDrafts {
     for (const field of this.fields)
       if (field.incomplete) for (const map of field.maps) collections.add(map);
     const invalidated =
-      update && (this.base || this.fields.size || this.templateScopes.size)
+      this.base || this.fields.size || this.templateScopes.size
         ? invalidatedBranches(
             old,
             update,
@@ -1224,7 +1217,10 @@ class SurfaceDrafts {
             Array.isArray(previous) !== Array.isArray(next) ||
             (record === row &&
               previous !== next &&
-              (typeof previous !== 'object' || typeof next !== 'object'))
+              (previous == null ||
+                next == null ||
+                typeof previous !== 'object' ||
+                typeof next !== 'object'))
           )
             return true;
         }
