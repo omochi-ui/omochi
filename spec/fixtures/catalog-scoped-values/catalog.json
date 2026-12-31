@@ -76,6 +76,16 @@
                   { "oneOf": [{ "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }] },
                   { "$ref": "#/$defs/constraints" }
                 ] },
+                "optionalArgs": { "allOf": [
+                  { "oneOf": [
+                    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                    { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+                  ] },
+                  { "oneOf": [
+                    { "type": "object", "properties": { "args": { "$ref": "#/$defs/constraints/oneOf/1/properties/args" } } },
+                    { "$ref": "#/$defs/names/oneOf/0" }
+                  ] }
+                ] },
                 "dynamicConstraint": { "allOf": [
                   { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
                   { "$ref": "#/$defs/constraints" }
