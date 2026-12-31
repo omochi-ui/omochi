@@ -1,7 +1,7 @@
 //! Apply bound edits in pointer order. A child retains its own edit-time
 //! owner, and a parent replacement supersedes all earlier child writes.
 use crate::expressions::absolute;
-use omochi_ui::data_path::{optional_equal, overlay_model};
+use omochi_ui::data_path::{optional_equal, overlay_model, replaced_row_value};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -808,12 +808,12 @@ impl Drafts {
                 if covers(&path, record) {
                     let old = before.pointer(record);
                     let new = after.pointer(record);
-                    let scalar = |v: &Value| !v.is_array() && !v.is_object();
-                    if old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
-                        || (record == source.scope
-                            && (old.is_some_and(scalar) || new.is_some_and(scalar))
-                            && !optional_equal(old, new))
-                    {
+                    let replaced = if record == source.scope {
+                        replaced_row_value(old, new)
+                    } else {
+                        old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
+                    };
+                    if replaced {
                         return false;
                     }
                 } else if path.strip_suffix("/id") != Some(record) {
