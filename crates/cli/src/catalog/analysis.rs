@@ -461,32 +461,30 @@ impl<'a> Constraints<'a> {
                 });
             }
         }
-        self.wire_types()
-            .find_map(|wire| match wire {
-                WireType::Binding => Some(Expression::Binding),
-                WireType::Call => Some(Expression::Call),
-                WireType::Dynamic(_) if kind == OBJECT => Some(Expression::BindingOrCall),
-                _ => None,
-            })
-            .or_else(|| {
-                self.alternatives.iter().find_map(|(_, branches)| {
-                    // An outer constraint can exclude literal alternatives.
-                    // Every remaining branch must be an expression, but the
-                    // binding and call branches use distinct SDK keys.
-                    let mut roles = branches
-                        .iter()
-                        .filter(|(_, branch)| branch.kinds() & kind != 0)
-                        .map(|(_, branch)| branch.expression(kind));
-                    let first = roles.next()??;
-                    roles.try_fold(first, |role, next| {
-                        Some(if role == next? {
-                            role
-                        } else {
-                            Expression::BindingOrCall
-                        })
-                    })
-                })
-            })
+        // A union admits each of its roles. Intersect the roles of all
+        // contributing layers, including those inherited through a field.
+        let direct = self.wire_types().filter_map(|wire| match wire {
+            WireType::Binding => Some(FIRST_KEY),
+            WireType::Call => Some(SECOND_KEY),
+            WireType::Dynamic(_) if kind == OBJECT => Some(BOTH_KEYS),
+            _ => None,
+        });
+        let groups = self.alternatives.iter().filter_map(|(_, branches)| {
+            let mut roles = 0;
+            for (_, branch) in branches.iter().filter(|(_, b)| b.kinds() & kind != 0) {
+                roles |= match branch.expression(kind)? {
+                    Expression::Binding => FIRST_KEY,
+                    Expression::Call => SECOND_KEY,
+                    Expression::BindingOrCall => BOTH_KEYS,
+                };
+            }
+            (roles != 0).then_some(roles)
+        });
+        match direct.chain(groups).reduce(|a, b| a & b)? {
+            FIRST_KEY => Some(Expression::Binding),
+            SECOND_KEY => Some(Expression::Call),
+            _ => Some(Expression::BindingOrCall),
+        }
     }
 
     // A common property constrains only branches which can contain it.
@@ -657,6 +655,7 @@ impl Type {
         {
             let kinds = scope.kinds();
             let mut expressions = Vec::new();
+            let mut partial = false;
             let mut literals = Vec::new();
             for (s, mut branch) in
                 union
@@ -670,6 +669,11 @@ impl Type {
                     literals.push(Self::Enum(vec![Value::Null]));
                     continue;
                 }
+                // Use only the branch's own discriminators here. A neighboring
+                // choice can supply an expression role to a partial constraint
+                // on e.g. args, but it does not make that a complete call.
+                let standalone = branch.expression(OBJECT).is_some()
+                    || !branch.required_masks(["@path", "@call"], None).contains(&0);
                 branch.inherited = scope.inherited;
                 branch.layers.extend_from_slice(&scope.layers);
                 // Preserve constraints shared by the other union groups
@@ -688,7 +692,10 @@ impl Type {
                         expressions.extend(nested);
                         literals.extend(data);
                     }
-                    ty if branch.expression(OBJECT).is_some() => expressions.push(ty),
+                    ty if branch.expression(OBJECT).is_some() => {
+                        partial |= !standalone;
+                        expressions.push(ty);
+                    }
                     ty => literals.push(ty),
                 }
             }
@@ -697,10 +704,11 @@ impl Type {
             // Exclude keys only between competing expression or literal shapes.
             if !expressions.is_empty()
                 && literals.is_empty()
-                && matches!(
-                    scope.expression(OBJECT),
-                    Some(Expression::Binding | Expression::Call)
-                )
+                && (partial
+                    || matches!(
+                        scope.expression(OBJECT),
+                        Some(Expression::Binding | Expression::Call)
+                    ))
             {
                 return Ok(Self::Union(expressions));
             }

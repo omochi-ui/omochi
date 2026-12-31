@@ -339,8 +339,14 @@ function canMerge(
         for (const [key, arg] of Object.entries(value.args)) {
           if (!record(arg) || typeof arg['@path'] !== 'string') continue;
           const role = basicArgumentRole(name, key);
+          // Numeric consumers coerce resolved text fields. Wire literals
+          // still have to be numbers in validBasicArguments.
           const allowed =
-            role === 'length' ? STRING | ARRAY : role === 'number' ? NUMBER : 0;
+            role === 'length'
+              ? STRING | ARRAY
+              : role === 'number'
+                ? NUMBER | STRING
+                : 0;
           if (
             allowed &&
             !requireType(types, mergePath(arg['@path'], atRoot), allowed)
