@@ -17,7 +17,40 @@ pub(super) struct Drafts {
     collections: Arc<BTreeMap<String, CollectionSources>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
-    rules: BTreeMap<Binding, Ownership>,
+    rules: BTreeMap<Binding, Rule>,
+}
+
+// Preserve the last declaration, not resolved bounds. All template rows
+// share it but resolve expressions in their own scope on each projection.
+#[derive(Clone)]
+struct Rule {
+    ownership: Ownership,
+    definition: Arc<Value>,
+}
+
+fn constraint(wire: &Value) -> Value {
+    let mut props = Value::Object(
+        [
+            "component",
+            "enableDate",
+            "enableTime",
+            "min",
+            "max",
+            "options",
+            "variant",
+        ]
+        .into_iter()
+        .filter_map(|k| wire.get(k).map(|v| (k.to_owned(), v.clone())))
+        .collect(),
+    );
+    if let Some(options) = props.get_mut("options").and_then(Value::as_array_mut) {
+        for option in options {
+            if let Some(fields) = option.as_object_mut() {
+                fields.remove("label");
+            }
+        }
+    }
+    props
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -264,7 +297,7 @@ impl Drafts {
         self.edits
             .values()
             .map(|edit| &edit.ownership)
-            .chain(self.rules.values())
+            .chain(self.rules.values().map(|rule| &rule.ownership))
     }
 
     fn edited_as_map(&self, path: &str) -> bool {
@@ -304,13 +337,35 @@ impl Drafts {
         let mut map_indices = BTreeMap::new();
         // A surviving binding keeps its original owner even while visible.
         let mut previous = std::mem::take(&mut self.rules);
+        let mut declarations = HashMap::new();
+        let mut definition = |id: &str| -> Arc<Value> {
+            declarations
+                .entry(id.to_owned())
+                .or_insert_with(|| Arc::new(constraint(&defs[id].fields)))
+                .clone()
+        };
         for binding in mounted {
-            let ownership = previous.remove(&binding).unwrap_or_else(|| {
-                self.field_ownership(confirmed, &binding.scope, &binding.templates, &binding.path)
-            });
-            self.rules.insert(binding, ownership);
+            let ownership = previous
+                .remove(&binding)
+                .map(|rule| rule.ownership)
+                .unwrap_or_else(|| {
+                    self.field_ownership(
+                        confirmed,
+                        &binding.scope,
+                        &binding.templates,
+                        &binding.path,
+                    )
+                });
+            let definition = definition(&binding.component);
+            self.rules.insert(
+                binding,
+                Rule {
+                    ownership,
+                    definition,
+                },
+            );
         }
-        for (binding, ownership) in previous {
+        for (binding, mut rule) in previous {
             let Binding {
                 path,
                 scope,
@@ -329,13 +384,17 @@ impl Drafts {
                 continue;
             };
             let wire = &def.fields;
-            let kind = wire["component"].as_str().unwrap();
-            if !crate::inputs::constrained(kind, wire)
-                || wire["value"]["path"]
-                    .as_str()
-                    .is_none_or(|p| absolute(scope, p) != *path)
-            {
-                continue;
+            // A confirmation label with the same ID has no replacement binding.
+            if wire.get("value").is_some() {
+                let kind = wire["component"].as_str().unwrap();
+                if !crate::inputs::constrained(kind, wire)
+                    || wire["value"]["path"]
+                        .as_str()
+                        .is_none_or(|p| absolute(scope, p) != *path)
+                {
+                    continue;
+                }
+                rule.definition = definition(component);
             }
             let ctx = crate::expressions::Context {
                 index: scope.rsplit_once('/').and_then(|(parent, member)| {
@@ -358,23 +417,19 @@ impl Drafts {
                 scope,
                 settings,
             };
+            let kind = rule.definition["component"].as_str().unwrap();
             let props = Value::Object(
-                [
-                    "enableDate",
-                    "enableTime",
-                    "min",
-                    "max",
-                    "options",
-                    "variant",
-                ]
-                .into_iter()
-                .filter_map(|k| wire.get(k).map(|v| (k.to_owned(), ctx.property(v))))
-                .collect(),
+                rule.definition
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(k, v)| (k.clone(), ctx.property(v)))
+                    .collect(),
             );
             if !crate::inputs::accepts(kind, &props, ctx.lookup(path)) {
                 invalid.insert(path.clone());
             }
-            self.rules.insert(binding, ownership);
+            self.rules.insert(binding, rule);
         }
         self.check_size()
     }
@@ -482,8 +537,14 @@ impl Drafts {
         }
         let mut budget = Budget(MAX_DRAFT_BYTES);
         serde_json::to_writer(&mut budget, &self.edits).map_err(|e| e.to_string())?;
-        for rule in &self.rules {
-            serde_json::to_writer(&mut budget, &rule).map_err(|e| e.to_string())?;
+        let mut counted = BTreeSet::new();
+        for (binding, rule) in &self.rules {
+            serde_json::to_writer(&mut budget, &(binding, &rule.ownership))
+                .map_err(|e| e.to_string())?;
+            if counted.insert(&binding.component) {
+                serde_json::to_writer(&mut budget, rule.definition.as_ref())
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     }
@@ -644,8 +705,9 @@ impl Drafts {
         // Keep their shared checks before adding rules from the current view.
         self.rules = std::mem::take(&mut self.rules)
             .into_iter()
-            .filter(|(binding, owner)| {
-                self.touches(&binding.path) && !(changed && owner.local_ids.contains(&path))
+            .filter(|(binding, rule)| {
+                self.touches(&binding.path)
+                    && !(changed && rule.ownership.local_ids.contains(&path))
             })
             .collect();
         let ownership = self.field_ownership(confirmed, scope, &templates, &path);
@@ -810,12 +872,13 @@ impl Drafts {
                 }
             }
         }
-        for (binding, ownership) in &self.rules {
+        for (binding, rule) in &self.rules {
+            let ownership = &rule.ownership;
             let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
             {
-                next.rules.insert(binding.clone(), ownership.clone());
+                next.rules.insert(binding.clone(), rule.clone());
             }
         }
         if next.edits.len() < self.edits.len() {
@@ -874,8 +937,8 @@ impl Drafts {
                     )
                 })
             };
-            self.rules.retain(|binding, ownership| {
-                !lost_identity(ownership) && !binding.scopes().any(replaced)
+            self.rules.retain(|binding, rule| {
+                !lost_identity(&rule.ownership) && !binding.scopes().any(replaced)
             });
             self.edits.retain(|_, edit| {
                 if let Some(owner) = edit.scopes().find(|owner| replaced(owner)) {

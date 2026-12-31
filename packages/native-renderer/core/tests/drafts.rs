@@ -591,6 +591,16 @@ fn recheck_drafts_before_submitting_when_constraints_change() {
         .apply(&update(json!([root(json!(["save"]))])))
         .unwrap();
     assert!(!panel.can_activate("main", "save"));
+    panel
+        .apply(&update(
+            json!([{"id":"date","component":"Text","text":"Review"}]),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.apply(&patch("/min", json!("2026-11-01"))).unwrap();
+    assert!(panel.can_activate("main", "save"));
+    panel.apply(&patch("/min", json!("2026-12-01"))).unwrap();
+    assert!(!panel.can_activate("main", "save"));
     // Removing a field from the layout retains its checks, but moving
     // its definition to a new binding releases the old one.
     let mut date = json!({"id":"date","component":"DateTimeInput","label":"Date",
