@@ -737,7 +737,7 @@ def _validate_scoped_calls(
 ) -> None:
     # Revisit merges and boolean consumers once the enclosing template paths are known.
     event = node.get("action", {}).get("event", {})
-    context = event.get("context")
+    context = event.get("context", {})
 
     def operand(value: Any, *, validation: bool = True) -> None:
         if not isinstance(value, dict):

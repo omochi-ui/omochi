@@ -1246,9 +1246,9 @@ function validateScopedCalls(
   }
   // Context keys are literal data. A missing message binding is optional,
   // but a message call must succeed on the same click as the context.
-  if (record(context)) {
-    const values = Object.values(context);
-    const message = event?.userMessage;
+  if (event) {
+    const values = record(context) ? Object.values(context) : [];
+    const message = event.userMessage;
     if (record(message) && typeof message['@call'] === 'string')
       values.push(message);
     if (!canMerge({ objects: [{ values }] }, false, scope))
