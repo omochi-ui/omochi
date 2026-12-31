@@ -2644,6 +2644,18 @@ void main() {
   );
 }
 
+enum _ParentUpdate {
+  id,
+  sameArray,
+  newArray,
+  vacancy,
+  reconnect,
+  reconnectNew;
+
+  bool get reconnecting => this == reconnect || this == reconnectNew;
+  bool get replaced => this != sameArray && this != reconnect;
+}
+
 void _ownershipTests() {
   final fixture = jsonDecode(
     File('../../spec/fixtures/a2ui-v1/draft-ownership.json').readAsStringSync(),
@@ -3281,8 +3293,7 @@ void _ownershipTests() {
     bool outside = true,
     bool hidden = false,
     bool hideFirst = false,
-    bool replaceParent = false,
-    bool reconnect = false,
+    _ParentUpdate? parent,
     bool hideBoth = false,
     bool shared = false,
     String? rebind,
@@ -3290,8 +3301,9 @@ void _ownershipTests() {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final nested =
-            reconnect || replaceParent || shared || rebind == "outer";
+        final nested = parent != null || shared || rebind == "outer";
+        final replaceParent = parent?.replaced ?? false;
+        final reconnect = parent?.reconnecting ?? false;
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           // Indexing an unrelated editor must not freeze the set of maps
@@ -3324,7 +3336,11 @@ void _ownershipTests() {
           });
           if (nested) {
             data['groups'] = [
-              {'id': 'X', 'orders': data.remove('orders')},
+              {
+                if (parent != _ParentUpdate.vacancy) 'id': 'X',
+                if (reconnect) 'padding': 'x' * 32768,
+                'orders': data.remove('orders'),
+              },
             ];
             data['other'] = [];
             if (shared) {
@@ -3409,8 +3425,13 @@ void _ownershipTests() {
           await _mount(tester, hub);
           expect(displayed(tester), 'memo');
           update('/memo', 'memo');
-        } else if (replaceParent) {
+        } else if (parent == _ParentUpdate.id) {
           update('/groups/0/id', 'Y');
+          await tester.pumpAndSettle();
+        } else if (parent != null) {
+          if (parent == _ParentUpdate.vacancy) update('/groups', [null]);
+          if (parent == _ParentUpdate.newArray) data['groups'][0]['id'] = 'Y';
+          update('/groups', data['groups']);
           await tester.pumpAndSettle();
         }
         if (rebind != null) {
@@ -3465,21 +3486,13 @@ void _ownershipTests() {
   );
   checkMapOwnership('hide first', hidden: true, hideFirst: true);
   checkMapOwnership('hide both', hidden: true, hideFirst: true, hideBoth: true);
-  checkMapOwnership(
-    'new parent',
-    hidden: true,
-    hideFirst: true,
-    hideBoth: true,
-    replaceParent: true,
-  );
-  for (final changed in [false, true]) {
+  for (final parent in _ParentUpdate.values) {
     checkMapOwnership(
-      'reconnect parent changed=$changed',
+      'parent ${parent.name}',
       hidden: true,
       hideFirst: true,
       hideBoth: true,
-      reconnect: true,
-      replaceParent: changed,
+      parent: parent,
     );
   }
   checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
