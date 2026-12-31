@@ -137,6 +137,13 @@ DraftInvalidation _invalidated(
           before.get(_parent(path)) == null &&
               recordId(after.get(path)) == null &&
               recordId(live.get(path)) != null);
+  // Either sibling can carry the last reference to a retired map.
+  late final rowMaps = {
+    ...collections,
+    ...previousMaps,
+    for (final owner in owners) owner.collection,
+  };
+  bool record(String row) => isRecordPath(row, const [], rowMaps);
   final invalidated = {path};
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
@@ -152,17 +159,14 @@ DraftInvalidation _invalidated(
     prefix = '$prefix/$segment';
     if (rows is! List || rows.length < 2) continue;
     final row = after.get(prefix);
-    if (row is! Map ||
-        (recordId(row['id']) != null &&
-            isRecordPath(prefix, owners, collections) &&
-            !previousMaps.contains(prefix)) ||
-        sameValue(before.get(prefix), row)) {
-      continue;
-    }
+    if (row is! Map || sameValue(before.get(prefix), row)) continue;
+    final identified = recordId(row['id']) != null && record(prefix);
     for (final (index, sibling) in rows.indexed) {
-      if (index.toString() != segment && sameValue(row, sibling)) {
+      if (index.toString() == segment) continue;
+      final other = '${_parent(prefix)}/$index';
+      if ((!identified || !record(other)) && sameValue(row, sibling)) {
         invalidated.add(prefix);
-        invalidated.add('${_parent(prefix)}/$index');
+        invalidated.add(other);
       }
     }
   }
