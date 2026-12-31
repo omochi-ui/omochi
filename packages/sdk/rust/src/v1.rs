@@ -172,9 +172,13 @@ enum Role {
     Number,
     NumberOrString,
     Array,
+    Url,
 }
 
 fn argument_role(name: &str, key: &str) -> Role {
+    if (name, key) == ("openUrl", "url") {
+        return Role::Url;
+    }
     if crate::snapshot::boolean_argument(name) == Some(key) {
         return Role::Boolean;
     }
@@ -274,28 +278,30 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     } else {
         hint
     };
-    if matches!(
-        (&role, hint),
-        (Number, Some("string"))
-            | (
-                Number | NumberOrString,
-                Some("boolean" | "object" | "validationResult" | "array")
-            )
-            | (
-                Array,
-                Some("boolean" | "object" | "validationResult" | "number" | "string")
-            )
-            | (
-                Condition | Source | Object | Valid,
-                Some("string" | "number" | "array")
-            )
-            | (Source | Object, Some("boolean"))
-            | (Valid, Some("object" | "validationResult"))
-            | (
-                Length,
-                Some("number" | "boolean" | "object" | "validationResult")
-            )
-    ) {
+    if (role == Url && hint.is_some_and(|value| value != "string"))
+        || matches!(
+            (&role, hint),
+            (Number, Some("string"))
+                | (
+                    Number | NumberOrString,
+                    Some("boolean" | "object" | "validationResult" | "array")
+                )
+                | (
+                    Array,
+                    Some("boolean" | "object" | "validationResult" | "number" | "string")
+                )
+                | (
+                    Condition | Source | Object | Valid,
+                    Some("string" | "number" | "array")
+                )
+                | (Source | Object, Some("boolean"))
+                | (Valid, Some("object" | "validationResult"))
+                | (
+                    Length,
+                    Some("number" | "boolean" | "object" | "validationResult")
+                )
+        )
+    {
         return Err(Error::Declaration("invalid function return type".into()));
     }
     if (role == Source || (catalog == BASIC_V1 && role == Object))
