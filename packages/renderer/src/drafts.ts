@@ -240,7 +240,7 @@ type Ownership = {
 };
 type Rule = Pick<ComponentModel, 'type' | 'properties'>;
 type Editor = {
-  saved?: Rule & { bytes: number };
+  saved?: ReturnType<typeof saveRule>;
   id: string;
   base: string;
   index?: number;
@@ -269,6 +269,10 @@ function saveRule({ type, properties }: Rule) {
       .filter((key) => properties[key] !== undefined)
       .map((key) => [key, properties[key]]),
   );
+  if (type === 'ChoicePicker')
+    props.options = [...choiceValues(properties.options)].map((value) => ({
+      value,
+    }));
   return {
     type,
     properties: props,
@@ -365,17 +369,34 @@ function dropBranch(edits: Map<string, Draft>, key: string) {
   for (const path of edits.keys()) if (covers(key, path)) edits.delete(path);
 }
 
-// A standalone draft can outlive a constraint contributed by a template row.
-function editorBytes(editor: Editor) {
-  return jsonStringBytes(editor.key) + (editor.saved?.bytes ?? 0);
+// A template has one declaration even if many edited rows use it.
+function checkDraftBudget(
+  edits: Map<string, Draft>,
+  replacement?: [string, Draft],
+) {
+  const seen = new Set<ReturnType<typeof saveRule>>();
+  let total = 0;
+  function count(draft: Draft) {
+    total += draft.bytes;
+    for (const { saved } of draft.editors) {
+      if (saved && !seen.has(saved)) {
+        total += saved.bytes;
+        seen.add(saved);
+      }
+    }
+  }
+  if (replacement) count(replacement[1]);
+  for (const [path, draft] of edits)
+    if (path !== replacement?.[0]) count(draft);
+  if (total > draftLimit) throw new SessionFault('CapacityExceeded');
 }
 
+// A standalone draft can outlive a constraint contributed by a template row.
 function reviseEditors(
   edits: Map<string, Draft>,
   revise: (editor: Editor) => Editor | undefined,
 ) {
   let changed = false;
-  let total = 0;
   for (const [path, draft] of edits) {
     let bytes = draft.bytes;
     const editors: Editor[] = [];
@@ -384,7 +405,7 @@ function reviseEditors(
       const next = revise(editor);
       if (next) editors.push(next);
       if (next !== editor) {
-        bytes += (next ? editorBytes(next) : 0) - editorBytes(editor);
+        if (!next) bytes -= jsonStringBytes(editor.key);
         revised = true;
       }
     }
@@ -392,9 +413,8 @@ function reviseEditors(
       edits.set(path, { ...draft, bytes, editors });
       changed = true;
     }
-    total += bytes;
   }
-  if (total > draftLimit) throw new SessionFault('CapacityExceeded');
+  if (changed) checkDraftBudget(edits);
   return changed;
 }
 
@@ -418,7 +438,7 @@ function remember(
     return;
   }
   let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
-  for (const editor of editors) bytes += editorBytes(editor);
+  for (const editor of editors) bytes += jsonStringBytes(editor.key);
   for (const { template, binding, row } of owners)
     bytes +=
       jsonStringBytes(template) +
@@ -452,11 +472,11 @@ function remember(
     return next;
   }
   const stored = retain(value, original);
-  let total = bytes;
-  for (const [key, draft] of edits) if (key !== path) total += draft.bytes;
-  if (total > draftLimit || (!edits.has(path) && edits.size >= fieldLimit))
+  if (!edits.has(path) && edits.size >= fieldLimit)
     throw new SessionFault('CapacityExceeded');
-  edits.set(path, { value: stored, bytes, owners, maps, localIds, editors });
+  const draft = { value: stored, bytes, owners, maps, localIds, editors };
+  checkDraftBudget(edits, [path, draft]);
+  edits.set(path, draft);
 }
 
 // When a leaf update makes two anonymous rows identical either position
@@ -731,6 +751,7 @@ class SurfaceDrafts {
       );
     }
     for (const [key, edit] of edits) if (reassigned(edit)) edits.delete(key);
+    const saved = new Map<string, ReturnType<typeof saveRule>>();
     const rulesChanged = reviseEditors(edits, (editor) => {
       if (reassigned(editor) || rebound(this.model, editor, editor.path))
         return;
@@ -739,10 +760,14 @@ class SurfaceDrafts {
       if ('value' in next)
         return editor.saved ? { ...editor, saved: undefined } : editor;
       if (editor.saved) return editor;
-      const field = this.surface?.componentsModel.get(editor.id);
-      return field && constrained(field)
-        ? { ...editor, saved: saveRule(field) }
-        : undefined;
+      let rule = saved.get(editor.id);
+      if (!rule) {
+        const field = this.surface?.componentsModel.get(editor.id);
+        if (!field || !constrained(field)) return;
+        rule = saveRule(field);
+        saved.set(editor.id, rule);
+      }
+      return { ...editor, saved: rule };
     });
     const reset = new Set<Field>();
     for (const field of this.fields) {

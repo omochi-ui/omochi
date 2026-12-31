@@ -757,24 +757,37 @@ fn merge_path(path: &str, at_root: bool) -> Vec<String> {
 }
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) -> bool {
-    if condition["@call"] != "omochiMergeObjects" {
-        return condition["@call"] == "@index"
-            || basic
-                && condition["@call"]
-                    .as_str()
-                    .is_some_and(non_condition_scalar);
+fn invalid_operand(value: &Value, scope: MergeScope<'_>) -> bool {
+    match value["@call"].as_str() {
+        Some("omochiMergeObjects") => invalid_merge(&value["args"], true, scope, None),
+        // A non-merge consumer can impose constraints across its arguments.
+        Some(_) => invalid_merge(
+            &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
+            true,
+            scope,
+            None,
+        ),
+        None => false,
     }
-    invalid_merge(
-        &condition["args"],
-        true,
+}
+
+pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) -> bool {
+    if condition["@call"] == "@index" {
+        return true;
+    }
+    if basic && condition["@call"] != "omochiMergeObjects" {
+        return condition["@call"]
+            .as_str()
+            .is_some_and(non_condition_scalar);
+    }
+    invalid_operand(
+        condition,
         MergeScope {
             basic,
             at_root,
             collections: &HashSet::new(),
             together: &|_| false,
         },
-        None,
     )
 }
 
@@ -1422,17 +1435,7 @@ fn validate_scoped_calls(
         collections,
         together: &together,
     };
-    let invalid = |value: &Value| match value["@call"].as_str() {
-        Some("omochiMergeObjects") => invalid_merge(&value["args"], true, scope, None),
-        // A non-merge consumer can impose constraints across its arguments.
-        Some(_) => invalid_merge(
-            &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
-            true,
-            scope,
-            None,
-        ),
-        None => false,
-    };
+    let invalid = |value: &Value| invalid_operand(value, scope);
     if hinted_checks.iter().any(invalid)
         || (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))
         || node

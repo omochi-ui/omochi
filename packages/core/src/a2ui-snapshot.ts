@@ -660,6 +660,17 @@ function canSupply(edges: number[][], choices: number[][], start?: number) {
   }
 }
 
+// A non-merge consumer can impose constraints across its arguments too.
+function validOperand(name: string, args: unknown, scope: CheckScope) {
+  return canMerge(
+    name === 'omochiMergeObjects'
+      ? args
+      : { objects: [{ valid: true, expression: { '@call': name, args } }] },
+    true,
+    scope,
+  );
+}
+
 export function isNonConditionCall(
   name: unknown,
   args?: unknown,
@@ -672,7 +683,8 @@ export function isNonConditionCall(
       (scope.basic !== false && nonConditionCalls.has(name)) ||
       (!basicCallKind(name) &&
         (hint === 'string' || hint === 'number' || hint === 'array')) ||
-      (name === 'omochiMergeObjects' && !canMerge(args, true, scope)))
+      ((name === 'omochiMergeObjects' || scope.basic === false) &&
+        !validOperand(name, args, scope)))
   );
 }
 
@@ -1185,12 +1197,7 @@ function validateScopedCalls(
   const context = record(event) ? event.context : undefined;
   function operand(value: unknown) {
     if (!record(value) || typeof value['@call'] !== 'string') return;
-    // A non-merge consumer can also impose constraints across its arguments.
-    const args =
-      value['@call'] === 'omochiMergeObjects'
-        ? value.args
-        : { objects: [{ valid: true, expression: value }] };
-    if (!canMerge(args, true, scope))
+    if (!validOperand(value['@call'], value.args, scope))
       throw new Error('invalid check condition');
   }
   function visit(value: unknown) {

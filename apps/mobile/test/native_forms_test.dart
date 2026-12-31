@@ -3115,6 +3115,8 @@ void _ownershipTests() {
             'children': {'componentId': 'limit', 'path': '/otherRows'},
           });
         } else {
+          replace({'id': 'limit', 'component': 'Text', 'text': 'Review'});
+          await onlyCancel(tester);
           replace({
             ...limit,
             'value': {'@path': '/other'},
@@ -3507,6 +3509,14 @@ void _ownershipTests() {
           hub.contextForSurface(counterId).dataModel.get('/orders/a/note'),
           'for A',
         );
+        await _mount(tester, hub);
+        await edit(tester, value: 'revised');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('third');
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), isFalse);
+        expect(hub.skippedDrafts(counterId), ['/orders/a/note']);
       },
     );
   }

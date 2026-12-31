@@ -35,6 +35,14 @@ def row_id(row: Any, mapped: bool = False) -> Any:
     )
 
 
+def _conflicts(protection: _InputProtection, path: str, other: str, value: Any) -> bool:
+    """Equal siblings need a draft at risk and at least one side without a record ID."""
+    maps = protection.inputs.collections
+    return (path in protection.parents or other in protection.parents) and (
+        row_id(value, path in maps) is ... or other in maps
+    )
+
+
 def _apply(
     row: Any,
     keys: list[str],
@@ -58,15 +66,11 @@ def _apply(
             return ...
         # An outer conflict can require a different order inside the row.
         # Recheck the changed child against its siblings at each array level.
-        protected = protection.parents
-        maps = protection.inputs.collections
         if isinstance(value, dict):
             identity = _key(value)
-            anonymous = row_id(value, child in maps) is ...
             if identity != _key(row[index]) and any(
                 i != index
-                and (child in protected or f"{path}/{i}" in protected)
-                and (anonymous or f"{path}/{i}" in maps)
+                and _conflicts(protection, child, f"{path}/{i}", value)
                 and identity == _key(sibling)
                 for i, sibling in enumerate(row)
             ):
@@ -179,12 +183,8 @@ def order_rows(
 ) -> list[_Change]:
     if not changes or len(before) < 2:
         return changes
-    protected_rows = {
-        i for i in range(len(before)) if f"{path}/{i}" in protection.parents
-    }
-    mapped = {
-        i for i in range(len(before)) if f"{path}/{i}" in protection.inputs.collections
-    }
+    paths = [f"{path}/{i}" for i in range(len(before))]
+    mapped = {i for i, key in enumerate(paths) if key in protection.inputs.collections}
     # A record can also collide with a map sibling carrying the same id key.
     map_ids = {row_id(items[i]) for i in mapped for items in (before, after)}
 
@@ -227,12 +227,7 @@ def order_rows(
         group = occupied.get(target)
         if not group or index in group:
             return False
-        anonymous = row_id(row, index in mapped) is ...
-        return any(
-            (index in protected_rows or i in protected_rows)
-            and (anonymous or i in mapped)
-            for i in group
-        )
+        return any(_conflicts(protection, paths[index], paths[i], row) for i in group)
 
     # Reordering cannot solve a collision in the final state. Duplicates
     # among untouched rows are harmless because they receive no new writes.

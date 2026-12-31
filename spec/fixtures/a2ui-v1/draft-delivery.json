@@ -1,6 +1,23 @@
 {
   "transitions": [
     {
+      "source":"siblingMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"siblingMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "viaRoot":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/other","nodes":[
+          {"key":"entry","component":"Text","props":{"text":{"path":"."}}}
+        ]}]}
+      ]}]},
+      "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}}, "loadingPatches":[["/profile/rows/0/fr","b"]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}}, "patches":[]
+    },
+    {
       "source":"sparseMapSelection", "loading":0,
       "before":{"profile":{"rows":[{"id":"A","fr":"a"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
       "error":"ambiguous intermediate array rows",
@@ -1599,6 +1616,15 @@
           }
         ] }]
       }
+    },
+    "siblingMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[
+          {"key":"entry","component":"Text","props":{"text":{"path":"."}}}
+        ]}]}
+      ]}]},
+      "afterRoot":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}}
     },
     "sparseMapSelection": {
       "root": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[

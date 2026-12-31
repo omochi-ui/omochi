@@ -36,6 +36,8 @@ struct InputHistory {
     owners: BTreeMap<String, BTreeSet<Chain>>,
     // Direct keys, including "id", name independent inputs or template rows.
     collections: BTreeSet<String>,
+    // Map siblings can affect an edited row even without editors of their own.
+    map_bindings: BTreeSet<(String, String, String)>,
 }
 
 impl InputHistory {
@@ -659,29 +661,39 @@ fn protect_inputs(
     // Rebuild this index from surviving occurrences and the two screens.
     // An editor can still own a draft after its template is hidden.
     inputs.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
-    // Absolute bindings can have different maps at their target and at their owners.
-    let owners = inputs.owners.values().flatten().flatten();
-    for path in inputs
-        .paths
-        .iter()
-        .chain(owners.clone().map(|owner| &owner.row))
-    {
-        inputs.collections.extend(
-            prefixes(path)
-                .filter(|key| previous.inputs.collections.contains(*key))
-                .map(str::to_owned),
-        );
+    let rebinds = |template: &str, base: &str, collection: &str| {
+        scopes.get(template).is_some_and(|scope| {
+            !scope.templates.is_empty()
+                && !scope
+                    .templates
+                    .iter()
+                    .any(|(_, binding)| resolve(base, binding) == collection)
+        })
+    };
+    inputs.map_bindings.clear();
+    let mut register = |template: &str, base: &str, collection: &str| {
+        if rebinds(template, base, collection) {
+            return;
+        }
+        inputs.collections.insert(collection.to_owned());
+        if array_row(collection).is_some() {
+            inputs.map_bindings.insert((
+                template.to_owned(),
+                base.to_owned(),
+                collection.to_owned(),
+            ));
+        }
+    };
+    for (template, base, collection) in &previous.inputs.map_bindings {
+        register(template, base, collection);
     }
-    inputs
-        .collections
-        .extend(owners.map(|owner| owner.row.rsplit_once('/').unwrap().0.to_owned()));
     let old = input_paths(
         &previous.components,
         &previous.scopes,
         before,
         &inputs.rows,
         &mut inputs.ranges,
-        &mut inputs.collections,
+        register,
     )?;
     inputs.paths.extend(old.paths);
     inputs.rows.extend(old.created);
@@ -703,8 +715,33 @@ fn protect_inputs(
         after,
         &inherited,
         &mut BTreeMap::new(),
-        &mut inputs.collections,
+        |_, _, path| {
+            inputs.collections.insert(path.to_owned());
+        },
     )?;
+    // Absolute bindings can have different maps at their target and at their owners.
+    // Keep sibling registrations only for arrays containing possible writes.
+    let owners = inputs.owners.values().flatten().flatten();
+    let mut arrays = BTreeSet::new();
+    for key in inputs
+        .paths
+        .iter()
+        .chain(owners.clone().map(|owner| &owner.row))
+        .flat_map(|path| prefixes(path))
+    {
+        if previous.inputs.collections.contains(key) {
+            inputs.collections.insert(key.to_owned());
+        }
+        if let Some((parent, _)) = array_row(key) {
+            arrays.insert(parent);
+        }
+    }
+    inputs
+        .collections
+        .extend(owners.map(|owner| owner.row.rsplit_once('/').unwrap().0.to_owned()));
+    inputs
+        .map_bindings
+        .retain(|(_, _, path)| arrays.contains(path.rsplit_once('/').unwrap().0));
     let mut reads = current.paths;
     reads.extend(current.submitted);
     let read_parents: BTreeSet<_> = reads
@@ -806,12 +843,11 @@ fn protect_inputs(
         }
     }
     let rebound = |owner: &Owner| {
-        scopes.get(&owner.template).is_some_and(|scope| {
-            !scope.templates.is_empty()
-                && !scope.templates.iter().any(|(_, binding)| {
-                    resolve(&owner.base, binding) == owner.row.rsplit_once('/').unwrap().0
-                })
-        })
+        rebinds(
+            &owner.template,
+            &owner.base,
+            owner.row.rsplit_once('/').unwrap().0,
+        )
     };
     let same_owners = owner_matcher(before, after);
 
@@ -1060,6 +1096,12 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .iter()
         .chain(&inputs.rows)
         .chain(&inputs.collections)
+        .chain(
+            inputs
+                .map_bindings
+                .iter()
+                .flat_map(|(template, base, collection)| [template, base, collection]),
+        )
         .chain(inputs.ranges.keys())
         .chain(
             inputs
@@ -1127,7 +1169,7 @@ fn input_paths(
     data: &Value,
     inherited: &BTreeSet<String>,
     ranges: &mut SparseRanges,
-    collections: &mut BTreeSet<String>,
+    mut register: impl FnMut(&str, &str, &str),
 ) -> Result<Bindings> {
     let mut bindings = Bindings::default();
     // A picker or a write below a collection can populate it. Visit
@@ -1218,7 +1260,7 @@ fn input_paths(
         );
         for (target, path) in &scope.templates {
             let prefix = resolve(&base, path);
-            collections.insert(prefix.clone());
+            register(id, &base, &prefix);
             let edge = Template {
                 template: id,
                 base: base.clone(),

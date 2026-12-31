@@ -642,6 +642,13 @@ _Path = tuple[str, ...]
 _MountTest = Callable[[list[set[_Path]]], bool]
 
 
+def _operand_args(value: dict[str, Any]) -> Any:
+    # A non-merge consumer can impose constraints across its arguments.
+    if value.get("@call") == "omochiMergeObjects":
+        return value.get("args")
+    return {"objects": [{"valid": True, "expression": value}]}
+
+
 def _non_condition_call(
     condition: dict[str, Any],
     *,
@@ -650,13 +657,13 @@ def _non_condition_call(
     collections: Collection[tuple[str, ...]] = (),
     together: _MountTest | None = None,
 ) -> bool:
-    if condition.get("@call") != "omochiMergeObjects":
-        return condition.get("@call") == "@index" or (
-            basic and condition.get("@call") in NON_CONDITION_CALLS
-        )
-
+    name = condition.get("@call")
+    if name == "@index" or (basic and name in NON_CONDITION_CALLS):
+        return True
+    if basic and name != "omochiMergeObjects":
+        return False
     return _invalid_merge(
-        condition.get("args"),
+        _operand_args(condition),
         validation=True,
         basic=basic,
         at_root=at_root,

@@ -35,6 +35,25 @@ function canonical(value: JsonValue): string {
   );
 }
 
+// Equal siblings are ambiguous only if a draft is at risk and one
+// side lacks a record ID. Apply the same rule at every array depth.
+function conflicts(
+  protection: Protection,
+  path: string,
+  other: string,
+  value: JsonValue,
+) {
+  const {
+    parents,
+    inputs: { collections },
+  } = protection;
+  return (
+    (parents.has(path) || parents.has(other)) &&
+    (rowId(value, collections.has(path)) === undefined ||
+      collections.has(other))
+  );
+}
+
 // Copy just the updated branch. A numeric key cannot create a missing
 // object: that operation must wait for its non-numeric sibling.
 function apply(
@@ -59,21 +78,15 @@ function apply(
     if (next === undefined) return;
     // Reordering the outer row must also preserve each inner draft.
     if (Array.isArray(row)) {
-      const {
-        parents,
-        inputs: { collections },
-      } = protection;
       if (next && typeof next === 'object' && !Array.isArray(next)) {
         const id = canonical(next);
-        const anonymous = rowId(next, collections.has(child)) === undefined;
         if (
           id !== canonical(row[Number(key)]!) &&
           row.some((sibling, i) => {
             const other = path + '/' + i;
             return (
               i !== Number(key) &&
-              (parents.has(child) || parents.has(other)) &&
-              (anonymous || collections.has(other)) &&
+              conflicts(protection, child, other, next) &&
               canonical(sibling) === id
             );
           })
@@ -197,12 +210,8 @@ export function orderRows(
   changes: Change[],
 ): Change[] {
   if (!changes.length || before.length < 2) return changes;
-  const {
-    parents,
-    inputs: { collections },
-  } = protection;
-  const protectedRow = before.map((_, i) => parents.has(path + '/' + i));
-  const mapped = before.map((_, i) => collections.has(path + '/' + i));
+  const paths = before.map((_, i) => path + '/' + i);
+  const mapped = paths.map((key) => protection.inputs.collections.has(key));
   // A record can also collide with a map sibling carrying the same id key.
   const mapIds = new Set(
     mapped.flatMap((map, i) =>
@@ -251,10 +260,8 @@ export function orderRows(
     if (key === undefined) return false;
     const group = occupied.get(key);
     if (!group || group.has(index)) return false;
-    const anonymous = rowId(row, mapped[index]!) === undefined;
     for (const j of group)
-      if ((protectedRow[index] || protectedRow[j]) && (anonymous || mapped[j]))
-        return true;
+      if (conflicts(protection, paths[index]!, paths[j]!, row)) return true;
     return false;
   }
 
