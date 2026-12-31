@@ -483,7 +483,18 @@ impl Surface {
                 .collect()
         });
         drafts.set_collections(sources, &defs, model.as_ref());
-        drafts.revalidate_hidden(bindings, &defs, model.as_ref(), settings, &mut blocked)?;
+        let body = &create["createSurface"];
+        let confirmed = snapshot
+            .data_model(body["surfaceId"].as_str().unwrap_or_default())
+            .unwrap_or(&Value::Null);
+        drafts.revalidate_hidden(
+            bindings,
+            confirmed,
+            &defs,
+            model.as_ref(),
+            settings,
+            &mut blocked,
+        )?;
         // A button may be visited before the field it submits. Finish all
         // checks before publishing either the tree or the interaction map.
         if !blocked.is_empty()
@@ -503,7 +514,6 @@ impl Surface {
             }
         }
         local.retain(|k, _| interactions.contains_key(k));
-        let body = &create["createSurface"];
         let mut theme = body
             .pointer("/metadata/extensions/omochiTheme")
             .cloned()

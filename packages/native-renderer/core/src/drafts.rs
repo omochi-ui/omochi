@@ -17,7 +17,7 @@ pub(super) struct Drafts {
     collections: Arc<BTreeMap<String, CollectionSources>>,
     // Different editors can constrain the same input, including when the
     // user last typed into an unconstrained alias of a date or selection.
-    rules: BTreeSet<Binding>,
+    rules: BTreeMap<Binding, Ownership>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -77,6 +77,28 @@ struct Ownership {
     local_ids: BTreeSet<String>,
     // A standalone editor can also write inside a template collection.
     maps: BTreeSet<String>,
+}
+
+impl Ownership {
+    // A former map and a new record can have simultaneous edits. Apply
+    // the ID change to each edit and rule using its original collection.
+    fn affected<'a>(&self, path: &'a str, changed_record: Option<&'a str>) -> &'a str {
+        changed_record
+            .filter(|record| !self.maps.contains(*record))
+            .unwrap_or(path)
+    }
+
+    fn invalidated<'a>(
+        &self,
+        target: &str,
+        mut scopes: impl Iterator<Item = &'a str>,
+        path: &str,
+        affected: &str,
+        reset: &BTreeSet<String>,
+    ) -> bool {
+        let replaced = |key: &str| covers(affected, key) || invalidated(reset, key);
+        self.local_ids.contains(path) || replaced(target) || scopes.any(replaced)
+    }
 }
 
 fn owning_rows<'a>(scope: &'a str, templates: &'a [Template]) -> impl Iterator<Item = &'a str> {
@@ -269,21 +291,29 @@ impl Drafts {
     pub fn revalidate_hidden(
         &mut self,
         mounted: BTreeSet<Binding>,
+        confirmed: &Value,
         defs: &HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
         settings: &crate::Settings,
         invalid: &mut BTreeSet<String>,
     ) -> Result<(), String> {
         let mut map_indices = BTreeMap::new();
-        for binding in std::mem::replace(&mut self.rules, mounted) {
+        // A surviving binding keeps its original owner even while visible.
+        let mut previous = std::mem::take(&mut self.rules);
+        for binding in mounted {
+            let ownership = previous.remove(&binding).unwrap_or_else(|| {
+                self.field_ownership(confirmed, &binding.scope, &binding.templates, &binding.path)
+            });
+            self.rules.insert(binding, ownership);
+        }
+        for (binding, ownership) in previous {
             let Binding {
                 path,
                 scope,
                 component,
                 templates,
             } = &binding;
-            if self.rules.contains(&binding)
-                || !self.touches(path)
+            if !self.touches(path)
                 || !templates
                     .iter()
                     .all(|owner| owner.retained(defs, model, true))
@@ -340,7 +370,7 @@ impl Drafts {
             if !crate::inputs::accepts(kind, &props, ctx.lookup(path)) {
                 invalid.insert(path.clone());
             }
-            self.rules.insert(binding);
+            self.rules.insert(binding, ownership);
         }
         self.check_size()
     }
@@ -387,6 +417,18 @@ impl Drafts {
         owners: impl Iterator<Item = &'a str>,
     ) -> BTreeSet<String> {
         self.ownership(confirmed, owners).local_ids
+    }
+
+    fn field_ownership(
+        &self,
+        confirmed: &Value,
+        scope: &str,
+        templates: &[Template],
+        path: &str,
+    ) -> Ownership {
+        let mut ownership = self.ownership(confirmed, owning_rows(scope, templates).chain([path]));
+        ownership.local_ids.remove(path);
+        ownership
     }
 
     fn ownership<'a>(&self, confirmed: &Value, owners: impl Iterator<Item = &'a str>) -> Ownership {
@@ -553,7 +595,7 @@ impl Drafts {
                 && !optional_equal(live.pointer(row), replacement.pointer(&row[parent.len()..]))
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
-        self.rules.retain(|key| !key.scopes().any(replaced));
+        self.rules.retain(|key, _| !key.scopes().any(replaced));
         Ok(reset)
     }
 
@@ -561,7 +603,7 @@ impl Drafts {
         self.edits
             .retain(|_, edit| !edit.scopes().any(|owner| covers(parent, owner)));
         self.rules
-            .retain(|key| !key.scopes().any(|scope| covers(parent, scope)));
+            .retain(|key, _| !key.scopes().any(|scope| covers(parent, scope)));
     }
 
     pub fn edit(
@@ -591,13 +633,11 @@ impl Drafts {
         // Keep their shared checks before adding rules from the current view.
         self.rules = std::mem::take(&mut self.rules)
             .into_iter()
-            .filter(|binding| self.touches(&binding.path))
+            .filter(|(binding, owner)| {
+                self.touches(&binding.path) && !(changed && owner.local_ids.contains(&path))
+            })
             .collect();
-        let mut ownership = self.ownership(
-            confirmed,
-            owning_rows(scope, &templates).chain([path.as_str()]),
-        );
-        ownership.local_ids.remove(&path);
+        let ownership = self.field_ownership(confirmed, scope, &templates, &path);
         let edit = Edit {
             value: value.clone(),
             scope: scope.to_owned(),
@@ -702,17 +742,10 @@ impl Drafts {
             }
         }
         for (key, edit) in &self.edits {
-            // A former map and a new record can have simultaneous edits.
-            // Only the latter treats a sibling /id patch as a replacement.
-            let affected = changed_record
-                .filter(|record| !edit.ownership.maps.contains(*record))
-                .unwrap_or(&path);
-            if covers(affected, key)
-                || edit.ownership.local_ids.contains(&path)
-                || invalidated(&reset, key)
-                || edit
-                    .scopes()
-                    .any(|owner| covers(affected, owner) || invalidated(&reset, owner))
+            let affected = edit.ownership.affected(&path, changed_record);
+            if edit
+                .ownership
+                .invalidated(key, edit.scopes(), &path, affected, &reset)
             {
                 continue;
             }
@@ -769,19 +802,18 @@ impl Drafts {
                 }
             }
         }
+        for (binding, ownership) in &self.rules {
+            let affected = ownership.affected(&path, changed_record);
+            if next.touches(&binding.path)
+                && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
+            {
+                next.rules.insert(binding.clone(), ownership.clone());
+            }
+        }
         if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
-        // A hidden rule belongs to its original row even when the surviving
-        // edit came from an unrelated alias outside that row.
         reset.extend(changed_record.map(str::to_owned));
-        for binding in &self.rules {
-            if next.touches(&binding.path)
-                && !binding.scopes().any(|scope| invalidated(&reset, scope))
-            {
-                next.rules.insert(binding.clone());
-            }
-        }
         next.check_size()?;
         Ok((next, reset))
     }
@@ -824,21 +856,25 @@ impl Drafts {
                             })
                         })
             };
-            self.edits.retain(|_, edit| {
-                if let Some(owner) = edit.scopes().find(|owner| replaced(owner)) {
-                    reset.insert(owner.to_owned());
-                    return false;
-                }
-                // The ID can itself be an absolute write owned by a row
-                // that just disappeared. Recheck the displayed ID on each
-                // pass without discarding edits made before it changed.
-                !edit.ownership.local_ids.iter().any(|path| {
+            // Recheck temporary identities after dependent edits disappear.
+            let lost_identity = |ownership: &Ownership| {
+                ownership.local_ids.iter().any(|path| {
                     prior.changes_identity(
                         confirmed,
                         path,
                         projected.pointer(path).unwrap_or(&Value::Null),
                     )
                 })
+            };
+            self.rules.retain(|binding, ownership| {
+                !lost_identity(ownership) && !binding.scopes().any(replaced)
+            });
+            self.edits.retain(|_, edit| {
+                if let Some(owner) = edit.scopes().find(|owner| replaced(owner)) {
+                    reset.insert(owner.to_owned());
+                    return false;
+                }
+                !lost_identity(&edit.ownership)
             });
             if self.edits.len() == previous {
                 // Unbound controls can outlive the last bound draft.

@@ -373,12 +373,14 @@ fn changing_a_local_collection_type_releases_its_rows_and_keeps_siblings() {
 fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() {
     let mut panel = Panel::default();
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
-    let fields = root(json!(["amount", "save", "cancel"]));
+    let fields = root(json!(["list", "save", "cancel"]));
+    let list = |children: Value| json!({"id":"list","component":"List","children":children});
+    let visible = list(json!({"path":"/amounts","componentId":"amount"}));
     panel.apply(&json!({"version":"1.0","createSurface":{
-        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"amount":"1"},
-        "components":[fields,
-            {"id":"amount","component":"TextField","label":"Amount","variant":"number","value":{"@path":"/amount"}},
-            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/amount"}}}}},
+        "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"amounts":{"ja":"1","id":"2"}},
+        "components":[fields,visible,
+            {"id":"amount","component":"TextField","label":"Amount","variant":"number","value":{"@path":"."}},
+            {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/amounts/ja"}}}}},
             {"id":"cancel","component":"Button","child":"label","action":{"event":{"name":"cancel"}}},
             {"id":"label","component":"Text","text":"OK"}]
     }})).unwrap();
@@ -392,15 +394,30 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
         ("", true),
     ] {
         assert!(omochi_renderer_core::number_input_text(text));
-        panel.edit("main", "amount", json!(text)).unwrap();
-        let input = &panel.tree("main").unwrap().children[0];
+        let amount = || panel.tree("main").unwrap().children[0].children[1].clone();
+        panel
+            .edit_instance("main", &amount().key, json!(text))
+            .unwrap();
+        let input = amount();
         assert_eq!(input.props["value"], text);
         assert_eq!(input.errors.is_empty(), valid);
-        for view in [root(json!(["save", "cancel"])), fields.clone()] {
+        for (step, view) in [
+            root(json!(["save", "cancel"])),
+            list(json!([])),
+            fields.clone(),
+            visible.clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             panel
                 .apply(&json!({"version":"1.0","updateComponents":{
                     "surfaceId":"main","components":[view]
                 }}))
+                .unwrap();
+            // "id" is another map entry, including after a static replacement.
+            panel
+                .apply(&patch("/amounts/id", json!(step.to_string())))
                 .unwrap();
             assert!(panel.can_activate("main", "cancel"));
             assert_eq!(
