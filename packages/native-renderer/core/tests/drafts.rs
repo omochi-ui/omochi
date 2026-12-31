@@ -1034,7 +1034,7 @@ fn hiding_a_map_cannot_break_a_chain_of_temporary_ids() {
 
     // Only the unbound field depends on the ID in these cases.
     let note = |p: &Panel| {
-        p.tree("main").unwrap().children[1].children[0].children[1].props["value"].clone()
+        occurrence(&p.tree("main").unwrap(), &json!({"id":"note","index":0})).props["value"].clone()
     };
     for temporary in [true, false] {
         let mut panel = Panel::default();
