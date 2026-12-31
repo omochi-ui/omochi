@@ -500,8 +500,8 @@ def _validate_hints(
     ):
         raise DeclarationError("void call outside Action.functionCall")
     if name == "omochiMergeObjects":
-        if not isinstance(args.get("objects"), list):
-            raise DeclarationError("invalid merge objects array")
+        if args.keys() != {"objects"} or not isinstance(args["objects"], list):
+            raise DeclarationError("invalid merge objects arguments")
         source_role: _Role = (
             "source"
             if role in ("condition", "source")

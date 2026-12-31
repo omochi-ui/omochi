@@ -89,8 +89,9 @@ def _boolean(v: Any) -> bool:
     return isinstance(v, bool) or _basic_expression(v, "boolean")
 
 
-_JS_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-_URI_LITERAL = re.compile(rf"[{_JS_SPACE}]*[^{_JS_SPACE}]+[{_JS_SPACE}]*")
+_URI_LITERAL = re.compile(
+    r"[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~:/?\[\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*(?:#(?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?"
+)
 
 
 def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
@@ -164,7 +165,6 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "openUrl":
             url = args.get("url")
             if isinstance(url, str):
-                # Match Web Core's trimmed, nonempty URI with no inner JS whitespace.
                 return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
             return keys == {"url"} and _basic_expression(url, "string")
         case "omochiMergeObjects":
@@ -736,8 +736,16 @@ def _validate_scoped_calls(
     together: _MountTest | None = None,
 ) -> None:
     # Revisit merges and boolean consumers once the enclosing template paths are known.
-    event = node.get("action", {}).get("event", {})
+    action = node.get("action", {})
+    event = action.get("event", {})
     context = event.get("context", {})
+    if "functionCall" in action and _invalid_merge(
+        {"objects": [{"functionCall": action["functionCall"]}]},
+        at_root=at_root,
+        collections=collections or (),
+        together=together,
+    ):
+        raise ValueError("invalid action function arguments")
 
     def operand(value: Any, *, validation: bool = True) -> None:
         if not isinstance(value, dict):

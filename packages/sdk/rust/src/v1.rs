@@ -234,7 +234,8 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
         let items = args
             .get("objects")
             .and_then(Value::as_array)
-            .ok_or_else(|| Error::Declaration("invalid merge objects array".into()))?;
+            .filter(|_| args.len() == 1)
+            .ok_or_else(|| Error::Declaration("invalid merge objects arguments".into()))?;
         for source in items {
             validate_hints(
                 source,

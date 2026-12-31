@@ -1561,6 +1561,24 @@
   ],
   "declarations": [
     {
+      "component": "TextField",
+      "props": {
+        "label": "Name",
+        "checks": [
+          {
+            "condition": {
+              "call": "omochiMergeObjects",
+              "args": {
+                "objects": [{"valid": true}],
+                "extra": {"call": "launch", "args": {}, "returnType": "void"}
+              }
+            }
+          }
+        ]
+      },
+      "slots": []
+    },
+    {
       "component": "Button",
       "slots": [
         {

@@ -912,7 +912,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
       return (
         only('url') &&
         (typeof args.url === 'string'
-          ? /^\S+$/u.test(args.url.trim())
+          ? /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~:\/?\[\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*(?:#(?:[A-Za-z0-9._~:\/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?![\s\S])/u.test(args.url)
           : basicExpression(args.url, 'string'))
       );
     case 'omochiMergeObjects':
@@ -1223,6 +1223,12 @@ function validateScopedCalls(
       ? node.action.event
       : undefined;
   const context = event?.context;
+  const functionCall = record(node.action) ? node.action.functionCall : undefined;
+  if (
+    record(functionCall) &&
+    !canMerge({ objects: [{ functionCall }] }, false, scope)
+  )
+    throw new Error('invalid action function arguments');
   function operand(value: unknown) {
     if (!record(value) || typeof value['@call'] !== 'string') return;
     if (!validOperand(value['@call'], value.args, scope))

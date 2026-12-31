@@ -278,8 +278,8 @@ function validateHints(
   )
     throw new DeclarationError('void call outside Action.functionCall');
   if (name === 'omochiMergeObjects') {
-    if (!Array.isArray(args.objects))
-      throw new DeclarationError('invalid merge objects array');
+    if (Object.keys(args).length !== 1 || !Array.isArray(args.objects))
+      throw new DeclarationError('invalid merge objects arguments');
     const sourceRole =
       role === 'condition' ||
       role === 'source' ||

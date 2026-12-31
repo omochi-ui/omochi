@@ -350,14 +350,12 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                     .all(|k| args.get(*k).is_none_or(string_value))
         }
         "openUrl" => {
-            // Match Web Core's trim and whitespace test (ECMAScript WhiteSpace).
-            let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+            static URI: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                regex::Regex::new(r"\A[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~:/?\[\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*(?:#(?:[A-Za-z0-9._~:/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?\z").expect("valid URI pattern")
+            });
             only(&["url"])
                 && (basic_expression(&args["url"], "string")
-                    || args["url"].as_str().is_some_and(|s| {
-                        let url = s.trim_matches(space);
-                        !url.is_empty() && !url.contains(space)
-                    }))
+                    || args["url"].as_str().is_some_and(|url| URI.is_match(url)))
         }
         "omochiMergeObjects" => {
             only(&["objects"])
@@ -1441,7 +1439,18 @@ fn validate_scoped_calls(
         match key.as_str() {
             "@metadata" => (),
             "action" => {
-                pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
+                if let Some(function_call) = value.get("functionCall") {
+                    if invalid_merge(
+                        &serde_json::json!({"objects":[{"functionCall":function_call}]}),
+                        false,
+                        scope,
+                        None,
+                    ) {
+                        return Err("invalid action function arguments");
+                    }
+                    pending.push(function_call);
+                }
+                pending.push(&value["event"]["userMessage"]);
                 if let Some(event) = value.get("event") {
                     // Context keys are data. A missing message binding is
                     // optional, but a call must succeed on the same click.
