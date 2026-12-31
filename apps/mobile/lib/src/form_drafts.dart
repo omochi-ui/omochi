@@ -79,13 +79,15 @@ DraftInvalidation _invalidatedRows(
   final next = core.DataModel(plan.data);
   try {
     for (final row in bindings.rows) {
-      // A server write may cover the row without changing its confirmed
-      // value. Removing a local edit can still leave a newly vacant slot.
-      if (missingDraftRow(live, next, row) ||
-          !invalidatesDraft(invalidated, row) &&
-              invalidatesDraft(removed, row) &&
-              (live.hasPath(row) != next.hasPath(row) ||
-                  !sameValue(live.get(row), next.get(row)))) {
+      // A server may resend an unchanged confirmed value while replacing
+      // the displayed selection. Other rollbacks can replace a whole row.
+      final rolledBack =
+          invalidatesDraft(removed, row) &&
+          (invalidatesDraft(invalidated, row)
+              ? replacedRowValue(live.get(row), next.get(row))
+              : live.hasPath(row) != next.hasPath(row) ||
+                    !sameValue(live.get(row), next.get(row)));
+      if (missingDraftRow(live, next, row) || rolledBack) {
         invalidated.add(row);
         retired?.add(row);
       }

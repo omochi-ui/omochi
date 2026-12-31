@@ -921,8 +921,30 @@ const templateOwners = JSON.parse(
     'utf8',
   ),
 );
-for (const { name, before, path = '/groups', after, expected, rollback } of [
+for (const {
+  name,
+  before,
+  path = '/groups',
+  after,
+  expected,
+  rollback,
+  mounted,
+} of [
   ...templateOwners,
+  {
+    name: 'mounted vacancy',
+    before: [{}],
+    after: [null],
+    expected: 'draft',
+    mounted: true,
+  },
+  {
+    name: 'resent selection',
+    before: ['Red'],
+    after: ['Red'],
+    expected: 'initial',
+    rollback: true,
+  },
   {
     name: 'rolled back selection',
     before: ['Red'],
@@ -965,13 +987,20 @@ for (const { name, before, path = '/groups', after, expected, rollback } of [
         { id: 'text', component: 'Text', text: { '@path': '.' } },
       ]);
       await view.settle();
-      view.replace([{ ...root, children: ['when', 'save'] }]);
+      const hide = () =>
+        view.replace([{ ...root, children: ['when', 'save'] }]);
+      if (!mounted) hide();
       if (rootPatch)
         view.update('/', {
           ...view.model.get<Record<string, unknown>>('/'),
           groups: after,
         });
       else view.update(path, after);
+      if (mounted) {
+        await view.settle();
+        expect(view.container.textContent).toContain('initial');
+        hide();
+      }
       if (rollback) expect(view.model.get('/groups')).toEqual(before);
       await view.type('draft');
       view.update('/$local/book/id', 'B');

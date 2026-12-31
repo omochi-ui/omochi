@@ -209,7 +209,15 @@ function removedRow(
   after: JsonObject,
 ) {
   return ancestorsOf(path).some((key) => {
-    if (!vacated(lookup(before, key), lookup(after, key))) return false;
+    const prior = lookup(before, key);
+    const next = lookup(after, key);
+    if (
+      prior != null &&
+      next != null &&
+      Array.isArray(prior) !== Array.isArray(next)
+    )
+      return true;
+    if (!vacated(prior, next)) return false;
     const parent = key.slice(0, key.lastIndexOf('/'));
     return (
       inputs.collections.has(parent) || Array.isArray(lookup(before, parent))
@@ -519,6 +527,16 @@ function ownerMatcher(
     }
   }
 
+  // An owner identifies a row. A field value may change within that row,
+  // and a pre-existing gap can still contain a local edit.
+  function sameOwner(row: string, maps: number[]) {
+    const prior = lookup(before, row);
+    return (
+      (prior == null || !replacedRowValue(prior, lookup(after, row))) &&
+      sameRecord(inputs, row, before, after, maps)
+    );
+  }
+
   function* surviving(row: string, maps: number[]) {
     const positions = sparsePositions(row);
     if (positions) {
@@ -532,15 +550,7 @@ function ownerMatcher(
       cache.set(key, prefix);
       // One missing row represents the unobserved remainder.
       for (; prefix.cursor <= stop; prefix.cursor++) {
-        if (
-          sameRecord(
-            inputs,
-            collection + '/' + prefix.cursor,
-            before,
-            after,
-            maps,
-          )
-        )
+        if (sameOwner(collection + '/' + prefix.cursor, maps))
           prefix.rows.push(prefix.cursor);
       }
       for (const i of prefix.rows) {
@@ -549,7 +559,7 @@ function ownerMatcher(
       }
       return;
     }
-    if (sameRecord(inputs, row, before, after, maps)) yield row;
+    if (sameOwner(row, maps)) yield row;
   }
 
   let projected = 0;
@@ -560,9 +570,7 @@ function ownerMatcher(
   ) {
     if (
       !confirmed &&
-      chain.every(({ row }, i) =>
-        sameRecord(inputs, row, before, after, depths.owners[i]),
-      )
+      chain.every(({ row }, i) => sameOwner(row, depths.owners[i]!))
     )
       return true;
     let prefixes: Owner[][] = [[]];
