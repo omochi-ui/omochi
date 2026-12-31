@@ -1156,16 +1156,15 @@ function needsOwnerReplay(
   for (const path of owners) {
     for (const model of [before, after]) {
       const rows = lookup(model, path);
+      if (!Array.isArray(rows) || rows.length < 2) continue;
+      let anonymous = 0;
       if (
-        Array.isArray(rows) &&
-        rows.length > 1 &&
-        rows.some(
-          (row, index) =>
-            row !== null &&
-            typeof row === 'object' &&
-            !Array.isArray(row) &&
-            (rowId(row) === undefined || maps.has(path + '/' + index)),
-        )
+        rows.some((row, index) => {
+          if (row === null || typeof row !== 'object' || Array.isArray(row))
+            return false;
+          if (rowId(row) === undefined) anonymous += 1;
+          return anonymous >= 2 || maps.has(path + '/' + index);
+        })
       )
         ambiguous.add(path);
     }

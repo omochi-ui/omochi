@@ -1024,17 +1024,20 @@ def _needs_owner_replay(
     }
     maps = {chain[-1][2] for chain in registered}
     ambiguous = set()
-    # A field change on an identified row cannot make two positional rows
-    # indistinguishable unless one sibling is anonymous or used as a map.
+    # Only equal rows can collide. With no map role, they must both lack IDs.
     for path in owners:
         for model in (before, after):
             rows = _lookup(model, path)
-            if isinstance(rows, (list, tuple)) and len(rows) > 1 and any(
-                isinstance(row, dict)
-                and (row_id(row) is ... or f"{path}/{index}" in maps)
-                for index, row in enumerate(rows)
-            ):
-                ambiguous.add(path)
+            if not isinstance(rows, (list, tuple)) or len(rows) < 2:
+                continue
+            anonymous = 0
+            for index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    continue
+                anonymous += row_id(row) is ...
+                if anonymous >= 2 or f"{path}/{index}" in maps:
+                    ambiguous.add(path)
+                    break
     return any(
         path in owners
         or path.endswith("/id") and path[:-3] in owners

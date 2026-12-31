@@ -42,4 +42,4 @@ export interface TestCatalogComponentMap {
   "Empty": EmptyProps
 }
 
-export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog", wireSites: [["Badge", "accessibility.description", "expression"], ["Badge", "accessibility.hidden", "expression"], ["Badge", "accessibility.label", "expression"], ["Badge", "@checks.*.condition", "expression"], ["Badge", "children", "children"], ["Badge", "dynamic", "expression"]] }
+export const TESTCATALOG: CatalogDefinition<TestCatalogComponentMap> = { id: "urn:test:catalog", name: "TestCatalog", wireSites: [["Badge", "accessibility.description", "expression-value"], ["Badge", "accessibility.hidden", "expression-value"], ["Badge", "accessibility.label", "expression-value"], ["Badge", "@checks.*.condition", "expression-value"], ["Badge", "children", "children"], ["Badge", "dynamic", "expression-value"]] }

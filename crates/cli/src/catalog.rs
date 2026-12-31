@@ -1,6 +1,6 @@
 //! Native catalog bindings. Remote common-type references are symbolic, never fetched.
 mod analysis;
-use analysis::{Constraints, Type, child_constraints};
+use analysis::{Constraints, Type};
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -1128,7 +1128,7 @@ fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
 // dictionary fallback from matching this field or one of its descendants.
 fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
     let mut sites = Sites::new();
-    layer_sites(layers, path, &mut sites, analysis::ALL)?;
+    layer_sites(layers, path, &mut sites, analysis::ALL, None)?;
     let mut typed_defaults = BTreeSet::new();
     for (site, role) in &sites {
         if *role != "literal" {
@@ -1301,6 +1301,7 @@ fn layer_sites(
     path: &str,
     out: &mut Sites,
     kinds: analysis::Kinds,
+    inherited: Option<analysis::WireType>,
 ) -> Result<()> {
     let mut properties = BTreeSet::new();
     let mut items = Vec::new();
@@ -1320,8 +1321,12 @@ fn layer_sites(
             items.push(item);
         }
     }
+    let mut scope = Constraints::new(layers);
+    scope.inherited = inherited;
     if kinds & analysis::ARRAY != 0 && !items.is_empty() {
-        path_sites(&items, &format!("{path}.*"), out)?;
+        scope
+            .child(analysis::Position::Item)
+            .sites(&format!("{path}.*"), out)?;
     }
     // ~3 matches dictionary entries without an exact site. Each allOf layer
     // excludes only its own declared properties from its fallback.
@@ -1330,7 +1335,6 @@ fn layer_sites(
         add_site(out, wildcard.clone(), "literal")?;
         path_sites(&extras, &wildcard, out)?;
     }
-    let scope = Constraints::new(layers);
     for key in properties {
         let name = if key.starts_with('@') {
             scope.sdk_property(key)?
@@ -1338,11 +1342,12 @@ fn layer_sites(
             key.to_owned()
         };
         let field = format!("{path}.{}", site_segment(&name));
-        let constraints = child_constraints(layers, analysis::Position::Property(key));
         if !extras.is_empty() {
             add_site(out, field.clone(), "literal")?;
         }
-        path_sites(&constraints, &field, out)?;
+        scope
+            .child(analysis::Position::Property(key))
+            .sites(&field, out)?;
     }
     Ok(())
 }
@@ -1980,6 +1985,47 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn expression_roles_and_aliases_follow_their_enclosing_schema() {
+        let field = |value: Value| {
+            json!({"type":"object","required":["value"],"properties":{"value":value},
+                "additionalProperties":false})
+        };
+        let bound = field(common_ref("DataBinding"));
+        let called = field(common_ref("FunctionCall"));
+        for pair in [json!([bound, called]), json!([called, bound])] {
+            let mut sites = Sites::new();
+            wire_sites(&json!({"allOf":[{"anyOf":pair},bound]}), "name", &mut sites).unwrap();
+            assert_eq!(sites["name.value"], "binding");
+        }
+
+        let aliases = json!({"type":"object","required":["@@x"],"properties":{"@@x":{"type":"string"}},
+            "additionalProperties":common_ref("DataBinding")});
+        for (schema, field) in [
+            (
+                json!({"type":"object","required":["info"],"properties":{"info":aliases},
+                "additionalProperties":false}),
+                "name.info",
+            ),
+            (json!({"type":"array","items":aliases}), "name.*"),
+        ] {
+            let mut sites = Sites::new();
+            wire_sites(
+                &json!({"allOf":[common_ref("DynamicValue"), schema]}),
+                "name",
+                &mut sites,
+            )
+            .unwrap();
+            assert_eq!(sites[&format!("{field}.@x")], "literal");
+            assert_eq!(sites[&format!("{field}.~3")], "binding");
+        }
+        let mut sites = Sites::new();
+        wire_sites(&common_ref("Action"), "action", &mut sites).unwrap();
+        assert_eq!(sites["action.functionCall"], "call");
+        wire_sites(&common_ref("CheckRule"), "rule", &mut sites).unwrap();
+        assert_eq!(sites["rule.condition"], "expression-value");
     }
 
     #[test]
