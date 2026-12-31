@@ -13,6 +13,10 @@
     "options": {
       "choice": { "mode": "a", "items": [{ "@path": "/name" }] },
       "narrowed": { "@path": "/name" },
+      "dynamicFirst": { "@call": "foo", "args": {} },
+      "callFirst": { "@call": "foo", "args": {} },
+      "constrained": { "@call": "lookup", "args": { "q": "x" } },
+      "dynamicConstraint": { "@call": "lookup", "args": { "q": "x" } },
       "expression": { "@call": "getName", "args": {} },
       "dictionary": { "chosen": { "@path": "/name" } },
       "either": { "@path": "/a" },
