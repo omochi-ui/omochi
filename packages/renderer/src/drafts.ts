@@ -494,8 +494,8 @@ function remember(
 }
 
 // A pre-existing gap can still own an edit. A row that becomes a gap cannot.
-function vacatedRow(before: DataModel, row: string, next: unknown) {
-  return next == null && before.get(row) != null;
+function missingRow(next: unknown, previouslyEmpty: boolean) {
+  return next === undefined || (next === null && !previouslyEmpty);
 }
 
 // When a leaf update makes two anonymous rows identical either position
@@ -728,7 +728,7 @@ class SurfaceDrafts {
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
           // A child edit can materialize an entire row in a vacant slot.
-          if (next === undefined || vacatedRow(live, row, next)) return true;
+          if (missingRow(next, live.get(row) == null)) return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return !equal(live.get(row), next);
@@ -1152,8 +1152,6 @@ class SurfaceDrafts {
     // A retained List belongs to its confirmed parents, even before the
     // first edit. Check their IDs before apply mutates the live model.
     function replacedOwner({ row }: DraftOwner) {
-      if (covers(update, row) && vacatedRow(old, row, lookup(after, row)))
-        return true;
       for (let record = row; ; record = parentPath(record)) {
         if (invalidated.has(record)) return true;
         const id = record + '/id';
@@ -1275,12 +1273,20 @@ class SurfaceDrafts {
     this.writing = true;
     try {
       batchWrite(() => {
+        // A local write can be the only thing occupying a confirmed gap.
+        // Compare the two displayed projections, including on rollback.
+        const gaps = new Set<string>();
+        for (const { owners } of this.templateScopes.values())
+          for (const { row } of owners)
+            if (this.model.get(row) == null) gaps.add(row);
         apply();
-        this.resolvedCollections = undefined;
-        // Retain hidden scopes only while their enclosing rows still exist.
-        for (const [key, { owners }] of this.templateScopes)
-          if (owners.some(({ row }) => this.model.get(row) === undefined))
-            this.templateScopes.delete(key);
+        this.retireTemplates(
+          this.retiringTemplates(({ owners }) =>
+            owners.some(({ row }) =>
+              missingRow(this.model.get(row), gaps.has(row)),
+            ),
+          ),
+        );
         this.base = edits.size ? base : undefined;
         this.edits = edits;
         this.version++;
