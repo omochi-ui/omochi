@@ -928,27 +928,34 @@ for (const {
   after,
   expected,
 } of templateOwners) {
-  test(`a hidden absolute list retains its parent (${name})`, async (t) => {
-    const view = fieldView(
-      { id: 'A', ja: 'initial' },
-      { ...rawInput('/$local/book/ja'), id: 'when' },
-      { groups: before },
-    );
-    t.after(view.dispose);
-    const root = { id: 'root', component: 'Column' };
-    view.replace([
-      { ...root, children: ['groups'] },
-      template('groups', 'labels', '/groups'),
-      template('labels', 'text', '/$local/book'),
-      { id: 'text', component: 'Text', text: { '@path': '.' } },
-    ]);
-    await view.settle();
-    view.replace([{ ...root, children: ['when', 'save'] }]);
-    view.update(path, after);
-    await view.type('draft');
-    view.update('/$local/book/id', 'B');
-    await view.submit({ id: 'B', ja: expected });
-  });
+  for (const rootPatch of path === '/groups' ? [false, true] : [false]) {
+    test(`a hidden absolute list retains its parent (${name}, root=${rootPatch})`, async (t) => {
+      const view = fieldView(
+        { id: 'A', ja: 'initial' },
+        { ...rawInput('/$local/book/ja'), id: 'when' },
+        { groups: before },
+      );
+      t.after(view.dispose);
+      const root = { id: 'root', component: 'Column' };
+      view.replace([
+        { ...root, children: ['groups'] },
+        template('groups', 'labels', '/groups'),
+        template('labels', 'text', '/$local/book'),
+        { id: 'text', component: 'Text', text: { '@path': '.' } },
+      ]);
+      await view.settle();
+      view.replace([{ ...root, children: ['when', 'save'] }]);
+      if (rootPatch)
+        view.update('/', {
+          ...view.model.get<Record<string, unknown>>('/'),
+          groups: after,
+        });
+      else view.update(path, after);
+      await view.type('draft');
+      view.update('/$local/book/id', 'B');
+      await view.submit({ id: 'B', ja: expected });
+    });
+  }
 }
 
 for (const mode of ['record', 'map', 'late map'])
