@@ -1445,16 +1445,15 @@ fn validate_scoped_calls(
             "action" => {
                 pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
                 if let Some(context) = value["event"]["context"].as_object() {
-                    // A sibling read can force a duplicate key in a nested merge.
-                    if let Some(input) = context.get("input")
-                        && input["@call"] != "omochiMergeObjects"
-                        && invalid_merge(
-                            &serde_json::json!({"objects":[{"input":input}]}),
-                            false,
-                            scope,
-                            None,
-                        )
-                    {
+                    // Context keys are data. Resolve the values together so
+                    // sibling reads constrain every merge in the event.
+                    let values: Vec<_> = context.values().collect();
+                    if invalid_merge(
+                        &serde_json::json!({"objects":[{"values":values}]}),
+                        false,
+                        scope,
+                        None,
+                    ) {
                         return Err("invalid merge input");
                     }
                     pending.extend(context.values());
