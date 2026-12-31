@@ -34,6 +34,11 @@ class _Owner(NamedTuple):
 
 
 _Chain = tuple[_Owner, ...]
+_MapBinding = tuple[str, str, str]
+
+
+def _source(owner: _Owner) -> _MapBinding:
+    return owner.template, owner.base, owner.row.rpartition("/")[0]
 
 
 class _Template(NamedTuple):
@@ -65,7 +70,7 @@ class _InputHistory:
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
     # Map siblings can affect an edited row even with no editors of their own.
-    map_bindings: set[tuple[str, str, str]] = field(default_factory=set)
+    map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
     def register(self, data: dict[str, Any], binding: str, chain: _Chain) -> None:
         self.owners.setdefault(binding, set()).add(chain)
@@ -217,7 +222,7 @@ def _bindings(
     scopes: dict[str, IndexScope],
     data: dict[str, Any],
     inherited: set[str],
-    register: Callable[[str, str, str], None],
+    register: Callable[[str, str, str, _Chain], None],
     history: _InputHistory | None = None,
 ) -> tuple[set[str], set[str], set[str]]:
     paths: set[str] = set()
@@ -294,7 +299,7 @@ def _bindings(
         pending.extend((child, base, owners) for child in scope.children)
         for target, path in scope.templates:
             prefix = _resolve(base, path)
-            register(key, base, prefix)
+            register(key, base, prefix, owners)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
             # A local template can have client-created rows. Keep absolute
             # bindings reachable without guessing the current row count.
@@ -484,29 +489,34 @@ def _protect_inputs(
     # An editor can still own a draft after its template is hidden.
     inputs.collections.update(("/inputs", "/$local"))
 
-    def rebinds(template: str, base: str, collection: str) -> bool:
+    def rebinds(binding: _MapBinding, *, registration: bool = False) -> bool:
+        template, base, collection = binding
         scope = scopes.get(template)
-        return bool(
-            scope
-            and scope.templates
-            and all(_resolve(base, path) != collection for _, path in scope.templates)
-        )
+        # A static replacement ends the registration, but not earlier edits.
+        if not scope or not scope.templates:
+            return registration and template in components
+        return all(_resolve(base, path) != collection for _, path in scope.templates)
 
-    def register(template: str, base: str, collection: str) -> None:
-        if rebinds(template, base, collection):
+    prior = previous.inputs.collections.copy()
+
+    def register(sources: tuple[_MapBinding, ...]) -> None:
+        collection = sources[-1][2]
+        prior.add(collection)
+        if any(rebinds(binding, registration=True) for binding in sources):
             return
         inputs.collections.add(collection)
-        if _array_row(collection):
-            inputs.map_bindings.add((template, base, collection))
+        inputs.map_bindings.add(sources)
 
-    for binding in previous.inputs.map_bindings:
-        register(*binding)
+    for sources in previous.inputs.map_bindings:
+        register(sources)
     paths, _, rows = _bindings(
         previous.components,
         previous.scopes,
         previous.data,
         previous.inputs.rows,
-        register,
+        lambda template, base, path, owners: register(
+            (*map(_source, owners), (template, base, path))
+        ),
         inputs,
     )
     inputs.paths = previous.inputs.paths | paths
@@ -523,16 +533,13 @@ def _protect_inputs(
         scopes,
         data,
         inherited,
-        lambda _id, _base, path: inputs.collections.add(path),
+        lambda _id, _base, path, _owners: inputs.collections.add(path),
     )
-    # Absolute bindings can have different maps at their target and at their owners.
-    # Keep sibling registrations only for arrays containing possible writes.
-    arrays: set[str] = set()
 
+    # Absolute bindings can have different maps at their target and at their owners.
+    # A standalone edit can outlive its registration, even on the first update.
     def retain_maps(path: str) -> None:
-        keys = _prefixes(path)
-        inputs.collections.update(keys & previous.inputs.collections)
-        arrays.update(row[0] for key in keys if (row := _array_row(key)))
+        inputs.collections.update(_prefixes(path) & prior)
 
     for path in inputs.paths:
         retain_maps(path)
@@ -541,11 +548,6 @@ def _protect_inputs(
             for owner in chain:
                 retain_maps(owner.row)
                 inputs.collections.add(owner.row.rpartition("/")[0])
-    inputs.map_bindings = {
-        binding
-        for binding in inputs.map_bindings
-        if binding[2].rpartition("/")[0] in arrays
-    }
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
@@ -613,7 +615,7 @@ def _protect_inputs(
         )
 
     def rebound(owner: _Owner) -> bool:
-        return rebinds(owner.template, owner.base, owner.row.rpartition("/")[0])
+        return rebinds(_source(owner))
 
     map_depths, same_owners = _owner_matcher(inputs, previous.data, data)
 
@@ -776,9 +778,9 @@ def _finish_inputs(
                 writes.add(parent)
     count = size = 0
     _retire_writes(inputs, writes)
-    for binding in inputs.map_bindings:
-        count += 3
-        size += sum(len(part.encode()) for part in binding)
+    for sources in inputs.map_bindings:
+        count += 3 * len(sources)
+        size += sum(len(part.encode()) for binding in sources for part in binding)
     for paths in (inputs.paths, inputs.rows, inputs.ranges, inputs.collections):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
