@@ -1,6 +1,27 @@
 {
   "transitions": [
     {
+      "source":"sparseMapSelection", "loading":1,
+      "before":{"profile":{"rows":[]},"form":{"selection":"initial"}},
+      "syncs":[
+        {"profile":{"rows":[{"id":"A"},{"id":"B"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+        {"profile":{"rows":[{"id":"A"},{"id":"C"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}}
+      ],
+      "unsafeRoot":"skuOnly", "error":"unrepresentable data patch",
+      "unsafe":{"profile":{"rows":[{"id":"A"},{"id":"C","extra":null},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "retry":{"profile":{"rows":[{"id":"A"},{"id":"C","extra":"ok"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "patches":[["/profile/rows/1/extra","ok"]]
+    },
+    {
+      "source":"sparseMapSelection", "loading":2,
+      "before":{"profile":{"rows":[{"id":"A"},{"id":"B"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "syncs":[{"profile":{"rows":[{"id":"X"},{"id":"Y"},{"id":"Z","sku":"T"}]},"form":{"selection":"initial"}}],
+      "unsafeRoot":"skuOnly", "error":"unrepresentable data patch",
+      "unsafe":{"profile":{"rows":[{"id":"X"},{"id":"Y","extra":null},{"id":"Z","sku":"T"}]},"form":{"selection":"initial"}},
+      "retry":{"profile":{"rows":[{"id":"X"},{"id":"Y","extra":"ok"},{"id":"Z","sku":"T"}]},"form":{"selection":"initial"}},
+      "patches":[["/profile/rows/1/extra","ok"]]
+    },
+    {
       "source": "sparseDetails", "loading": 1,
       "before": { "profile": { "rows": [] } },
       "syncs": [
@@ -1570,6 +1591,19 @@
           }
         ] }]
       }
+    },
+    "sparseMapSelection": {
+      "root": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"sku","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/2/sku"}}},
+        {"key":"list","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[
+          {"key":"row","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+            {"key":"selection","component":"TextField","props":{"label":"Selection","value":{"path":"/form/selection"}}},
+            {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":".","nodes":[
+              {"key":"entry","component":"Text","props":{"text":{"path":"."}}}
+            ]}]}
+          ]}]}
+        ]}]}
+      ]}]}
     },
     "sparseDetails": {
       "root": {

@@ -378,7 +378,17 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         }
         "omochiMergeObjects" => {
             only(&["objects"])
-                && !invalid_merge(args, false, true, false, &HashSet::new(), &|_| false, None)
+                && !invalid_merge(
+                    args,
+                    false,
+                    MergeScope {
+                        basic: true,
+                        at_root: false,
+                        collections: &HashSet::new(),
+                        together: &|_| false,
+                    },
+                    None,
+                )
         }
         "and" | "or" => {
             only(&["values"])
@@ -758,10 +768,12 @@ pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) 
     invalid_merge(
         &condition["args"],
         true,
-        basic,
-        at_root,
-        &HashSet::new(),
-        &|_| false,
+        MergeScope {
+            basic,
+            at_root,
+            collections: &HashSet::new(),
+            together: &|_| false,
+        },
         None,
     )
 }
@@ -1057,15 +1069,26 @@ fn boolean_operands(value: &Value) -> &[Value] {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MergeScope<'a> {
+    basic: bool,
+    at_root: bool,
+    collections: &'a MountGroup,
+    together: &'a dyn Fn(&[MountGroup]) -> bool,
+}
+
 fn invalid_merge(
     args: &Value,
     validation: bool,
-    basic: bool,
-    at_root: bool,
-    collections: &HashSet<Vec<String>>,
-    together: &dyn Fn(&[MountGroup]) -> bool,
+    scope: MergeScope<'_>,
     shared: Option<&mut MergeBindings>,
 ) -> bool {
+    let MergeScope {
+        basic,
+        at_root,
+        collections,
+        together,
+    } = scope;
     let Some(parts) = args["objects"].as_array() else {
         return true;
     };
@@ -1185,15 +1208,7 @@ fn invalid_merge(
         return true;
     }
     for (child, check) in nested {
-        if invalid_merge(
-            child,
-            check,
-            basic,
-            at_root,
-            collections,
-            together,
-            Some(bindings),
-        ) {
+        if invalid_merge(child, check, scope, Some(bindings)) {
             return true;
         }
     }
@@ -1311,7 +1326,11 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !checks.as_array().is_some_and(|items| {
                 items.iter().all(|c| {
                     expression(&c["condition"])
-                        && !non_condition_call(&c["condition"], false, catalog == BASIC_V1)
+                        && !non_condition_call(
+                            &c["condition"],
+                            node["id"] == "root",
+                            catalog == BASIC_V1,
+                        )
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()
@@ -1376,29 +1395,22 @@ fn validate_scoped_calls(
     collections: &MountGroup,
     together: impl Fn(&[MountGroup]) -> bool,
 ) -> std::result::Result<(), &'static str> {
-    let invalid = |value: &Value| {
-        match value["@call"].as_str() {
-            Some("omochiMergeObjects") => invalid_merge(
-                &value["args"],
-                true,
-                true,
-                at_root,
-                collections,
-                &together,
-                None,
-            ),
-            // A non-merge consumer can impose constraints across its arguments.
-            Some(_) => invalid_merge(
-                &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
-                true,
-                true,
-                at_root,
-                collections,
-                &together,
-                None,
-            ),
-            None => false,
-        }
+    let scope = MergeScope {
+        basic: true,
+        at_root,
+        collections,
+        together: &together,
+    };
+    let invalid = |value: &Value| match value["@call"].as_str() {
+        Some("omochiMergeObjects") => invalid_merge(&value["args"], true, scope, None),
+        // A non-merge consumer can impose constraints across its arguments.
+        Some(_) => invalid_merge(
+            &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
+            true,
+            scope,
+            None,
+        ),
+        None => false,
     };
     if hinted_checks.iter().any(invalid)
         || (node["component"] == "CheckBox" && node.get("value").is_some_and(invalid))

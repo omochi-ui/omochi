@@ -659,22 +659,22 @@ fn protect_inputs(
     // Rebuild this index from surviving occurrences and the two screens.
     // An editor can still own a draft after its template is hidden.
     inputs.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
-    // A standalone editor can target a row without being owned by it.
-    for path in &inputs.paths {
-        for (i, _) in path.match_indices('/').skip(1) {
-            if previous.inputs.collections.contains(&path[..i]) {
-                inputs.collections.insert(path[..i].to_owned());
-            }
-        }
+    // Absolute bindings can have different maps at their target and at their owners.
+    let owners = inputs.owners.values().flatten().flatten();
+    for path in inputs
+        .paths
+        .iter()
+        .chain(owners.clone().map(|owner| &owner.row))
+    {
+        inputs.collections.extend(
+            prefixes(path)
+                .filter(|key| previous.inputs.collections.contains(*key))
+                .map(str::to_owned),
+        );
     }
-    inputs.collections.extend(
-        inputs
-            .owners
-            .values()
-            .flatten()
-            .flatten()
-            .map(|owner| owner.row.rsplit_once('/').unwrap().0.to_owned()),
-    );
+    inputs
+        .collections
+        .extend(owners.map(|owner| owner.row.rsplit_once('/').unwrap().0.to_owned()));
     let old = input_paths(
         &previous.components,
         &previous.scopes,

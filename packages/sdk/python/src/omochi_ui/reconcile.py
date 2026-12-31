@@ -116,7 +116,7 @@ class _InputHistory:
         return all(
             key.count("/") in map_depths
             or self.same_identity(key, _lookup(before, key), _lookup(after, key))
-            for key in _ancestors(path) | {"", path}
+            for key in _prefixes(path)
         )
 
     def prune_owners(self, expired: Callable[[_Chain], bool] | None = None) -> None:
@@ -320,6 +320,10 @@ def _ancestors(path: str) -> set[str]:
     return {path[:i] for i, c in enumerate(path) if c == "/" and i}
 
 
+def _prefixes(path: str) -> set[str]:
+    return _ancestors(path) | {"", path}
+
+
 def _submits_path(submitted: set[str], path: str) -> bool:
     return (
         "" in submitted
@@ -401,11 +405,7 @@ def _owner_matcher(
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
 
     def map_depths(path: str) -> tuple[int, ...]:
-        return tuple(
-            sorted(
-                p.count("/") for p in (_ancestors(path) | {path}) & inputs.collections
-            )
-        )
+        return tuple(sorted(p.count("/") for p in _prefixes(path) & inputs.collections))
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
@@ -480,15 +480,18 @@ def _protect_inputs(
     # Rebuild this index from surviving occurrences and the two screens.
     # An editor can still own a draft after its template is hidden.
     inputs.collections.update(("/inputs", "/$local"))
-    # A standalone editor can target a row without being owned by it.
+
+    # Absolute bindings can have different maps at their target and at their owners.
+    def retain_maps(path: str) -> None:
+        inputs.collections.update(_prefixes(path) & previous.inputs.collections)
+
     for path in previous.inputs.paths:
-        inputs.collections.update(_ancestors(path) & previous.inputs.collections)
-    inputs.collections.update(
-        owner.row.rpartition("/")[0]
-        for chains in inputs.owners.values()
-        for chain in chains
-        for owner in chain
-    )
+        retain_maps(path)
+    for chains in inputs.owners.values():
+        for chain in chains:
+            for owner in chain:
+                retain_maps(owner.row)
+                inputs.collections.add(owner.row.rpartition("/")[0])
     paths, _, rows = _bindings(
         previous.components,
         previous.scopes,
@@ -1002,6 +1005,12 @@ class Reconciler:
                 history.owners.clear()
                 history.ranges.clear()
                 collections: set[str] = set()
+
+                def project_maps(target: str, depths: tuple[int, ...]) -> None:
+                    collections.update(
+                        p for p in _prefixes(target) if p.count("/") in depths
+                    )
+
                 for (binding, _, _, maps), (_, chain) in selected.items():
                     if history.overflow:
                         break
@@ -1016,17 +1025,10 @@ class Reconciler:
                         if unchanged(target, maps):
                             history.paths.add(target)
                             history.register(data, target, current)
-                            for prefix in _ancestors(target) | {target}:
-                                if prefix.count("/") in maps:
-                                    collections.add(prefix)
+                            project_maps(target, maps)
                             for source, owner in zip(chain, current, strict=True):
                                 if source.row != owner.row:
-                                    depths = map_depths(source.row)
-                                    collections.update(
-                                        p
-                                        for p in _ancestors(owner.row)
-                                        if p.count("/") in depths
-                                    )
+                                    project_maps(owner.row, map_depths(source.row))
                 history.collections.update(collections)
                 # sync_data is infallible. Never publish a partial projection.
                 if history.overflow:
