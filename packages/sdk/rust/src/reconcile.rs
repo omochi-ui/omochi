@@ -46,7 +46,17 @@ struct InputHistory {
 }
 
 impl InputHistory {
+    // Each nested template is bound in the row of its enclosing template.
+    fn retain_templates(&mut self, live: impl Fn(&str, &BTreeSet<String>) -> bool) {
+        self.map_bindings.retain(|chain| {
+            chain
+                .iter()
+                .all(|(_, base, _)| base.is_empty() || live(base, &self.collections))
+        });
+    }
+
     fn retire_writes(&mut self, writes: &BTreeSet<String>) {
+        self.retain_templates(|row, _| !submits_path(writes, row));
         self.paths.retain(|p| !submits_path(writes, p));
         self.rows.retain(|p| !submits_path(writes, p));
         self.ranges.retain(|p, _| !submits_path(writes, p));
@@ -320,6 +330,7 @@ impl Reconciler {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
+                inputs.retain_templates(|row, maps| same_record(maps, row, &surface.data, &data));
                 let collections = &inputs.collections;
                 let same = |path: &str, maps: &[usize]| {
                     same_record_with_maps(collections, path, &surface.data, &data, maps)
