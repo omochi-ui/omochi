@@ -127,6 +127,14 @@ class _InputHistory:
             for key in _prefixes(path)
         )
 
+    def retain_templates(self, live: Callable[[str], bool]) -> None:
+        # Each nested template is bound in the row of its enclosing template.
+        self.map_bindings = {
+            chain
+            for chain in self.map_bindings
+            if all(not base or live(base) for _, base, _ in chain)
+        }
+
     def prune_owners(self, expired: Callable[[_Chain], bool] | None = None) -> None:
         # Each occurrence has its own chain, including standalone editors.
         for path, chains in list(self.owners.items()):
@@ -755,6 +763,7 @@ def _protect_inputs(
 
 
 def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
+    inputs.retain_templates(lambda row: not _submits_path(writes, row))
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
         for path in list(paths):
             if _submits_path(writes, path):
@@ -996,6 +1005,9 @@ class Reconciler:
                 # A sync confirms only changed values. Other hidden inputs
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
+                history.retain_templates(
+                    lambda row: history.same_record(row, surface.data, data)
+                )
 
                 def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
                     return history.same_record(

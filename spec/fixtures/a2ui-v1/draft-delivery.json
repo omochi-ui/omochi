@@ -9,13 +9,60 @@
     {
       "source":"siblingMap", "loading":1,
       "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
-      "viaRoot":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
-        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/other","nodes":[
-          {"key":"entry","component":"Text","props":{"text":{"path":"."}}}
-        ]}]}
-      ]}]},
-      "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}}, "loadingPatches":[["/profile/rows/0/fr","b"]],
-      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}}, "patches":[]
+      "viaRoot":"redirectMap",
+      "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "loadingPatches":[["/profile/rows/0/fr","b"]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "patches":[]
+    },
+    {
+      "source":"siblingMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "viaRoot":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"map","component":"Text","props":{"text":"Done"}}]}]},
+      "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "loadingPatches":[["/profile/rows/0/fr","b"]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "patches":[]
+    },
+    {
+      "source":"ownMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "viaRoot":"redirectMap",
+      "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "loadingPatches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "patches":[]
+    },
+    {
+      "source":"outerMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"firstRowName",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]},"groups":[{}]},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"redirectMap",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "patches":[["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"firstRowName",
+      "via":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "loadingPatches":[["/groups",[]]],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "patches":[["/profile/rows/0/fr","b"]]
+    },
+    {
+      "source":"outerMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[{}]},
+      "viaRoot":"firstRowName",
+      "syncs":[{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]}],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"}]},"groups":[]},
+      "patches":[["/profile/rows/0/fr","b"]]
     },
     {
       "source":"sparseMapSelection", "loading":0,
@@ -1620,11 +1667,22 @@
     "siblingMap": {
       "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
         {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
-        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[
-          {"key":"entry","component":"Text","props":{"text":{"path":"."}}}
-        ]}]}
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
       ]}]},
-      "afterRoot":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}}
+      "afterRoot":"firstRowName"
+    },
+    "ownMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+      ]}]},
+      "afterRoot":"firstRowName"
+    },
+    "outerMap": {
+      "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}
+      ]}]},
+      "afterRoot":"firstRowName"
     },
     "sparseMapSelection": {
       "root": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[

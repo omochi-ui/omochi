@@ -1,4 +1,9 @@
 {
+  "firstRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+  "redirectMap": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+    {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+    {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/other","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+  ]}]},
   "lastSku": {"key":"root","component":"TextField","props":{"label":"SKU","value":{"path":"/profile/rows/3/sku"}}},
   "skuOnly": {"key": "root", "component": "TextField", "props": {"label": "SKU", "value": {"path": "/profile/rows/2/sku"}}},
   "sparseNestedRows": {
