@@ -502,6 +502,7 @@ function ownerMatcher(
   inputs: InputHistory,
   before: JsonObject,
   after: JsonObject,
+  synchronized = false,
 ) {
   // A projection shares the sorted prefix of surviving positions across
   // endpoints of the same collection and map layout.
@@ -555,7 +556,7 @@ function ownerMatcher(
     return (
       (prior == null || !replacedRowValue(prior, lookup(after, row))) &&
       sameRecord(inputs, row, before, after, maps) &&
-      unambiguous(row)
+      (!synchronized || unambiguous(row))
     );
   }
 
@@ -1081,7 +1082,10 @@ function retainTemplates(
       for (const key of prefixes(base)) {
         const old = lookup(before, key);
         const current = lookup(after, key);
-        if (old !== undefined && Array.isArray(old) !== Array.isArray(current)) {
+        if (
+          old !== undefined &&
+          Array.isArray(old) !== Array.isArray(current)
+        ) {
           for (const path of prefixes(key)) removed.add(path);
           return false;
         }
@@ -1131,6 +1135,53 @@ function retireWrites(inputs: InputHistory, writes: Set<string>) {
 
 // A screen change alone retires nothing. Prune only paths overwritten by
 // the actual delivery, and validate the candidate budget before publication.
+// Only replay patches that can change an owner or make positional rows
+// indistinguishable. Updating ordinary fields on identified rows is common.
+function needsOwnerReplay(
+  registered: MapBinding[][],
+  changes: DataChange[],
+  before: JsonObject,
+  after: JsonObject,
+) {
+  if (!changes.length) return false;
+  const owners = new Set<string>();
+  const maps = new Set<string>();
+  for (const chain of registered) {
+    maps.add(chain.at(-1)![2]);
+    for (const [, base] of chain)
+      if (base) for (const path of prefixes(base)) owners.add(path);
+  }
+  const ambiguous = new Set<string>();
+  for (const path of owners) {
+    for (const model of [before, after]) {
+      const rows = lookup(model, path);
+      if (
+        Array.isArray(rows) &&
+        rows.length > 1 &&
+        rows.some(
+          (row, index) =>
+            row !== null &&
+            typeof row === 'object' &&
+            !Array.isArray(row) &&
+            (rowId(row) === undefined || maps.has(path + '/' + index)),
+        )
+      )
+        ambiguous.add(path);
+    }
+  }
+  return changes.some(
+    ({ path }) =>
+      owners.has(path) ||
+      (path.endsWith('/id') && owners.has(path.slice(0, -3))) ||
+      ancestorsOf(path).some(
+        (parent) =>
+          ambiguous.has(parent) ||
+          (owners.has(parent) &&
+            replacedRowValue(lookup(before, parent), lookup(after, parent))),
+      ),
+  );
+}
+
 function finishInputs(
   inputs: InputHistory,
   changes: DataChange[],
@@ -1157,6 +1208,7 @@ function finishInputs(
       throw new DeclarationError('draft history limit exceeded');
   }
   retireWrites(inputs, writes);
+  indexMaps(inputs);
   for (const paths of [
     inputs.paths,
     inputs.rows,
@@ -1473,19 +1525,37 @@ export class Reconciler {
         protection,
         this.version === '1.0',
       );
+      for (const change of changes) {
+        if (protectedParents.has(change.path))
+          throw new DeclarationError('replacement would reset an input');
+        messages.push(wire.data(change.path, change.value));
+      }
       if (this.version === '1.0') {
         if (
           inputs.mapBindings.length &&
-          protection.registered.some((chain) => chain.some(([, base]) => base))
+          needsOwnerReplay(
+            protection.registered,
+            changes,
+            previous.data,
+            declaration.data,
+          )
         ) {
           // A collision in a patch still uses the maps active before it.
           // A later release cannot restore a template lost earlier in the batch.
-          const replay = { ...emptyInputs(), mapBindings: protection.registered };
+          const replay = {
+            ...emptyInputs(),
+            mapBindings: protection.registered,
+          };
           let applied = previous.data;
           for (const { path, value } of changes) {
             if (!replay.mapBindings.length) break;
             const next = planDataPatch(
-              applied, path, value !== undefined, value, true, 'literal',
+              applied,
+              path,
+              value !== undefined,
+              value,
+              true,
+              'literal',
             ).materialize() as JsonObject;
             retainTemplates(replay, applied, next, true);
             applied = next;
@@ -1498,11 +1568,6 @@ export class Reconciler {
           );
         }
         finishInputs(inputs, changes, previous.data);
-      }
-      for (const change of changes) {
-        if (protectedParents.has(change.path))
-          throw new DeclarationError('replacement would reset an input');
-        messages.push(wire.data(change.path, change.value));
       }
       messages.push(...localUpdates);
     }
@@ -1549,6 +1614,7 @@ export class Reconciler {
           inputs,
           surface.data,
           data,
+          true,
         );
         const unchanged = (path: string, maps?: number[]) =>
           unambiguous(path) &&
