@@ -204,7 +204,11 @@ class _InputHistory:
         }
 
         def live(base: str) -> bool:
-            if _lookup(after, base) is ... and _lookup(before, base) is not ...:
+            prior, current = _lookup(before, base), _lookup(after, base)
+            # An existing gap can own an input. A newly vacant slot loses its row.
+            if prior is not ... and (
+                current is ... or (current is None and prior is not None)
+            ):
                 removed.update(_prefixes(base))
                 return False
             for path in _prefixes(base) - collections:
