@@ -1111,6 +1111,36 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
     panel.apply(&show(json!([]))).unwrap();
     panel.apply(&patch("/groups/0/id", json!("Y"))).unwrap();
     assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+
+    let mut panel = Panel::default();
+    panel.apply(&create(&json!([null]))).unwrap();
+    panel.apply(&show(json!([]))).unwrap();
+    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+    assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+
+    let mut panel = Panel::default();
+    let mut surface = create(&json!([{}]));
+    surface["createSurface"]["dataModel"]["choices"] = json!(["Red", "Blue"]);
+    surface["createSurface"]["components"][0]["children"] = json!(["picker"]);
+    panel.apply(&surface).unwrap();
+    panel.edit("main", "pick", json!(["Blue"])).unwrap();
+    panel.apply(&show(json!(["choices"]))).unwrap();
+    panel.apply(&show(json!([]))).unwrap();
+    panel.apply(&patch("/choices/0", json!("Red"))).unwrap();
+    assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+
+    let mut panel = Panel::default();
+    let mut surface = create(&json!([]));
+    let duplicate = json!({"n":1,"items":["a"]});
+    surface["createSurface"]["dataModel"]["box"] =
+        json!({"groups":[duplicate,{"n":2,"items":["a"]}]});
+    surface["createSurface"]["components"][1]["children"]["path"] = json!("/box/groups/0/items");
+    panel.apply(&surface).unwrap();
+    panel.apply(&show(json!([]))).unwrap();
+    panel
+        .apply(&patch("/box", json!({"groups":[duplicate,duplicate]})))
+        .unwrap();
+    assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
 }
 
 #[test]

@@ -199,14 +199,17 @@ fn ambiguous_rows(
     edited_maps: &BTreeSet<&str>,
 ) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
-    let parents = prefixes(path).chain(
-        drafts
-            .collections
-            .keys()
-            .map(String::as_str)
-            .chain(edited_maps.iter().copied())
-            .filter(|p| *p != path && covers(path, p)),
-    );
+    let parents: BTreeSet<_> = prefixes(path)
+        .chain(
+            drafts
+                .collections
+                .keys()
+                .map(String::as_str)
+                .chain(edited_maps.iter().copied())
+                .flat_map(prefixes)
+                .filter(|parent| covers(path, parent)),
+        )
+        .collect();
     for parent in parents {
         ambiguous.extend(omochi_ui::data_path::ambiguous_rows(
             parent,
@@ -805,7 +808,7 @@ impl Drafts {
                 if reset.contains(record) {
                     return false;
                 }
-                if covers(&path, record) {
+                if covers(&path, record) || covers(record, &path) {
                     let old = before.pointer(record);
                     let new = after.pointer(record);
                     let replaced = if record == source.scope {
@@ -816,7 +819,7 @@ impl Drafts {
                     if replaced {
                         return false;
                     }
-                } else if path.strip_suffix("/id") != Some(record) {
+                } else {
                     return true;
                 }
                 let key = format!("{record}/id");
@@ -946,6 +949,14 @@ impl Drafts {
         {
             let projected = next.compose(after.clone())?;
             next.drop_redundant_branch(after, &projected, &path);
+            // A child confirmation can change the displayed row while its
+            // parent edit remains pending.
+            next.retain_collections(|source| {
+                let row = source.scope.as_str();
+                row.is_empty()
+                    || (!covers(row, &path) && !covers(&path, row))
+                    || !replaced_row_value(live.pointer(row), projected.pointer(row))
+            });
             if deleting {
                 for (end, _) in path.match_indices('/').skip(1) {
                     let parent = &path[..end];
