@@ -50,6 +50,14 @@ function fixture(name) {
   return JSON.parse(readFileSync(join(dir, file)));
 }
 const basic = fixture('basic');
+// Only these argument sites coerce resolved text to a number. Leave the
+// wire schemas unchanged so string literals still fail validation.
+const numericTextSites = new Set([
+  ...['numeric', 'formatNumber', 'formatCurrency', 'pluralize'].map(
+    (name) => catalog.functions[name].properties.args.properties.value,
+  ),
+  common.$defs.IndexSystemFunction.properties.args.properties.offset,
+]);
 const snapshot = fixture('snapshot');
 for (const message of [
   ...fixture('catalog').map(({ expected }) => ({
@@ -167,6 +175,7 @@ function returnTypes(schema) {
   // CheckRule is strict. DynamicString and DynamicBoolean coerce the
   // resolved result, even in a function argument.
   if (ref === 'CheckRule') return ['boolean', 'validationResult'];
+  if (numericTextSites.has(schema)) return ['number', 'string'];
   if (
     [
       'DynamicValue',
@@ -291,6 +300,26 @@ checkComponent(button({ functionCall: required(call) }));
 for (const node of [nested(open), button({ functionCall: required(open) })])
   assert.throws(() => checkComponent(node), /void/);
 checkComponent(checked(enabled));
+const digits = { ...call, args: { value: '42' } };
+checkComponent(
+  checked({ '@call': 'numeric', args: { value: digits, min: 1 } }),
+);
+for (const name of ['formatNumber', 'formatCurrency']) {
+  const args = {
+    value: digits,
+    ...(name === 'formatCurrency' && { currency: 'JPY' }),
+  };
+  checkComponent(checked(required({ '@call': name, args })));
+  assert.throws(
+    () =>
+      checkComponent(
+        checked(
+          required({ '@call': name, args: { ...args, decimals: digits } }),
+        ),
+      ),
+    /invalid return type for formatString/,
+  );
+}
 checkComponent(checked(negate(required(call))));
 checkComponent(box(negate(enabled)));
 for (const node of [
