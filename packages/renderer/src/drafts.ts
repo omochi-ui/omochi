@@ -1,6 +1,7 @@
 import {
   DataModel,
   DataContext,
+  type ComponentModel,
   batchWrite,
   peekValue,
   setValue,
@@ -237,7 +238,9 @@ type Ownership = {
   maps: ReadonlySet<string>;
   localIds: ReadonlySet<string>;
 };
+type Rule = Pick<ComponentModel, 'type' | 'properties'>;
 type Editor = {
+  saved?: Rule & { bytes: number };
   id: string;
   base: string;
   index?: number;
@@ -251,16 +254,38 @@ function choiceValues(options: { value: string }[]) {
   return new Set(options.map((item) => item.value));
 }
 
+function constrained({ type, properties }: Rule) {
+  return (
+    ['ChoicePicker', 'DateTimeInput', 'Slider'].includes(type) ||
+    (type === 'TextField' && properties.variant === 'number')
+  );
+}
+
+// A component ID may be reused for a confirmation label. Keep only the
+// last input's restrictions, including paths to dynamic date bounds.
+function saveRule({ type, properties }: Rule) {
+  const props = Object.fromEntries(
+    ['variant', 'options', 'min', 'max', 'enableDate', 'enableTime']
+      .filter((key) => properties[key] !== undefined)
+      .map((key) => [key, properties[key]]),
+  );
+  return {
+    type,
+    properties: props,
+    bytes: measureJson(props, 'literal').byteSize,
+  };
+}
+
 // Re-read the declaration and resolve relative bounds in the editor's row.
 // The editor can be unmounted by the time a confirmation screen submits.
 function validInput(context: DataContext, editor: Editor) {
   const { path } = editor;
   const surface = context.surface;
-  const component = surface?.componentsModel.get(editor.id);
+  const component = editor.saved ?? surface?.componentsModel.get(editor.id);
   if (!surface || !component) return true;
   const props = component.properties;
   const data = new DataContext(surface, editor.base, editor.index);
-  if (inputPath(data, props.value) !== path) return true;
+  if (!editor.saved && inputPath(data, props.value) !== path) return true;
   const value = data.dataModel.get<unknown>(path);
   // Absence is handled by the form's required check.
   if (value == null) return true;
@@ -341,25 +366,43 @@ function dropBranch(edits: Map<string, Draft>, key: string) {
 }
 
 // A standalone draft can outlive a constraint contributed by a template row.
+function editorBytes(editor: Editor) {
+  return jsonStringBytes(editor.key) + (editor.saved?.bytes ?? 0);
+}
+
+function reviseEditors(
+  edits: Map<string, Draft>,
+  revise: (editor: Editor) => Editor | undefined,
+) {
+  let changed = false;
+  let total = 0;
+  for (const [path, draft] of edits) {
+    let bytes = draft.bytes;
+    const editors: Editor[] = [];
+    let revised = false;
+    for (const editor of draft.editors) {
+      const next = revise(editor);
+      if (next) editors.push(next);
+      if (next !== editor) {
+        bytes += (next ? editorBytes(next) : 0) - editorBytes(editor);
+        revised = true;
+      }
+    }
+    if (revised) {
+      edits.set(path, { ...draft, bytes, editors });
+      changed = true;
+    }
+    total += bytes;
+  }
+  if (total > draftLimit) throw new SessionFault('CapacityExceeded');
+  return changed;
+}
+
 function dropEditors(
   edits: Map<string, Draft>,
   expired: (editor: Editor) => boolean,
 ) {
-  let changed = false;
-  for (const [path, draft] of edits) {
-    if (!draft.editors.length) continue;
-    let bytes = draft.bytes;
-    const editors = draft.editors.filter((editor) => {
-      if (!expired(editor)) return true;
-      bytes -= jsonStringBytes(editor.key);
-      return false;
-    });
-    if (editors.length !== draft.editors.length) {
-      edits.set(path, { ...draft, bytes, editors });
-      changed = true;
-    }
-  }
-  return changed;
+  reviseEditors(edits, (editor) => (expired(editor) ? undefined : editor));
 }
 
 function remember(
@@ -375,7 +418,7 @@ function remember(
     return;
   }
   let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
-  for (const editor of editors) bytes += jsonStringBytes(editor.key);
+  for (const editor of editors) bytes += editorBytes(editor);
   for (const { template, binding, row } of owners)
     bytes +=
       jsonStringBytes(template) +
@@ -553,12 +596,8 @@ class SurfaceDrafts {
     const field = id ? context.surface?.componentsModel.get(id) : undefined;
     const path = inputPath(context, field?.properties.value);
     let cleanup: (() => void) | undefined;
-    if (
-      field &&
-      path !== undefined &&
-      (['ChoicePicker', 'DateTimeInput', 'Slider'].includes(field.type) ||
-        (field.type === 'TextField' && field.properties.variant === 'number'))
-    ) {
+    if (field && path !== undefined && constrained(field)) {
+      this.surface = context.surface;
       const binding = {
         path,
         id: field.id,
@@ -692,11 +731,19 @@ class SurfaceDrafts {
       );
     }
     for (const [key, edit] of edits) if (reassigned(edit)) edits.delete(key);
-    const rulesChanged = dropEditors(
-      edits,
-      (editor) =>
-        reassigned(editor) || rebound(this.model, editor, editor.path),
-    );
+    const rulesChanged = reviseEditors(edits, (editor) => {
+      if (reassigned(editor) || rebound(this.model, editor, editor.path))
+        return;
+      const next = changes.get(editor.id);
+      if (!next) return editor;
+      if ('value' in next)
+        return editor.saved ? { ...editor, saved: undefined } : editor;
+      if (editor.saved) return editor;
+      const field = this.surface?.componentsModel.get(editor.id);
+      return field && constrained(field)
+        ? { ...editor, saved: saveRule(field) }
+        : undefined;
+    });
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
@@ -745,10 +792,14 @@ class SurfaceDrafts {
 
   // A hidden picker can constrain edits to several siblings. Retain its
   // rule until the last overlapping edit has been confirmed.
-  private editors() {
+  private editors(remaining = this.edits) {
     const editors = new Map<string, Editor>();
-    for (const draft of this.edits.values())
-      for (const editor of draft.editors) editors.set(editor.key, editor);
+    for (const [path, draft] of this.edits)
+      for (const editor of draft.editors)
+        // A saved rule belongs to the old edit. A live declaration still
+        // applies to its replacement, even when the control is off screen.
+        if (!editor.saved || remaining.has(path))
+          editors.set(editor.key, editor);
     for (const editor of this.constraints) editors.set(editor.key, editor);
     return [...editors.values()];
   }
@@ -922,7 +973,9 @@ class SurfaceDrafts {
       ...this.ownership(target, this.source),
       // Retain all the constraints on this binding, including controls
       // that share it with the field used for the edit.
-      editors: this.editors().filter((editor) => overlaps(editor.path, target)),
+      editors: this.editors(edits).filter((editor) =>
+        overlaps(editor.path, target),
+      ),
     });
     dropEditors(edits, (editor) => editor.owners.some(replaced));
     const restore =
