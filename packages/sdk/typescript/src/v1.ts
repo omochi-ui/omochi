@@ -439,7 +439,7 @@ export function properties(
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
     if (kind === 'binding' || kind === 'nullable-binding')
-      return binding(path, value);
+      return capabilitiesOnly ? value : binding(path, value);
     if (
       kind === 'fields' &&
       value &&
