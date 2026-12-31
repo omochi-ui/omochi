@@ -552,16 +552,20 @@ function protectInputs(
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
   // An editor can still own a draft after its template is hidden.
-  // A standalone editor can target a row without being owned by it.
-  for (const path of previous.inputs.paths)
-    for (const parent of ancestorsOf(path))
-      if (previous.inputs.collections.has(parent))
-        inputs.collections.add(parent);
+  // Absolute bindings can have different maps at their target and at their owners.
+  const retainMaps = (path: string) => {
+    for (const prefix of prefixes(path))
+      if (previous.inputs.collections.has(prefix))
+        inputs.collections.add(prefix);
+  };
+  for (const path of previous.inputs.paths) retainMaps(path);
   for (const [path, rows] of previous.inputs.owners) {
     inputs.owners.set(path, new Map(rows));
     for (const chain of rows.values())
-      for (const { row } of chain)
+      for (const { row } of chain) {
+        retainMaps(row);
         inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
+      }
   }
   const old = inputPaths(
     previous.components,
