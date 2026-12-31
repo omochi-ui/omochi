@@ -343,17 +343,12 @@ def _bindings(
             prefix = _resolve(base, path)
             register(key, base, prefix, owners)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
-            if prefix == "/$local" or prefix.startswith("/$local/"):
-                # A later row may own a nested relative collection.
-                rows = _local_value(locals_, prefix)
-                if not isinstance(rows, (list, tuple, dict)):
-                    pending.append(edge.occurrence(prefix + "/0"))
-                    continue
-            else:
-                templates.setdefault(prefix, []).append(edge)
-                for row in new_rows.get(prefix, set()):
-                    visit_row(edge, row)
-                rows = _lookup(data, prefix)
+            # Both local and server collections can gain rows from an editor.
+            templates.setdefault(prefix, []).append(edge)
+            for row in new_rows.get(prefix, set()):
+                visit_row(edge, row)
+            local = prefix == "/$local" or prefix.startswith("/$local/")
+            rows = _local_value(locals_, prefix) if local else _lookup(data, prefix)
             if isinstance(rows, (list, tuple)):
                 for i in range(len(rows)):
                     row = f"{prefix}/{i}"
@@ -365,6 +360,8 @@ def _bindings(
                     segment = name.replace("~", "~0").replace("/", "~1")
                     row = f"{prefix}/{segment}"
                     pending.append(edge.occurrence(row))
+            elif local:
+                pending.append(edge.occurrence(prefix + "/0"))
     return paths, submitted, created
 
 

@@ -366,19 +366,12 @@ function inputPaths(
       };
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows = local ? localValue(locals, prefix) : lookup(data, prefix);
-      if (local) {
-        // A nested relative collection may occur only under a later row.
-        // Use a representative only when the client owns the whole list.
-        if (!object(rows) && !Array.isArray(rows)) {
-          mount(edge, prefix + '/0');
-          continue;
-        }
-      } else {
-        const targets = templates.get(prefix) ?? [];
-        targets.push(edge);
-        templates.set(prefix, targets);
-        for (const row of newRows.get(prefix) ?? []) visitRow(edge, row);
-      }
+      // Local and server collections can both gain rows from another
+      // editor, including one visited before this template.
+      const targets = templates.get(prefix) ?? [];
+      targets.push(edge);
+      templates.set(prefix, targets);
+      for (const row of newRows.get(prefix) ?? []) visitRow(edge, row);
       if (Array.isArray(rows)) {
         for (let i = 0; i < rows.length; i++) {
           const row = prefix + '/' + i;
@@ -391,6 +384,9 @@ function inputPaths(
           const row = prefix + '/' + segment;
           mount(edge, row);
         }
+      } else if (local) {
+        // The client may be the only source of a local collection.
+        mount(edge, prefix + '/0');
       }
     }
   }

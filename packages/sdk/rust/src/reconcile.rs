@@ -1372,18 +1372,13 @@ fn input_paths(
                 relative: !path.starts_with('/'),
             };
             let local = prefix == "/$local" || prefix.starts_with("/$local/");
+            // An editor can populate both local and server collections.
+            for row in new_rows.get(&prefix).into_iter().flatten() {
+                edge.visit_row(&mut bindings, &mut pending, row);
+            }
             let rows = if local {
-                // A later row may own a nested relative collection.
-                let rows = local_value(locals, &prefix);
-                if !rows.is_some_and(|row| row.is_object() || row.is_array()) {
-                    pending.push(edge.occurrence(format!("{prefix}/0")));
-                    continue;
-                }
-                rows
+                local_value(locals, &prefix)
             } else {
-                for row in new_rows.get(&prefix).into_iter().flatten() {
-                    edge.visit_row(&mut bindings, &mut pending, row);
-                }
                 data.pointer(&prefix)
             };
             match rows {
@@ -1397,11 +1392,10 @@ fn input_paths(
                         pending.push(edge.occurrence(format!("{prefix}/{segment}")));
                     }
                 }
+                _ if local => pending.push(edge.occurrence(format!("{prefix}/0"))),
                 _ => {}
             }
-            if !local {
-                templates.entry(prefix).or_default().push(edge);
-            }
+            templates.entry(prefix).or_default().push(edge);
         }
     }
     Ok(bindings)

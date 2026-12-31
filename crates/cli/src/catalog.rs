@@ -1512,9 +1512,10 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 r#"type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
 type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
   T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
-type ExpressionChoice<E, L = never, Branch = E> =
-  (Branch extends unknown ? ExcludeFields<Branch,
-    ChoiceKeys<L> | ('path' extends keyof Branch ? 'call' | 'args' : 'path')> : never) |
+type ExpressionChoice<E, L = never> =
+  (E extends readonly unknown[] ? E : E extends object ?
+    ExcludeFields<E, ChoiceKeys<L>> &
+      ({ path?: never } | { call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
 "#
