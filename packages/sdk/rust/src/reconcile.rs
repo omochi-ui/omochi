@@ -407,7 +407,13 @@ impl Reconciler {
                 self.version == WireVersion::V1,
             )?;
             if self.version == WireVersion::V1 {
-                if !protection.removed.is_empty() && !protection.inputs.map_bindings.is_empty() {
+                if !protection.inputs.map_bindings.is_empty()
+                    && protection
+                        .registered
+                        .iter()
+                        .flatten()
+                        .any(|(_, base, _)| !base.is_empty())
+                {
                     // Collisions use the map roles active before each wire patch.
                     let mut replay = InputHistory {
                         map_bindings: std::mem::take(&mut protection.registered),
@@ -415,6 +421,9 @@ impl Reconciler {
                     };
                     let mut applied = std::borrow::Cow::Borrowed(before);
                     for change in &changes {
+                        if replay.map_bindings.is_empty() {
+                            break;
+                        }
                         let candidate = crate::snapshot::update_at_pointer(
                             Some(&applied),
                             &change.path,

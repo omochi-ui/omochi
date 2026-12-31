@@ -1474,12 +1474,16 @@ export class Reconciler {
         this.version === '1.0',
       );
       if (this.version === '1.0') {
-        if (protection.removed.size && inputs.mapBindings.length) {
+        if (
+          inputs.mapBindings.length &&
+          protection.registered.some((chain) => chain.some(([, base]) => base))
+        ) {
           // A collision in a patch still uses the maps active before it.
           // A later release cannot restore a template lost earlier in the batch.
           const replay = { ...emptyInputs(), mapBindings: protection.registered };
           let applied = previous.data;
           for (const { path, value } of changes) {
+            if (!replay.mapBindings.length) break;
             const next = planDataPatch(
               applied, path, value !== undefined, value, true, 'literal',
             ).materialize() as JsonObject;

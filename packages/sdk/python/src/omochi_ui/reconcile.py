@@ -1291,11 +1291,15 @@ class Reconciler:
                 previous.data, data, protection, self._version == "1.0"
             )
             if self._version == "1.0":
-                if protection.removed and protection.inputs.map_bindings:
+                if protection.inputs.map_bindings and any(
+                    base for chain in protection.registered for _, base, _ in chain
+                ):
                     # Collisions use the map roles active before each wire patch.
                     replay = _InputHistory(map_bindings=protection.registered)
                     applied = previous.data
                     for path, present, value in changes:
+                        if not replay.map_bindings:
+                            break
                         candidate = _update_at_pointer(applied, path, present, value, True)
                         replay.retain_templates(applied, candidate, before_patch=True)
                         applied = candidate
