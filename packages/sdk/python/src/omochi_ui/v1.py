@@ -676,7 +676,8 @@ def _is_array_index(value: str) -> bool:
 # Only strict consumers narrow a binding. DynamicString and DynamicBoolean
 # also accept coercible values, unlike a validation result's valid field.
 _OBJECT, _ARRAY, _STRING, _NUMBER, _BOOLEAN = 1, 2, 4, 8, 16
-_ARGUMENT_TYPES = {"number": _NUMBER, "length": _STRING | _ARRAY}
+# Resolved numeric text fields may supply strings, unlike wire literals.
+_ARGUMENT_TYPES = {"number": _NUMBER | _STRING, "length": _STRING | _ARRAY}
 
 
 @dataclass
