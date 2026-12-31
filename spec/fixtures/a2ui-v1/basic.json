@@ -332,12 +332,14 @@
   ],
   "custom": {
     "invalidProps": [
+      {"binding": {"path":"/title","extra":"hello"}},
       { "dynamic": { "call": "bad:name", "args": {} } },
       { "dynamic": { "call": "valid", "args": { "bad:name": true } } },
       { "children": ["b"] },
       { "children": { "componentId": "b", "path": "/rows" } }
     ],
     "props": {
+      "binding": {"path":"/title"},
       "label": "Badge",
       "dynamic": {
         "path": "/title"
@@ -392,6 +394,7 @@
       ]
     },
     "expected": {
+      "binding": {"@path":"/title"},
       "id": "x62",
       "component": "Badge",
       "label": "Badge",

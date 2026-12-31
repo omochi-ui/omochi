@@ -214,6 +214,15 @@ export function properties(
   }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
+    if (kind === 'binding') {
+      if (
+        !value || typeof value !== 'object' || Array.isArray(value) ||
+        !Object.hasOwn(value, 'path') || Object.keys(value).length !== 1 ||
+        typeof value.path !== 'string'
+      )
+        throw new DeclarationError('invalid data binding');
+      return { '@path': value.path };
+    }
     if (
       kind === 'fields' &&
       value &&

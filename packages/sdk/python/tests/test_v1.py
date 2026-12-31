@@ -58,6 +58,7 @@ class WireTests(unittest.TestCase):
             ("Badge", "action.event.context", "fields"),
             ("Badge", "children", "children"),
             ("Badge", "dynamic", "expression"),
+            ("Badge", "binding", "binding"),
         )
         messages = r.render(declaration, sites)
         for props in custom["invalidProps"]:

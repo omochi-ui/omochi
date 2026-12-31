@@ -308,6 +308,13 @@ impl<'a> Constraints<'a> {
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
         let layers = self.conversions(path, Vec::new(), ALL)?;
         layer_sites(&layers, path, out, self.kinds())?;
+        if out.get(path) == Some(&"expression")
+            && self.kinds() == OBJECT
+            && !self.nullable
+            && self.expression(OBJECT) == Some(Expression::Binding)
+        {
+            out.insert(path.to_owned(), "binding");
+        }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
         if out.get(&component) != Some(&"child")
@@ -598,6 +605,7 @@ pub(super) fn child_constraints<'a>(
         .collect()
 }
 
+#[derive(Clone)]
 pub(super) struct Field {
     pub(super) name: String,
     pub(super) required: bool,
@@ -605,6 +613,7 @@ pub(super) struct Field {
     pub(super) kind: Option<Type>,
 }
 
+#[derive(Clone)]
 pub(super) enum Type {
     Named([&'static str; 3]),
     Enum(Vec<Value>),
@@ -837,6 +846,33 @@ impl Type {
                             .map(Box::new)
                     })
                     .transpose()?;
+                // A dictionary layer constrains undeclared expression keys
+                // even when another layer names those keys explicitly.
+                if let Some(fallback) = extra.as_ref() {
+                    let candidates: &[&str] = match expression {
+                        Some(Expression::Binding) => &["@path"],
+                        Some(Expression::Call) => &["@call", "args", "catalogId"],
+                        Some(Expression::BindingOrCall) => &["@path", "@call", "args", "catalogId"],
+                        None => &[],
+                    };
+                    for wire in candidates {
+                        let name = sdk_key(wire);
+                        if schema["properties"].get(*wire).is_none() {
+                            if let Some(field) = fields.iter_mut().find(|f| f.name == name) {
+                                field.kind = Some(Type::Intersection(vec![
+                                    field.kind.take().unwrap_or(Type::UNKNOWN),
+                                    (**fallback).clone(),
+                                ]));
+                            } else {
+                                fields.push(Field {
+                                    name,
+                                    required: false,
+                                    kind: Some((**fallback).clone()),
+                                });
+                            }
+                        }
+                    }
+                }
                 let record = Self::Object(fields, extra);
                 if explicit.is_some() {
                     return Ok(record);

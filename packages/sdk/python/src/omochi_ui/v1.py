@@ -193,6 +193,14 @@ def properties(
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
+        if kind == "binding":
+            if (
+                not isinstance(value, dict)
+                or value.keys() != {"path"}
+                or not isinstance(value["path"], str)
+            ):
+                raise DeclarationError("invalid data binding")
+            return {"@path": value["path"]}
         if kind == "fields" and isinstance(value, dict):
             result = {k: expression(v) for k, v in value.items()}
             for field_value in result.values():

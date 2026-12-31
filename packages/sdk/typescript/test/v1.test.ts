@@ -44,6 +44,7 @@ test('1.0 converts generated catalog sites and leaves static JSON alone', () => 
       ['Badge', 'action.event.context', 'fields'],
       ['Badge', 'children', 'children'],
       ['Badge', 'dynamic', 'expression'],
+      ['Badge', 'binding', 'binding'],
     ]);
   const messages = render();
   for (const props of custom.invalidProps) {

@@ -142,6 +142,16 @@ fn encode(
         .iter()
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
+    if kind == Some("binding") {
+        let path = value
+            .as_object()
+            .filter(|binding| binding.len() == 1)
+            .and_then(|binding| binding.get("path"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Declaration("invalid data binding".into()))?;
+        *value = serde_json::json!({"@path": path});
+        return Ok(());
+    }
     if kind == Some("fields") {
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {

@@ -17,6 +17,7 @@ fn catalog_sites() {
             ("action.event.context", "fields"),
             ("children", "children"),
             ("dynamic", "expression"),
+            ("binding", "binding"),
         ];
         fn into_props(self) -> JsonObject {
             self.0

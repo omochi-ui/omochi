@@ -1546,7 +1546,7 @@ type ExpressionShape<T> = { [K in keyof T as string extends K ? never : number e
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
     ExcludeFields<ExpressionShape<E>, ChoiceKeys<L>> &
-      ((E extends { path: unknown } ? never : { call: string; args: import('@omochi-ui/sdk').JsonObject; path?: never }) |
+      ((E extends { path: unknown } ? never : { call: string; args: import('@omochi-ui/sdk').JsonObject; catalogId?: string; path?: never }) |
        (E extends { call: unknown } | { args: unknown } | { returnType: unknown } | { catalogId: unknown } ? never :
         { path: string; call?: never; args?: never; returnType?: never; catalogId?: never })) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
@@ -1740,10 +1740,23 @@ mod tests {
             let code = render(&m, lang).unwrap();
             assert!(code.contains(r#""target", "child""#), "{code}");
             assert!(code.contains(r#""mode", "expression""#), "{code}");
-            assert!(code.contains(r#""caption", "expression""#), "{code}");
+            assert!(code.contains(r#""caption", "binding""#), "{code}");
             assert!(!code.contains(r#""plain", "child""#), "{code}");
             assert!(!code.contains(r#""absolute", "child""#), "{code}");
         }
+    }
+
+    #[test]
+    fn expression_fields_keep_constraints_from_dictionary_layers() {
+        let schema = json!({"allOf":[
+            common_ref("DataBinding"),
+            {"type":"object","additionalProperties":{"enum":["/title"]}}
+        ]});
+        let kind = ty(&schema, Language::Ts).unwrap();
+        assert!(kind.contains(r#""path"?: "/title""#), "{kind}");
+        let mut sites = Sites::new();
+        wire_sites(&schema, "info", &mut sites).unwrap();
+        assert_eq!(sites["info"], "binding");
     }
 
     #[test]
