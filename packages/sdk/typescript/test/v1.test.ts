@@ -275,8 +275,7 @@ test('validate the final props and detach them from later writes', () => {
 test('metadata never declares a merge capability', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const metadata = fixture('basic').custom.props['@metadata'];
-  const options = { key: 'label', metadata };
-  ui.text('Hello', options);
+  ui.text('Hello', { key: 'label', metadata });
   const declaration = ui.build();
   assert.deepEqual(declaration.requiredCapabilities, []);
   const update = new Reconciler([], '1.0').render(declaration)[1]!
