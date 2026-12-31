@@ -74,6 +74,25 @@ pub struct Gateway {
 pub struct Subscription {
     pub snapshot: Vec<Value>,
     pub events: omochi_protocol::fanout::Receiver,
+    gateway: Gateway,
+    service: String,
+    generation: u64,
+    watermark: u64,
+}
+impl Subscription {
+    /// Submit an action from the captured snapshot. To act on a surface
+    /// created after that snapshot, open a new subscription before sending.
+    pub async fn action(&self, message: Value) -> Result<()> {
+        self.gateway
+            .action_from(
+                &self.service,
+                self.generation,
+                message,
+                CommandOrigin::Local,
+                self.watermark,
+            )
+            .await
+    }
 }
 impl Default for Gateway {
     fn default() -> Self {
@@ -124,12 +143,17 @@ impl Gateway {
         let service = self.running(id, generation).await?;
         let state = service.state.lock().await;
         // Capture the frozen replay, cursor and generation under one lock.
+        let watermark = state.snapshot.generation_watermark();
         Ok((
             Subscription {
                 snapshot: state.snapshot.messages(),
                 events: state.events.subscribe(),
+                gateway: self.clone(),
+                service: id.to_owned(),
+                generation,
+                watermark,
             },
-            state.snapshot.generation_watermark(),
+            watermark,
         ))
     }
     pub async fn action(&self, id: &str, generation: u64, message: Value) -> Result<()> {
@@ -914,6 +938,7 @@ mod tests {
             .lock()
             .await
             .insert("app".into(), running.clone());
+        let direct = gateway.subscribe("app", 1).await.unwrap();
         let (stream, mut hub) = tokio::io::duplex(512);
         let (read, write) = tokio::io::split(stream);
         let first = gateway.clone();
@@ -946,6 +971,26 @@ mod tests {
                 state.events.send(Arc::new(message)).unwrap();
             }
         }
+        direct.action(click("main", "old direct")).await.unwrap();
+        direct
+            .action(click("sibling", "alive direct"))
+            .await
+            .unwrap();
+        let (Command::Action(message, _, Some(1)), _) = receiver.recv().await.unwrap().into_parts()
+        else {
+            panic!("only the snapshot's sibling should receive a direct action");
+        };
+        assert_eq!(message["action"]["name"], "alive direct");
+        let refreshed = gateway.subscribe("app", 1).await.unwrap();
+        refreshed
+            .action(click("main", "fresh direct"))
+            .await
+            .unwrap();
+        let (Command::Action(message, _, Some(3)), _) = receiver.recv().await.unwrap().into_parts()
+        else {
+            panic!("a fresh snapshot should be bound to the new surface");
+        };
+        assert_eq!(message["action"]["name"], "fresh direct");
         // Do not read the update until the sibling action proves that both
         // inbound frames were processed.
         write_frame(&mut hub, &click("main", "old")).await.unwrap();
