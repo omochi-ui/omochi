@@ -951,6 +951,8 @@ for (const {
   mounted,
   outer = '/groups',
   nested = false,
+  batched = false,
+  projected = after,
 } of [
   ...templateOwners,
   {
@@ -983,6 +985,16 @@ for (const {
     rollback: true,
   },
   {
+    name: 'batched hide and partial selection confirmation',
+    before: ['Red', 'Blue'],
+    path: '/groups/0',
+    after: 'Red',
+    projected: ['Red'],
+    expected: 'initial',
+    rollback: true,
+    batched: true,
+  },
+  {
     name: 'rolled back selection',
     before: ['Red'],
     path: '/source/0/id',
@@ -1007,13 +1019,13 @@ for (const {
           {
             id: 'pick',
             component: 'ChoicePicker',
-            variant: 'mutuallyExclusive',
+            variant: batched ? 'multipleSelection' : 'mutuallyExclusive',
             options: choices('Red', 'Blue'),
             value: { '@path': '/groups' },
           },
         ]);
         await view.settle();
-        flushSync(() => view.container.querySelectorAll('input')[1]!.click());
+        flushSync(() => view.container.querySelectorAll('input')[batched ? 0 : 1]!.click());
         await view.settle();
         expect(view.model.get('/groups')).toEqual(['Blue']);
       }
@@ -1027,8 +1039,9 @@ for (const {
       await view.settle();
       const hide = () =>
         view.replace([{ ...root, children: ['when', 'save'] }]);
-      if (!mounted) hide();
-      if (rootPatch)
+      if (!mounted && !batched) hide();
+      if (batched) view.replaceAndUpdate([{ ...root, children: ['when', 'save'] }], path, after);
+      else if (rootPatch)
         view.update('/', {
           ...view.model.get<Record<string, unknown>>('/'),
           groups: after,
@@ -1039,7 +1052,7 @@ for (const {
         expect(view.container.textContent).toContain('initial');
         hide();
       }
-      if (rollback) expect(view.model.get('/groups')).toEqual(before);
+      if (rollback) expect(view.model.get('/groups')).toEqual(batched ? projected : before);
       await view.type('draft');
       view.update('/$local/book/id', 'B');
       await view.submit({ id: 'B', ja: expected });

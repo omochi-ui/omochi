@@ -764,6 +764,28 @@ class SurfaceDrafts {
     }
   }
 
+  // The component graph updates before React commits its effects.
+  private templateVisibility() {
+    const surface = this.surface;
+    let visible: Set<string> | undefined;
+    return ({ id, owners, mounts }: TemplateScope) => {
+      if (!surface) return mounts > 0;
+      if (!visible) {
+        const instances = new Set<string>();
+        validateExpansion(
+          surface,
+          [],
+          undefined,
+          undefined,
+          undefined,
+          (template, chain) => instances.add(JSON.stringify([template, chain])),
+        );
+        visible = instances;
+      }
+      return visible.has(JSON.stringify([id, owners]));
+    };
+  }
+
   private retiringTemplates(replaced: (scope: TemplateScope) => boolean) {
     const retired: string[] = [];
     for (const [key, scope] of this.templateScopes)
@@ -1216,19 +1238,10 @@ class SurfaceDrafts {
         if (!record) return false;
       }
     }
-    // The component graph updates before React commits its effects.
-    let visible: Set<string> | undefined;
-    const retired = this.retiringTemplates(({ id, owners, mounts }) => {
-      if (!owners.some(replacedOwner)) return false;
-      if (!this.surface) return mounts === 0;
-      if (!visible) {
-        visible = new Set();
-        validateExpansion(this.surface, [], undefined, undefined, undefined,
-          (template, chain) => visible!.add(JSON.stringify([template, chain])),
-        );
-      }
-      return !visible.has(JSON.stringify([id, owners]));
-    });
+    const visible = this.templateVisibility();
+    const retired = this.retiringTemplates(
+      (scope) => scope.owners.some(replacedOwner) && !visible(scope),
+    );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
       return affected !== update && maps.has(affected) ? update : affected;
@@ -1342,15 +1355,16 @@ class SurfaceDrafts {
           for (const { row } of owners)
             if (!displayed.has(row)) displayed.set(row, this.model.get(row));
         apply();
+        const visible = this.templateVisibility();
         this.retireTemplates(
-          this.retiringTemplates(({ owners, mounts }) =>
-            owners.some(({ row }) => {
+          this.retiringTemplates((scope) =>
+            scope.owners.some(({ row }) => {
               const previous = displayed.get(row);
               const next = this.model.get(row);
               return (
                 // A mounted null slot still renders its child templates.
                 next === undefined ||
-                (!mounts && replacedRowValue(previous, next))
+                (replacedRowValue(previous, next) && !visible(scope))
               );
             }),
           ),
