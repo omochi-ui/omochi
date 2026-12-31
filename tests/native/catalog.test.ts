@@ -734,6 +734,12 @@ panel.path = labelled;
 panel.call = {call:'now', args:{}, label:'tea'};
 // @ts-expect-error Empty property schemas cannot override the encoder's key types.
 panel.path = {path:42};
+// @ts-expect-error The JSON index signature cannot admit unknown wire keys.
+panel.path = {path:'/title', extra:'tea'};
+// @ts-expect-error Only encoded call keys can appear in a call literal.
+panel.call = {call:'now', args:{}, extra:12};
+// @ts-expect-error An undefined path cannot satisfy a required binding with a call.
+panel.path = {path:undefined, ...fn};
 // @ts-expect-error A function needs a map of arguments.
 panel.call = {call:'now',args:123};
 panel.lookup = {path:'/title'};
