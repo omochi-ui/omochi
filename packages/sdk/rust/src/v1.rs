@@ -234,7 +234,8 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
         let items = args
             .get("objects")
             .and_then(Value::as_array)
-            .ok_or_else(|| Error::Declaration("invalid merge objects array".into()))?;
+            .filter(|_| args.len() == 1)
+            .ok_or_else(|| Error::Declaration("invalid merge objects arguments".into()))?;
         for source in items {
             validate_hints(
                 source,
@@ -314,6 +315,54 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     Ok(())
 }
 
+fn binding(value: &Value, nullable: bool) -> Result<Value> {
+    if nullable && value.is_null() {
+        return Ok(Value::Null);
+    }
+    let path = value
+        .as_object()
+        .filter(|binding| binding.len() == 1)
+        .and_then(|binding| binding.get("path"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Declaration("invalid data binding".into()))?;
+    Ok(serde_json::json!({"@path": path}))
+}
+
+fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
+    let prefix = format!("{path}.");
+    if let Some((_, role)) = roles
+        .iter()
+        .find(|(site, role)| *site == path && matches!(*role, "binding" | "nullable-binding"))
+    {
+        binding(value, *role == "nullable-binding")?;
+        return Ok(());
+    }
+    if !roles.iter().any(|(site, role)| {
+        site.starts_with(&prefix) && matches!(*role, "binding" | "nullable-binding")
+    }) {
+        return Ok(());
+    }
+    if let Some(items) = value.as_array() {
+        for item in items {
+            check_bindings(&format!("{prefix}*"), item, roles)?;
+        }
+    } else if let Some(fields) = value.as_object() {
+        for (key, item) in fields {
+            let exact = format!("{prefix}{}", segment(key));
+            let extra = format!("{prefix}~3");
+            let field = if roles.iter().any(|(site, _)| *site == extra)
+                && !roles.iter().any(|(site, _)| *site == exact)
+            {
+                &extra
+            } else {
+                &exact
+            };
+            check_bindings(field, item, roles)?;
+        }
+    }
+    Ok(())
+}
+
 fn encode(
     path: &str,
     value: &mut Value,
@@ -326,7 +375,12 @@ fn encode(
         .iter()
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
+    if matches!(kind, Some("binding" | "nullable-binding")) {
+        *value = binding(value, kind == Some("nullable-binding"))?;
+        return Ok(());
+    }
     if kind == Some("fields") {
+        check_bindings(path, value, roles)?;
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
                 if !scope.capabilities_only {
@@ -447,6 +501,7 @@ fn encode(
             scope.rejects_root_check |=
                 crate::snapshot::non_condition_call(condition, true, catalog == BASIC_V1);
         }
+        check_bindings(path, value, roles)?;
         *value = encoded;
         return validate_calls(value, catalog, scope);
     }

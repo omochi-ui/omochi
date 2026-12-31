@@ -308,6 +308,19 @@ impl<'a> Constraints<'a> {
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
         let layers = self.conversions(path, Vec::new(), ALL)?;
         layer_sites(&layers, path, out, self.kinds())?;
+        if out.get(path) == Some(&"expression")
+            && self.kinds() == OBJECT
+            && self.expression(OBJECT) == Some(Expression::Binding)
+        {
+            out.insert(
+                path.to_owned(),
+                if self.nullable {
+                    "nullable-binding"
+                } else {
+                    "binding"
+                },
+            );
+        }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
         if out.get(&component) != Some(&"child")
@@ -598,6 +611,7 @@ pub(super) fn child_constraints<'a>(
         .collect()
 }
 
+#[derive(Clone)]
 pub(super) struct Field {
     pub(super) name: String,
     pub(super) required: bool,
@@ -605,6 +619,7 @@ pub(super) struct Field {
     pub(super) kind: Option<Type>,
 }
 
+#[derive(Clone)]
 pub(super) enum Type {
     Named([&'static str; 3]),
     Enum(Vec<Value>),
@@ -837,6 +852,56 @@ impl Type {
                             .map(Box::new)
                     })
                     .transpose()?;
+                // A dictionary layer constrains undeclared expression keys
+                // even when another layer names those keys explicitly.
+                if let Some(fallback) = extra.as_ref() {
+                    let candidates: &[&str] = match expression {
+                        Some(Expression::Binding) => &["@path"],
+                        Some(Expression::Call) => &["@call", "args", "catalogId"],
+                        Some(Expression::BindingOrCall) => &["@path", "@call", "args", "catalogId"],
+                        None => &[],
+                    };
+                    for wire in candidates {
+                        let name = sdk_key(wire);
+                        let mut pattern_types = Vec::new();
+                        for (pattern, constraint) in schema["patternProperties"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                        {
+                            if regex::Regex::new(pattern)
+                                .with_context(|| {
+                                    format!("unsupported expression key pattern {pattern:?}")
+                                })?
+                                .is_match(wire)
+                            {
+                                pattern_types.push(Self::analyze(
+                                    constraint,
+                                    &scope.child(Position::Property(wire)),
+                                )?);
+                            }
+                        }
+                        if schema["properties"].get(*wire).is_none() || !pattern_types.is_empty() {
+                            let constraint = if pattern_types.is_empty() {
+                                (**fallback).clone()
+                            } else {
+                                Type::Intersection(pattern_types)
+                            };
+                            if let Some(field) = fields.iter_mut().find(|f| f.name == name) {
+                                field.kind = Some(Type::Intersection(vec![
+                                    field.kind.take().unwrap_or(Type::UNKNOWN),
+                                    constraint,
+                                ]));
+                            } else {
+                                fields.push(Field {
+                                    name,
+                                    required: false,
+                                    kind: Some(constraint),
+                                });
+                            }
+                        }
+                    }
+                }
                 let record = Self::Object(fields, extra);
                 if explicit.is_some() {
                     return Ok(record);
@@ -887,7 +952,8 @@ impl Property {
             for (at, _) in site.match_indices('.') {
                 if let Some(&parent) = sites.get(&site[..at])
                     && parent != "literal"
-                    && !(matches!(parent, "expression" | "fields") && *role == "expression")
+                    && !(matches!(parent, "expression" | "fields")
+                        && matches!(*role, "expression" | "binding" | "nullable-binding"))
                 {
                     if parent == "children" {
                         // The template owns componentId and array entries. Other
