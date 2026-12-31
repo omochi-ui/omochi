@@ -23,6 +23,7 @@ import {
 } from '@omochi-ui/core/browser';
 
 import { limitDateTime } from './clock.js';
+import { validateExpansion } from './expansion.js';
 
 const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
@@ -548,8 +549,11 @@ function invalidatedBranches(
     prefix += '/' + key;
   }
   // Whole-array replacement and leaf updates have the same ambiguity.
-  for (const parent of collections)
-    if (covers(path, parent)) arrays.add(parent);
+  for (const collection of collections)
+    for (let parent = collection; covers(path, parent); parent = parentPath(parent)) {
+      arrays.add(parent);
+      if (parent === path) break;
+    }
   for (const parent of arrays) {
     for (const row of ambiguousRows(
       parent,
@@ -1212,11 +1216,19 @@ class SurfaceDrafts {
         if (!record) return false;
       }
     }
-    // Mounted templates describe the new projection as well. An unchanged
-    // path need not trigger another React insertion effect.
-    const retired = this.retiringTemplates(
-      ({ owners, mounts }) => mounts === 0 && owners.some(replacedOwner),
-    );
+    // The component graph updates before React commits its effects.
+    let visible: Set<string> | undefined;
+    const retired = this.retiringTemplates(({ id, owners, mounts }) => {
+      if (!owners.some(replacedOwner)) return false;
+      if (!this.surface) return mounts === 0;
+      if (!visible) {
+        visible = new Set();
+        validateExpansion(this.surface, [], undefined, undefined, undefined,
+          (template, chain) => visible!.add(JSON.stringify([template, chain])),
+        );
+      }
+      return !visible.has(JSON.stringify([id, owners]));
+    });
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
       return affected !== update && maps.has(affected) ? update : affected;

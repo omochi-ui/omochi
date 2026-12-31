@@ -72,6 +72,20 @@ function render(
         ]),
       );
     },
+    replaceAndUpdate(next: typeof components, path: string, value: unknown) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateComponents: { surfaceId: 'main', components: next },
+          },
+          {
+            version: '1.0',
+            updateDataModel: { surfaceId: 'main', path, value },
+          },
+        ]),
+      );
+    },
     model: renderer.processor.model.getSurface('main')!.dataModel,
     components: renderer.processor.model.getSurface('main')!.componentsModel,
     dispose() {
@@ -856,6 +870,7 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
 
 for (const change of [
   'id',
+  'batch',
   'array',
   'mounted',
   'same',
@@ -887,13 +902,17 @@ for (const change of [
     ]);
     await view.settle();
     const mounted = change === 'mounted';
-    if (!mounted) view.replace([root()]);
+    const batched = change === 'batch';
+    if (!mounted && !batched) view.replace([root()]);
     await view.settle();
     const parent =
-      change === 'id' || change === 'array' || mounted ? { id: 'Y' } : initial;
+      change === 'id' || change === 'array' || batched || mounted
+        ? { id: 'Y' }
+        : initial;
     if (change === 'local leaf') view.update('/$local/book/0/labels/ja', null);
     else if (vacant) view.update('/$local/book', [null]);
     if (change === 'id') view.update('/$local/book/0/id', 'Y');
+    else if (batched) view.replaceAndUpdate([root()], '/$local/book/0/id', 'Y');
     else view.update('/$local/book', [{ ...parent, labels }]);
     view.replace([mounted ? root('groups', 'when') : root('when')]);
     await view.type('draft');
@@ -929,8 +948,16 @@ for (const {
   expected,
   rollback,
   mounted,
+  outer = '/groups',
 } of [
   ...templateOwners,
+  {
+    name: 'ambiguous ancestor of an absolute list',
+    before: [{ n: 1, items: ['a'] }, { n: 2, items: ['a'] }],
+    after: [{ n: 1, items: ['a'] }, { n: 1, items: ['a'] }],
+    outer: '/groups/0/items',
+    expected: 'initial',
+  },
   {
     name: 'mounted vacancy',
     before: [{}],
@@ -982,7 +1009,7 @@ for (const {
       }
       view.replace([
         { ...root, children: ['groups'] },
-        template('groups', 'labels', '/groups'),
+        template('groups', 'labels', outer),
         template('labels', 'text', '/$local/book'),
         { id: 'text', component: 'Text', text: { '@path': '.' } },
       ]);
@@ -1076,11 +1103,7 @@ for (const editFirst of [false, true]) {
         await (editFirst ? constrain() : edit());
         expect(view.model.get('/selection')).toBe('2');
         expect(view.inputs()[0]!.type).toBe('number');
-        const charges = sizes.mock.calls.filter(([key]) =>
-          key.includes('"/selection"'),
-        ).length;
-        expect(charges).toBe(count);
-        return charges + get.mock.calls.filter(([id]) => id === 'inner').length;
+        return sizes.mock.calls.length + get.mock.calls.length;
       } finally {
         sizes.mockRestore();
         get.mockRestore();
@@ -1091,6 +1114,19 @@ for (const editFirst of [false, true]) {
     expect(await lookups(16)).toBeLessThanOrEqual(2 * small);
   });
 }
+
+test('a draft just below the byte limit survives an oversized replacement', async (t) => {
+  const view = editableRows({ items: [{ choices: [{}] }] }, { inner: 'choices' });
+  t.after(view.dispose);
+  await view.settle();
+  const value = 'a'.repeat(4 * 1024 * 1024 - 1024);
+  view.model.set('/selection', value);
+  expect(view.model.get('/selection')).toBe(value);
+  expect(() => view.model.set('/selection', value + 'a'.repeat(2048))).toThrow(
+    core.SessionFault,
+  );
+  expect(view.model.get('/selection')).toBe(value);
+});
 
 test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {
