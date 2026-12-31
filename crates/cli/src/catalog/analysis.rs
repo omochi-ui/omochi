@@ -624,12 +624,9 @@ impl Type {
     pub(super) fn analyze(schema: &Value, scope: &Constraints<'_>) -> Result<Self> {
         let normalized = normalize_conjunction(schema.clone(), None);
         let value = Self::parse(&normalized, scope)?;
-        // A partial layer may omit call or args. Apply the exclusion to the
-        // complete intersection for every expression role. Ignored conditionals
-        // can leave a single unmodified reference, which needs no intersection.
-        if matches!(&value, Self::Intersection(layers) if layers.len() > 1)
-            && scope.expression(OBJECT).is_some()
-        {
+        // Even a single surviving reference can admit both a binding and a
+        // call. Keep ordinary JSON objects (e.g. DynamicValue) unrestricted.
+        if !matches!(value, Self::ExpressionChoice { .. }) && scope.expression(OBJECT).is_some() {
             return Ok(Self::ExpressionChoice {
                 expressions: vec![value],
                 literals: vec![],

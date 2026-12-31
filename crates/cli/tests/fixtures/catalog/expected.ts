@@ -2,6 +2,15 @@
 // Source SHA-256: 5ab1559b0f3d4b9121c884694fb4a8feffc858339f79629a41d1193df4d04678
 import type { CatalogDefinition, Accessibility, CheckRule, DynamicString } from '@omochi-ui/sdk'
 
+type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
+type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
+  T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
+type ExpressionChoice<E, L = never> =
+  (E extends readonly unknown[] ? E : E extends object ?
+    ExcludeFields<E, ChoiceKeys<L>> &
+      ({ path?: never } | { call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
+  ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
+
 export interface BadgeProps {
   "accessibility"?: Accessibility
   "checks"?: CheckRule[]
@@ -13,7 +22,7 @@ export interface BadgeProps {
   "meta"?: { "count": number }
   "children"?: string[] | { componentId: string; path: string }
   "value"?: number | boolean
-  "dynamic"?: DynamicString
+  "dynamic"?: ExpressionChoice<DynamicString>
   "labels"?: string[]
 }
 
