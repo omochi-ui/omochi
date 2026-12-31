@@ -140,6 +140,15 @@
       "patches":[]
     },
     {
+      "source":"localOuterMap",
+      "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
+      "locals":{"groups":{"initial":[],"resetKey":0}},
+      "viaRoot":"firstRowName",
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
       "source":"sparseMapSelection", "loading":0,
       "before":{"profile":{"rows":[{"id":"A","fr":"a"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
       "error":"ambiguous intermediate array rows",
@@ -1761,6 +1770,7 @@
     },
     "localOuterMap": {
       "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"newGroup","component":"TextField","props":{"label":"Group","value":{"path":"/$local/groups/0/name"}}},
         {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/$local/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}
       ]}]},
       "afterRoot":"firstRowName"
