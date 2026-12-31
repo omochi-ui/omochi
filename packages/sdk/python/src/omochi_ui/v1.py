@@ -488,6 +488,7 @@ _Role = Literal[
     "number",
     "number_or_string",
     "array",
+    "url",
 ]
 
 
@@ -557,7 +558,8 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        (role == "number" and hint == "string")
+        (role == "url" and hint not in (None, "string"))
+        or (role == "number" and hint == "string")
         or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
         or role == "array"
@@ -581,6 +583,8 @@ def _validate_hints(
 
 
 def _argument_role(name: str, key: str) -> _Role:
+    if name == "openUrl" and key == "url":
+        return "url"
     if key == _boolean_argument(name):
         return "boolean"
     if name == "length" and key == "value":
