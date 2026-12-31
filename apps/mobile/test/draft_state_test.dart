@@ -66,6 +66,36 @@ void main() {
     expect(plan.data['memo'], 'pending');
   });
 
+  for (final local in [true, false]) {
+    test(
+      'child confirmation updates registered and rule owners (local: $local)',
+      () {
+        final confirmed = core.DataModel({
+          'groups': [null],
+        });
+        addTearDown(confirmed.dispose);
+        var state = DraftState(confirmed.get('/'));
+        if (local) {
+          final edit = state.edit(confirmed, '/groups/0/name', 'local', source);
+          confirmed.set('/', edit.data);
+          state = edit.state;
+        }
+        final plan = state.server(
+          confirmed,
+          {'path': '/groups/0/n', 'value': 1},
+          templateRows: ['/groups/0'],
+        );
+        expect(plan.invalidated.retiredRows!.contains('/groups/0'), !local);
+        expect(plan.invalidated.forMaps({}).contains('/groups/0'), !local);
+        if (local) {
+          expect(plan.data['groups'], [
+            {'name': 'local', 'n': 1},
+          ]);
+        }
+      },
+    );
+  }
+
   test('adding a map does not detach edits from a temporary ID', () {
     final live = core.DataModel({
       'labels': {'id': 'A', 'name': 'A', 'ja': 'a'},

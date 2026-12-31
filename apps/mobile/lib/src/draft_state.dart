@@ -233,15 +233,19 @@ DraftInvalidation _invalidated(
     }
     for (final record in _ancestors(row, const [])) {
       if (!overlappingDraftPaths(path, record)) break;
+      final childWrite =
+          record == row && record != path && _covers(record, path);
       final old = before.get(record);
       final next = after.get(record);
       final replaced = record == row
-          ? replacedRowValue(old, next)
+          ? replacedRowValue(old, next) &&
+                (!childWrite || replacedRowValue(live.get(record), next))
           : (old is List) != (next is List);
       if (replaced ||
           isRecordPath(record, const [], collections) &&
               recordId(before.get('$record/id')) !=
                   recordId(after.get('$record/id'))) {
+        if (replaced && childWrite) invalidated.add(record);
         retired.add(record);
         break;
       }
