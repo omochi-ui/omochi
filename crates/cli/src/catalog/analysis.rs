@@ -69,8 +69,7 @@ impl WireType {
                     Record(&[("userMessage", Dynamic(STRING)), ("context", Fields)]),
                 ),
             ]),
-            // A check condition accepts a binding or call, with no literal alternative.
-            "CheckRule" => Record(&[("condition", Dynamic(0))]),
+            "CheckRule" => Record(&[("condition", Dynamic(BOOLEAN))]),
             "AccessibilityAttributes" => Record(&[
                 ("label", Dynamic(STRING)),
                 ("description", Dynamic(STRING)),
@@ -121,7 +120,17 @@ impl WireType {
                     if matches!(member, Self::Record(_)) {
                         add_site(out, field.clone(), "literal")?;
                     }
-                    member.sites(&field, out)?;
+                    let role = match member {
+                        Self::Binding => Some("binding"),
+                        Self::Call => Some("call"),
+                        Self::Dynamic(_) => Some("expression-value"),
+                        _ => None,
+                    };
+                    if let Some(role) = role {
+                        add_site(out, field, role)?;
+                    } else {
+                        member.sites(&field, out)?;
+                    }
                 }
                 return Ok(());
             }
@@ -202,7 +211,7 @@ pub(super) enum Position<'a> {
 }
 
 pub(super) struct Constraints<'a> {
-    inherited: Option<WireType>,
+    pub(super) inherited: Option<WireType>,
     layers: Vec<&'a Value>,
     alternatives: Vec<(&'static str, Rc<[Branch<'a>]>)>,
     nullable: bool,
@@ -307,22 +316,11 @@ impl<'a> Constraints<'a> {
 
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
         let layers = self.conversions(path, Vec::new(), ALL)?;
-        layer_sites(&layers, path, out, self.kinds())?;
-        if out.get(path) == Some(&"expression")
-            && let Some(expression) = self.expression(OBJECT)
+        layer_sites(&layers, path, out, self.kinds(), self.inherited)?;
+        if out.get(path).is_some_and(|role| is_expression_site(role))
+            && let Some(role) = self.expression_site()
         {
-            out.insert(
-                path.to_owned(),
-                expression_site(
-                    match expression {
-                        Expression::Binding => 1,
-                        Expression::Call => 2,
-                        Expression::BindingOrCall => 3,
-                    },
-                    self.kinds() & !OBJECT != 0,
-                    self.nullable,
-                ),
-            );
+            out.insert(path.to_owned(), role);
         }
         // Structurally equivalent alternatives may use different validators
         // for the same child. Keep the union of those admissible forms.
@@ -356,6 +354,29 @@ impl<'a> Constraints<'a> {
                 }
             }
         }
+        // A sibling conjunct can narrow a field shared by alternatives.
+        // Recover its role from the original projection after joining them.
+        if !self.alternatives.is_empty() {
+            for key in layers
+                .iter()
+                .flat_map(|layer| {
+                    layer["properties"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(Map::keys)
+                })
+                .collect::<BTreeSet<_>>()
+            {
+                let name = self.sdk_property(key)?;
+                let field = format!("{path}.{}", site_segment(&name));
+                if let Some(current) = out.get_mut(&field)
+                    && is_expression_site(current)
+                    && let Some(role) = self.child(Position::Property(key)).expression_site()
+                {
+                    *current = role;
+                }
+            }
+        }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
         if out.get(&component) != Some(&"child")
@@ -381,6 +402,19 @@ impl<'a> Constraints<'a> {
         out.remove(&item);
         out.remove(&component);
         Ok(())
+    }
+
+    fn expression_site(&self) -> Option<&'static str> {
+        let shape = match self.expression(OBJECT)? {
+            Expression::Binding => 1,
+            Expression::Call => 2,
+            Expression::BindingOrCall => 3,
+        };
+        Some(expression_site(
+            shape,
+            self.kinds() & !OBJECT != 0,
+            self.nullable,
+        ))
     }
 
     pub(super) fn kinds(&self) -> Kinds {
@@ -568,7 +602,7 @@ impl<'a> Constraints<'a> {
             .to_owned())
     }
 
-    fn child(&self, position: Position<'_>) -> Self {
+    pub(super) fn child(&self, position: Position<'_>) -> Self {
         let mut child = Self::new(&child_constraints(&self.layers, position));
         // The call's args is a field map. A closed binding has no args.
         // Object discriminators never narrow the role of array elements.
