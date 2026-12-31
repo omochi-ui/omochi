@@ -76,7 +76,38 @@ String? _editorPath(String type, String base, Map props) =>
     ? _target(props['value'], base)
     : null;
 
+typedef _Rule = ({String type, Map properties});
+
 class _Bindings {
+  // Share a single unresolved declaration across the editor's row bindings.
+  final rules = <String, _Rule>{};
+  void bind(String path, _Editor editor, String type, Map props) {
+    (editors[path] ??= {}).add(editor);
+    rules.putIfAbsent(
+      editor.component,
+      () => (
+        type: type,
+        properties: {
+          for (final key in [
+            'variant',
+            'min',
+            'max',
+            'enableDate',
+            'enableTime',
+          ])
+            if (props.containsKey(key)) key: props[key],
+          if (props.containsKey('options'))
+            'options': props['options'] is List
+                ? [
+                    for (final value in choiceValues(props['options']))
+                      {'value': value},
+                  ]
+                : props['options'],
+        },
+      ),
+    );
+  }
+
   final editors = <String, Set<_Editor>>{};
   final templates = <TemplateScope>{};
   final _identities = <_Editor, DraftOwnership>{};
@@ -163,18 +194,35 @@ class _Bindings {
             continue;
           }
           final field = surface.componentsModel.get(editor.component);
-          if (field != null &&
-              live(editor.base, reset) &&
-              retained(editor.scope, ruleReset: reset) &&
-              _editorPath(field.type, editor.base, field.properties) ==
-                  entry.key) {
-            (editors[entry.key] ??= {}).add(editor);
-            if (ownership != null) _identities[editor] = ownership;
+          if (field == null ||
+              !live(editor.base, reset) ||
+              !retained(editor.scope, ruleReset: reset)) {
+            continue;
           }
+          if (field.properties.containsKey('value')) {
+            if (_editorPath(field.type, editor.base, field.properties) !=
+                entry.key) {
+              continue;
+            }
+            bind(entry.key, editor, field.type, field.properties);
+          } else {
+            // A confirmation label has no binding. Keep the last rule until
+            // the field is rebound or its pending edit is replaced.
+            rules[editor.component] = previous.rules[editor.component]!;
+            (editors[entry.key] ??= {}).add(editor);
+          }
+          if (ownership != null) _identities[editor] = ownership;
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
       templates.addAll(previous.templates.where(retained));
+    }
+    // Restored edits can be the only surviving source of a hidden map.
+    // Include them before deriving the ownership of new edits and rules.
+    if (state != null) {
+      for (final change in state.changes.values) {
+        collections.addAll(change.maps);
+      }
     }
     for (final scope in templates) {
       collections.add(scope.collection);
@@ -325,11 +373,12 @@ class FormDrafts {
     ) {
       final target = _editorPath(type, base, props);
       if (target != null) {
-        (bindings.editors[target] ??= {}).add((
-          component: id,
-          base: base,
-          scope: scope,
-        ));
+        bindings.bind(
+          target,
+          (component: id, base: base, scope: scope),
+          type,
+          props,
+        );
       }
     }
 
@@ -696,8 +745,7 @@ class FormDrafts {
       final value = model.get(target);
       if (value == null) continue;
       for (final editor in entry.value) {
-        final component = surface.componentsModel.get(editor.component);
-        if (component == null) continue;
+        final component = bindings.rules[editor.component]!;
         if (!_validEditor(surface, model, component, editor.base, value)) {
           return false;
         }
@@ -709,7 +757,7 @@ class FormDrafts {
   bool _validEditor(
     core.SurfaceModel surface,
     core.DataModel model,
-    core.ComponentModel component,
+    _Rule component,
     String base,
     Object? value,
   ) {
