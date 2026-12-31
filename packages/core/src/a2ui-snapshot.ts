@@ -353,7 +353,7 @@ function canMerge(
           )
             return false;
         }
-      if (validation && basic) {
+      if (basic) {
         for (const operand of booleanOperands(value['@call'], value.args))
           checks.add(operand);
       }
@@ -845,6 +845,29 @@ const numberValue = (v: unknown, name?: string, key = 'value') =>
 const booleanValue = (v: unknown) =>
   typeof v === 'boolean' || basicExpression(v, 'boolean');
 
+// Match the Basic Catalog's full URI format (ajv-formats), using ASCII syntax.
+const uriLiteral = new RegExp(
+  [
+    '^',
+    String.raw`(?:[a-z][a-z0-9+\-.]*:)(?:/?/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|`,
+    String.raw`::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|`,
+    String.raw`(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|`,
+    String.raw`(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|`,
+    String.raw`(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|`,
+    String.raw`(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|`,
+    String.raw`[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))|`,
+    String.raw`(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|`,
+    String.raw`[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|`,
+    String.raw`2[0-4][0-9]|[01]?[0-9][0-9]?)|(?:[a-z0-9\-._~!$&'()*+,;=]|`,
+    String.raw`%[0-9a-f]{2})*)(?::[0-9]*)?(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|`,
+    String.raw`%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|`,
+    String.raw`%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|`,
+    String.raw`%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?`,
+    String.raw`(?![\s\S])`,
+  ].join(''),
+  'i',
+);
+
 function validBasicArguments(name: string, args: Record<string, unknown>) {
   const v = args.value;
   const only = (...keys: string[]) =>
@@ -912,7 +935,7 @@ function validBasicArguments(name: string, args: Record<string, unknown>) {
       return (
         only('url') &&
         (typeof args.url === 'string'
-          ? /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9._~:\/?\[\]@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*(?:#(?:[A-Za-z0-9._~:\/?@!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*)?(?![\s\S])/u.test(args.url)
+          ? uriLiteral.test(args.url)
           : basicExpression(args.url, 'string'))
       );
     case 'omochiMergeObjects':

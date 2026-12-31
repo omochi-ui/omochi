@@ -591,6 +591,7 @@
       }
     },
     "invalidProps": [
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"valid":true}],"extra":{"call":"launch","args":{},"returnType":"void"}}}}]},
       {"label":{"call":"@index","args":{"offset":"oops"}}},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"call":"validate","args":{},"returnType":"validationResult"},{"valid":true}]}}}]},

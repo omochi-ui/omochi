@@ -220,6 +220,9 @@
     }
   },
   "invalidComponents": [
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"https://[broken/"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"x:a[b]"}}}},
+    {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@call":"not","args":{"value":{"@call":"omochiMergeObjects","args":{"objects":[{"valid":{"@path":"/p"}}]}}}}}}}}}},
     {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}}}}},
     {"id":"root","component":"Button","child":"item","action":{"functionCall":{"@call":"openUrl","args":{"url":"abc"}}}},
     {"id":"root","component":"Button","child":"item","action":{"event":{"name":"summary","userMessage":{"@call":"pluralize","args":{"value":{"@path":"/p"},"other":{"@path":"/p/name"}}}}}},

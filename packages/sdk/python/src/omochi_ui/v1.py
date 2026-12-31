@@ -982,7 +982,7 @@ def _invalid_merge(
                         and not bindings.require(_merge_path(path, at_root), allowed)
                     ):
                         return True
-            if validation and basic:
+            if basic:
                 checks.update(map(id, _boolean_operands(item.get("@call"), args)))
             if name == "omochiMergeObjects":
                 nested.append((args, id(item) in checks))
