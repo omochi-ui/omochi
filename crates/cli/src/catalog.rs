@@ -1107,9 +1107,12 @@ fn expression_site(shape: u8, literal: bool, nullable: bool) -> &'static str {
 
 fn add_site(out: &mut Sites, path: String, role: &'static str) -> Result<()> {
     let previous = out.entry(path.clone()).or_insert(role);
-    if *previous == "literal" {
+    if *previous == "literal" || (*previous == "expression" && is_expression_site(role)) {
         *previous = role;
-    } else if role != "literal" && *previous != role {
+    } else if role != "literal"
+        && !(role == "expression" && is_expression_site(previous))
+        && *previous != role
+    {
         bail!("{path}: conflicting wire roles {previous} and {role}");
     }
     Ok(())
@@ -1333,7 +1336,9 @@ fn layer_sites(
     if !extras.is_empty() {
         let wildcard = format!("{path}.~3");
         add_site(out, wildcard.clone(), "literal")?;
-        path_sites(&extras, &wildcard, out)?;
+        scope
+            .child(analysis::Position::Extra(&Value::Null))
+            .sites(&wildcard, out)?;
     }
     for key in properties {
         let name = if key.starts_with('@') {
@@ -1999,6 +2004,19 @@ mod tests {
             let mut sites = Sites::new();
             wire_sites(&json!({"allOf":[{"anyOf":pair},bound]}), "name", &mut sites).unwrap();
             assert_eq!(sites["name.value"], "binding");
+            let nested = |schema: &Value| {
+                json!({"type":"object","required":["info"],
+                "properties":{"info":schema},"additionalProperties":false})
+            };
+            let nested_pair: Vec<_> = pair.as_array().unwrap().iter().map(nested).collect();
+            let mut sites = Sites::new();
+            wire_sites(
+                &json!({"allOf":[{"anyOf":nested_pair},nested(&bound)]}),
+                "name",
+                &mut sites,
+            )
+            .unwrap();
+            assert_eq!(sites["name.info.value"], "binding");
         }
 
         let aliases = json!({"type":"object","required":["@@x"],"properties":{"@@x":{"type":"string"}},
@@ -2010,6 +2028,10 @@ mod tests {
                 "name.info",
             ),
             (json!({"type":"array","items":aliases}), "name.*"),
+            (
+                json!({"type":"object","additionalProperties":aliases}),
+                "name.~3",
+            ),
         ] {
             let mut sites = Sites::new();
             wire_sites(
@@ -2026,6 +2048,25 @@ mod tests {
         assert_eq!(sites["action.functionCall"], "call");
         wire_sites(&common_ref("CheckRule"), "rule", &mut sites).unwrap();
         assert_eq!(sites["rule.condition"], "expression-value");
+        let mut sites = Sites::new();
+        wire_sites(
+            &json!({"allOf":[common_ref("Action"),{"properties":{
+                "functionCall":common_ref("FunctionCall")
+            }}]}),
+            "action",
+            &mut sites,
+        )
+        .unwrap();
+        assert_eq!(sites["action.functionCall"], "call");
+        wire_sites(
+            &json!({"allOf":[common_ref("CheckRule"),{"properties":{
+                "condition":common_ref("DataBinding")
+            }}]}),
+            "rule",
+            &mut sites,
+        )
+        .unwrap();
+        assert_eq!(sites["rule.condition"], "binding");
     }
 
     #[test]

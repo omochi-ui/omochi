@@ -354,28 +354,8 @@ impl<'a> Constraints<'a> {
                 }
             }
         }
-        // A sibling conjunct can narrow a field shared by alternatives.
-        // Recover its role from the original projection after joining them.
         if !self.alternatives.is_empty() {
-            for key in layers
-                .iter()
-                .flat_map(|layer| {
-                    layer["properties"]
-                        .as_object()
-                        .into_iter()
-                        .flat_map(Map::keys)
-                })
-                .collect::<BTreeSet<_>>()
-            {
-                let name = self.sdk_property(key)?;
-                let field = format!("{path}.{}", site_segment(&name));
-                if let Some(current) = out.get_mut(&field)
-                    && is_expression_site(current)
-                    && let Some(role) = self.child(Position::Property(key)).expression_site()
-                {
-                    *current = role;
-                }
-            }
+            self.narrow_sites(path, out)?;
         }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
@@ -401,6 +381,62 @@ impl<'a> Constraints<'a> {
         add_site(out, path.to_owned(), "children")?;
         out.remove(&item);
         out.remove(&component);
+        Ok(())
+    }
+
+    fn property_names<'b>(&'b self, names: &mut BTreeSet<&'b str>) {
+        for layer in &self.layers {
+            if let Some(fields) = layer["properties"].as_object() {
+                names.extend(fields.keys().map(String::as_str));
+            }
+        }
+        for (_, alternatives) in &self.alternatives {
+            for (_, branch) in alternatives.iter() {
+                branch.property_names(names);
+            }
+        }
+    }
+
+    // Joining alternatives retains their conversions. Revisit each nested
+    // site with all its projected constraints to keep conjunctive narrowing.
+    fn narrow_sites(&self, path: &str, out: &mut Sites) -> Result<()> {
+        if let Some(role) = out.get_mut(path)
+            && is_expression_site(role)
+            && let Some(narrowed) = self.expression_site()
+        {
+            *role = narrowed;
+        }
+        let prefix = format!("{path}.");
+        let has_site = |sites: &Sites, path: &str| {
+            let descendants = format!("{path}.");
+            sites.contains_key(path)
+                || sites
+                    .range(descendants.clone()..)
+                    .next()
+                    .is_some_and(|(name, _)| name.starts_with(&descendants))
+        };
+        if !out
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(name, _)| name.starts_with(&prefix))
+        {
+            return Ok(());
+        }
+        let mut names = BTreeSet::new();
+        self.property_names(&mut names);
+        for name in names {
+            let field = format!("{prefix}{}", site_segment(&self.sdk_property(name)?));
+            if has_site(out, &field) {
+                self.child(Position::Property(name))
+                    .narrow_sites(&field, out)?;
+            }
+        }
+        for (suffix, position) in [("*", Position::Item), ("~3", Position::Extra(&Value::Null))] {
+            let field = format!("{prefix}{suffix}");
+            if has_site(out, &field) {
+                self.child(position).narrow_sites(&field, out)?;
+            }
+        }
         Ok(())
     }
 
