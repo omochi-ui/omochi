@@ -82,25 +82,23 @@ struct InputHistory {
 impl InputHistory {
     // Parent replacement can preserve rows. A row absent on both sides
     // may exist only in the client's projection.
-    fn retain_templates(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
+    fn retain_templates(
+        &mut self,
+        before: &Value,
+        after: &Value,
+        before_patch: bool,
+    ) -> BTreeSet<String> {
         let mut removed = BTreeSet::new();
-        let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
-        collections.extend(
-            self.map_bindings
-                .iter()
-                .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
-        );
-        let ambiguous: BTreeSet<_> = collections
-            .iter()
-            .flat_map(|parent| {
-                crate::data_path::ambiguous_rows(
-                    parent,
-                    before.pointer(parent),
-                    after.pointer(parent),
-                    |path| collections.contains(path),
-                )
-            })
-            .collect();
+        let mapped_paths = |bindings: &BTreeSet<Vec<MapBinding>>| {
+            let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
+            collections.extend(
+                bindings
+                    .iter()
+                    .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
+            );
+            collections
+        };
+        let before_maps = mapped_paths(&self.map_bindings);
         self.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
                 if base.is_empty() {
@@ -113,20 +111,51 @@ impl InputHistory {
                 }
                 for key in prefixes(base) {
                     let (old, new) = (before.pointer(key), after.pointer(key));
-                    if ambiguous.contains(key)
-                        || old.is_some_and(|value| {
-                            value.is_array() != new.is_some_and(Value::is_array)
-                        })
+                    if old.is_some_and(|value| value.is_array() != new.is_some_and(Value::is_array))
                     {
                         removed.extend(prefixes(key).map(str::to_owned));
                         return false;
                     }
-                    if !same_identity(&collections, key, old, new) {
+                    if !same_identity(&before_maps, key, old, new) {
                         removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
                         return false;
                     }
                 }
                 true
+            })
+        });
+        // Pruned registrations no longer make identified rows anonymous.
+        let collections = if before_patch {
+            before_maps
+        } else {
+            mapped_paths(&self.map_bindings)
+        };
+        let mut parents: BTreeSet<_> = collections.iter().map(String::as_str).collect();
+        for chain in &self.map_bindings {
+            for (_, base, _) in chain {
+                if let Some((parent, _)) = base.rsplit_once('/') {
+                    parents.extend(prefixes(parent));
+                }
+            }
+        }
+        let ambiguous: BTreeSet<_> = parents
+            .into_iter()
+            .flat_map(|parent| {
+                crate::data_path::ambiguous_rows(
+                    parent,
+                    before.pointer(parent),
+                    after.pointer(parent),
+                    |path| collections.contains(path),
+                )
+            })
+            .collect();
+        self.map_bindings.retain(|chain| {
+            chain.iter().all(|(_, base, _)| {
+                let Some(path) = prefixes(base).find(|path| ambiguous.contains(*path)) else {
+                    return true;
+                };
+                removed.extend(prefixes(path).map(str::to_owned));
+                false
             })
         });
         removed
@@ -209,6 +238,7 @@ struct InputProtection {
     removed: BTreeSet<String>,
     retiring: BTreeSet<String>,
     prerequisites: Option<BTreeSet<String>>,
+    registered: BTreeSet<Vec<MapBinding>>,
 }
 
 #[derive(Clone)]
@@ -344,9 +374,11 @@ impl Reconciler {
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
-                if let Some(old) =
-                    before.filter(|old| after.is_some_and(|next| old.reset_key == next.reset_key))
-                {
+                if let Some(old) = before.filter(|old| {
+                    after.is_some_and(|next| {
+                        optional_equal(old.reset_key.as_ref(), next.reset_key.as_ref())
+                    })
+                }) {
                     // Only a delivered initializer supplies local rows.
                     declaration.locals.insert(key, old.clone());
                     continue;
@@ -365,6 +397,40 @@ impl Reconciler {
                 &declaration.locals,
             )?;
             let changes = plan_changes(before, &after, &mut protection)?;
+            if !protection.inputs.map_bindings.is_empty()
+                && protection
+                    .registered
+                    .iter()
+                    .flatten()
+                    .any(|(_, base, _)| !base.is_empty())
+            {
+                // Collisions use the map roles active before each wire patch.
+                let mut replay = InputHistory {
+                    map_bindings: std::mem::take(&mut protection.registered),
+                    ..Default::default()
+                };
+                let mut applied = std::borrow::Cow::Borrowed(before);
+                for change in &changes {
+                    if replay.map_bindings.is_empty() {
+                        break;
+                    }
+                    let mut remaining = crate::snapshot::MAX_GAPS;
+                    let candidate = crate::snapshot::update_at_pointer(
+                        Some(std::borrow::Cow::Borrowed(&applied)),
+                        &change.path,
+                        change.value.clone(),
+                        true,
+                        &mut remaining,
+                    )?
+                    .expect("a model root cannot be deleted");
+                    replay.retain_templates(&applied, &candidate, true);
+                    applied = std::borrow::Cow::Owned(candidate);
+                }
+                protection
+                    .inputs
+                    .map_bindings
+                    .retain(|chain| replay.map_bindings.contains(chain));
+            }
             finish_inputs(&mut protection.inputs, &changes, before)?;
             for change in changes {
                 if protection.parents.contains(&change.path) {
@@ -438,10 +504,12 @@ impl Reconciler {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
-                inputs.retain_templates(&surface.data, &data);
+                inputs.retain_templates(&surface.data, &data, false);
                 let collections = &inputs.collections;
+                let unambiguous = collision_matcher(&surface.data, &data);
                 let same = |path: &str, maps: &[usize]| {
-                    same_record_with_maps(collections, path, &surface.data, &data, maps)
+                    unambiguous(collections, path)
+                        && same_record_with_maps(collections, path, &surface.data, &data, maps)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
                 inputs
@@ -672,6 +740,32 @@ fn sparse_positions<'a>(
     (end >= start).then_some((parent, start, end, len))
 }
 
+fn collision_matcher<'a>(
+    before: &'a Value,
+    after: &'a Value,
+) -> impl Fn(&BTreeSet<String>, &str) -> bool + 'a {
+    let collisions = std::cell::RefCell::new(BTreeMap::new());
+    move |collections, row| {
+        let mut collisions = collisions.borrow_mut();
+        prefixes(row).all(|path| {
+            let Some((parent, _)) = array_row(path) else {
+                return true;
+            };
+            !collisions
+                .entry(parent.to_owned())
+                .or_insert_with(|| {
+                    crate::data_path::ambiguous_rows(
+                        parent,
+                        before.pointer(parent),
+                        after.pointer(parent),
+                        |path| collections.contains(path),
+                    )
+                })
+                .contains(path)
+        })
+    }
+}
+
 // One projection shares the sorted prefix of surviving positions across
 // endpoints of the same collection and map layout.
 fn owner_matcher<'a>(
@@ -679,6 +773,7 @@ fn owner_matcher<'a>(
     after: &'a Value,
 ) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
+    let unambiguous = collision_matcher(before, after);
     move |collections, chain, depths, mut confirmed| {
         // A changed scalar replaces an owner, but not a field of the same row.
         // Pre-existing gaps can still contain local edits.
@@ -686,6 +781,7 @@ fn owner_matcher<'a>(
             let prior = before.pointer(row);
             (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
                 && same_record_with_maps(collections, row, before, after, maps)
+                && unambiguous(collections, row)
         };
         if confirmed.is_none()
             && chain
@@ -840,17 +936,29 @@ fn protect_inputs(
     // maps belong in the history for future identity checks.
     let retiring: BTreeSet<_> = inputs.map_bindings.iter().map(collection_of).collect();
     let mut protection = InputProtection {
-        removed: inputs.retain_templates(before, after),
+        registered: inputs.map_bindings.clone(),
+        removed: inputs.retain_templates(before, after, false),
         collections: inputs.map_bindings.iter().map(collection_of).collect(),
         ..Default::default()
     };
     // Local writes follow server data and only affect the next screen.
     if !resets.is_empty() {
+        let initial_data = |locals: &BTreeMap<String, LocalDeclaration>| {
+            serde_json::json!({
+                "$local": locals.iter().map(|(key, local)|
+                    (key.clone(), local.initial.clone())).collect::<JsonObject>()
+            })
+        };
         inputs.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
                 !submits_path(resets, base) || local_value(locals, base).is_some()
             })
         });
+        inputs.retain_templates(
+            &initial_data(&previous.locals),
+            &initial_data(locals),
+            false,
+        );
     }
     inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);
@@ -1652,6 +1760,24 @@ fn plan_changes(
     protection
         .collections
         .extend(protection.retiring.iter().cloned());
+    if !protection.retiring.is_empty() {
+        // Publish releases before changes interpreted under the new map roles.
+        let released = release_stage(before, after, &protection.removed, "");
+        let attempt = (|| {
+            let mut changes = data_diff(Some(before), &released, "", protection)?;
+            protection
+                .collections
+                .retain(|key| !protection.retiring.contains(key));
+            changes.extend(data_diff(Some(&released), after, "", protection)?);
+            Ok(changes)
+        })();
+        if attempt.is_ok() {
+            return attempt;
+        }
+        protection
+            .collections
+            .extend(protection.retiring.iter().cloned());
+    }
     let result = data_diff(Some(before), after, "", protection);
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)

@@ -9,7 +9,7 @@ from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import AMBIGUOUS_ROWS, ambiguous_rows, order_rows, row_id
-from .snapshot import _clone
+from .snapshot import _clone, _update_at_pointer
 from .v1 import IndexScope, _is_array_index
 from .wire import (
     PROTOCOL_VERSION,
@@ -199,24 +199,17 @@ class _InputHistory:
         self,
         before: dict[str, Any],
         after: dict[str, Any],
+        *,
+        before_patch: bool = False,
     ) -> set[str]:
         # Parent replacement can preserve rows. A row absent on both sides
         # may exist only in the client's projection.
         removed: set[str] = set()
 
-        collections = {
-            "/inputs",
-            "/$local",
-            *(chain[-1][2] for chain in self.map_bindings),
-        }
+        def mapped_paths() -> set[str]:
+            return {"/inputs", "/$local", *(chain[-1][2] for chain in self.map_bindings)}
 
-        ambiguous = set()
-        for parent in collections:
-            ambiguous.update(
-                ambiguous_rows(
-                    parent, _lookup(before, parent), _lookup(after, parent), collections
-                )
-            )
+        collections = mapped_paths()
 
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
@@ -225,15 +218,10 @@ class _InputHistory:
                 return False
             for path in sorted(_prefixes(base), key=len):
                 old, new = _lookup(before, path), _lookup(after, path)
-                if path in ambiguous or (
-                    old is not ...
-                    and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple))
-                ):
+                if old is not ... and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple)):
                     removed.update(_prefixes(path))
                     return False
-                if path not in collections and not _json_equal(
-                    row_id(old), row_id(new)
-                ):
+                if path not in collections and not _json_equal(row_id(old), row_id(new)):
                     removed.update(_prefixes(path + "/id"))
                     return False
             return True
@@ -242,6 +230,36 @@ class _InputHistory:
             chain
             for chain in self.map_bindings
             if all(not base or live(base) for _, base, _ in chain)
+        }
+        # Check collisions after dropping registrations whose parents were
+        # replaced. Their old maps no longer make an identified row anonymous.
+        if not before_patch:
+            collections = mapped_paths()
+        parents = collections | {
+            parent
+            for chain in self.map_bindings
+            for _, base, _ in chain
+            for parent in _ancestors(base)
+        }
+        ambiguous = {
+            row
+            for parent in parents
+            for row in ambiguous_rows(
+                parent, _lookup(before, parent), _lookup(after, parent), collections
+            )
+        }
+
+        def unambiguous(base: str) -> bool:
+            for path in sorted(_prefixes(base), key=len):
+                if path in ambiguous:
+                    removed.update(_prefixes(path))
+                    return False
+            return True
+
+        self.map_bindings = {
+            chain
+            for chain in self.map_bindings
+            if all(not base or unambiguous(base) for _, base, _ in chain)
         }
         return removed
 
@@ -283,6 +301,7 @@ class _InputProtection:
 
     retiring: set[str] = field(default_factory=set)
     prerequisites: set[str] | None = None
+    registered: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -556,18 +575,36 @@ def _sparse_positions(
 
 def _owner_matcher(
     inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
-) -> Callable[[_Chain, _Depths, set[_Chain] | None], bool]:
+) -> tuple[
+    Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
+]:
     # Each render or sync has its own projection. Endpoints in the same
     # collection share a sorted prefix of surviving sparse positions.
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
+    collisions: dict[str, set[str]] = {}
+
+    def unambiguous(row: str) -> bool:
+        for path in _prefixes(row):
+            if position := _array_row(path):
+                parent, _ = position
+                if parent not in collisions:
+                    collisions[parent] = ambiguous_rows(
+                        parent, _lookup(before, parent), _lookup(after, parent),
+                        inputs.collections,
+                    )
+                if path in collisions[parent]:
+                    return False
+        return True
 
     # A changed scalar replaces an owner, but not a field of the same row.
     # Pre-existing gaps can still contain local edits.
     def same_owner(row: str, maps: tuple[int, ...]) -> bool:
         old = _lookup(before, row)
         return (
-            old in (..., None) or not _replaced_row_value(old, _lookup(after, row))
-        ) and inputs.same_record(row, before, after, maps)
+            (old in (..., None) or not _replaced_row_value(old, _lookup(after, row)))
+            and inputs.same_record(row, before, after, maps)
+            and unambiguous(row)
+        )
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
@@ -625,7 +662,7 @@ def _owner_matcher(
             confirmed.update(prefixes)
         return True
 
-    return same_owners
+    return same_owners, unambiguous
 
 
 def _protect_inputs(
@@ -678,11 +715,13 @@ def _protect_inputs(
         inputs,
     )
     # Keep live registrations separate from maps belonging to prior edits.
-    retiring = set(map(collection_of, inputs.map_bindings))
+    registered = inputs.map_bindings.copy()
+    retiring = set(map(collection_of, registered))
     removed = inputs.retain_templates(previous.data, data)
     protection = _InputProtection(
         inputs=inputs,
         removed=removed,
+        registered=registered,
         collections=set(map(collection_of, inputs.map_bindings)),
     )
     # Local updates follow server data and only affect the next screen.
@@ -696,6 +735,10 @@ def _protect_inputs(
                 for _, base, _ in chain
             )
         }
+        inputs.retain_templates(
+            {"$local": {key: local["initial"] for key, local in previous.locals.items()}},
+            {"$local": {key: local["initial"] for key, local in locals_.items()}},
+        )
     # Capture only this screen's roles, after visiting all sibling templates.
     for binding, occurrences in inputs.owners.items():
         inputs.owners[binding] = {
@@ -802,7 +845,7 @@ def _protect_inputs(
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
 
-    same_owners = _owner_matcher(inputs, previous.data, data)
+    same_owners, _ = _owner_matcher(inputs, previous.data, data)
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -1061,6 +1104,14 @@ def _plan_changes(
         protection.inputs,
         protection.collections | protection.retiring,
     )
+    # Publish releases before changes interpreted under the new map roles.
+    released = _release_stage(before, after, protection.removed)
+    try:
+        return _data_diff(before, released, active) + _data_diff(
+            released, after, protection
+        )
+    except DeclarationError:
+        pass
     try:
         return _data_diff(before, after, active)
     except DeclarationError as error:
@@ -1220,6 +1271,19 @@ class Reconciler:
             )
             protected = protection.parents
             changes = _plan_changes(previous.data, data, protection)
+            if protection.inputs.map_bindings and any(
+                base for chain in protection.registered for _, base, _ in chain
+            ):
+                # Collisions use the map roles active before each wire patch.
+                replay = _InputHistory(map_bindings=protection.registered)
+                applied = previous.data
+                for path, present, value in changes:
+                    if not replay.map_bindings:
+                        break
+                    candidate = _update_at_pointer(applied, path, present, value, True)
+                    replay.retain_templates(applied, candidate, before_patch=True)
+                    applied = candidate
+                protection.inputs.map_bindings.intersection_update(replay.map_bindings)
             _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
@@ -1270,13 +1334,16 @@ class Reconciler:
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
 
+                same_owners, unambiguous = _owner_matcher(history, surface.data, data)
+
                 def unchanged(path: str, maps: tuple[int, ...] | None = None) -> bool:
-                    return history.same_record(
-                        path, surface.data, data, maps
-                    ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                    return (
+                        unambiguous(path)
+                        and history.same_record(path, surface.data, data, maps)
+                        and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                    )
 
                 history.rows = {p for p in history.rows if unchanged(p)}
-                same_owners = _owner_matcher(history, surface.data, data)
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
                 selected: dict[

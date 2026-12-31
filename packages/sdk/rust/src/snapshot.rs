@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{Error, Result};
 
-const MAX_GAPS: usize = 100_000;
+pub(crate) const MAX_GAPS: usize = 100_000;
 
 pub const BASIC_V1: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 
@@ -158,7 +158,7 @@ fn assign(
     Ok(())
 }
 
-fn update_at_pointer(
+pub(crate) fn update_at_pointer(
     root: Option<Cow<'_, Value>>,
     path: &str,
     value: Option<Value>,
@@ -377,14 +377,30 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                     .all(|k| args.get(*k).is_none_or(string_value))
         }
         "openUrl" => {
-            // Match Web Core's trim and whitespace test (ECMAScript WhiteSpace).
-            let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+            // Match the Basic Catalog's full URI format (ajv-formats), using ASCII syntax.
+            static URI: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                regex::Regex::new(concat!(
+                    r"\A(?i-u:",
+                    r"(?:[a-z][a-z0-9+\-.]*:)(?:/?/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|",
+                    r"::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|",
+                    r"(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|",
+                    r"(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|",
+                    r"(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|",
+                    r"(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|",
+                    r"[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))|",
+                    r"(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|",
+                    r"[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|",
+                    r"2[0-4][0-9]|[01]?[0-9][0-9]?)|(?:[a-z0-9\-._~!$&'()*+,;=]|",
+                    r"%[0-9a-f]{2})*)(?::[0-9]*)?(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|",
+                    r"%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|",
+                    r"%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|",
+                    r"%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?",
+                    r")\z",
+                )).expect("valid URI pattern")
+            });
             only(&["url"])
                 && (basic_expression(&args["url"], "string")
-                    || args["url"].as_str().is_some_and(|s| {
-                        let url = s.trim_matches(space);
-                        !url.is_empty() && !url.contains(space)
-                    }))
+                    || args["url"].as_str().is_some_and(|url| URI.is_match(url)))
         }
         "omochiMergeObjects" => {
             only(&["objects"])
@@ -1245,7 +1261,7 @@ fn invalid_merge(
                         }
                     }
                 }
-                if validation && basic {
+                if basic {
                     checks.extend(boolean_operands(item).iter().map(std::ptr::from_ref));
                 }
                 if item["@call"] == "omochiMergeObjects" {
@@ -1468,7 +1484,18 @@ fn validate_scoped_calls(
         match key.as_str() {
             "@metadata" => (),
             "action" => {
-                pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
+                if let Some(function_call) = value.get("functionCall") {
+                    if invalid_merge(
+                        &serde_json::json!({"objects":[{"functionCall":function_call}]}),
+                        false,
+                        scope,
+                        None,
+                    ) {
+                        return Err("invalid action function arguments");
+                    }
+                    pending.push(function_call);
+                }
+                pending.push(&value["event"]["userMessage"]);
                 if let Some(event) = value.get("event") {
                     // Context keys are data. A missing message binding is
                     // optional, but a call must succeed on the same click.

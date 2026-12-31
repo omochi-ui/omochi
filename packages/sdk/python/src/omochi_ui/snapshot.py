@@ -89,8 +89,24 @@ def _boolean(v: Any) -> bool:
     return isinstance(v, bool) or _basic_expression(v, "boolean")
 
 
-_JS_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-_URI_LITERAL = re.compile(rf"[{_JS_SPACE}]*[^{_JS_SPACE}]+[{_JS_SPACE}]*")
+# Match the Basic Catalog's full URI format (ajv-formats), using ASCII syntax.
+_URI_LITERAL = re.compile(
+    r"(?:[a-z][a-z0-9+\-.]*:)(?:/?/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|"
+    r"::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|"
+    r"(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|"
+    r"(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|"
+    r"(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|"
+    r"(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|"
+    r"[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))|"
+    r"(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|"
+    r"[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|"
+    r"2[0-4][0-9]|[01]?[0-9][0-9]?)|(?:[a-z0-9\-._~!$&'()*+,;=]|"
+    r"%[0-9a-f]{2})*)(?::[0-9]*)?(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|"
+    r"%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|"
+    r"%[0-9a-f]{2})+(?:/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|"
+    r"%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?",
+    re.ASCII | re.IGNORECASE,
+)
 
 
 def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
@@ -164,7 +180,6 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "openUrl":
             url = args.get("url")
             if isinstance(url, str):
-                # Match Web Core's trimmed, nonempty URI with no inner JS whitespace.
                 return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
             return keys == {"url"} and _basic_expression(url, "string")
         case "omochiMergeObjects":
@@ -736,8 +751,16 @@ def _validate_scoped_calls(
     together: _MountTest | None = None,
 ) -> None:
     # Revisit merges and boolean consumers once the enclosing template paths are known.
-    event = node.get("action", {}).get("event", {})
+    action = node.get("action", {})
+    event = action.get("event", {})
     context = event.get("context", {})
+    if "functionCall" in action and _invalid_merge(
+        {"objects": [{"functionCall": action["functionCall"]}]},
+        at_root=at_root,
+        collections=collections or (),
+        together=together,
+    ):
+        raise ValueError("invalid action function arguments")
 
     def operand(value: Any, *, validation: bool = True) -> None:
         if not isinstance(value, dict):

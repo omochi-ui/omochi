@@ -2,6 +2,12 @@
   "name": "JSON type and local reset key reconciliation",
   "localResetCases": [
     {
+      "name": "equivalent numeric reset key",
+      "before": {"initial": "old", "resetKey": 1},
+      "after": {"initial": "new", "resetKey": 1.0},
+      "expectedMessages": []
+    },
+    {
       "name": "reordered object reset key",
       "before": {"initial": "old", "resetKey": {"a": 1, "b": 2}},
       "after": {"initial": "new", "resetKey": {"b": 2, "a": 1}},

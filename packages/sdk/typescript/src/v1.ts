@@ -311,8 +311,8 @@ function validateHints(
   )
     throw new DeclarationError('void call outside Action.functionCall');
   if (name === 'omochiMergeObjects') {
-    if (!Array.isArray(args.objects))
-      throw new DeclarationError('invalid merge objects array');
+    if (Object.keys(args).length !== 1 || !Array.isArray(args.objects))
+      throw new DeclarationError('invalid merge objects arguments');
     const sourceRole =
       role === 'condition' ||
       role === 'source' ||
@@ -444,8 +444,38 @@ export function properties(
     const extra = path + '.~3';
     return custom.has(extra) && !custom.has(exact) ? extra : exact;
   }
+  function binding(path: string, value: JsonValue): { '@path': string } | null {
+    if (value === null && custom.get(path) === 'nullable-binding') return null;
+    if (
+      !value || typeof value !== 'object' || Array.isArray(value) ||
+      !Object.hasOwn(value, 'path') || Object.keys(value).length !== 1 ||
+      typeof value.path !== 'string'
+    )
+      throw new DeclarationError('invalid data binding');
+    return { '@path': value.path };
+  }
+  const bindingSites = [...custom]
+    .filter(([, kind]) => kind === 'binding' || kind === 'nullable-binding')
+    .map(([path]) => path);
+  function checkBindings(path: string, value: JsonValue): void {
+    if (bindingSites.includes(path)) {
+      binding(path, value);
+      return;
+    }
+    if (!bindingSites.some((site) => site.startsWith(path + '.'))) return;
+    if (Array.isArray(value))
+      for (const item of value) checkBindings(path + '.*', item);
+    else if (value && typeof value === 'object')
+      for (const [key, item] of Object.entries(value))
+        checkBindings(fieldPath(path, key), item);
+  }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
+    if (kind === 'binding' || kind === 'nullable-binding') {
+      const result = binding(path, value);
+      if (path === 'value' && result) scope.binding = result['@path'];
+      return result;
+    }
     if (
       kind === 'fields' &&
       value &&
@@ -455,6 +485,7 @@ export function properties(
       if (!capabilitiesOnly)
         for (const item of Object.values(value))
           validateHints(item, catalog, scope);
+      if (!capabilitiesOnly) checkBindings(path, value);
       const result = fields(value, scope, !capabilitiesOnly);
       if (capabilitiesOnly) return result;
       for (const field of Object.values(result))
@@ -517,6 +548,7 @@ export function properties(
                 },
           );
       }
+      checkBindings(path, value);
       const result = expression(
         value,
         scope,

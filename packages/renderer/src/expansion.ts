@@ -1,6 +1,6 @@
 import { currentAction, renewButtons } from './expressions.js';
 import { templateRows } from './templates.js';
-import { draftsFor, pointer } from './drafts.js';
+import { draftsFor, pointer, type DraftOwner } from './drafts.js';
 import {
   DataContext,
   DataModel,
@@ -113,12 +113,13 @@ export function validateExpansion<T extends ComponentApi>(
   candidate: () => DataModel = () => surface.dataModel,
   finalOrder?: Set<string>,
   onTemplate?: (binding: string) => void,
+  onTemplateInstance?: (id: string, owners: readonly DraftOwner[]) => void,
 ): number {
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
   let instances = 0;
   let model: DataModel | undefined;
-  function visit(id: string, path: string) {
+  function visit(id: string, path: string, owners: readonly DraftOwner[] = []) {
     // Reject this message before mutation. This is not a session-wide
     // allocation failure: other surfaces and their drafts remain usable.
     if (ancestors.has(id)) throw new ExpansionCycle('ProtocolError');
@@ -136,10 +137,10 @@ export function validateExpansion<T extends ComponentApi>(
     ancestors.add(id);
     function child(value: unknown) {
       if (typeof value === 'string') {
-        visit(value, path);
+        visit(value, path, owners);
       } else if (record(value) && typeof value.componentId === 'string') {
         if (typeof value.path !== 'string') {
-          visit(value.componentId, path);
+          visit(value.componentId, path, owners);
           return;
         }
         model ??= candidate();
@@ -147,9 +148,16 @@ export function validateExpansion<T extends ComponentApi>(
           new DataContext(model, path).resolvePath(value.path),
         );
         onTemplate?.(base);
+        onTemplateInstance?.(id, owners);
         const rows = model.get<unknown>(base || '/');
         for (const row of templateRows(base, rows))
-          visit(value.componentId, row);
+          visit(
+            value.componentId,
+            row,
+            onTemplateInstance
+              ? [...owners, { template: id, binding: base || '/', row }]
+              : owners,
+          );
       }
     }
     forEachChild(

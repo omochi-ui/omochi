@@ -23,6 +23,7 @@ import {
 } from '@omochi-ui/core/browser';
 
 import { limitDateTime } from './clock.js';
+import { validateExpansion } from './expansion.js';
 
 const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
@@ -548,8 +549,11 @@ function invalidatedBranches(
     prefix += '/' + key;
   }
   // Whole-array replacement and leaf updates have the same ambiguity.
-  for (const parent of collections)
-    if (covers(path, parent)) arrays.add(parent);
+  for (const collection of collections)
+    for (let parent = collection; covers(path, parent); parent = parentPath(parent)) {
+      arrays.add(parent);
+      if (parent === path) break;
+    }
   for (const parent of arrays) {
     for (const row of ambiguousRows(
       parent,
@@ -758,6 +762,28 @@ class SurfaceDrafts {
       for (const field of this.fields) if (expired(field)) reset.add(field);
       return projection;
     }
+  }
+
+  // The component graph updates before React commits its effects.
+  private templateVisibility() {
+    const surface = this.surface;
+    let visible: Set<string> | undefined;
+    return ({ id, owners, mounts }: TemplateScope) => {
+      if (!surface) return mounts > 0;
+      if (!visible) {
+        const instances = new Set<string>();
+        validateExpansion(
+          surface,
+          [],
+          undefined,
+          undefined,
+          undefined,
+          (template, chain) => instances.add(JSON.stringify([template, chain])),
+        );
+        visible = instances;
+      }
+      return visible.has(JSON.stringify([id, owners]));
+    };
   }
 
   private retiringTemplates(replaced: (scope: TemplateScope) => boolean) {
@@ -1212,10 +1238,9 @@ class SurfaceDrafts {
         if (!record) return false;
       }
     }
-    // Mounted templates describe the new projection as well. An unchanged
-    // path need not trigger another React insertion effect.
+    const visible = this.templateVisibility();
     const retired = this.retiringTemplates(
-      ({ owners, mounts }) => mounts === 0 && owners.some(replacedOwner),
+      (scope) => scope.owners.some(replacedOwner) && !visible(scope),
     );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
@@ -1330,15 +1355,16 @@ class SurfaceDrafts {
           for (const { row } of owners)
             if (!displayed.has(row)) displayed.set(row, this.model.get(row));
         apply();
+        const visible = this.templateVisibility();
         this.retireTemplates(
-          this.retiringTemplates(({ owners, mounts }) =>
-            owners.some(({ row }) => {
+          this.retiringTemplates((scope) =>
+            scope.owners.some(({ row }) => {
               const previous = displayed.get(row);
               const next = this.model.get(row);
               return (
                 // A mounted null slot still renders its child templates.
                 next === undefined ||
-                (!mounts && replacedRowValue(previous, next))
+                (replacedRowValue(previous, next) && !visible(scope))
               );
             }),
           ),

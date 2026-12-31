@@ -3,6 +3,7 @@ import {
   replacedRowValue,
   isArrayIndex,
   REPLAY_BODY_DEPTH,
+  planDataPatch,
   validateReplayDepth,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
@@ -506,6 +507,27 @@ function ownerMatcher(
   // A projection shares the sorted prefix of surviving positions across
   // endpoints of the same collection and map layout.
   const cache = new Map<string, { cursor: number; rows: number[] }>();
+  const collisions = new Map<string, Set<string>>();
+  function unambiguous(row: string) {
+    return prefixes(row).every((path) => {
+      const position = arrayRow(path);
+      if (!position) return true;
+      const { collection } = position;
+      let ambiguous = collisions.get(collection);
+      if (!ambiguous) {
+        ambiguous = new Set(
+          ambiguousRows(
+            collection,
+            lookup(before, collection),
+            lookup(after, collection),
+            inputs.collections,
+          ),
+        );
+        collisions.set(collection, ambiguous);
+      }
+      return !ambiguous.has(path);
+    });
+  }
   function sparsePositions(row: string) {
     const position = arrayRow(row);
     if (position) {
@@ -533,7 +555,8 @@ function ownerMatcher(
     const prior = lookup(before, row);
     return (
       (prior == null || !replacedRowValue(prior, lookup(after, row))) &&
-      sameRecord(inputs, row, before, after, maps)
+      sameRecord(inputs, row, before, after, maps) &&
+      unambiguous(row)
     );
   }
 
@@ -604,7 +627,7 @@ function ownerMatcher(
     return true;
   }
 
-  return { sameOwners, sparsePositions };
+  return { sameOwners, sparsePositions, unambiguous };
 }
 
 function indexMaps(inputs: InputHistory) {
@@ -728,18 +751,26 @@ function protectInputs(
   );
   // Absolute bindings can have different maps at their target and at their owners.
   // A standalone edit can outlive its registration, even on the first update.
-  inputs.mapBindings = [...maps.values()];
+  const registered = [...maps.values()];
+  inputs.mapBindings = registered;
   const removed = retainTemplates(inputs, previous.data, data);
   const retiring = new Set([...maps.values()].map(collectionOf));
   for (const chain of inputs.mapBindings) collections.add(collectionOf(chain));
   // Local writes follow server data, so they only affect the next screen.
-  if (resets.size)
+  if (resets.size) {
+    const initialData = (locals: Declaration['locals']): JsonObject => ({
+      $local: Object.fromEntries(
+        Object.entries(locals).map(([key, local]) => [key, local.initial]),
+      ),
+    });
     inputs.mapBindings = inputs.mapBindings.filter((chain) =>
       chain.every(
         ([, base]) =>
           !submitsPath(resets, base) || localValue(locals, base) !== undefined,
       ),
     );
+    retainTemplates(inputs, initialData(previous.locals), initialData(locals));
+  }
   indexMaps(inputs);
   for (const key of inputs.collections) collections.add(key);
   for (const key of collections) retiring.delete(key);
@@ -986,7 +1017,7 @@ function protectInputs(
     if (coveredByRange(path)) continue;
     protect(path);
   }
-  return { parents, inputs, collections, retiring, removed };
+  return { parents, inputs, collections, retiring, removed, registered };
 }
 
 // Each occurrence has its own chain. Losing any enclosing row retires
@@ -1029,22 +1060,16 @@ function retainTemplates(
   inputs: InputHistory,
   before: JsonObject,
   after: JsonObject,
+  beforePatch = false,
 ) {
   const removed = new Set<string>();
-  const collections = new Set([
-    '/inputs',
-    '/$local',
-    ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
-  ]);
-  const ambiguous = new Set<string>();
-  for (const parent of collections)
-    for (const row of ambiguousRows(
-      parent,
-      lookup(before, parent),
-      lookup(after, parent),
-      collections,
-    ))
-      ambiguous.add(row);
+  const mappedPaths = () =>
+    new Set([
+      '/inputs',
+      '/$local',
+      ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
+    ]);
+  const beforeMaps = mappedPaths();
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
     chain.every(([, base]) => {
       if (!base) return true;
@@ -1057,19 +1082,39 @@ function retainTemplates(
       for (const key of prefixes(base)) {
         const old = lookup(before, key);
         const current = lookup(after, key);
-        if (
-          ambiguous.has(key) ||
-          (old !== undefined && Array.isArray(old) !== Array.isArray(current))
-        ) {
+        if (old !== undefined && Array.isArray(old) !== Array.isArray(current)) {
           for (const path of prefixes(key)) removed.add(path);
           return false;
         }
-        if (!collections.has(key) && !equal(rowId(old), rowId(current))) {
+        if (!beforeMaps.has(key) && !equal(rowId(old), rowId(current))) {
           for (const path of prefixes(key + '/id')) removed.add(path);
           return false;
         }
       }
       return true;
+    }),
+  );
+  // Pruned registrations no longer make identified rows anonymous.
+  const collections = beforePatch ? beforeMaps : mappedPaths();
+  const parents = new Set(collections);
+  for (const chain of inputs.mapBindings)
+    for (const [, base] of chain)
+      for (const path of ancestorsOf(base)) parents.add(path);
+  const ambiguous = new Set<string>();
+  for (const parent of parents)
+    for (const row of ambiguousRows(
+      parent,
+      lookup(before, parent),
+      lookup(after, parent),
+      collections,
+    ))
+      ambiguous.add(row);
+  inputs.mapBindings = inputs.mapBindings.filter((chain) =>
+    chain.every(([, base]) => {
+      const collision = prefixes(base).find((path) => ambiguous.has(path));
+      if (collision === undefined) return true;
+      for (const path of prefixes(collision)) removed.add(path);
+      return false;
     }),
   );
   return removed;
@@ -1193,6 +1238,16 @@ function planChanges(
     ...protection,
     collections: new Set([...collections, ...retiring]),
   };
+  // Publish releases before changes that are interpreted under new map roles.
+  const released = releaseStage(before, after, removed);
+  try {
+    return [
+      ...dataDiff(before, released, active),
+      ...dataDiff(released, after, protection),
+    ];
+  } catch (error) {
+    if (!(error instanceof DeclarationError)) throw error;
+  }
   try {
     return dataDiff(before, after, active);
   } catch (error) {
@@ -1389,6 +1444,29 @@ export class Reconciler {
       inputs = protection.inputs;
       const protectedParents = protection.parents;
       const changes = planChanges(previous.data, declaration.data, protection);
+      if (
+        inputs.mapBindings.length &&
+        protection.registered.some((chain) => chain.some(([, base]) => base))
+      ) {
+        // A collision in a patch still uses the maps active before it.
+        // A later release cannot restore a template lost earlier in the batch.
+        const replay = { ...emptyInputs(), mapBindings: protection.registered };
+        let applied = previous.data;
+        for (const { path, value } of changes) {
+          if (!replay.mapBindings.length) break;
+          const next = planDataPatch(
+            applied, path, value !== undefined, value, true, 'literal',
+          ).materialize() as JsonObject;
+          retainTemplates(replay, applied, next, true);
+          applied = next;
+        }
+        const retained = new Set(
+          replay.mapBindings.map((chain) => JSON.stringify(chain)),
+        );
+        inputs.mapBindings = inputs.mapBindings.filter((chain) =>
+          retained.has(JSON.stringify(chain)),
+        );
+      }
       finishInputs(inputs, changes, previous.data);
       for (const change of changes) {
         if (protectedParents.has(change.path))
@@ -1436,7 +1514,13 @@ export class Reconciler {
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
         retainTemplates(inputs, surface.data, data);
+        const { sameOwners, sparsePositions, unambiguous } = ownerMatcher(
+          inputs,
+          surface.data,
+          data,
+        );
         const unchanged = (path: string, maps?: number[]) =>
+          unambiguous(path) &&
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
         for (const row of inputs.rows)
@@ -1444,11 +1528,6 @@ export class Reconciler {
         for (const path of inputs.paths)
           if (inputs.owners.has(path) || !unchanged(path))
             inputs.paths.delete(path);
-        const { sameOwners, sparsePositions } = ownerMatcher(
-          inputs,
-          surface.data,
-          data,
-        );
         // An endpoint stands for the entire prefix of new positions.
         // Project each shared binding only once, at its furthest endpoint.
         const selected = new Map<

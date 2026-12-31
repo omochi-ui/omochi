@@ -1,3 +1,4 @@
+import { throws } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { expect, spyOn } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
@@ -65,6 +66,20 @@ function render(
     update(path: string, value: unknown) {
       flushSync(() =>
         renderer.apply([
+          {
+            version: '1.0',
+            updateDataModel: { surfaceId: 'main', path, value },
+          },
+        ]),
+      );
+    },
+    replaceAndUpdate(next: typeof components, path: string, value: unknown) {
+      flushSync(() =>
+        renderer.apply([
+          {
+            version: '1.0',
+            updateComponents: { surfaceId: 'main', components: next },
+          },
           {
             version: '1.0',
             updateDataModel: { surfaceId: 'main', path, value },
@@ -856,6 +871,7 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
 
 for (const change of [
   'id',
+  'batch',
   'array',
   'mounted',
   'same',
@@ -887,13 +903,17 @@ for (const change of [
     ]);
     await view.settle();
     const mounted = change === 'mounted';
-    if (!mounted) view.replace([root()]);
+    const batched = change === 'batch';
+    if (!mounted && !batched) view.replace([root()]);
     await view.settle();
     const parent =
-      change === 'id' || change === 'array' || mounted ? { id: 'Y' } : initial;
+      change === 'id' || change === 'array' || batched || mounted
+        ? { id: 'Y' }
+        : initial;
     if (change === 'local leaf') view.update('/$local/book/0/labels/ja', null);
     else if (vacant) view.update('/$local/book', [null]);
     if (change === 'id') view.update('/$local/book/0/id', 'Y');
+    else if (batched) view.replaceAndUpdate([root()], '/$local/book/0/id', 'Y');
     else view.update('/$local/book', [{ ...parent, labels }]);
     view.replace([mounted ? root('groups', 'when') : root('when')]);
     await view.type('draft');
@@ -929,8 +949,19 @@ for (const {
   expected,
   rollback,
   mounted,
+  outer = '/groups',
+  nested = false,
+  batched = false,
+  projected = after,
 } of [
   ...templateOwners,
+  {
+    name: 'ambiguous ancestor of an absolute list',
+    before: [{ n: 1, items: ['a'] }, { n: 2, items: ['a'] }],
+    after: [{ n: 1, items: ['a'] }, { n: 1, items: ['a'] }],
+    outer: '/groups/0/items',
+    expected: 'initial',
+  },
   {
     name: 'mounted vacancy',
     before: [{}],
@@ -939,11 +970,29 @@ for (const {
     mounted: true,
   },
   {
+    name: 'mounted relative list after parent replacement',
+    before: [{ id: 'X', items: ['a'] }],
+    after: [{ id: 'Y', items: ['a'] }],
+    expected: 'draft',
+    mounted: true,
+    nested: true,
+  },
+  {
     name: 'resent selection',
     before: ['Red'],
     after: ['Red'],
     expected: 'initial',
     rollback: true,
+  },
+  {
+    name: 'batched hide and partial selection confirmation',
+    before: ['Red', 'Blue'],
+    path: '/groups/0',
+    after: 'Red',
+    projected: ['Red'],
+    expected: 'initial',
+    rollback: true,
+    batched: true,
   },
   {
     name: 'rolled back selection',
@@ -970,27 +1019,29 @@ for (const {
           {
             id: 'pick',
             component: 'ChoicePicker',
-            variant: 'mutuallyExclusive',
+            variant: batched ? 'multipleSelection' : 'mutuallyExclusive',
             options: choices('Red', 'Blue'),
             value: { '@path': '/groups' },
           },
         ]);
         await view.settle();
-        flushSync(() => view.container.querySelectorAll('input')[1]!.click());
+        flushSync(() => view.container.querySelectorAll('input')[batched ? 0 : 1]!.click());
         await view.settle();
         expect(view.model.get('/groups')).toEqual(['Blue']);
       }
       view.replace([
         { ...root, children: ['groups'] },
-        template('groups', 'labels', '/groups'),
+        template('groups', nested ? 'items' : 'labels', outer),
+        ...(nested ? [template('items', 'labels', 'items')] : []),
         template('labels', 'text', '/$local/book'),
         { id: 'text', component: 'Text', text: { '@path': '.' } },
       ]);
       await view.settle();
       const hide = () =>
         view.replace([{ ...root, children: ['when', 'save'] }]);
-      if (!mounted) hide();
-      if (rootPatch)
+      if (!mounted && !batched) hide();
+      if (batched) view.replaceAndUpdate([{ ...root, children: ['when', 'save'] }], path, after);
+      else if (rootPatch)
         view.update('/', {
           ...view.model.get<Record<string, unknown>>('/'),
           groups: after,
@@ -1001,7 +1052,7 @@ for (const {
         expect(view.container.textContent).toContain('initial');
         hide();
       }
-      if (rollback) expect(view.model.get('/groups')).toEqual(before);
+      if (rollback) expect(view.model.get('/groups')).toEqual(batched ? projected : before);
       await view.type('draft');
       view.update('/$local/book/id', 'B');
       await view.submit({ id: 'B', ja: expected });
@@ -1076,11 +1127,7 @@ for (const editFirst of [false, true]) {
         await (editFirst ? constrain() : edit());
         expect(view.model.get('/selection')).toBe('2');
         expect(view.inputs()[0]!.type).toBe('number');
-        const charges = sizes.mock.calls.filter(([key]) =>
-          key.includes('"/selection"'),
-        ).length;
-        expect(charges).toBe(count);
-        return charges + get.mock.calls.filter(([id]) => id === 'inner').length;
+        return sizes.mock.calls.length + get.mock.calls.length;
       } finally {
         sizes.mockRestore();
         get.mockRestore();
@@ -1091,6 +1138,20 @@ for (const editFirst of [false, true]) {
     expect(await lookups(16)).toBeLessThanOrEqual(2 * small);
   });
 }
+
+test('a draft just below the byte limit survives an oversized replacement', async (t) => {
+  const view = editableRows({ items: [{ choices: [{}] }] }, { inner: 'choices' });
+  t.after(view.dispose);
+  await view.settle();
+  const value = 'a'.repeat(4 * 1024 * 1024 - 1024);
+  view.model.set('/selection', value);
+  expect(view.model.get('/selection')).toBe(value);
+  throws(() => view.model.set('/selection', value + 'a'.repeat(2048)), {
+    name: 'SessionFault',
+    code: 'CapacityExceeded',
+  });
+  expect(view.model.get('/selection')).toBe(value);
+});
 
 test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {

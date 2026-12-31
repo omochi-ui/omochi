@@ -79,6 +79,10 @@ class WireTests(unittest.TestCase):
             ("Badge", "children", "children"),
             ("Badge", "dynamic", "expression"),
             ("Badge", "catalogId", "literal"),
+            ("Badge", "binding", "binding"),
+            ("Badge", "nullableBinding", "nullable-binding"),
+            ("Badge", "wrapped", "expression"),
+            ("Badge", "wrapped.args.query", "binding"),
         )
         messages = r.render(declaration, sites)
         for props in custom["invalidProps"]:
