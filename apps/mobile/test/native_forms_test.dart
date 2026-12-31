@@ -983,6 +983,30 @@ void main() {
       });
     }
 
+    test('reconnect shares IDs separately from full row snapshots', () {
+      final model = core.DataModel({
+        'id': 'X' * 8192,
+        'order': {
+          'id': 'Y' * 8192,
+          'groups': [{}, {}],
+        },
+      });
+      final snapshots = <String, DraftRow>{};
+      DraftBinding capture(String base) =>
+          draftBinding(model, base, base, snapshots: snapshots);
+      final first = capture('/order/groups/0').rows!;
+      final second = capture('/order/groups/1').rows!;
+      for (final path in ['/', '/order']) {
+        expect(
+          identical(first[path]!.identity, second[path]!.identity),
+          isTrue,
+        );
+      }
+      expect(first['/order']!.snapshot, isFalse);
+      expect(capture('/order').rows!['/order']!.snapshot, isTrue);
+      model.dispose();
+    });
+
     test('restore counts a nested row only once in the parent snapshot', () {
       final model = core.DataModel({
         'groups': [
@@ -3363,23 +3387,95 @@ void _ownershipTests() {
     expect(saved()['input'], 'A');
   });
 
+  testWidgets('an absent optional message does not suppress the action', (
+    tester,
+  ) async {
+    control('ok', {});
+    data['profile'] = <String, dynamic>{};
+    final event = component('save')['action']['event'];
+    event['userMessage'] = {'@path': '/profile/name'};
+    await mount(tester);
+    await save(tester);
+    expect(saved()['input'], 'ok');
+    expect(
+      client.scope!.actions.single['action'],
+      isNot(contains('userMessage')),
+    );
+    client.scope!.actions.clear();
+    update('/profile/name', 'message');
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(client.scope!.actions.single['action']['userMessage'], 'message');
+    client.scope!.actions.clear();
+    event['userMessage'] = {
+      '@call': 'formatString',
+      'args': {
+        'value': {'@path': '/profile/missing'},
+      },
+    };
+    replace(component('save'));
+    await onlyCancel(tester);
+  });
+
+  for (final confirm in ['before', 'after', 'pending']) {
+    testWidgets(
+      'a new form can restore its edit with previous confirmation $confirm',
+      (tester) async {
+        control('A', {});
+        data['next'] = 'B';
+        components.add({
+          ...component('field'),
+          'id': 'next',
+          'value': {'@path': '/next'},
+        });
+        await mount(tester);
+        await edit(tester, value: 'pending A');
+        component('root')['children'] = ['next', 'save'];
+        replace(component('root'));
+        void accept() {
+          data['selection'] = 'pending A';
+          update('/selection', 'pending A');
+        }
+
+        if (confirm == 'before') accept();
+        await tester.pumpAndSettle();
+        await edit(tester, value: 'pending B');
+        if (confirm == 'after') accept();
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('restore');
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        await _mount(tester, hub);
+        expect(displayed(tester), 'pending B');
+        await save(tester);
+        expect(saved()['input'], data['selection']);
+      },
+    );
+  }
+
   void checkMapOwnership(
     String scenario, {
     bool outside = true,
     _HideMap hide = _HideMap.never,
     _ParentUpdate? parent,
+    Json? transition,
     bool shared = false,
     String? rebind,
   }) {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final nested = parent != null || shared || rebind == "outer";
+        final nested =
+            transition != null || parent != null || shared || rebind == "outer";
+        final relative = nested && transition == null;
         final hidden = hide != _HideMap.never;
         final hideBoth = hide == _HideMap.withField;
         final hideFirst =
             hideBoth || hide == _HideMap.beforeEdit || rebind != null;
-        final replaceParent = parent?.replaced ?? false;
+        final replaceParent =
+            parent?.replaced ?? transition?['expected'] == 'initial';
         final local = parent == _ParentUpdate.localVacancy;
         final reconnect = parent?.reconnecting ?? false;
         data['orders'] = {'ja': '氏名', 'id': 'A'};
@@ -3413,13 +3509,15 @@ void _ownershipTests() {
             ],
           });
           if (nested) {
-            data['groups'] = [
-              {
-                if (!local && parent != _ParentUpdate.vacancy) 'id': 'X',
-                if (reconnect) 'padding': 'x' * 32768,
-                'orders': data.remove('orders'),
-              },
-            ];
+            data['groups'] =
+                transition?['before'] ??
+                [
+                  {
+                    if (!local && parent != _ParentUpdate.vacancy) 'id': 'X',
+                    if (reconnect) 'padding': 'x' * 32768,
+                    'orders': data.remove('orders'),
+                  },
+                ];
             data['other'] = [];
             if (shared) {
               data['other'] = [
@@ -3440,7 +3538,7 @@ void _ownershipTests() {
             });
           }
           component('inner')['children'] = {
-            'path': nested ? 'orders' : '/orders',
+            'path': relative ? 'orders' : '/orders',
             'componentId': 'text',
           };
           components.add({
@@ -3451,7 +3549,7 @@ void _ownershipTests() {
         } else {
           component('root')['children']['componentId'] = 'row';
         }
-        final orders = nested ? '/groups/0/orders' : '/orders';
+        final orders = relative ? '/groups/0/orders' : '/orders';
         component('field')['value'] = {'@path': outside ? '$orders/ja' : '.'};
         component('save')['action']['event']['context'] = {
           'input': {'@path': orders},
@@ -3510,6 +3608,9 @@ void _ownershipTests() {
           await _mount(tester, hub);
           expect(displayed(tester), 'memo');
           update('/memo', 'memo');
+        } else if (transition != null) {
+          update(transition['path'] ?? '/groups', transition['after']);
+          await tester.pumpAndSettle();
         } else if (parent == _ParentUpdate.id) {
           update('/groups/0/id', 'Y');
           await tester.pumpAndSettle();
@@ -3562,6 +3663,16 @@ void _ownershipTests() {
     );
   }
 
+  final transitions = jsonDecode(
+    File('../../spec/fixtures/a2ui-v1/template-owners.json').readAsStringSync(),
+  ) as List;
+  for (final transition in transitions.cast<Json>()) {
+    checkMapOwnership(
+      transition['name'],
+      hide: _HideMap.withField,
+      transition: transition,
+    );
+  }
   checkMapOwnership('row', outside: false);
   checkMapOwnership('outside');
   checkMapOwnership('hide', hide: _HideMap.afterEdit);

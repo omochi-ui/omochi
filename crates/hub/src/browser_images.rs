@@ -304,9 +304,23 @@ pub(crate) async fn browser(socket: WebSocket, hub: Hub, references: References)
                     Err(error) if error.downcast_ref::<CapacityError>() == Some(&CapacityError::MessageLimit) => break 1009,
                     Err(_) => break 1013,
                 };
-                handles.retain(|_, (_, h)| !h.is_cancelled());
+                // The producer can cancel a generation while its earlier deltas
+                // are queued. Retire the entry in subscription delivery order.
+                if let Some(surface) = batch.message.as_deref()
+                    .and_then(|v| v.pointer("/deleteSurface/surfaceId"))
+                    .and_then(Value::as_str)
+                {
+                    handles.remove(surface);
+                }
                 let token = if let Some(handle) = &batch.handle {
                     let surface = handle.surface_id();
+                    if let Some((_, previous)) = handles.get(surface)
+                        && (previous.scope.route != handle.scope.route
+                            || previous.scope.instance != handle.scope.instance
+                            || previous.scope.generation != handle.scope.generation)
+                    {
+                        handles.remove(surface);
+                    }
                     if matches!(handles.get(surface), Some((None, _))) {
                         // Skip further deltas for this rejected generation.
                         // Only delivered frames consume a wire sequence number.
@@ -548,6 +562,12 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_surface_loses_its_handle_without_stalling_a_sibling() {
+        for queued_delete in [false, true] {
+            check_rejected_surface(queued_delete).await;
+        }
+    }
+
+    async fn check_rejected_surface(queued_delete: bool) {
         let (sdk, bridge) = tokio::io::duplex(65536);
         let (input, output) = tokio::io::split(bridge);
         let (hub, backend) = Hub::attach_stdio(input, output);
@@ -565,15 +585,21 @@ mod tests {
             output.send(frame.to_string()).await.unwrap();
             let batch = recv(&mut socket).await;
             assert_eq!(batch["message"], frame);
-            send(
-                &mut socket,
-                reply(if sequence == 4 { "reject" } else { "ack" }, sequence),
-            )
-            .await;
+            if sequence < 4 {
+                send(&mut socket, reply("ack", sequence)).await;
+            }
         }
-        for frame in [update("a"), update("b")] {
+        let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}});
+        // Observe the service queue independently of the stalled browser.
+        let mut events = hub.subscribe().await.events;
+        for frame in [update("a"), update("b")]
+            .into_iter()
+            .chain(queued_delete.then(|| delete.clone()))
+        {
             output.send(frame.to_string()).await.unwrap();
+            events.recv().await.unwrap();
         }
+        send(&mut socket, reply("reject", 4)).await;
         let next = recv(&mut socket).await;
         assert_eq!(next["sequence"], 5);
         assert_eq!(next["message"], update("b"));
@@ -586,14 +612,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), click("b"));
-        for (sequence, frame) in [
-            (
-                6,
-                json!({"version":"1.0","deleteSurface":{"surfaceId":"a"}}),
-            ),
-            (7, create("a")),
-        ] {
-            output.send(frame.to_string()).await.unwrap();
+        for (sequence, frame) in [(6, delete), (7, create("a"))] {
+            if sequence != 6 || !queued_delete {
+                output.send(frame.to_string()).await.unwrap();
+            }
             assert_eq!(recv(&mut socket).await["message"], frame);
             send(&mut socket, reply("ack", sequence)).await;
         }

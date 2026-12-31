@@ -55,13 +55,13 @@ ComponentWidgetBuilder nativeButton(
       }
       final fields = eventContext(event, legacy: !owner.dataContext.atLeastV10);
       final input = await resolver.resolveFields(fields);
-      final summary = await resolver.resolve(event['userMessage']);
+      final summary = await resolver.resolveMessage(event['userMessage']);
       if (!current()) return;
       await owner.surface.dispatchAction({
         'event': {
-          ...event,
+          ...(Map.of(event)..remove('userMessage')),
           'context': input,
-          if (event.containsKey('userMessage'))
+          if (summary != null)
             'userMessage': summary is Map || summary is List
                 ? jsonEncode(summary)
                 : ComponentProps.asString(summary),

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:a2ui_core/a2ui_core.dart' as core;
@@ -92,6 +93,15 @@ bool sameValue(Object? a, Object? b) {
   return a == b;
 }
 
+// Companion to sameValue for grouping records without relying on map order.
+int _valueHash(Object? value) => switch (value) {
+  List items => Object.hashAll(items.map(_valueHash)),
+  Map fields => Object.hashAllUnordered(
+    fields.entries.map((e) => Object.hash(e.key, _valueHash(e.value))),
+  ),
+  _ => value.hashCode,
+};
+
 Object? recordId(Object? value) =>
     value is num || value is String ? value : null;
 
@@ -159,6 +169,7 @@ DraftInvalidation _invalidated(
   };
   bool identifiedById(String row) => isRecordPath(row, const [], rowMaps);
   final invalidated = <String>{};
+  final arrays = <String>{};
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
@@ -170,17 +181,30 @@ DraftInvalidation _invalidated(
       invalidated.add(prefix);
       break;
     }
+    if (rows is List) arrays.add(prefix);
     prefix = '$prefix/$segment';
+  }
+  // Compare the final siblings for both leaf patches and array replacements.
+  arrays.addAll(rowMaps.where((collection) => _covers(path, collection)));
+  for (final parent in arrays) {
+    final rows = after.get(parent);
     if (rows is! List || rows.length < 2) continue;
-    final row = after.get(prefix);
-    if (row is! Map || sameValue(before.get(prefix), row)) continue;
-    final identified = recordId(row['id']) != null && identifiedById(prefix);
-    for (final (index, sibling) in rows.indexed) {
-      if (index.toString() == segment) continue;
-      final other = '${_parent(prefix)}/$index';
-      if ((!identified || !identifiedById(other)) && sameValue(row, sibling)) {
-        invalidated.add(prefix);
-        invalidated.add(other);
+    final groups = HashMap<Map, List<int>>(
+      equals: sameValue,
+      hashCode: _valueHash,
+    );
+    for (final (i, row) in rows.indexed) {
+      if (row is Map) (groups[row] ??= []).add(i);
+    }
+    for (final entry in groups.entries) {
+      final indices = entry.value;
+      if (indices.length < 2) continue;
+      final paths = indices.map((i) => '$parent/$i');
+      if (recordId(entry.key['id']) != null && paths.every(identifiedById)) {
+        continue;
+      }
+      if (paths.any((key) => !sameValue(before.get(key), entry.key))) {
+        invalidated.addAll(paths);
       }
     }
   }
@@ -195,9 +219,14 @@ DraftInvalidation _invalidated(
     }
     for (final record in _ancestors(row, const [])) {
       if (!_covers(path, record)) break;
-      if (isRecordPath(record, const [], collections) &&
-          recordId(before.get('$record/id')) !=
-              recordId(after.get('$record/id'))) {
+      final old = before.get(record);
+      final next = after.get(record);
+      bool scalar(Object? value) => value is! Map && value is! List;
+      if ((old is List) != (next is List) ||
+          record == row && (scalar(old) || scalar(next)) && old != next ||
+          isRecordPath(record, const [], collections) &&
+              recordId(before.get('$record/id')) !=
+                  recordId(after.get('$record/id'))) {
         retired.add(record);
         break;
       }
