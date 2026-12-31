@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, spyOn } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
+import * as core from '@omochi-ui/core/browser';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { createA2uiRenderer, SurfaceView } from '../src/a2ui.js';
@@ -846,6 +847,8 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
       view.update('/$local/book/id', 'D2');
       await view.submit({ ja: '名前2', id: 'D2' });
     }
+    // A hidden copy cannot register a new collection until it mounts.
+    view.replace([template('copy', 'text', '/$local/book')]);
     await view.type('名前3');
     view.update('/$local/book/id', 'E');
     await view.submit({ ja: '氏名', id: 'E' });
@@ -854,6 +857,7 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
 for (const change of [
   'id',
   'array',
+  'mounted',
   'same',
   'vacancy',
   'local row',
@@ -882,15 +886,16 @@ for (const change of [
       { id: 'text', component: 'Text', text: { '@path': '.' } },
     ]);
     await view.settle();
-    view.replace([root()]);
+    const mounted = change === 'mounted';
+    if (!mounted) view.replace([root()]);
     await view.settle();
     const parent =
-      change === 'id' || change === 'array' ? { id: 'Y' } : initial;
+      change === 'id' || change === 'array' || mounted ? { id: 'Y' } : initial;
     if (change === 'local leaf') view.update('/$local/book/0/labels/ja', null);
     else if (vacant) view.update('/$local/book', [null]);
     if (change === 'id') view.update('/$local/book/0/id', 'Y');
     else view.update('/$local/book', [{ ...parent, labels }]);
-    view.replace([root('when')]);
+    view.replace([mounted ? root('groups', 'when') : root('when')]);
     await view.type('draft');
     view.replace([root()]);
     await view.settle();
@@ -898,9 +903,51 @@ for (const change of [
     await view.submit([
       {
         ...parent,
-        labels: { id: 'B', ja: change === 'same' ? 'draft' : 'initial' },
+        labels: {
+          id: 'B',
+          ja: change === 'same' || mounted ? 'draft' : 'initial',
+        },
       },
     ]);
+  });
+}
+
+const templateOwners = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../spec/fixtures/a2ui-v1/template-owners.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+for (const {
+  name,
+  before,
+  path = '/groups',
+  after,
+  expected,
+} of templateOwners) {
+  test(`a hidden absolute list retains its parent (${name})`, async (t) => {
+    const view = fieldView(
+      { id: 'A', ja: 'initial' },
+      { ...rawInput('/$local/book/ja'), id: 'when' },
+      { groups: before },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['groups'] },
+      template('groups', 'labels', '/groups'),
+      template('labels', 'text', '/$local/book'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    view.replace([{ ...root, children: ['when', 'save'] }]);
+    view.update(path, after);
+    await view.type('draft');
+    view.update('/$local/book/id', 'B');
+    await view.submit({ id: 'B', ja: expected });
   });
 }
 
@@ -966,12 +1013,18 @@ for (const editFirst of [false, true]) {
       await (editFirst ? edit() : constrain());
       expect(view.inputs()).toHaveLength(count);
       const get = spyOn(view.components, 'get');
+      const sizes = spyOn(core, 'jsonStringBytes');
       try {
         await (editFirst ? constrain() : edit());
         expect(view.model.get('/selection')).toBe('2');
         expect(view.inputs()[0]!.type).toBe('number');
-        return get.mock.calls.filter(([id]) => id === 'inner').length;
+        const charges = sizes.mock.calls.filter(([key]) =>
+          key.includes('"/selection"'),
+        ).length;
+        expect(charges).toBe(count);
+        return charges + get.mock.calls.filter(([id]) => id === 'inner').length;
       } finally {
+        sizes.mockRestore();
         get.mockRestore();
       }
     }

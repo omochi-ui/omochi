@@ -89,6 +89,12 @@ export type DraftOwner = {
   row: string;
 };
 type Owners = readonly DraftOwner[];
+type TemplateScope = {
+  id: string;
+  owners: Owners;
+  path: string;
+  mounts: number;
+};
 
 function sameRows(a: Owners, b: Owners) {
   return (
@@ -249,7 +255,11 @@ type Binding = {
   key: string;
 };
 type Editor = Binding & Ownership;
-type Draft = Ownership & { value: unknown; bytes: number; editors: Editor[] };
+type Draft = Ownership & {
+  value: unknown;
+  bytes: number;
+  editors: Map<string, Editor>;
+};
 
 function choiceValues(options: { value: string }[]) {
   return new Set(options.map((item) => item.value));
@@ -379,7 +389,7 @@ function checkDraftBudget(
   let total = 0;
   function count(draft: Draft) {
     total += draft.bytes;
-    for (const { saved } of draft.editors) {
+    for (const { saved } of draft.editors.values()) {
       if (saved && !seen.has(saved)) {
         total += saved.bytes;
         seen.add(saved);
@@ -390,6 +400,7 @@ function checkDraftBudget(
   for (const [path, draft] of edits)
     if (path !== replacement?.[0]) count(draft);
   if (total > draftLimit) throw new SessionFault('CapacityExceeded');
+  return total;
 }
 
 function dependencyBytes({
@@ -414,11 +425,11 @@ function reviseEditors(
   let changed = false;
   for (const [path, draft] of edits) {
     let bytes = draft.bytes;
-    const editors: Editor[] = [];
+    const editors = new Map<string, Editor>();
     let revised = false;
-    for (const editor of draft.editors) {
+    for (const editor of draft.editors.values()) {
       const next = revise(editor);
-      if (next) editors.push(next);
+      if (next) editors.set(next.key, next);
       if (next !== editor) {
         if (!next) bytes -= editorBytes(editor);
         revised = true;
@@ -445,7 +456,12 @@ function remember(
   base: DataModel,
   path: string,
   value: unknown,
-  { owners, maps, localIds, editors }: Ownership & { editors: Editor[] },
+  {
+    owners,
+    maps,
+    localIds,
+    editors,
+  }: Ownership & { editors: Map<string, Editor> },
 ) {
   const original = inherited(edits, base, path);
   if (equal(original, value)) {
@@ -453,7 +469,7 @@ function remember(
     return;
   }
   let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
-  for (const editor of editors) bytes += editorBytes(editor);
+  for (const editor of editors.values()) bytes += editorBytes(editor);
   for (const { template, binding, row } of owners)
     bytes +=
       jsonStringBytes(template) +
@@ -498,7 +514,7 @@ function missingRow(next: unknown, previouslyEmpty: boolean) {
   return next === undefined || (next === null && !previouslyEmpty);
 }
 
-// When a leaf update makes two anonymous rows identical either position
+// When an update makes two anonymous rows identical either position
 // could represent the old record. Invalidate both, regardless of patch order.
 function invalidatedBranches(
   before: DataModel,
@@ -509,6 +525,7 @@ function invalidatedBranches(
   collections: ReadonlySet<string>,
 ) {
   const rows = new Set<string>();
+  const arrays = new Set<string>();
   let prefix = '';
   for (const key of path.split('/').filter(Boolean)) {
     const siblings = before.get<unknown>(prefix);
@@ -525,33 +542,47 @@ function invalidatedBranches(
       rows.add(prefix);
       break;
     }
-    const parent = prefix;
+    if (Array.isArray(siblings)) arrays.add(prefix);
     prefix += '/' + key;
-    if (!Array.isArray(siblings) || !siblings.length) continue;
-    const next = lookup(after, prefix);
-    if (
-      !next ||
-      typeof next !== 'object' ||
-      Array.isArray(next) ||
-      equal(before.get(prefix), next)
-    )
+  }
+  // Whole-array replacement and leaf updates have the same ambiguity.
+  for (const parent of collections)
+    if (covers(path, parent)) arrays.add(parent);
+  for (const parent of arrays) {
+    const previous = before.get<unknown>(parent);
+    const next = lookup(after, parent);
+    if (!Array.isArray(previous) || !Array.isArray(next) || next.length < 2)
       continue;
-    const identified =
-      'id' in next &&
-      recordId(next.id) !== undefined &&
-      !dictionary(prefix, collections);
-    for (const [index, other] of siblings.entries()) {
-      const sibling = parent + '/' + index;
-      if (
-        String(index) === key ||
-        (identified && !dictionary(sibling, collections))
-      )
-        continue;
-      if (equal(next, other)) {
-        rows.add(prefix);
-        rows.add(sibling);
-      }
-    }
+    const groups = new Map<
+      string,
+      { indices: number[]; changed: boolean; anonymous: boolean }
+    >();
+    next.forEach((row, index) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return;
+      const key = JSON.stringify(row, (_, part) =>
+        part && typeof part === 'object' && !Array.isArray(part)
+          ? Object.fromEntries(
+              Object.keys(part)
+                .sort()
+                .map((k) => [k, part[k]]),
+            )
+          : part,
+      );
+      const group = groups.get(key) ?? {
+        indices: [],
+        changed: false,
+        anonymous: false,
+      };
+      group.indices.push(index);
+      group.changed ||= !equal(previous[index], row);
+      group.anonymous ||=
+        recordId(row.id) === undefined ||
+        dictionary(parent + '/' + index, collections);
+      groups.set(key, group);
+    });
+    for (const { indices, changed, anonymous } of groups.values())
+      if (indices.length > 1 && changed && anonymous)
+        for (const index of indices) rows.add(parent + '/' + index);
   }
   return rows;
 }
@@ -568,6 +599,12 @@ class SurfaceDrafts {
   // Detach it once, then keep only the current changed branches per input.
   private base?: DataModel;
   private edits = new Map<string, Draft>();
+  private draftBytes?: number;
+
+  private installEdits(edits: Map<string, Draft>) {
+    this.edits = edits;
+    this.draftBytes = undefined;
+  }
   private fields = new Set<Field>();
   private liveBytes?: number;
   private writing = false;
@@ -576,38 +613,38 @@ class SurfaceDrafts {
   private source: Owners = [];
   private constraints = new Set<Binding>();
   private templates = new Set<DataContext>();
-  private templateScopes = new Map<string, { id: string; owners: Owners }>();
+  private templateScopes = new Map<string, TemplateScope>();
   private surface?: DataContext['surface'];
   private resolvedCollections?: ReadonlySet<string>;
 
-  bindTemplate(context: DataContext, id: string, owners: Owners) {
+  bindTemplate(
+    context: DataContext,
+    id: string,
+    owners: Owners,
+    binding: string,
+  ) {
     this.surface = context.surface;
     this.templates.add(context);
-    this.templateScopes.set(JSON.stringify([id, owners]), { id, owners });
+    const key = JSON.stringify([id, owners]);
+    const path = pointer(context.resolvePath(binding));
+    const previous = this.templateScopes.get(key);
+    const scope =
+      previous?.path === path ? previous : { id, owners, path, mounts: 0 };
+    scope.mounts++;
+    this.templateScopes.set(key, scope);
     this.resolvedCollections = undefined;
     return () => {
+      scope.mounts--;
       this.templates.delete(context);
     };
   }
 
-  // A confirmation screen can hide every field. Resolve retained templates
-  // against their current declarations so a rebind also retires the old map.
+  // Keep only paths actually displayed. A hidden definition cannot acquire
+  // a new collection just because its children binding changed.
   private collections(): ReadonlySet<string> {
-    // Template registration precedes editor layout effects. Every editor
-    // attached in the same render can reuse this immutable index.
-    if (this.resolvedCollections) return this.resolvedCollections;
-    const paths = new Set<string>();
-    for (const { id, owners } of this.templateScopes.values()) {
-      const binding =
-        this.surface?.componentsModel.get(id)?.properties.children?.path;
-      if (typeof binding !== 'string') continue;
-      const base = owners.at(-1)?.row ?? '/';
-      paths.add(
-        pointer(new DataContext(this.model, base).resolvePath(binding)),
-      );
-    }
-    this.resolvedCollections = paths;
-    return paths;
+    return (this.resolvedCollections ??= new Set(
+      Array.from(this.templateScopes.values(), (scope) => scope.path),
+    ));
   }
 
   // A sibling edited after an ID change belongs to the displayed record.
@@ -667,20 +704,24 @@ class SurfaceDrafts {
         owners,
       };
       const editor = { ...binding, key: JSON.stringify(binding) };
-      let retained: Editor | undefined;
-      // A newly mounted picker can constrain an earlier edit to a single
-      // element. Keep its own path so validation always sees the whole value.
-      for (const [key, draft] of this.edits) {
-        if (
-          !overlaps(path, key) ||
-          draft.editors.some((previous) => previous.key === editor.key)
-        )
-          continue;
-        retained ??= this.retain(editor);
-        remember(this.edits, this.base!, key, draft.value, {
-          ...draft,
-          editors: [...draft.editors, retained],
-        });
+      // Each new editor has no saved rule. Charge just its own binding
+      // once per overlapping draft, after admitting the complete addition.
+      const targets: Draft[] = [];
+      for (const [key, draft] of this.edits)
+        if (overlaps(path, key) && !draft.editors.has(editor.key))
+          targets.push(draft);
+      if (targets.length) {
+        const retained = this.retain(editor);
+        const bytes = editorBytes(retained);
+        const total =
+          (this.draftBytes ?? checkDraftBudget(this.edits)) +
+          bytes * targets.length;
+        if (total > draftLimit) throw new SessionFault('CapacityExceeded');
+        for (const draft of targets) {
+          draft.editors.set(editor.key, retained);
+          draft.bytes += bytes;
+        }
+        this.draftBytes = total;
       }
       this.constraints.add(editor);
       cleanup = () => this.constraints.delete(editor);
@@ -744,7 +785,7 @@ class SurfaceDrafts {
     }
   }
 
-  private retiringTemplates(replaced: (scope: { owners: Owners }) => boolean) {
+  private retiringTemplates(replaced: (scope: TemplateScope) => boolean) {
     const retired: string[] = [];
     for (const [key, scope] of this.templateScopes)
       if (replaced(scope)) retired.push(key);
@@ -764,25 +805,45 @@ class SurfaceDrafts {
     const changes = new Map(
       components.map((component) => [component.id, component]),
     );
+    function moved(
+      id: string,
+      base: DataContext,
+      path: string,
+      retireStatic: boolean,
+    ) {
+      const component = changes.get(id);
+      if (!component) return false;
+      const next = component.children;
+      if (
+        !next ||
+        typeof next !== 'object' ||
+        !('path' in next) ||
+        typeof next.path !== 'string'
+      )
+        return retireStatic;
+      return pointer(base.resolvePath(next.path)) !== path;
+    }
     const reassigned = ({ owners }: { owners: Owners }, retireStatic = false) =>
       owners.some(({ template, binding }, index) => {
-        const next = changes.get(template)?.children;
-        if (
-          !next ||
-          typeof next !== 'object' ||
-          !('path' in next) ||
-          typeof next.path !== 'string'
-        )
-          // A static replacement hides existing row edits but ends the
-          // collection registration for future standalone edits.
-          return retireStatic && changes.has(template);
+        if (!changes.has(template)) return false;
         const base = new DataContext(this.model, owners[index - 1]?.row ?? '/');
-        return (
-          pointer(base.resolvePath(next.path)) !==
-          pointer(base.resolvePath(binding))
+        return moved(
+          template,
+          base,
+          pointer(base.resolvePath(binding)),
+          retireStatic,
         );
       });
-    const retired = this.retiringTemplates((scope) => reassigned(scope, true));
+    const retired = this.retiringTemplates(
+      (scope) =>
+        reassigned(scope, true) ||
+        moved(
+          scope.id,
+          new DataContext(this.model, scope.owners.at(-1)?.row ?? '/'),
+          scope.path,
+          true,
+        ),
+    );
     const edits = new Map(this.edits);
     function rebound(
       model: DataModel,
@@ -847,7 +908,7 @@ class SurfaceDrafts {
     this.retireTemplates(plan?.retired ?? []);
     if (plan?.root === undefined) {
       if (plan) {
-        this.edits = plan.edits;
+        this.installEdits(plan.edits);
         this.resetFields(plan.reset);
       }
       this.version++;
@@ -866,7 +927,7 @@ class SurfaceDrafts {
   private editors(remaining = this.edits, target?: string) {
     const editors = new Map<string, Binding | Editor>();
     for (const [path, draft] of this.edits)
-      for (const editor of draft.editors)
+      for (const editor of draft.editors.values())
         if (
           remaining.has(path) ||
           (target !== undefined && !covers(target, editor.path))
@@ -1046,9 +1107,11 @@ class SurfaceDrafts {
       ...this.ownership(target, this.source, collections),
       // Retain all the constraints on this binding, including controls
       // that share it with the field used for the edit.
-      editors: this.editors(edits, target)
-        .filter((editor) => overlaps(editor.path, target))
-        .map((editor) => this.retain(editor, collections)),
+      editors: new Map(
+        this.editors(edits, target)
+          .filter((editor) => overlaps(editor.path, target))
+          .map((editor) => [editor.key, this.retain(editor, collections)]),
+      ),
     });
     dropEditors(edits, (editor) => editor.owners.some(replaced));
     const restore =
@@ -1133,7 +1196,7 @@ class SurfaceDrafts {
     const collections = new Set(liveCollections);
     for (const draft of this.edits.values()) {
       for (const map of draft.maps) collections.add(map);
-      for (const editor of draft.editors)
+      for (const editor of draft.editors.values())
         for (const map of editor.maps) collections.add(map);
     }
     for (const field of this.fields)
@@ -1154,6 +1217,17 @@ class SurfaceDrafts {
     function replacedOwner({ row }: DraftOwner) {
       for (let record = row; ; record = parentPath(record)) {
         if (invalidated.has(record)) return true;
+        if (covers(update, record)) {
+          const previous = old.get<unknown>(record);
+          const next = lookup(after, record);
+          if (
+            Array.isArray(previous) !== Array.isArray(next) ||
+            (record === row &&
+              previous !== next &&
+              (typeof previous !== 'object' || typeof next !== 'object'))
+          )
+            return true;
+        }
         const id = record + '/id';
         if (
           covers(update, id) &&
@@ -1164,8 +1238,10 @@ class SurfaceDrafts {
         if (!record) return false;
       }
     }
-    const retired = this.retiringTemplates(({ owners }) =>
-      owners.some(replacedOwner),
+    // Mounted templates describe the new projection as well. An unchanged
+    // path need not trigger another React insertion effect.
+    const retired = this.retiringTemplates(
+      ({ owners, mounts }) => mounts === 0 && owners.some(replacedOwner),
     );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
@@ -1288,7 +1364,7 @@ class SurfaceDrafts {
           ),
         );
         this.base = edits.size ? base : undefined;
-        this.edits = edits;
+        this.installEdits(edits);
         this.version++;
       });
     } finally {
