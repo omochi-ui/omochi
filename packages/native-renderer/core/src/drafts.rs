@@ -1,7 +1,7 @@
 //! Apply bound edits in pointer order. A child retains its own edit-time
 //! owner, and a parent replacement supersedes all earlier child writes.
 use crate::expressions::absolute;
-use omochi_ui::data_path::{json_equal, optional_equal, overlay_model};
+use omochi_ui::data_path::{json_equal, normalize_json_numbers, optional_equal, overlay_model};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -189,7 +189,7 @@ fn id(value: Option<&Value>) -> Option<&Value> {
     value.filter(|v| v.is_number() || v.is_string())
 }
 
-// A partial write can make two previously distinct anonymous rows identical.
+// A leaf patch or a whole replacement can make anonymous rows identical.
 // Do not keep either one's edits when their identities become ambiguous.
 fn ambiguous_rows(
     drafts: &Drafts,
@@ -200,30 +200,43 @@ fn ambiguous_rows(
 ) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
     let record = |row: &str| drafts.record_id(row) && !edited_maps.contains(row);
-    for prefix in prefixes(path) {
-        let Some((parent, index)) = prefix.rsplit_once('/') else {
-            continue;
-        };
+    let parents = prefixes(path).chain(
+        drafts
+            .collections
+            .keys()
+            .map(String::as_str)
+            .chain(edited_maps.iter().copied())
+            .filter(|p| *p != path && covers(path, p)),
+    );
+    for parent in parents {
         let Some(rows) = after.pointer(parent).and_then(Value::as_array) else {
             continue;
         };
-        let Some(row) = after.pointer(prefix).filter(|v| v.is_object()) else {
-            continue;
-        };
-        if optional_equal(before.pointer(prefix), Some(row)) {
+        if rows.len() < 2 {
             continue;
         }
-        // Either occurrence can be a former map. Its "id" was a row key
-        // even if the template disappeared before the sibling changed.
-        let identified = record(prefix) && id(row.get("id")).is_some();
-        for (i, sibling) in rows.iter().enumerate() {
-            if !json_equal(row, sibling) || index == i.to_string() {
+        // Group post-update siblings using the same numeric equality as
+        // the SDK scheduler. A map's "id" key never identifies a record.
+        let mut groups: HashMap<Value, Vec<usize>> = HashMap::new();
+        for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
+            let mut key = row.clone();
+            normalize_json_numbers(&mut key);
+            groups.entry(key).or_default().push(i);
+        }
+        let previous = before.pointer(parent).and_then(Value::as_array);
+        for (value, indices) in groups {
+            if indices.len() < 2
+                || (id(value.get("id")).is_some()
+                    && indices.iter().all(|i| record(&format!("{parent}/{i}"))))
+            {
                 continue;
             }
-            let other = format!("{parent}/{i}");
-            if !identified || !record(&other) {
-                ambiguous.insert(prefix.to_owned());
-                ambiguous.insert(other);
+            if indices.iter().any(|&i| {
+                !previous
+                    .and_then(|a| a.get(i))
+                    .is_some_and(|old| json_equal(old, &value))
+            }) {
+                ambiguous.extend(indices.into_iter().map(|i| format!("{parent}/{i}")));
             }
         }
     }
@@ -232,7 +245,7 @@ fn ambiguous_rows(
 
 // Keep unrelated members of an edited parent when the server removes
 // the identity of a row created only by that parent. Never shift siblings.
-fn discard_local_row(model: &mut Value, row: &str) {
+fn discard_local_row(model: &mut Value, row: &str, confirmed: Option<&Value>) {
     let Some((parent, key)) = row.rsplit_once('/') else {
         return;
     };
@@ -242,10 +255,15 @@ fn discard_local_row(model: &mut Value, row: &str) {
                 && index < rows.len()
                 && index.to_string() == key
             {
-                if index + 1 == rows.len() {
+                rows[index] = Value::Null;
+                // Remove only the unused local suffix. A confirmed null
+                // or a later occupied slot still fixes every earlier index.
+                let keep = confirmed
+                    .and_then(|v| v.pointer(parent))
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                while rows.len() > keep && rows.last().is_some_and(Value::is_null) {
                     rows.pop();
-                } else if let Some(entry) = rows.get_mut(index) {
-                    *entry = Value::Null;
                 }
             }
         }
@@ -665,6 +683,12 @@ impl Drafts {
 
     pub fn replaces_owner(&self, path: &str) -> bool {
         self.owner_rows().any(|owner| covers(path, owner))
+            || self
+                .collections
+                .values()
+                .flatten()
+                .flatten()
+                .any(|source| covers(path, &source.scope))
     }
 
     pub fn discard_replaced_rows(
@@ -697,6 +721,7 @@ impl Drafts {
         };
         self.edits.retain(|_, edit| !edit.scopes().any(replaced));
         self.rules.retain(|key, _| !key.scopes().any(replaced));
+        self.retain_collections(|source| !replaced(&source.scope));
         Ok(reset)
     }
 
@@ -805,7 +830,18 @@ impl Drafts {
                 if reset.contains(record) {
                     return false;
                 }
-                if !covers(&path, record) && path.strip_suffix("/id") != Some(record) {
+                if covers(&path, record) {
+                    let old = before.pointer(record);
+                    let new = after.pointer(record);
+                    let scalar = |v: &Value| !v.is_array() && !v.is_object();
+                    if old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
+                        || (record == source.scope
+                            && (old.is_some_and(scalar) || new.is_some_and(scalar))
+                            && !optional_equal(old, new))
+                    {
+                        return false;
+                    }
+                } else if path.strip_suffix("/id") != Some(record) {
                     return true;
                 }
                 let key = format!("{record}/id");
@@ -895,6 +931,7 @@ impl Drafts {
                 continue;
             }
             let mut edit = edit.clone();
+            let confirmed = after.pointer(key);
             // Apply the patch to each edited ancestor separately. Copying
             // from the displayed model here would also confirm child drafts.
             if covers(key, patch_path) {
@@ -904,7 +941,7 @@ impl Drafts {
                 if deleting {
                     // Deleting a missing server key also clears a local slot,
                     // without applying array-index rules to an unrelated key.
-                    discard_local_row(&mut edit.value, suffix);
+                    discard_local_row(&mut edit.value, suffix, confirmed);
                 } else if container(&edit.value)
                     && let Ok(patched) = overlay_model(edit.value, [(suffix, patch_value)])
                 {
@@ -921,7 +958,7 @@ impl Drafts {
                             slot.clone_from(value);
                         }
                     } else {
-                        discard_local_row(&mut edit.value, suffix);
+                        discard_local_row(&mut edit.value, suffix, confirmed);
                     }
                 }
             }
@@ -1015,12 +1052,9 @@ impl Drafts {
                 !lost_identity(&edit.ownership)
             });
             if self.edits.len() == previous {
-                // A rolled-back edit can be the only thing filling a gap.
-                // A hidden list still depends on that displayed parent.
-                self.retain_collections(|source| {
-                    !projected.pointer(&source.scope).is_some_and(Value::is_null)
-                        || !replaced(&source.scope)
-                });
+                // A hidden list belongs to the displayed row, even when
+                // rolling back a selection restores another non-null row.
+                self.retain_collections(|source| !replaced(&source.scope));
                 // Unbound controls can outlive the last bound draft.
                 reset.extend(mounted.filter(|row| replaced(row)).map(str::to_owned));
                 break;
@@ -1066,6 +1100,14 @@ mod tests {
 
     #[test]
     fn discard_a_new_row_without_resetting_existing_rows() {
+        // Only the confirmed null survives both dropped local positions.
+        let mut rows = json!({"items":[null,"a","b"]});
+        let confirmed = json!({"items":[null]});
+        for row in ["/items/1", "/items/2"] {
+            discard_local_row(&mut rows, row, Some(&confirmed));
+        }
+        assert_eq!(rows, confirmed);
+
         let before = json!({"items":[{"id":"A"}]});
         let edited = json!([{"id":"A","note":"edited"},{"id":"B"}]);
         let drafts = Drafts::default()

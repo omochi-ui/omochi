@@ -50,6 +50,24 @@ pub fn validate(message: &Value) -> io::Result<()> {
     Ok(())
 }
 
+// Match the SDK's JSON equality for integer and floating representations.
+#[doc(hidden)]
+pub fn normalize_json_numbers(value: &mut Value) {
+    match value {
+        Value::Number(n) if n.is_f64() => {
+            let f = n.as_f64().unwrap();
+            if f.fract() == 0.0 {
+                if let Some(integer) = serde_json::Number::from_i128(f as i128) {
+                    *n = integer;
+                }
+            }
+        }
+        Value::Object(map) => map.values_mut().for_each(normalize_json_numbers),
+        Value::Array(array) => array.iter_mut().for_each(normalize_json_numbers),
+        _ => {}
+    }
+}
+
 // Compare an integer and float without rounding a large integer through f64.
 #[doc(hidden)]
 pub fn json_equal(a: &Value, b: &Value) -> bool {

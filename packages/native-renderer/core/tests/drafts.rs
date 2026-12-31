@@ -85,6 +85,24 @@ fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
 }
 
 #[test]
+fn deleting_local_choices_preserves_indices_until_the_last_slot_is_removed() {
+    for (first, last, intermediate) in [(0, 1, json!([null, "b"])), (1, 0, json!(["a"]))] {
+        let mut panel = panel();
+        panel.apply(&patch("/items", json!([{"id":"A"}]))).unwrap();
+        panel.edit("main", "picker", json!(["a", "b"])).unwrap();
+        let remove = |index| patch(&format!("/items/0/choices/{index}"), Value::Null);
+        panel.apply(&remove(first)).unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].props["value"],
+            intermediate
+        );
+        panel.apply(&remove(last)).unwrap();
+        assert!(panel.can_activate("main", "save"));
+        check(&panel, "A", json!([]));
+    }
+}
+
+#[test]
 fn a_partial_confirmation_cannot_transfer_a_selection_to_the_next_owner() {
     let mut panel = panel();
     let tree = panel.tree("main").unwrap();
@@ -1031,6 +1049,68 @@ fn unbound_edits_keep_their_map_roles_until_anonymous_rows_collide() {
     assert_eq!(values(&panel), ["memo-0", "memo-1"]);
     panel.apply(&patch("/rows/1/v", json!(1))).unwrap();
     assert_eq!(values(&panel), ["initial", "initial"]);
+}
+
+#[test]
+fn hidden_absolute_lists_follow_their_displayed_parent() {
+    let transitions: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/template-owners.json"
+    ))
+    .unwrap();
+    let show = |children: Value| {
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main",
+        "components":[{"id":"root","component":"Column","children":children}]}})
+    };
+    let create = |groups: &Value| {
+        json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"groups":groups,"labels":{"id":"A","ja":"initial"},"choices":["Red"]},
+            "components":[
+                {"id":"root","component":"Column","children":["groups"]},
+                {"id":"groups","component":"List","children":{"componentId":"inner","path":"/groups"}},
+                {"id":"inner","component":"List","children":{"componentId":"text","path":"/labels"}},
+                {"id":"text","component":"Text","text":{"@path":"."}},
+                {"id":"choices","component":"List","children":{"componentId":"inner","path":"/choices"}},
+                {"id":"picker","component":"List","children":{"componentId":"pick","path":"/groups"}},
+                {"id":"pick","component":"ChoicePicker","label":"Pick","value":{"@path":"/choices"},"variant":"multipleSelection",
+                  "options":[{"label":"Red","value":"Red"},{"label":"Blue","value":"Blue"}]},
+                {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
+                {"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"input":{"@path":"/labels"}}}}},
+                {"id":"label","component":"Text","text":"Save"}
+            ]
+        }})
+    };
+    let saved = |mut panel: Panel| {
+        panel.apply(&show(json!(["field", "save"]))).unwrap();
+        panel.edit("main", "field", json!("draft")).unwrap();
+        panel.apply(&patch("/labels/id", json!("B"))).unwrap();
+        panel.action("main", "save").unwrap()["action"]["context"]["input"].clone()
+    };
+    for case in transitions.as_array().unwrap() {
+        let mut panel = Panel::default();
+        panel.apply(&create(&case["before"])).unwrap();
+        panel.apply(&show(json!([]))).unwrap();
+        panel
+            .apply(&patch(
+                case["path"].as_str().unwrap_or("/groups"),
+                case["after"].clone(),
+            ))
+            .unwrap();
+        assert_eq!(
+            saved(panel),
+            json!({"id":"B","ja":case["expected"]}),
+            "{case}"
+        );
+    }
+    let mut panel = Panel::default();
+    let mut surface = create(&json!([{"id":"X"}]));
+    surface["createSurface"]["components"][0]["children"] = json!(["picker"]);
+    panel.apply(&surface).unwrap();
+    panel.edit("main", "pick", json!(["Blue"])).unwrap();
+    panel.apply(&show(json!(["choices"]))).unwrap();
+    panel.apply(&show(json!([]))).unwrap();
+    panel.apply(&patch("/groups/0/id", json!("Y"))).unwrap();
+    assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
 }
 
 #[test]
