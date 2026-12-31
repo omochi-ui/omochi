@@ -743,10 +743,11 @@ def _validate_scoped_calls(
         if not isinstance(value, dict):
             return
         if value is context:
-            # Only the values and user message resolve on the same click.
+            # A missing message binding is optional, but a call must succeed.
             values = list(value.values())
-            if "userMessage" in event:
-                values.append(event["userMessage"])
+            message = event.get("userMessage")
+            if isinstance(message, dict) and isinstance(message.get("@call"), str):
+                values.append(message)
             args = {"objects": [{"values": values}]}
         elif isinstance(value.get("@call"), str):
             args = _operand_args(value)
