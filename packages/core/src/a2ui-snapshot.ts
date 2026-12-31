@@ -1218,8 +1218,11 @@ function validateScopedCalls(
   scope: CheckScope,
   hintedChecks?: readonly unknown[],
 ) {
-  const event = record(node.action) ? node.action.event : undefined;
-  const context = record(event) ? event.context : undefined;
+  const event =
+    record(node.action) && record(node.action.event)
+      ? node.action.event
+      : undefined;
+  const context = event?.context;
   function operand(value: unknown) {
     if (!record(value) || typeof value['@call'] !== 'string') return;
     if (!validOperand(value['@call'], value.args, scope))
@@ -1237,13 +1240,14 @@ function validateScopedCalls(
     }
     Object.values(value).forEach(visit);
   }
-  // Context keys are data, even @call and @path. The values all resolve
-  // for one event, so a read in one field can force a duplicate in another.
-  if (
-    record(context) &&
-    !canMerge({ objects: [{ values: Object.values(context) }] }, false, scope)
-  )
-    throw new Error('invalid merge input');
+  // Context keys are literal data. All values and the user message resolve
+  // on the same click, so they share one set of path constraints.
+  if (record(context)) {
+    const values = Object.values(context);
+    if (event?.userMessage !== undefined) values.push(event.userMessage);
+    if (!canMerge({ objects: [{ values }] }, false, scope))
+      throw new Error('invalid merge input');
+  }
   hintedChecks?.forEach(operand);
   if (node.component === 'CheckBox') operand(node.value);
   if (record(node['@accessibility'])) operand(node['@accessibility'].hidden);

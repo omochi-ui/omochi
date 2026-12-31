@@ -1443,9 +1443,12 @@ fn validate_scoped_calls(
             "action" => {
                 pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
                 if let Some(context) = value["event"]["context"].as_object() {
-                    // Context keys are data. Resolve the values together so
-                    // sibling reads constrain every merge in the event.
-                    let values: Vec<_> = context.values().collect();
+                    // Context keys are data. The values and user message
+                    // share one set of path constraints on the same click.
+                    let values: Vec<_> = context
+                        .values()
+                        .chain(value["event"].get("userMessage"))
+                        .collect();
                     if invalid_merge(
                         &serde_json::json!({"objects":[{"values":values}]}),
                         false,

@@ -200,7 +200,9 @@
             { "condition": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@call": "required", "args": { "value": "a" } }] } } },
             { "condition": { "@call": "required", "args": { "value": { "@call": "omochiMergeObjects", "args": { "objects": [] } } } } }
           ],
-          "action": { "event": { "name": "save", "context": {
+          "action": { "event": { "name": "save",
+            "userMessage": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/message"}]}},
+            "context": {
             "enabled": {"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/r"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/s"},{"valid":true}]}}]}},
             "input": { "@call": "omochiMergeObjects", "args": { "objects": [] } },
             "profile": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}},
@@ -218,6 +220,7 @@
     {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"length","args":{"value":{"@path":"/x"},"min":1}},{"@call":"required","args":{"value":{"@call":"formatNumber","args":{"value":1,"decimals":{"@path":"/x"}}}}}]}}}]},
     {"id":"root","component":"CheckBox","label":"Flag","value":false,"@checks":[{"condition":{"@call":"required","args":{"value":{"@call":"formatCurrency","args":{"value":42,"currency":"JPY","decimals":{"@call":"formatString","args":{"value":"42"}}}}}}}]},
     {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}},"details":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/name"}]}}}}}},
+    {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}}},"userMessage":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/name"}]}}}}},
     {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":{"@path":"form/name"}}]}}}}}},
     {"id":"root","component":"Button","child":"item","action":{"event":{"name":"save","context":{"input":{"other":{"@path":"form/name"},"nested":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/form"},{"name":"constant"}]}}}}}}},
     {"id":"root","component":"CheckBox","label":"Pick","value":false,"@checks":[{"condition":{"@call":"and","args":{"values":[{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/c"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/a"},{"@path":"/b"},{"@path":"/d"}]}},{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/c"},{"@path":"/d"}]}}]}}}]},
