@@ -564,10 +564,17 @@ impl Drafts {
                 .any(|(key, edit)| foreign(key, edit))
     }
 
-    pub fn replaces_owner(&self, path: &str) -> bool {
+    // A standalone edit can be constrained by a hidden row. Both server
+    // patches and local replacements must consider every such owner.
+    fn owner_rows(&self) -> impl Iterator<Item = &str> {
         self.edits
             .values()
-            .any(|edit| edit.scopes().any(|owner| covers(path, owner)))
+            .flat_map(Edit::scopes)
+            .chain(self.rules.keys().flat_map(Binding::scopes))
+    }
+
+    pub fn replaces_owner(&self, path: &str) -> bool {
+        self.owner_rows().any(|owner| covers(path, owner))
     }
 
     pub fn discard_replaced_rows(
@@ -713,10 +720,7 @@ impl Drafts {
             || after.pointer(parent).is_some_and(Value::is_array)
             || self.collections.contains_key(parent)
             || self.edited_as_map(parent)
-            || self
-                .edits
-                .values()
-                .any(|edit| edit.scopes().any(|owner| owner == path))
+            || self.owner_rows().any(|owner| owner == path)
         {
             reset.insert(path.clone());
         }

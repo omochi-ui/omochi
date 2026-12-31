@@ -795,6 +795,33 @@ fn external_edits_follow_the_owning_template_paths() {
         assert_eq!(panel.tree("main").unwrap().children[1].props["value"], "A");
     }
 
+    // Only the hidden number rule belongs to A. Appending B keeps A,
+    // replacing A releases the rule without discarding the external edit.
+    let mut panel = create(json!(["A"]), json!(["limit"]));
+    panel.edit("main", "alias", json!("abc")).unwrap();
+    panel.apply(&close()).unwrap();
+    panel
+        .apply(&update(
+            json!({"id":"pick","component":"ChoicePicker","label":"Items",
+                "value":{"@path":"/items"},"variant":"multipleSelection",
+                "options":[{"label":"A","value":"A"},{"label":"B","value":"B"}]
+            }),
+        ))
+        .unwrap();
+    panel
+        .apply(&update(
+            json!({"id":"root","component":"Column","children":["alias","pick","save"]}),
+        ))
+        .unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "pick", json!(["A", "B"])).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "pick", json!(["B"])).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        "abc"
+    );
+
     // The map belongs only to hidden constraints on this absolute binding.
     let mut panel = maps();
     panel.edit("main", "alias", json!("abc")).unwrap();
