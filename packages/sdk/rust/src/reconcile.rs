@@ -95,12 +95,7 @@ impl InputHistory {
                 if base.is_empty() {
                     return true;
                 }
-                // An existing gap can own an input. A newly vacant slot loses its row.
-                if let Some(prior) = before.pointer(base)
-                    && after
-                        .pointer(base)
-                        .is_none_or(|next| next.is_null() && !prior.is_null())
-                {
+                if vacated(before.pointer(base), after.pointer(base)) {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
@@ -192,6 +187,7 @@ struct InputProtection {
     collections: BTreeSet<String>,
     removed: BTreeSet<String>,
     retiring: BTreeSet<String>,
+    prerequisites: Option<BTreeSet<String>>,
 }
 
 #[derive(Clone)]
@@ -1501,13 +1497,17 @@ fn same_identity(
     collections.contains(path) || optional_equal(before.and_then(row_id), after.and_then(row_id))
 }
 
+// A pre-existing gap can own a local edit. A newly vacant slot cannot.
+fn vacated(prior: Option<&Value>, next: Option<&Value>) -> bool {
+    prior.is_some_and(|old| next.is_none_or(|value| value.is_null() && !old.is_null()))
+}
+
 fn removed_row(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
     path.match_indices('/')
         .skip(1)
         .map(|(i, _)| &path[..i])
         .any(|key| {
-            before.pointer(key).is_some()
-                && after.pointer(key).is_none()
+            vacated(before.pointer(key), after.pointer(key))
                 && key.rsplit_once('/').is_some_and(|(parent, _)| {
                     collections.contains(parent)
                         || before.pointer(parent).is_some_and(Value::is_array)
@@ -1546,7 +1546,7 @@ fn same_record_with_maps(
     after: &Value,
     map_depths: &[usize],
 ) -> bool {
-    if (before.pointer(path).is_some() && after.pointer(path).is_none())
+    if vacated(before.pointer(path), after.pointer(path))
         || removed_row(collections, path, before, after)
     {
         return false;
@@ -1619,8 +1619,19 @@ fn plan_changes(
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
-        let stage = release_stage(before, after, &protection.removed, "");
-        let mut changes = data_diff(Some(before), &stage, "", protection)?;
+        let mut stage = release_stage(before, after, &protection.removed, "");
+        let mut changes = match data_diff(Some(before), &stage, "", protection) {
+            Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS => {
+                // Include writes that could unblock a release. Both halves
+                // must pass the ordinary scheduler under their own map roles.
+                protection.prerequisites = Some(protection.removed.clone());
+                data_diff(Some(before), after, "", protection)?;
+                let paths = protection.prerequisites.take().unwrap();
+                stage = release_stage(before, after, &paths, "");
+                data_diff(Some(before), &stage, "", protection)?
+            }
+            prefix => prefix?,
+        };
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));
@@ -1634,7 +1645,7 @@ fn data_diff(
     before: Option<&Value>,
     after: &Value,
     path: &str,
-    protection: &InputProtection,
+    protection: &mut InputProtection,
 ) -> Result<Vec<Change>> {
     if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);

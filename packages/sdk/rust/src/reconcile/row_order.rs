@@ -435,7 +435,7 @@ pub(super) fn order_rows(
     before: &[Value],
     after: &[Value],
     path: &str,
-    protection: &InputProtection,
+    protection: &mut InputProtection,
     changes: Vec<Change>,
 ) -> Result<Vec<Change>> {
     if changes.is_empty() || before.len() < 2 {
@@ -496,6 +496,18 @@ pub(super) fn order_rows(
         });
     }
     let groups = collision_groups(&rows, after, &ops, &fixed);
+    if let Some(required) = &mut protection.prerequisites {
+        // Changes in distinct collision groups commute. Include the whole
+        // group containing a release, including writes on other rows.
+        for group in groups {
+            if group.iter().any(|&i| required.contains(&changes[i].path)) {
+                for i in group {
+                    required.extend(super::prefixes(&changes[i].path).map(str::to_owned));
+                }
+            }
+        }
+        return Ok(changes);
+    }
     if groups.is_empty() {
         return Ok(changes);
     }

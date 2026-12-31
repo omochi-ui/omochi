@@ -732,7 +732,7 @@ export function createV1Catalog(policy: ImagePolicy) {
           useInsertionEffect(
             () =>
               typeof path === 'string'
-                ? draftsFor(data.dataModel).bindTemplate(data, id, owners)
+                ? draftsFor(data.dataModel).bindTemplate(data, id, owners, path)
                 : undefined,
             [data, id, path, owners],
           );

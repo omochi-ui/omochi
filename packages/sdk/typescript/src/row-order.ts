@@ -12,6 +12,7 @@ export function arrayItem(rows: JsonValue[], index: number): JsonValue {
 type Protection = {
   parents: ReadonlySet<string>;
   collections: ReadonlySet<string>;
+  prerequisites?: Set<string>;
 };
 
 type Change = { path: string; value?: JsonValue };
@@ -248,6 +249,22 @@ export function orderRows(
       fixed[index] = false;
     return { index, keys };
   });
+  if (protection.prerequisites) {
+    // Changes in distinct collision groups commute. Pull in the whole
+    // group containing a release, including writes on other rows.
+    const required = protection.prerequisites;
+    for (const group of collisionGroups(rows, after, ops, fixed)) {
+      if (!group.some((i) => required.has(changes[i]!.path))) continue;
+      for (const i of group) {
+        let key = changes[i]!.path;
+        while (key && !required.has(key)) {
+          required.add(key);
+          key = key.slice(0, key.lastIndexOf('/'));
+        }
+      }
+    }
+    return changes;
+  }
   function remove(index: number) {
     const key = identity(rows[index]!);
     if (key === undefined) return;

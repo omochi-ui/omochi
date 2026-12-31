@@ -12,6 +12,23 @@ class ActionInputFunction {
   final Set<String>? functions;
   final void Function(String path)? checkRead;
   final Object? Function(String, Map<String, dynamic>, DataContext) invoke;
+  Object? _read(String binding, {bool optional = false}) {
+    final path = context.resolvePath(binding);
+    checkRead?.call(path);
+    if (!context.dataModel.hasPath(path)) {
+      if (optional) return null;
+      throw StateError('Missing action input reference: $binding');
+    }
+    return context.dataModel.get(path);
+  }
+
+  Future<Object?> resolveMessage(Object? value) async {
+    if (value case {'@path': final String binding}) {
+      return _read(binding, optional: true);
+    }
+    return resolve(value);
+  }
+
   Future<Object?> resolve(Object? value, [int depth = 0]) async {
     if (depth > 100) {
       throw StateError('Action input exceeds maximum expression depth');
@@ -20,16 +37,8 @@ class ActionInputFunction {
       return [for (final child in value) await resolve(child, depth + 1)];
     }
     if (value is! Map) return value;
-
     final binding = value['@path'];
-    if (binding is String) {
-      final path = context.resolvePath(binding);
-      checkRead?.call(path);
-      if (!context.dataModel.hasPath(path)) {
-        throw StateError('Missing action input reference: $binding');
-      }
-      return context.dataModel.get(path);
-    }
+    if (binding is String) return _read(binding);
     final name = value['@call'];
     if (name is String) {
       final args = value['args'] as Map? ?? const {};

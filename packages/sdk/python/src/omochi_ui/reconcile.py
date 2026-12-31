@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 from .errors import CapabilityError, DeclarationError
@@ -160,7 +160,7 @@ class _InputHistory:
         self, path: str, before: dict[str, Any], after: dict[str, Any]
     ) -> bool:
         for key in _ancestors(path):
-            if _lookup(before, key) is ... or _lookup(after, key) is not ...:
+            if not _vacated(_lookup(before, key), _lookup(after, key)):
                 continue
             parent = key.rpartition("/")[0]
             if parent in self.collections or isinstance(_lookup(before, parent), list):
@@ -174,9 +174,9 @@ class _InputHistory:
         after: dict[str, Any],
         map_depths: tuple[int, ...] | None = None,
     ) -> bool:
-        if (
-            _lookup(before, path) is not ... and _lookup(after, path) is ...
-        ) or self.removed_row(path, before, after):
+        if _vacated(_lookup(before, path), _lookup(after, path)) or self.removed_row(
+            path, before, after
+        ):
             return False
         return all(
             (
@@ -205,10 +205,7 @@ class _InputHistory:
 
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
-            # An existing gap can own an input. A newly vacant slot loses its row.
-            if prior is not ... and (
-                current is ... or (current is None and prior is not None)
-            ):
+            if _vacated(prior, current):
                 removed.update(_prefixes(base))
                 return False
             for path in _prefixes(base) - collections:
@@ -263,6 +260,7 @@ class _InputProtection:
     removed: set[str] = field(default_factory=set)
 
     retiring: set[str] = field(default_factory=set)
+    prerequisites: set[str] | None = None
 
 
 @dataclass(slots=True)
@@ -293,6 +291,13 @@ def _json_equal(before: Any, after: Any) -> bool:
 
 def _decode_key(segment: str) -> str:
     return segment.replace("~1", "/").replace("~0", "~")
+
+
+def _vacated(prior: Any, current: Any) -> bool:
+    # A pre-existing gap can own a local edit. A newly vacant slot cannot.
+    return prior is not ... and (
+        current is ... or (current is None and prior is not None)
+    )
 
 
 def _lookup(data: Any, path: str) -> Any:
@@ -1024,7 +1029,18 @@ def _plan_changes(
         if str(error) != AMBIGUOUS_ROWS:
             raise
     stage = _release_stage(before, after, protection.removed)
-    return _data_diff(before, stage, active) + _data_diff(stage, after, protection)
+    try:
+        prefix = _data_diff(before, stage, active)
+    except DeclarationError as error:
+        if str(error) != AMBIGUOUS_ROWS:
+            raise
+        # Include writes that could unblock a release. Both halves still
+        # have to pass the ordinary scheduler under their own map roles.
+        expanded = protection.removed.copy()
+        _data_diff(before, after, replace(active, prerequisites=expanded))
+        stage = _release_stage(before, after, expanded)
+        prefix = _data_diff(before, stage, active)
+    return prefix + _data_diff(stage, after, protection)
 
 
 def _data_diff(

@@ -683,9 +683,9 @@ fn common_type(name: &str) -> Option<[&'static str; 3]> {
         "DynamicNumber" => ["DynamicNumber", "DynamicNumber", "Value"],
         "DynamicBoolean" => ["DynamicBoolean", "DynamicBoolean", "Value"],
         "DynamicStringList" => ["DynamicStringList", "DynamicStringList", "Value"],
-        "AccessibilityAttributes" => ["Accessibility", "Accessibility", "Value"],
-        "CheckRule" => ["CheckRule", "CheckRule", "Value"],
-        "Action" => ["WireAction", "dict[str, Any]", "Value"],
+        "AccessibilityAttributes" => ["ExpressionFields<Accessibility>", "Accessibility", "Value"],
+        "CheckRule" => ["ExpressionFields<CheckRule>", "CheckRule", "Value"],
+        "Action" => ["ExpressionFields<WireAction>", "dict[str, Any]", "Value"],
         _ => return None,
     })
 }
@@ -1503,19 +1503,28 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                 .map(|c| format!("  {}: {}Props", quote(&c.name), c.name))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let choice = if typescript_symbols.contains("ExpressionChoice") {
-                // A structural union otherwise accepts a mixture of a path
-                // and a call, even when an intersection hides the other
-                // expression branch. Compare each expression against the
-                // opposite role. A partial call can get args or call from
-                // another layer of the intersection.
+            let fields = if typescript_symbols.contains("ExpressionFields") {
+                // The SDK's common records also contain expression sites. Context
+                // entries, unlike userMessage, can contain arbitrary literal data.
+                r#"type ExpressionFields<T> = { [K in keyof T]:
+  K extends 'event' ? ExpressionFields<T[K]> : K extends 'context' ? T[K] : ExpressionChoice<T[K]> }
+
+"#
+            } else {
+                ""
+            };
+            let choice = if !fields.is_empty() || typescript_symbols.contains("ExpressionChoice") {
+                // Match the SDK encoder even for partial or intersected schema
+                // constraints. Do not close the ordinary data alternatives.
                 r#"type ChoiceKeys<T> = T extends readonly unknown[] ? never : T extends object ? string extends keyof T ? never : keyof T : never
 type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ? T :
   T extends object ? T & { [K in Exclude<Keys, keyof T>]?: never } : T
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
     ExcludeFields<E, ChoiceKeys<L>> &
-      ({ path?: never } | { call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
+      { [K in Exclude<ChoiceKeys<E>, 'path' | 'call' | 'args' | 'returnType' | 'catalogId' | '__value'>]?: never } &
+      ({ call: string; args: Record<string, unknown>; path?: never } |
+       { path: string; call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
 "#
@@ -1523,7 +1532,7 @@ type ExpressionChoice<E, L = never> =
                 ""
             };
             format!(
-                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{choice}{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
+                "{header}import type {{ {} }} from '@omochi-ui/sdk'\n\n{choice}{fields}{body}\n\nexport interface {name}ComponentMap {{\n{map}\n}}\n\nexport const {constant}: CatalogDefinition<{name}ComponentMap> = {{ id: {id}, name: {}{sites} }}\n",
                 imports.join(", "),
                 quote(name)
             )

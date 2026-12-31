@@ -33,6 +33,9 @@ class _LiveForm {
   _LiveForm(this.form, this.state);
   String? form;
   DraftState state;
+  // Older edits still participate in live validation and server acknowledgements,
+  // but cannot be replayed against the current screen's signature.
+  Set<String> previous = {};
 }
 
 // The index belongs to the accepted model, even when the server has
@@ -351,14 +354,23 @@ DraftBinding draftBinding(
           model.get(path.substring(0, path.lastIndexOf('/'))) is! Map)) {
     return (rows: null, present: false, maps: collections);
   }
+  // The same parent can be an ID dependency of one field and the full
+  // template row of another. Cache those two representations separately.
+  DraftRow capture(String path, bool snapshot, bool indexed, Object? value) {
+    final key = snapshot ? path : 'id:$path';
+    final captured =
+        snapshots?[key] ??
+        (snapshot: snapshot, identity: jsonEncode([indexed, value]));
+    snapshots?[key] = captured;
+    return captured;
+  }
+
   var size = 0;
   final id = recordId(model.get('/id'));
   if (id != null && isRecordPath('', owners, collections)) {
-    final identity = jsonEncode([false, id]);
-    size += identity.length;
-    if (size <= identityLimit) {
-      rows['/'] = (snapshot: false, identity: identity);
-    }
+    final root = capture('/', false, false, id);
+    size += root.identity.length;
+    if (size <= identityLimit) rows['/'] = root;
   }
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
@@ -390,18 +402,16 @@ DraftBinding draftBinding(
           (collection || template) &&
           (snapshots != null || row is! Map && row is! List);
       if (size > identityLimit) continue;
-      final shared = snapshot ? snapshots : null;
-      final captured =
-          shared?[prefix] ??
-          (
-            snapshot: snapshot,
-            identity: jsonEncode([parent is List, snapshot ? row : key]),
-          );
+      final captured = capture(
+        prefix,
+        snapshot,
+        parent is List,
+        snapshot ? row : key,
+      );
       size += prefix.length + captured.identity.length;
       if (size > identityLimit) continue;
-      shared?[prefix] = captured;
       rows[prefix] = captured;
-      if (shared != null) break;
+      if (snapshots != null && snapshot) break;
     }
   }
   return (
@@ -572,6 +582,7 @@ class FormDrafts {
       } else {
         model.set(path, value);
       }
+      active.previous.remove(canonicalPointer(path));
       _accept(id, active, plan.state);
       bindings.install(
         surface,
@@ -660,8 +671,11 @@ class FormDrafts {
 
   void checkForm(String id, core.SurfaceModel surface) {
     final draft = _active[id];
-    if (draft != null && draft.form != null && draft.form != _form(surface)) {
-      draft.form = null;
+    if (draft == null) return;
+    final next = _form(surface);
+    if (draft.form != next) {
+      draft.previous = draft.state.changes.keys.toSet();
+      draft.form = next;
     }
   }
 
@@ -678,7 +692,10 @@ class FormDrafts {
     final state = draft.state;
     final edits = <String, _Edit>{};
     final rows = _ReconnectRows(state.confirmed);
-    for (final entry in state.changes.entries.take(32)) {
+    final entries = state.changes.entries;
+    final current = entries.where((e) => !draft.previous.contains(e.key));
+    final previous = entries.where((e) => draft.previous.contains(e.key));
+    for (final entry in current.followedBy(previous).take(32)) {
       final path = entry.key;
       final source = entry.value.source;
       final binding = rows.capture(path, entry.value);
@@ -692,6 +709,7 @@ class FormDrafts {
           ? v is List && v.every((item) => item is String)
           : v is String || v is num || v is bool;
       final safe =
+          !draft.previous.contains(path) &&
           source.eligible &&
           binding.rows != null &&
           path.isNotEmpty &&

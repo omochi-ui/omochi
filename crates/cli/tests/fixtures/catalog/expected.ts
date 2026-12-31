@@ -8,12 +8,17 @@ type ExcludeFields<T, Keys extends PropertyKey> = T extends readonly unknown[] ?
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
     ExcludeFields<E, ChoiceKeys<L>> &
-      ({ path?: never } | { call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
+      { [K in Exclude<ChoiceKeys<E>, 'path' | 'call' | 'args' | 'returnType' | 'catalogId' | '__value'>]?: never } &
+      ({ call: string; args: Record<string, unknown>; path?: never } |
+       { path: string; call?: never; args?: never; returnType?: never; catalogId?: never }) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
 
+type ExpressionFields<T> = { [K in keyof T]:
+  K extends 'event' ? ExpressionFields<T[K]> : K extends 'context' ? T[K] : ExpressionChoice<T[K]> }
+
 export interface BadgeProps {
-  "accessibility"?: Accessibility
-  "@checks"?: CheckRule[]
+  "accessibility"?: ExpressionFields<Accessibility>
+  "@checks"?: ExpressionFields<CheckRule>[]
   "weight"?: number
   "label": string
   "tone"?: "info" | "warning"
