@@ -84,23 +84,16 @@ impl InputHistory {
     // may exist only in the client's projection.
     fn retain_templates(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
         let mut removed = BTreeSet::new();
-        let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
-        collections.extend(
-            self.map_bindings
-                .iter()
-                .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
-        );
-        let ambiguous: BTreeSet<_> = collections
-            .iter()
-            .flat_map(|parent| {
-                crate::data_path::ambiguous_rows(
-                    parent,
-                    before.pointer(parent),
-                    after.pointer(parent),
-                    |path| collections.contains(path),
-                )
-            })
-            .collect();
+        let mapped_paths = |bindings: &BTreeSet<Vec<MapBinding>>| {
+            let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
+            collections.extend(
+                bindings
+                    .iter()
+                    .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
+            );
+            collections
+        };
+        let before_maps = mapped_paths(&self.map_bindings);
         self.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
                 if base.is_empty() {
@@ -113,20 +106,47 @@ impl InputHistory {
                 }
                 for key in prefixes(base) {
                     let (old, new) = (before.pointer(key), after.pointer(key));
-                    if ambiguous.contains(key)
-                        || old.is_some_and(|value| {
-                            value.is_array() != new.is_some_and(Value::is_array)
-                        })
+                    if old.is_some_and(|value| value.is_array() != new.is_some_and(Value::is_array))
                     {
                         removed.extend(prefixes(key).map(str::to_owned));
                         return false;
                     }
-                    if !same_identity(&collections, key, old, new) {
+                    if !same_identity(&before_maps, key, old, new) {
                         removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
                         return false;
                     }
                 }
                 true
+            })
+        });
+        // Pruned registrations no longer make identified rows anonymous.
+        let collections = mapped_paths(&self.map_bindings);
+        let mut parents: BTreeSet<_> = collections.iter().map(String::as_str).collect();
+        for chain in &self.map_bindings {
+            for (_, base, _) in chain {
+                if let Some((parent, _)) = base.rsplit_once('/') {
+                    parents.extend(prefixes(parent));
+                }
+            }
+        }
+        let ambiguous: BTreeSet<_> = parents
+            .into_iter()
+            .flat_map(|parent| {
+                crate::data_path::ambiguous_rows(
+                    parent,
+                    before.pointer(parent),
+                    after.pointer(parent),
+                    |path| collections.contains(path),
+                )
+            })
+            .collect();
+        self.map_bindings.retain(|chain| {
+            chain.iter().all(|(_, base, _)| {
+                let Some(path) = prefixes(base).find(|path| ambiguous.contains(*path)) else {
+                    return true;
+                };
+                removed.extend(prefixes(path).map(str::to_owned));
+                false
             })
         });
         removed
@@ -346,9 +366,11 @@ impl Reconciler {
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
-                if let Some(old) =
-                    before.filter(|old| after.is_some_and(|next| old.reset_key == next.reset_key))
-                {
+                if let Some(old) = before.filter(|old| {
+                    after.is_some_and(|next| {
+                        optional_equal(old.reset_key.as_ref(), next.reset_key.as_ref())
+                    })
+                }) {
                     // Only a delivered initializer supplies local rows.
                     declaration.locals.insert(key, old.clone());
                     continue;
@@ -692,13 +714,34 @@ fn owner_matcher<'a>(
     after: &'a Value,
 ) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
+    let collisions = std::cell::RefCell::new(BTreeMap::new());
     move |collections, chain, depths, mut confirmed| {
+        let unambiguous = |row: &str| {
+            let mut collisions = collisions.borrow_mut();
+            prefixes(row).all(|path| {
+                let Some((parent, _)) = array_row(path) else {
+                    return true;
+                };
+                !collisions
+                    .entry(parent.to_owned())
+                    .or_insert_with(|| {
+                        crate::data_path::ambiguous_rows(
+                            parent,
+                            before.pointer(parent),
+                            after.pointer(parent),
+                            |path| collections.contains(path),
+                        )
+                    })
+                    .contains(path)
+            })
+        };
         // A changed scalar replaces an owner, but not a field of the same row.
         // Pre-existing gaps can still contain local edits.
         let same_owner = |row: &str, maps: &[usize]| {
             let prior = before.pointer(row);
             (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
                 && same_record_with_maps(collections, row, before, after, maps)
+                && unambiguous(row)
         };
         if confirmed.is_none()
             && chain
@@ -861,7 +904,16 @@ fn protect_inputs(
     if !resets.is_empty() {
         inputs.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
-                !submits_path(resets, base) || local_value(locals, base).is_some()
+                !submits_path(resets, base)
+                    || (local_value(locals, base).is_some()
+                        && prefixes(base).all(|path| {
+                            same_identity(
+                                &visible,
+                                path,
+                                local_value(&previous.locals, path),
+                                local_value(locals, path),
+                            )
+                        }))
             })
         });
     }
@@ -1670,6 +1722,23 @@ fn plan_changes(
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
+        // Try the releases alone. Old map roles may be the only cause of a collision.
+        let released = release_stage(before, after, &protection.removed, "");
+        let attempt = (|| {
+            let mut changes = data_diff(Some(before), &released, "", protection, modern)?;
+            protection
+                .collections
+                .retain(|key| !protection.retiring.contains(key));
+            changes.extend(data_diff(Some(&released), after, "", protection, modern)?);
+            Ok(changes)
+        })();
+        match &attempt {
+            Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS => {}
+            _ => return attempt,
+        }
+        protection
+            .collections
+            .extend(protection.retiring.iter().cloned());
         // Find a safe prefix ending at the last release. Verify both
         // halves under the collection roles in effect for each.
         protection.prerequisites = Some(protection.removed.clone());

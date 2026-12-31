@@ -505,6 +505,27 @@ function ownerMatcher(
   // A projection shares the sorted prefix of surviving positions across
   // endpoints of the same collection and map layout.
   const cache = new Map<string, { cursor: number; rows: number[] }>();
+  const collisions = new Map<string, Set<string>>();
+  function unambiguous(row: string) {
+    return prefixes(row).every((path) => {
+      const position = arrayRow(path);
+      if (!position) return true;
+      const { collection } = position;
+      let ambiguous = collisions.get(collection);
+      if (!ambiguous) {
+        ambiguous = new Set(
+          ambiguousRows(
+            collection,
+            lookup(before, collection),
+            lookup(after, collection),
+            inputs.collections,
+          ),
+        );
+        collisions.set(collection, ambiguous);
+      }
+      return !ambiguous.has(path);
+    });
+  }
   function sparsePositions(row: string) {
     const position = arrayRow(row);
     if (position) {
@@ -532,7 +553,8 @@ function ownerMatcher(
     const prior = lookup(before, row);
     return (
       (prior == null || !replacedRowValue(prior, lookup(after, row))) &&
-      sameRecord(inputs, row, before, after, maps)
+      sameRecord(inputs, row, before, after, maps) &&
+      unambiguous(row)
     );
   }
 
@@ -736,7 +758,15 @@ function protectInputs(
     inputs.mapBindings = inputs.mapBindings.filter((chain) =>
       chain.every(
         ([, base]) =>
-          !submitsPath(resets, base) || localValue(locals, base) !== undefined,
+          !submitsPath(resets, base) ||
+          (localValue(locals, base) !== undefined &&
+            prefixes(base).every((path) =>
+              visible.has(path) ||
+              equal(
+                rowId(localValue(previous.locals, path)),
+                rowId(localValue(locals, path)),
+              ),
+            )),
       ),
     );
   indexMaps(inputs);
@@ -1030,20 +1060,13 @@ function retainTemplates(
   after: JsonObject,
 ) {
   const removed = new Set<string>();
-  const collections = new Set([
-    '/inputs',
-    '/$local',
-    ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
-  ]);
-  const ambiguous = new Set<string>();
-  for (const parent of collections)
-    for (const row of ambiguousRows(
-      parent,
-      lookup(before, parent),
-      lookup(after, parent),
-      collections,
-    ))
-      ambiguous.add(row);
+  const mappedPaths = () =>
+    new Set([
+      '/inputs',
+      '/$local',
+      ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
+    ]);
+  const beforeMaps = mappedPaths();
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
     chain.every(([, base]) => {
       if (!base) return true;
@@ -1056,19 +1079,39 @@ function retainTemplates(
       for (const key of prefixes(base)) {
         const old = lookup(before, key);
         const current = lookup(after, key);
-        if (
-          ambiguous.has(key) ||
-          (old !== undefined && Array.isArray(old) !== Array.isArray(current))
-        ) {
+        if (old !== undefined && Array.isArray(old) !== Array.isArray(current)) {
           for (const path of prefixes(key)) removed.add(path);
           return false;
         }
-        if (!collections.has(key) && !equal(rowId(old), rowId(current))) {
+        if (!beforeMaps.has(key) && !equal(rowId(old), rowId(current))) {
           for (const path of prefixes(key + '/id')) removed.add(path);
           return false;
         }
       }
       return true;
+    }),
+  );
+  // Pruned registrations no longer make identified rows anonymous.
+  const collections = mappedPaths();
+  const parents = new Set(collections);
+  for (const chain of inputs.mapBindings)
+    for (const [, base] of chain)
+      for (const path of ancestorsOf(base)) parents.add(path);
+  const ambiguous = new Set<string>();
+  for (const parent of parents)
+    for (const row of ambiguousRows(
+      parent,
+      lookup(before, parent),
+      lookup(after, parent),
+      collections,
+    ))
+      ambiguous.add(row);
+  inputs.mapBindings = inputs.mapBindings.filter((chain) =>
+    chain.every(([, base]) => {
+      const collision = prefixes(base).find((path) => ambiguous.has(path));
+      if (collision === undefined) return true;
+      for (const path of prefixes(collision)) removed.add(path);
+      return false;
     }),
   );
   return removed;
@@ -1201,6 +1244,21 @@ function planChanges(
       error.message !== AMBIGUOUS_ROWS
     )
       throw error;
+    // First try the releases alone. A collision under the old map roles
+    // may disappear as soon as the registrations expire.
+    const released = releaseStage(before, after, removed);
+    try {
+      return [
+        ...dataDiff(before, released, active, modern),
+        ...dataDiff(released, after, protection, modern),
+      ];
+    } catch (releaseError) {
+      if (
+        !(releaseError instanceof DeclarationError) ||
+        releaseError.message !== AMBIGUOUS_ROWS
+      )
+        throw releaseError;
+    }
     // Find a safe prefix ending at the last release. Verify both
     // halves under the collection roles in effect for each.
     const prerequisites = new Set(removed);

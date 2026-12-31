@@ -1,5 +1,7 @@
 {
   "transitions": [
+    {"source":"outerMapWithItems","loading":1,"viaRoot":"firstRowName","before":{"groups":[{}],"profile":{"rows":[{"id":"A","fr":"a","name":"init","items":["hello"]},{"id":"A","fr":"b","name":"init","items":["hello"]}]}},"retry":{"groups":[],"profile":{"rows":[{"id":"A","fr":"b","name":"init","items":["hello"]},{"id":"A","fr":"b","name":"init","items":["hello"]}]}},"patches":[["/groups",[]],["/profile/rows/0/fr","b"]]},
+    {"source":"syncAnonymousRows","loading":1,"viaRoot":"loadingText","before":{"rows":[{"n":1},{"n":2}],"profile":{"selection":"initial"}},"syncs":[{"rows":[{"n":1},{"n":1}],"profile":{"selection":"initial"}}],"retry":{"rows":[{"n":1},{"n":1}],"profile":{"selection":"initial","extra":null}},"patches":[["/profile",{"selection":"initial","extra":null}]]},
     {
       "source":"nestedLabels","loading":1,
       "before":{"groups":[{"labels":{"id":"A","ja":"initial"}}]},
@@ -124,6 +126,8 @@
       "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
       "patches":[]
     },
+    {"loading":1,"unsafeRoot":"secondRowName","error":"edited row identity changed","patches":[],"source":"localOuterMap","before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},"locals":{"groups":{"initial":[{"id":"X"}],"resetKey":0}},"viaRoot":"loadingText","viaLocals":{"groups":{"initial":[{"id":"Y"}],"resetKey":1}},"loadingPatches":[["/$local/groups",[{"id":"Y"}]]],"unsafe":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"B","fr":"b","name":"init"}]}},"retry":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},"steps":[{"root":"secondRowName","patches":[]}]},
+    {"loading":1,"unsafeRoot":"secondRowName","error":"edited row identity changed","patches":[],"source":"sameArrayMap","before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}],"x":1},{"groups":[{}],"x":2}]}},"viaRoot":"firstRowName","steps":[{"root":"loadingText","data":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}],"x":2},{"groups":[{}],"x":2}]}},"patches":[["/profile/rows/2/x",2]]},{"root":"secondRowName","patches":[]}],"unsafe":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"B","fr":"b","name":"init"},{"groups":[{}],"x":2},{"groups":[{}],"x":2}]}},"retry":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}],"x":2},{"groups":[{}],"x":2}]}}},
     {
       "source":"outerMap","loading":1,"viaRoot":"firstRowName",
       "before":{"groups":["X"],"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
@@ -1878,6 +1882,8 @@
     }
   ],
   "views": {
+    "outerMapWithItems": {"root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[{"key":"nested","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/1","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}]}]},{"key":"otherList","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[{"key":"childList","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"items","nodes":[{"key":"item","component":"Text","props":{"text":{"path":"."}}}]}]}]}]}]}]},"afterRoot":"firstRowName"},
+    "syncAnonymousRows": {"root":"rowSelection","afterRoot":"loadingText"},
     "nestedLabels":{"root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"groups","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[
       {"key":"labels","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"labels","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
     ]}]}]}]},"afterRoot":"loadingText"},

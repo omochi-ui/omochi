@@ -204,19 +204,10 @@ class _InputHistory:
         # may exist only in the client's projection.
         removed: set[str] = set()
 
-        collections = {
-            "/inputs",
-            "/$local",
-            *(chain[-1][2] for chain in self.map_bindings),
-        }
+        def mapped_paths() -> set[str]:
+            return {"/inputs", "/$local", *(chain[-1][2] for chain in self.map_bindings)}
 
-        ambiguous = set()
-        for parent in collections:
-            ambiguous.update(
-                ambiguous_rows(
-                    parent, _lookup(before, parent), _lookup(after, parent), collections
-                )
-            )
+        collections = mapped_paths()
 
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
@@ -225,15 +216,10 @@ class _InputHistory:
                 return False
             for path in sorted(_prefixes(base), key=len):
                 old, new = _lookup(before, path), _lookup(after, path)
-                if path in ambiguous or (
-                    old is not ...
-                    and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple))
-                ):
+                if old is not ... and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple)):
                     removed.update(_prefixes(path))
                     return False
-                if path not in collections and not _json_equal(
-                    row_id(old), row_id(new)
-                ):
+                if path not in collections and not _json_equal(row_id(old), row_id(new)):
                     removed.update(_prefixes(path + "/id"))
                     return False
             return True
@@ -242,6 +228,35 @@ class _InputHistory:
             chain
             for chain in self.map_bindings
             if all(not base or live(base) for _, base, _ in chain)
+        }
+        # Check collisions after dropping registrations whose parents were
+        # replaced. Their old maps no longer make an identified row anonymous.
+        collections = mapped_paths()
+        parents = collections | {
+            parent
+            for chain in self.map_bindings
+            for _, base, _ in chain
+            for parent in _ancestors(base)
+        }
+        ambiguous = {
+            row
+            for parent in parents
+            for row in ambiguous_rows(
+                parent, _lookup(before, parent), _lookup(after, parent), collections
+            )
+        }
+
+        def unambiguous(base: str) -> bool:
+            for path in sorted(_prefixes(base), key=len):
+                if path in ambiguous:
+                    removed.update(_prefixes(path))
+                    return False
+            return True
+
+        self.map_bindings = {
+            chain
+            for chain in self.map_bindings
+            if all(not base or unambiguous(base) for _, base, _ in chain)
         }
         return removed
 
@@ -560,14 +575,30 @@ def _owner_matcher(
     # Each render or sync has its own projection. Endpoints in the same
     # collection share a sorted prefix of surviving sparse positions.
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
+    collisions: dict[str, set[str]] = {}
+
+    def unambiguous(row: str) -> bool:
+        for path in _prefixes(row):
+            if position := _array_row(path):
+                parent, _ = position
+                if parent not in collisions:
+                    collisions[parent] = ambiguous_rows(
+                        parent, _lookup(before, parent), _lookup(after, parent),
+                        inputs.collections,
+                    )
+                if path in collisions[parent]:
+                    return False
+        return True
 
     # A changed scalar replaces an owner, but not a field of the same row.
     # Pre-existing gaps can still contain local edits.
     def same_owner(row: str, maps: tuple[int, ...]) -> bool:
         old = _lookup(before, row)
         return (
-            old in (..., None) or not _replaced_row_value(old, _lookup(after, row))
-        ) and inputs.same_record(row, before, after, maps)
+            (old in (..., None) or not _replaced_row_value(old, _lookup(after, row)))
+            and inputs.same_record(row, before, after, maps)
+            and unambiguous(row)
+        )
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
@@ -692,7 +723,17 @@ def _protect_inputs(
             for chain in inputs.map_bindings
             if all(
                 not _submits_path(resets, base)
-                or _local_value(locals_, base) is not ...
+                or (
+                    _local_value(locals_, base) is not ...
+                    and all(
+                        path in visible
+                        or _json_equal(
+                            row_id(_local_value(previous.locals, path)),
+                            row_id(_local_value(locals_, path)),
+                        )
+                        for path in _prefixes(base)
+                    )
+                )
                 for _, base, _ in chain
             )
         }
@@ -1063,6 +1104,15 @@ def _plan_changes(
     )
     try:
         return _data_diff(before, after, active, modern)
+    except DeclarationError as error:
+        if str(error) != AMBIGUOUS_ROWS:
+            raise
+    # Try the releases alone. Old map roles may be the only cause of a collision.
+    released = _release_stage(before, after, protection.removed)
+    try:
+        return _data_diff(before, released, active, modern) + _data_diff(
+            released, after, protection, modern
+        )
     except DeclarationError as error:
         if str(error) != AMBIGUOUS_ROWS:
             raise
