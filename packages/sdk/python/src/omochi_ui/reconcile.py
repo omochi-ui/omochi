@@ -65,6 +65,29 @@ class _InputHistory:
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
 
+    def register(self, data: dict[str, Any], binding: str, chain: _Chain) -> None:
+        self.owners.setdefault(binding, set()).add(chain)
+        # Relative descendants mount in every enclosing gap, up to
+        # the first absolutely bound collection.
+        if chain and chain[-1].relative_field:
+            for owner in reversed(chain):
+                if position := _array_row(owner.row):
+                    collection, index = position
+                    rows = _lookup(data, collection)
+                    start = (
+                        len(rows)
+                        if isinstance(rows, (list, tuple))
+                        else 0
+                        if rows in (..., None)
+                        else index
+                    )
+                    if index > start:
+                        suffix = binding[len(owner.row) :]
+                        fields = self.ranges.setdefault(collection, {})
+                        fields.setdefault(suffix, set()).add(index)
+                if not owner.relative:
+                    break
+
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
         return path in self.collections or _json_equal(row_id(before), row_id(after))
 
@@ -246,27 +269,7 @@ def _bindings(
                 chain = owners
                 if owners and not scope.binding.startswith("/"):
                     chain = (*owners[:-1], owners[-1]._replace(relative_field=True))
-                history.owners.setdefault(binding, set()).add(chain)
-                # Relative descendants mount in every enclosing gap, up to
-                # the first absolutely bound collection.
-                if not scope.binding.startswith("/"):
-                    for owner in reversed(owners):
-                        if position := _array_row(owner.row):
-                            collection, index = position
-                            rows = _lookup(data, collection)
-                            start = (
-                                len(rows)
-                                if isinstance(rows, (list, tuple))
-                                else 0
-                                if rows in (..., None)
-                                else index
-                            )
-                            if index > start:
-                                suffix = binding[len(owner.row) :]
-                                fields = history.ranges.setdefault(collection, {})
-                                fields.setdefault(suffix, set()).add(index)
-                        if not owner.relative:
-                            break
+                history.register(data, binding, chain)
             if component["component"] == "ChoicePicker":
                 # A picker can populate an empty collection. Visit one representative.
                 mark_row(binding, binding + "/0")
@@ -960,16 +963,18 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
 
-                def unchanged(path: str) -> bool:
+                def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
                     return history.same_record(
-                        path, surface.data, data
+                        path, surface.data, data, maps
                     ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
 
                 history.rows = {p for p in history.rows if unchanged(p)}
-                _, same_owners = _owner_matcher(history, surface.data, data)
+                map_depths, same_owners = _owner_matcher(history, surface.data, data)
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
-                selected: dict[tuple[str, _Chain, bool], tuple[int, _Chain]] = {}
+                selected: dict[
+                    tuple[str, _Chain, bool, tuple[int, ...]], tuple[int, _Chain]
+                ] = {}
                 for path, chains in history.owners.items():
                     for chain in chains:
                         binding = (
@@ -985,12 +990,19 @@ class Reconciler:
                         ):
                             parent, _, end, _ = positions
                             pattern = (*chain[:-1], chain[-1]._replace(row=parent))
-                        key = binding, pattern, end >= 0
+                        key = binding, pattern, end >= 0, map_depths(path)
                         if key not in selected or selected[key][0] < end:
                             selected[key] = end, chain
 
-                owners: dict[str, set[_Chain]] = {}
-                for (binding, _, _), (_, chain) in selected.items():
+                # Rebuild relative ranges at every surviving parent. Keep the
+                # original collection layout immutable until projection finishes.
+                history.paths = {
+                    p for p in history.paths if p not in history.owners and unchanged(p)
+                }
+                history.owners.clear()
+                history.ranges.clear()
+                collections: set[str] = set()
+                for (binding, _, _, maps), (_, chain) in selected.items():
                     if history.overflow:
                         break
                     projected: set[_Chain] = set()
@@ -1001,15 +1013,22 @@ class Reconciler:
                             if current and current[-1].relative_field
                             else binding
                         )
-                        if unchanged(target):
-                            owners.setdefault(target, set()).add(current)
-                history.paths = {
-                    p for p in history.paths if p not in history.owners and unchanged(p)
-                } | owners.keys()
-                history.owners = owners
+                        if unchanged(target, maps):
+                            history.paths.add(target)
+                            history.register(data, target, current)
+                            for prefix in _ancestors(target) | {target}:
+                                if prefix.count("/") in maps:
+                                    collections.add(prefix)
+                            for source, owner in zip(chain, current, strict=True):
+                                if source.row != owner.row:
+                                    depths = map_depths(source.row)
+                                    collections.update(
+                                        p
+                                        for p in _ancestors(owner.row)
+                                        if p.count("/") in depths
+                                    )
+                history.collections.update(collections)
                 # sync_data is infallible. Never publish a partial projection.
                 if history.overflow:
                     surface.inputs = _InputHistory(overflow=True)
-                else:
-                    history.prune_owners()
             surface.data = deepcopy(data)

@@ -283,7 +283,7 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
             Some("openUrl") => false,
             _ if expected == "string" => true,
             Some("omochiMergeObjects") => {
-                expected == "boolean" && !non_condition_call(value, false)
+                expected == "boolean" && !non_condition_call(value, false, true)
             }
             _ if expected == "boolean" => true,
             Some("@index") => expected == "number",
@@ -378,7 +378,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         }
         "omochiMergeObjects" => {
             only(&["objects"])
-                && !invalid_merge(args, false, false, &HashSet::new(), &|_| false, None)
+                && !invalid_merge(args, false, true, false, &HashSet::new(), &|_| false, None)
         }
         "and" | "or" => {
             only(&["values"])
@@ -719,11 +719,12 @@ pub(crate) fn validation_call(name: &str) -> bool {
     matches!(name, "required" | "regex" | "length" | "numeric" | "email")
 }
 
-fn can_be_boolean(value: &Value) -> bool {
+fn can_be_boolean(value: &Value, basic: bool) -> bool {
     value.is_boolean()
         || value.get("@path").is_some()
         || value["@call"].as_str().is_some_and(|name| {
-            !non_condition_scalar(name) && !validation_call(name) && name != "omochiMergeObjects"
+            !matches!(name, "@index" | "omochiMergeObjects")
+                && (!basic || !non_condition_scalar(name) && !validation_call(name))
         })
 }
 
@@ -746,27 +747,21 @@ fn merge_path(path: &str, at_root: bool) -> Vec<String> {
 }
 
 // Flatten shallow merges. Paths and extension calls may supply valid at runtime.
-pub(crate) fn non_condition_call(condition: &Value, at_root: bool) -> bool {
-    invalid_condition(condition, at_root, &HashSet::new(), |_| false)
-}
-
-fn invalid_condition(
-    condition: &Value,
-    at_root: bool,
-    collections: &HashSet<Vec<String>>,
-    together: impl Fn(&[MountGroup]) -> bool,
-) -> bool {
+pub(crate) fn non_condition_call(condition: &Value, at_root: bool, basic: bool) -> bool {
     if condition["@call"] != "omochiMergeObjects" {
-        return condition["@call"]
-            .as_str()
-            .is_some_and(non_condition_scalar);
+        return condition["@call"] == "@index"
+            || basic
+                && condition["@call"]
+                    .as_str()
+                    .is_some_and(non_condition_scalar);
     }
     invalid_merge(
         &condition["args"],
         true,
+        basic,
         at_root,
-        collections,
-        &together,
+        &HashSet::new(),
+        &|_| false,
         None,
     )
 }
@@ -777,6 +772,7 @@ struct MergeBindings {
     excluded_by: HashMap<Vec<String>, MountGroup>,
     reads: MountGroup,
     objects: MountGroup,
+    numbers: MountGroup,
     forbidden: MountGroup,
     required: Vec<MountGroup>,
     exclusive: Vec<MountGroup>,
@@ -915,37 +911,76 @@ fn prune_incompatible_providers(
 }
 
 fn can_supply(edges: &[Vec<usize>], choices: &[Vec<usize>], start: Option<usize>) -> bool {
-    // Each alternative remembers where to roll back its implications.
-    let mut selected = HashSet::new();
+    // Every implication has a single cause. Track the decision that forced
+    // each literal, so a failed group skips all unrelated choices.
+    let mut selected = HashMap::new();
     let mut trail = Vec::new();
-    let mut pending = vec![(0, 0, start)];
-    'search: while let Some((mut index, checkpoint, provider)) = pending.pop() {
-        for node in trail.drain(checkpoint..) {
-            selected.remove(&node);
-        }
-        let mut stack: Vec<_> = provider.into_iter().collect();
+    let force = |provider: usize,
+                 level: usize,
+                 selected: &mut HashMap<usize, usize>,
+                 trail: &mut Vec<usize>| {
+        let mut stack = vec![provider];
         while let Some(node) = stack.pop() {
-            if selected.contains(&(node ^ 1)) {
-                continue 'search;
+            if let Some(&cause) = selected.get(&(node ^ 1)) {
+                return Some(cause);
             }
-            if selected.insert(node) {
+            if let std::collections::hash_map::Entry::Vacant(entry) = selected.entry(node) {
+                entry.insert(level);
                 trail.push(node);
                 stack.extend(&edges[node]);
             }
         }
-        while index < choices.len() && choices[index].iter().any(|id| selected.contains(id)) {
+        None
+    };
+    if start.is_some_and(|id| force(id, 0, &mut selected, &mut trail).is_some()) {
+        return false;
+    }
+    struct Decision<'a> {
+        index: usize,
+        checkpoint: usize,
+        paths: std::slice::Iter<'a, usize>,
+        conflicts: HashSet<usize>,
+    }
+    let mut decisions = Vec::new();
+    let mut index = 0;
+    loop {
+        while index < choices.len() && choices[index].iter().any(|id| selected.contains_key(id)) {
             index += 1;
         }
         let Some(group) = choices.get(index) else {
             return true;
         };
-        for &id in group {
-            if !selected.contains(&(id ^ 1)) {
-                pending.push((index + 1, trail.len(), Some(id)));
+        decisions.push(Decision {
+            index,
+            checkpoint: trail.len(),
+            paths: group.iter(),
+            conflicts: HashSet::new(),
+        });
+        loop {
+            let level = decisions.len();
+            let frame = decisions.last_mut().unwrap();
+            let Some(&id) = frame.paths.next() else {
+                let Some(&latest) = frame.conflicts.iter().max() else {
+                    return false;
+                };
+                let mut conflicts = std::mem::take(&mut frame.conflicts);
+                conflicts.remove(&latest);
+                decisions.truncate(latest);
+                decisions.last_mut().unwrap().conflicts.extend(conflicts);
+                continue;
+            };
+            for node in trail.drain(frame.checkpoint..) {
+                selected.remove(&node);
+            }
+            let Some(cause) = force(id, level, &mut selected, &mut trail) else {
+                index = frame.index + 1;
+                break;
+            };
+            if cause > 0 && cause < level {
+                frame.conflicts.insert(cause);
             }
         }
     }
-    false
 }
 
 impl MergeBindings {
@@ -994,6 +1029,15 @@ impl MergeBindings {
     }
 }
 
+pub(crate) fn number_argument(name: &str, key: &str) -> bool {
+    matches!(
+        (name, key),
+        ("@index", "offset")
+            | ("formatNumber" | "formatCurrency", "decimals" | "value")
+            | ("numeric" | "pluralize", "value")
+    )
+}
+
 pub(crate) fn boolean_argument(name: &str) -> Option<&'static str> {
     match name {
         "not" => Some("value"),
@@ -1016,6 +1060,7 @@ fn boolean_operands(value: &Value) -> &[Value] {
 fn invalid_merge(
     args: &Value,
     validation: bool,
+    basic: bool,
     at_root: bool,
     collections: &HashSet<Vec<String>>,
     together: &dyn Fn(&[MountGroup]) -> bool,
@@ -1041,12 +1086,16 @@ fn invalid_merge(
                 };
                 pending.extend(objects);
             }
-            Some(name) if validation_call(name) => {
+            Some(name) if basic && validation_call(name) => {
                 if !keys.insert("valid") {
                     return true;
                 }
             }
-            Some(name) if non_condition_scalar(name) || matches!(name, "and" | "or" | "not") => {
+            Some(name)
+                if name == "@index"
+                    || basic
+                        && (non_condition_scalar(name) || matches!(name, "and" | "or" | "not")) =>
+            {
                 return true;
             }
             Some(_) => extension = true,
@@ -1066,7 +1115,8 @@ fn invalid_merge(
                             .as_str()
                             .map(|path| merge_path(path, at_root));
                     }
-                    if !keys.insert(key) || (validation && key == "valid" && !can_be_boolean(value))
+                    if !keys.insert(key)
+                        || (validation && key == "valid" && !can_be_boolean(value, basic))
                     {
                         return true;
                     }
@@ -1090,7 +1140,19 @@ fn invalid_merge(
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(o) => {
-                if validation {
+                if let Some(name) = item["@call"].as_str()
+                    && (basic || name == "@index")
+                    && let Some(args) = item["args"].as_object()
+                {
+                    for (key, arg) in args {
+                        if number_argument(name, key)
+                            && let Some(path) = arg["@path"].as_str()
+                        {
+                            bindings.numbers.insert(merge_path(path, at_root));
+                        }
+                    }
+                }
+                if validation && basic {
                     checks.extend(boolean_operands(item).iter().map(std::ptr::from_ref));
                 }
                 if item["@call"] == "omochiMergeObjects"
@@ -1118,16 +1180,24 @@ fn invalid_merge(
     }
     if valid
         .as_ref()
-        .is_some_and(|path| bindings.objects.contains(path))
+        .is_some_and(|path| bindings.objects.contains(path) || bindings.numbers.contains(path))
     {
         return true;
     }
     for (child, check) in nested {
-        if invalid_merge(child, check, at_root, collections, together, Some(bindings)) {
+        if invalid_merge(
+            child,
+            check,
+            basic,
+            at_root,
+            collections,
+            together,
+            Some(bindings),
+        ) {
             return true;
         }
     }
-    let (reads, objects) = (&bindings.reads, &bindings.objects);
+    let (reads, objects, numbers) = (&bindings.reads, &bindings.objects, &bindings.numbers);
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
     let mut forced = HashMap::new();
@@ -1136,6 +1206,10 @@ fn invalid_merge(
     for source in reads.iter().chain(collections) {
         // Mounting a template requires a nonempty collection.
         let collection = collections.contains(source);
+        if numbers.contains(source) && (collection || objects.contains(source) || source == &["/"])
+        {
+            return true;
+        }
         if collection
             && (valid.as_ref() == Some(source) || paths.get(source).is_some_and(|n| *n > 1))
         {
@@ -1148,6 +1222,9 @@ fn invalid_merge(
             return true;
         }
         for i in 1..source.len() {
+            if !numbers.is_empty() && numbers.contains(&source[..i]) {
+                return true;
+            }
             if !lengths.contains(&i) {
                 continue;
             }
@@ -1157,7 +1234,10 @@ fn invalid_merge(
                 if *count > 1
                     || (validation
                         && key == "valid"
-                        && (collection || objects.contains(source) || source.len() > i + 1))
+                        && (collection
+                            || objects.contains(source)
+                            || numbers.contains(source)
+                            || source.len() > i + 1))
                     || keys.contains(key)
                     || forced.get(key).is_some_and(|seen| *seen != parent)
                 {
@@ -1231,8 +1311,7 @@ pub(crate) fn valid_common(node: &Value, catalog: &Value) -> bool {
             !checks.as_array().is_some_and(|items| {
                 items.iter().all(|c| {
                     expression(&c["condition"])
-                        && c["condition"]["@call"] != "@index"
-                        && (catalog != BASIC_V1 || !non_condition_call(&c["condition"], false))
+                        && !non_condition_call(&c["condition"], false, catalog == BASIC_V1)
                         && c.get("message").is_none_or(Value::is_string)
                         && c.as_object().is_some_and(|o| {
                             o.keys()
@@ -1299,10 +1378,19 @@ fn validate_scoped_calls(
 ) -> std::result::Result<(), &'static str> {
     let invalid = |value: &Value| {
         match value["@call"].as_str() {
-            Some("omochiMergeObjects") => invalid_condition(value, at_root, collections, &together),
+            Some("omochiMergeObjects") => invalid_merge(
+                &value["args"],
+                true,
+                true,
+                at_root,
+                collections,
+                &together,
+                None,
+            ),
             // A non-merge consumer can impose constraints across its arguments.
             Some(_) => invalid_merge(
                 &serde_json::json!({"objects":[{"valid":true,"expression":value}]}),
+                true,
                 true,
                 at_root,
                 collections,

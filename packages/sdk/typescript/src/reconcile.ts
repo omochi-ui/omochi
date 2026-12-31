@@ -197,6 +197,41 @@ function sameRecord(
   );
 }
 
+function registerBinding(
+  history: InputHistory,
+  data: JsonObject,
+  bound: string,
+  chain: Owner[],
+) {
+  const chains = history.owners.get(bound) ?? new Map<string, Owner[]>();
+  chains.set(JSON.stringify(chain), chain);
+  history.owners.set(bound, chains);
+  if (!chain.at(-1)?.relativeField) return;
+  // A relative nested binding also exists at every enclosing gap.
+  // An absolute collection starts a new path, but retains its chain.
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const owner = chain[i]!;
+    const row = arrayRow(owner.row);
+    if (row) {
+      const rows = lookup(data, row.collection);
+      const start = Array.isArray(rows)
+        ? rows.length
+        : rows == null
+          ? 0
+          : row.index;
+      if (row.index > start) {
+        const suffix = bound.slice(owner.row.length);
+        const fields =
+          history.ranges.get(row.collection) ?? new Map<string, Set<number>>();
+        const ends = fields.get(suffix) ?? new Set<number>();
+        fields.set(suffix, ends.add(row.index));
+        history.ranges.set(row.collection, fields);
+      }
+    }
+    if (!owner.relative) break;
+  }
+}
+
 function inputPaths(
   components: Map<string, JsonObject>,
   scopes: Map<string, IndexScope>,
@@ -268,40 +303,12 @@ function inputPaths(
       const bound = resolve(base, scope.binding);
       paths.add(bound);
       if (history) {
-        const chains = history.owners.get(bound) ?? new Map<string, Owner[]>();
         const last = owners.at(-1);
         const chain =
           last && !scope.binding.startsWith('/')
             ? [...owners.slice(0, -1), { ...last, relativeField: true }]
             : owners;
-        chains.set(JSON.stringify(chain), chain);
-        history.owners.set(bound, chains);
-      }
-      if (history && !scope.binding.startsWith('/')) {
-        // A relative nested binding also exists at every enclosing gap.
-        // An absolute collection starts a new path, but retains its owners.
-        for (let i = owners.length - 1; i >= 0; i--) {
-          const owner = owners[i]!;
-          const row = arrayRow(owner.row);
-          if (row) {
-            const rows = lookup(data, row.collection);
-            const start = Array.isArray(rows)
-              ? rows.length
-              : rows == null
-                ? 0
-                : row.index;
-            if (row.index > start) {
-              const suffix = bound.slice(owner.row.length);
-              const fields =
-                history.ranges.get(row.collection) ??
-                new Map<string, Set<number>>();
-              const ends = fields.get(suffix) ?? new Set<number>();
-              fields.set(suffix, ends.add(row.index));
-              history.ranges.set(row.collection, fields);
-            }
-          }
-          if (!owner.relative) break;
-        }
+        registerBinding(history, data, bound, chain);
       }
       // A picker can populate an empty collection. Visit one representative.
       if (node.component === 'ChoicePicker') markRow(bound, bound + '/0');
@@ -1136,15 +1143,15 @@ export class Reconciler {
         // A sync confirms only changed values. Other hidden inputs
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
-        const unchanged = (path: string) =>
-          sameRecord(inputs, path, surface.data, data) &&
+        const unchanged = (path: string, maps?: number[]) =>
+          sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
         for (const row of inputs.rows)
           if (!unchanged(row)) inputs.rows.delete(row);
         for (const path of inputs.paths)
           if (inputs.owners.has(path) || !unchanged(path))
             inputs.paths.delete(path);
-        const { sameOwners, sparsePositions } = ownerMatcher(
+        const { mapDepths, sameOwners, sparsePositions } = ownerMatcher(
           inputs,
           surface.data,
           data,
@@ -1153,7 +1160,7 @@ export class Reconciler {
         // Project each shared binding only once, at its furthest endpoint.
         const selected = new Map<
           string,
-          { binding: string; end: number; chain: Owner[] }
+          { binding: string; end: number; chain: Owner[]; maps: number[] }
         >();
         for (const [path, chains] of inputs.owners) {
           for (const chain of chains.values()) {
@@ -1171,31 +1178,42 @@ export class Reconciler {
               ];
               end = pos.end;
             }
-            const key = JSON.stringify([binding, pattern, end >= 0]);
+            const maps = mapDepths(path);
+            const key = JSON.stringify([binding, pattern, end >= 0, maps]);
             if ((selected.get(key)?.end ?? -2) < end)
-              selected.set(key, { binding, end, chain });
+              selected.set(key, { binding, end, chain, maps });
           }
         }
+        // Rebuild relative ranges at every surviving parent. Keep the
+        // original collection layout immutable until projection finishes.
         inputs.owners.clear();
-        for (const { binding, chain } of selected.values()) {
+        inputs.ranges.clear();
+        const collections = new Set<string>();
+        const projectMaps = (target: string, maps: number[]) => {
+          const keys = prefixes(target);
+          for (const depth of maps) collections.add(keys[depth]!);
+        };
+        for (const { binding, chain, maps } of selected.values()) {
           if (inputs.overflow) break;
           const projected = new Map<string, Owner[]>();
           sameOwners(chain, projected);
-          for (const [key, current] of projected) {
+          for (const current of projected.values()) {
             const owner = current.at(-1);
             const target = owner?.relativeField ? owner.row + binding : binding;
-            if (!unchanged(target)) continue;
-            const owners =
-              inputs.owners.get(target) ?? new Map<string, Owner[]>();
-            owners.set(key, current);
-            inputs.owners.set(target, owners);
+            if (!unchanged(target, maps)) continue;
             inputs.paths.add(target);
+            registerBinding(inputs, data, target, current);
+            projectMaps(target, maps);
+            for (const [i, source] of chain.entries()) {
+              const row = current[i]!.row;
+              if (source.row !== row) projectMaps(row, mapDepths(source.row));
+            }
           }
         }
+        for (const path of collections) inputs.collections.add(path);
         // syncData is infallible. Never publish a partial projection.
         if (inputs.overflow)
           surface.inputs = { ...emptyInputs(), overflow: true };
-        else pruneOwners(surface.inputs);
       }
       surface.data = clone(data);
     }

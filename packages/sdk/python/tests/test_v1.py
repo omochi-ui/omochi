@@ -23,7 +23,7 @@ from omochi_ui.expression import Expr
 from omochi_ui.ir import Declaration, Node, Slot
 from omochi_ui.reconcile import Reconciler
 from omochi_ui.snapshot import A2uiSnapshot
-from omochi_ui.v1 import component_id, expression, validate_client
+from omochi_ui.v1 import _can_supply, component_id, expression, validate_client
 
 
 def fixture(name: str) -> Any:
@@ -268,6 +268,28 @@ class WireTests(unittest.TestCase):
             checks[0]["condition"]["args"], {"value": {"@path": "/$local/name"}}
         )
         self.assertEqual(r.render(declaration), [])
+
+    def test_merge_conflict_skips_unrelated_provider_choices(self) -> None:
+        # Every group needs exactly one provider. Only 0 can satisfy the
+        # triangle, even when the earlier groups have many alternatives.
+        groups = [[i, 0, i + 2] for i in range(8, 80, 4)]
+        groups.extend([[2, 0, 4], [2, 0, 6], [4, 0, 6]])
+        visits = 0
+
+        class Implications(list[int]):
+            def __iter__(self):
+                nonlocal visits
+                visits += 1
+                return super().__iter__()
+
+        edges = [Implications() for _ in range(80)]
+        for group in groups:
+            for path in group:
+                edges[path].extend(peer ^ 1 for peer in group if peer != path)
+        for order in (groups, groups[::-1]):
+            visits = 0
+            self.assertTrue(_can_supply(edges, order))
+            self.assertLess(visits, 4 * len(groups))
 
     def test_check_merges_require_capability_and_preserve_message(self) -> None:
         class Copy(StrEnum):

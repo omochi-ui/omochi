@@ -261,34 +261,54 @@ try {
     assert.equal(events().length, 1, id);
     return events()[0].action.context;
   };
-  // A partially typed native date and an empty date both serialize as ''.
-  // Drive the segmented control with real keys so Chromium sets badInput.
-  const dateInput = "document.querySelector('input[type=date]')";
-  const dateForm = (name, enableTime, day) => {
+  const inputForm = (name, value, field, selector, displayed = value) => {
     create({
-      dataModel: { day },
+      dataModel: { value },
       components: [
-        { id: 'root', component: 'Column', children: ['date', 'save'] },
-        {
-          id: 'date',
-          component: 'DateTimeInput',
-          enableDate: true,
-          enableTime,
-          value: { '@path': '/day' },
-        },
+        { id: 'root', component: 'Column', children: ['field', 'save'] },
+        { id: 'field', ...field, value: { '@path': '/value' } },
         {
           id: 'save',
           component: 'Button',
           child: 'label',
-          action: { event: { name, context: { input: { '@path': '/day' } } } },
+          action: {
+            event: { name, context: { input: { '@path': '/value' } } },
+          },
         },
         { id: 'label', component: 'Text', text: name },
       ],
     });
     return waitFor(
-      `${dateInput}?.value === ${JSON.stringify(day)} && document.querySelector('button')?.innerText === ${JSON.stringify(name)}`,
+      `${selector}?.value === ${JSON.stringify(displayed)} && document.querySelector('button')?.innerText === ${JSON.stringify(name)}`,
     );
   };
+  const numberInput = "document.querySelector('input[type=number]')";
+  for (const [i, value] of ['+12', ' 12 '].entries()) {
+    const name = 'quantity' + i;
+    await inputForm(
+      name,
+      value,
+      { component: 'TextField', variant: 'number', label: 'Qty' },
+      numberInput,
+      '',
+    );
+    const first = sent.length;
+    await tab.evaluate("document.querySelector('button').click()");
+    await enter(0, '12');
+    await waitFor(`${numberInput}.value === "12"`);
+    assert.deepEqual(await clickSave(name + ' corrected'), { input: '12' });
+    assert.equal(sent.slice(first).filter((m) => m.action).length, 1);
+  }
+  // A partially typed native date and an empty date both serialize as ''.
+  // Drive the segmented control with real keys so Chromium sets badInput.
+  const dateInput = "document.querySelector('input[type=date]')";
+  const dateForm = (name, enableTime, day) =>
+    inputForm(
+      name,
+      day,
+      { component: 'DateTimeInput', enableDate: true, enableTime },
+      dateInput,
+    );
   const press = async (key, windowsVirtualKeyCode) => {
     const digit = key.length === 1;
     for (const type of ['keyDown', 'keyUp']) {

@@ -627,6 +627,9 @@ test(
                 ...common('Action'),
                 properties: { event: { properties: { context: fields } } },
               },
+              lookup: {
+                oneOf: [common('DataBinding'), common('FunctionCall')],
+              },
               query: {
                 ...common('FunctionCall'),
                 properties: { args: fields },
@@ -688,6 +691,10 @@ const panel: PanelProps = {
   query: {call:'lookup', args:fields, returnType:'string'},
   targets:['entry'], target:null,
 };
+panel.lookup = {path:'/title'};
+panel.lookup = {call:'get', args:{}, returnType:'string'};
+// @ts-expect-error Mixing the two direct references would encode a literal.
+panel.lookup = {path:'/title', call:'get', args:{}, returnType:'string'};
 panel.target = {target:'entry'};
 // @ts-expect-error Object-only requirements still apply to objects.
 panel.target = {};

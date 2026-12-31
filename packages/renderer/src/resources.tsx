@@ -481,6 +481,7 @@ export function createV1Catalog(policy: ImagePolicy) {
       )?.extensions;
       const images = useContext(ResourceContext);
       const text = displayText(props.text);
+      const aria = accessible(props.accessibility);
       const heading = extensions?.omochiHeading;
       const tag =
         typeof heading === 'string' && /^h[1-5]$/.test(heading)
@@ -494,7 +495,8 @@ export function createV1Catalog(policy: ImagePolicy) {
             whiteSpace: 'pre-wrap',
           },
           className: props.variant ?? 'body',
-          ...accessible(props.accessibility),
+          ...aria,
+          role: tag === 'span' && aria['aria-label'] ? 'note' : undefined,
         },
         extensions?.omochiMarkdown === true ||
           (extensions?.omochiMarkdown !== false &&
