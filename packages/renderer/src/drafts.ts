@@ -600,18 +600,22 @@ class SurfaceDrafts {
   }
 
   // A sibling edited after an ID change belongs to the displayed record.
-  private ownership(path: string, owners: Owners): Ownership {
+  private ownership(
+    path: string,
+    owners: Owners,
+    collections: ReadonlySet<string> = this.collections(),
+  ): Ownership {
     const localIds = new Set<string>();
-    const maps = new Set<string>();
-    const collections = this.collections();
-    for (const { row } of owners) collections.add(parentPath(row));
+    // Enclosing rows belong only to this binding. The resolved List paths
+    // can be shared by all constraints captured during the same write.
+    const maps = new Set(owners.map(({ row }) => parentPath(row)));
     for (let record of [path, ...owners.map((owner) => owner.row)]) {
       for (;;) {
         const id = record + '/id';
         if (collections.has(record)) maps.add(record);
         else if (
           this.base &&
-          !dictionary(record, collections) &&
+          !dictionary(record, maps) &&
           id !== path &&
           recordId(this.base.get(id)) !== recordId(this.model.get(id))
         )
@@ -623,16 +627,20 @@ class SurfaceDrafts {
     return { localIds, maps, owners };
   }
 
-  // Bind just the mounted editor. Other writes to the public model have
-  // no implicit template owner, even when the same path is on screen.
-  // Capture the collection roles when the constraint starts guarding an
-  // edit. Mount order alone cannot tell whether a sibling List owns a map.
-  private retain(editor: Binding | Editor): Editor {
+  // Capture the collection roles when the constraint starts guarding an edit.
+  private retain(
+    editor: Binding | Editor,
+    collections?: ReadonlySet<string>,
+  ): Editor {
     return 'maps' in editor
       ? editor
-      : { ...editor, ...this.ownership(editor.path, editor.owners) };
+      : {
+          ...editor,
+          ...this.ownership(editor.path, editor.owners, collections),
+        };
   }
 
+  // Other writes to the public model have no implicit template owner.
   bindEditor(context: DataContext, owners: Owners, id?: string) {
     const set = context.set;
     const field = id ? context.surface?.componentsModel.get(id) : undefined;
@@ -648,6 +656,7 @@ class SurfaceDrafts {
         owners,
       };
       const editor = { ...binding, key: JSON.stringify(binding) };
+      let retained: Editor | undefined;
       // A newly mounted picker can constrain an earlier edit to a single
       // element. Keep its own path so validation always sees the whole value.
       for (const [key, draft] of this.edits) {
@@ -656,9 +665,10 @@ class SurfaceDrafts {
           draft.editors.some((previous) => previous.key === editor.key)
         )
           continue;
+        retained ??= this.retain(editor);
         remember(this.edits, this.base!, key, draft.value, {
           ...draft,
-          editors: [...draft.editors, this.retain(editor)],
+          editors: [...draft.editors, retained],
         });
       }
       this.constraints.add(editor);
@@ -1011,13 +1021,14 @@ class SurfaceDrafts {
         else nested = true;
       }
     }
+    const collections = this.collections();
     remember(edits, base, target, present ? value : undefined, {
-      ...this.ownership(target, this.source),
+      ...this.ownership(target, this.source, collections),
       // Retain all the constraints on this binding, including controls
       // that share it with the field used for the edit.
       editors: this.editors(edits, target)
         .filter((editor) => overlaps(editor.path, target))
-        .map((editor) => this.retain(editor)),
+        .map((editor) => this.retain(editor, collections)),
     });
     dropEditors(edits, (editor) => editor.owners.some(replaced));
     const restore =

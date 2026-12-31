@@ -110,16 +110,20 @@ class _WallTimeInputState extends State<WallTimeInput> {
         return false;
       }
       if (initial.rows == null) return true;
-      final next = draftBinding(model, base, path, owners: owners);
+      final next = draftBinding(
+        model,
+        base,
+        path,
+        owners: owners,
+        collections: initial.maps,
+      );
       return next.present == initial.present &&
           sameDraftRows(next.rows, initial.rows);
     }
 
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
-    final stopWatching = watchDraftBinding(model, owners, path, initial, (
-      invalidated,
-    ) {
+    final stopWatching = watchDraftBinding(model, path, initial, (invalidated) {
       stale = initial.rows == null || invalidated || !stillCurrent();
     });
     return (current: stillCurrent, stop: stopWatching);

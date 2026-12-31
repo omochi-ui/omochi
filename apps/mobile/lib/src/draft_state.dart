@@ -745,17 +745,20 @@ int draftVersion(core.DataModel model) => _version(model).number.value;
 bool hasDraftWatchers(core.DataModel model) =>
     _versions[model]?.watchers.isNotEmpty ?? false;
 
+Set<String> draftMaps(
+  String path,
+  List<DraftOwner> owners,
+  Set<String> collections,
+) => {
+  for (final record in _ancestors(canonicalPointer(path), owners))
+    if (_isMapPath(record, owners, collections)) record,
+};
+
 void Function() watchDraftVersion(
   core.DataModel model,
-  List<DraftOwner> owners,
-  String path,
-  Set<String> collections,
+  Set<String> maps,
   void Function(Set<String> invalidated) check,
 ) {
-  final maps = {
-    for (final record in _ancestors(canonicalPointer(path), owners))
-      if (_isMapPath(record, owners, collections)) record,
-  };
   final watchers = _version(model).watchers..[check] = maps;
   return () => watchers.remove(check);
 }
