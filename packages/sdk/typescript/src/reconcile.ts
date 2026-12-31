@@ -1170,23 +1170,12 @@ function planChanges(
       error.message !== AMBIGUOUS_ROWS
     )
       throw error;
-    let stage = releaseStage(before, after, removed);
-    let prefix: DataChange[];
-    try {
-      prefix = dataDiff(before, stage, active, modern);
-    } catch (blocked) {
-      if (
-        !(blocked instanceof DeclarationError) ||
-        blocked.message !== AMBIGUOUS_ROWS
-      )
-        throw blocked;
-      // Include writes that could unblock a release. Both halves must
-      // pass the ordinary scheduler under their own map roles.
-      const prerequisites = new Set(removed);
-      dataDiff(before, after, { ...active, prerequisites }, modern);
-      stage = releaseStage(before, after, prerequisites);
-      prefix = dataDiff(before, stage, active, modern);
-    }
+    // Find a safe prefix ending at the last release. Verify both
+    // halves under the collection roles in effect for each.
+    const prerequisites = new Set(removed);
+    dataDiff(before, after, { ...active, prerequisites }, modern);
+    const stage = releaseStage(before, after, prerequisites);
+    const prefix = dataDiff(before, stage, active, modern);
     return [...prefix, ...dataDiff(stage, after, protection, modern)];
   }
 }

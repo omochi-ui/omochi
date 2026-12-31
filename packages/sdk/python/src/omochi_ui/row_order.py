@@ -225,19 +225,7 @@ def order_rows(
             fixed.discard(index)
         ops.append((index, keys))
 
-    groups = _collision_groups(rows, after, ops, fixed)
-    if protection.prerequisites is not None:
-        # Changes in distinct collision groups commute. Pull in the whole
-        # group containing a release, including writes on other rows.
-        required = protection.prerequisites
-        for group in groups:
-            if any(changes[i][0] in required for i in group):
-                for i in group:
-                    key = changes[i][0]
-                    while key and key not in required:
-                        required.add(key)
-                        key = key.rpartition("/")[0]
-        return changes
+    required = protection.prerequisites
 
     def collides(index: int, target: Any, row: Any) -> bool:
         group = occupied.get(target)
@@ -247,7 +235,8 @@ def order_rows(
 
     # Reordering cannot solve a collision in the final state. Duplicates
     # among untouched rows are harmless because they receive no new writes.
-    changed = {index for index, _ in ops}
+    # A release prefix need not reach the final model with its old map roles.
+    changed = {index for index, _ in ops} if required is None else set()
     for index, row in enumerate(rows):
         if index not in changed:
             put(index, row)
@@ -273,7 +262,16 @@ def order_rows(
     result = list(enumerate(changes))
     search_budget = 100_000  # extra probes for backtracking, independent of group width
     remaining = search_budget
-    for active in groups:
+    for active in _collision_groups(rows, after, ops, fixed):
+        # Prefer releases. Other writes may unblock them but can also
+        # require the new roles, so stop once every release is possible.
+        targets = len(active)
+        if required is not None:
+            active.sort(key=lambda i: changes[i][0] not in required)
+            targets = sum(changes[i][0] in required for i in active)
+            if not targets:
+                continue
+        pending = targets
         # Disjoint writes commute. Memoize the completed set, not its order.
         done = bytearray(len(active))
         failed: set[bytes] = set()
@@ -283,7 +281,7 @@ def order_rows(
         waiting: dict[Any, int] = {}
         cursor = 0
         retry = searching = False
-        while len(order) != len(active):
+        while pending:
             if cursor < len(active):
                 pos = cursor
                 cursor += 1
@@ -310,6 +308,7 @@ def order_rows(
                 old = _identity(rows[index])
                 replace(index, updated)
                 order.append(pos)
+                pending -= pos < targets
                 cursor = min(
                     cursor, waiting.pop(index, cursor), waiting.pop(old, cursor)
                 )
@@ -329,6 +328,7 @@ def order_rows(
             restore = set()
             while order:
                 pos = order.pop()
+                pending += pos < targets
                 done[pos] = 0
                 index = ops[active[pos]][0]
                 restore.add(index)
@@ -347,6 +347,13 @@ def order_rows(
                 i = active[prior]
                 if ops[i][0] in restore:
                     replace(ops[i][0], candidate(i))
+        if required is not None:
+            for pos in order:
+                key = changes[active[pos]][0]
+                while key and key not in required:
+                    required.add(key)
+                    key = key.rpartition("/")[0]
+            continue
         # Merge available group heads by original index. Stable sorting
         # keeps each dependent write behind its last prerequisite.
         rank = 0

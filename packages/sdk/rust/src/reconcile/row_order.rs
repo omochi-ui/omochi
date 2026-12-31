@@ -200,7 +200,12 @@ impl Plan<'_> {
             .get(value)
             .is_some_and(|group| group.conflicts(anonymous, self.protected[index]))
     }
-    fn schedule(&mut self, active: &[usize], before: &[Value]) -> Result<Vec<usize>> {
+    fn schedule(
+        &mut self,
+        active: &[usize],
+        before: &[Value],
+        targets: usize,
+    ) -> Result<Vec<usize>> {
         let mut waiting = Waiting::default();
         // Disjoint writes commute. Memoize the completed set, not its order.
         let mut done = vec![false; active.len()];
@@ -212,7 +217,8 @@ impl Plan<'_> {
         }
         let mut order: Vec<usize> = Vec::new();
         let (mut cursor, mut retry, mut searching) = (0, false, false);
-        while order.len() != active.len() {
+        let mut pending = targets;
+        while pending != 0 {
             if cursor < active.len() {
                 let pos = cursor;
                 cursor += 1;
@@ -248,6 +254,7 @@ impl Plan<'_> {
                 // Wake the earliest operation depending on this row or its old identity.
                 let old = self.replace(index, value);
                 order.push(pos);
+                pending -= usize::from(pos < targets);
                 cursor = cursor
                     .min(waiting.by_row.remove(&index).unwrap_or(cursor))
                     .min(waiting.by_identity.remove(&old).unwrap_or(cursor));
@@ -272,6 +279,7 @@ impl Plan<'_> {
                     return Err(Error::Declaration(AMBIGUOUS_ROWS.into()));
                 };
                 done[pos] = false;
+                pending += usize::from(pos < targets);
                 let index = self.ops[active[pos]].index;
                 restore.insert(index);
                 if retry
@@ -496,18 +504,6 @@ pub(super) fn order_rows(
         });
     }
     let groups = collision_groups(&rows, after, &ops, &fixed);
-    if let Some(required) = &mut protection.prerequisites {
-        // Changes in distinct collision groups commute. Include the whole
-        // group containing a release, including writes on other rows.
-        for group in groups {
-            if group.iter().any(|&i| required.contains(&changes[i].path)) {
-                for i in group {
-                    required.extend(super::prefixes(&changes[i].path).map(str::to_owned));
-                }
-            }
-        }
-        return Ok(changes);
-    }
     if groups.is_empty() {
         return Ok(changes);
     }
@@ -526,7 +522,12 @@ pub(super) fn order_rows(
     };
     // Reordering cannot solve a collision in the final state. Only
     // collisions involving a changed row matter.
-    let changed: BTreeSet<_> = plan.ops.iter().map(|op| op.index).collect();
+    // A release prefix need not reach the final model with the old map roles.
+    let changed: BTreeSet<_> = if protection.prerequisites.is_some() {
+        BTreeSet::new()
+    } else {
+        plan.ops.iter().map(|op| op.index).collect()
+    };
     for i in 0..before.len() {
         if !changed.contains(&i) {
             plan.register(i);
@@ -546,9 +547,26 @@ pub(super) fn order_rows(
         normalize(&mut row);
         plan.replace(i, row);
     }
+    if let Some(required) = &protection.prerequisites {
+        // Prefer releases. Other writes may unblock them but can also
+        // require the new roles, so stop after reaching the last release.
+        let mut prefix = Vec::new();
+        for mut group in groups {
+            group.sort_by_key(|&i| !required.contains(&changes[i].path));
+            let targets = group.partition_point(|&i| required.contains(&changes[i].path));
+            if targets > 0 {
+                prefix.extend(plan.schedule(&group, before, targets)?);
+            }
+        }
+        let required = protection.prerequisites.as_mut().unwrap();
+        for i in prefix {
+            required.extend(super::prefixes(&changes[i].path).map(str::to_owned));
+        }
+        return Ok(changes);
+    }
     let mut order: Vec<_> = (0..changes.len()).map(|i| (i, i)).collect();
     for group in groups {
-        let scheduled = plan.schedule(&group, before)?;
+        let scheduled = plan.schedule(&group, before, group.len())?;
         // A stable sort by the greatest prerequisite index merges the
         // available group heads in declaration order.
         let mut rank = 0;

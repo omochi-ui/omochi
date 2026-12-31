@@ -1664,19 +1664,13 @@ fn plan_changes(
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
-        let mut stage = release_stage(before, after, &protection.removed, "");
-        let mut changes = match data_diff(Some(before), &stage, "", protection, modern) {
-            Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS => {
-                // Include writes that could unblock a release. Both halves
-                // must pass the ordinary scheduler under their own map roles.
-                protection.prerequisites = Some(protection.removed.clone());
-                data_diff(Some(before), after, "", protection, modern)?;
-                let paths = protection.prerequisites.take().unwrap();
-                stage = release_stage(before, after, &paths, "");
-                data_diff(Some(before), &stage, "", protection, modern)?
-            }
-            prefix => prefix?,
-        };
+        // Find a safe prefix ending at the last release. Verify both
+        // halves under the collection roles in effect for each.
+        protection.prerequisites = Some(protection.removed.clone());
+        data_diff(Some(before), after, "", protection, modern)?;
+        let paths = protection.prerequisites.take().unwrap();
+        let stage = release_stage(before, after, &paths, "");
+        let mut changes = data_diff(Some(before), &stage, "", protection, modern)?;
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));

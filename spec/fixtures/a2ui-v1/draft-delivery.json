@@ -212,13 +212,13 @@
     },
     {
       "source":"sameArrayMap","loading":1,"viaRoot":"firstRowName",
-      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"id":"X","groups":[{}],"status":0},{"groups":[{}],"status":0}]}},
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init","groups":[{}],"status":0},{"id":"A","fr":"b","name":"init","groups":[{}],"status":0},{"id":"A","fr":"a","name":"init","groups":[{}],"status":1},{"fr":"a","name":"init","groups":[{}],"status":1}]}},
       "steps":[
         {"root":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/3/name"}}},"patches":[]},
         {"root":"loadingText","patches":[]}
       ],
-      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}],"status":1},{"groups":[{}],"status":0}]}},
-      "patches":[["/profile/rows/2/status",1],["/profile/rows/2/id",null],["/profile/rows/0/fr","b"]]
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init","groups":[{}],"status":0},{"id":"A","fr":"b","name":"init","groups":[{}],"status":0},{"fr":"a","name":"init","groups":[{}],"status":0},{"fr":"a","name":"init","groups":[{}],"status":1}]}},
+      "patches":[["/profile/rows/2/status",0],["/profile/rows/2/id",null],["/profile/rows/0/fr","b"]]
     },
     {
       "source":"sameArrayMap","loading":1,"viaRoot":"firstRowName",

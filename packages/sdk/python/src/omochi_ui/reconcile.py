@@ -1028,18 +1028,12 @@ def _plan_changes(
     except DeclarationError as error:
         if str(error) != AMBIGUOUS_ROWS:
             raise
-    stage = _release_stage(before, after, protection.removed)
-    try:
-        prefix = _data_diff(before, stage, active, modern)
-    except DeclarationError as error:
-        if str(error) != AMBIGUOUS_ROWS:
-            raise
-        # Include writes that could unblock a release. Both halves still
-        # have to pass the ordinary scheduler under their own map roles.
-        expanded = protection.removed.copy()
-        _data_diff(before, after, replace(active, prerequisites=expanded), modern)
-        stage = _release_stage(before, after, expanded)
-        prefix = _data_diff(before, stage, active, modern)
+    # Find a safe prefix ending at the last release. Verify both
+    # halves again under the collection roles in effect for each.
+    expanded = protection.removed.copy()
+    _data_diff(before, after, replace(active, prerequisites=expanded), modern)
+    stage = _release_stage(before, after, expanded)
+    prefix = _data_diff(before, stage, active, modern)
     return prefix + _data_diff(stage, after, protection, modern)
 
 
