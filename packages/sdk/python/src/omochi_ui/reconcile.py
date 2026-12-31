@@ -69,7 +69,7 @@ class _InputHistory:
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
-    # May also have a record edit. Keep these for collision checks only.
+    # Subset of collections that may also have a record edit.
     mixed: set[str] = field(default_factory=set)
     # Map siblings can affect an edited row even with no editors of their own.
     map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
@@ -96,6 +96,21 @@ class _InputHistory:
                         fields.setdefault(suffix, set()).add(index)
                 if not owner.relative:
                     break
+
+    # A map edit survives an ID change. A possible record edit at the same
+    # path forbids the change only while a reader needs that record.
+    def retire_mixed_records(
+        self, before: dict[str, Any], after: dict[str, Any]
+    ) -> set[str]:
+        retired = {
+            path
+            for path in self.mixed
+            if not _json_equal(
+                row_id(_lookup(before, path)), row_id(_lookup(after, path))
+            )
+        }
+        self.mixed -= retired
+        return retired
 
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
         mapped = path in self.collections
@@ -602,7 +617,7 @@ def _protect_inputs(
 
     # Absolute bindings can have different maps at their target and at their owners.
     # A standalone edit can outlive its registration, even on the first update.
-    prior = visible | previous.inputs.collections | previous.inputs.mixed
+    prior = visible | previous.inputs.collections
 
     def retain_maps(path: str) -> None:
         inputs.collections.update(_prefixes(path) & prior)
@@ -614,8 +629,8 @@ def _protect_inputs(
             for owner in chain:
                 retain_maps(owner.row)
                 inputs.collections.add(owner.row.rpartition("/")[0])
-    # Either screen may have supplied the draft. Ignore an ID only if
-    # every possible edit agrees that it was an independent map key.
+    # Preserve both possible roles across any number of screen changes.
+    inputs.mixed = previous.inputs.mixed & inputs.collections
     for fields, maps in (
         (previous.inputs.paths, previous.inputs.collections),
         (paths, visible),
@@ -624,7 +639,6 @@ def _protect_inputs(
             inputs.mixed.update((_ancestors(path) & inputs.collections) - maps)
     protection.collections.update(inputs.collections)
     protection.retiring = retiring - protection.collections
-    inputs.collections.difference_update(inputs.mixed)
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
@@ -743,6 +757,9 @@ def _protect_inputs(
 
     for path in protected:
         protect(path)
+
+    if inputs.retire_mixed_records(previous.data, data) & parents:
+        raise DeclarationError("edited row identity changed")
 
     def covered_by_range(path: str) -> bool:
         # A range represents only its own relative template fields.
@@ -1159,6 +1176,7 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
+                history.retire_mixed_records(surface.data, data)
 
                 def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
                     return history.same_record(

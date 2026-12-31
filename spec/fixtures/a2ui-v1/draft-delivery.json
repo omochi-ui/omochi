@@ -26,10 +26,23 @@
     },
     {
       "source":"ownMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","name":"init"}]}},
+      "viaRoot":"redirectMap",
+      "loadingPatches":[],
+      "unsafeRoot":"firstRowName",
+      "unsafe":{"profile":{"rows":[{"id":"B","name":"init"}]}},
+      "error":"edited row identity changed",
+      "retry":{"profile":{"rows":[{"id":"B","name":"init"}]}},
+      "patches":[["/profile/rows/0/id","B"]]
+    },
+    {
+      "source":"ownMap", "loading":1,
       "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"}]}},
       "viaRoot":"redirectMap",
       "via":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
       "loadingPatches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]],
+      "unsafe":{"profile":{"rows":[{"id":"B","fr":"b","name":"init"}]}},
+      "error":"replacement would reset an input",
       "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"c","name":"init"}]}},
       "patches":[]
     },
@@ -225,7 +238,7 @@
         { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial"} }
       ],
       "error": "unrepresentable data patch",
-      "unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading"}},
+      "unsafeRoot":"loadingText",
       "unsafe": { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial","extra":null} },
       "retry": { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial","extra":"ok"} },
       "patches": [["/form/extra","ok"]]
@@ -1760,7 +1773,7 @@
         {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
         {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
       ]}]},
-      "afterRoot":"firstRowName"
+      "afterRoot":"loadingText"
     },
     "outerMap": {
       "root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[

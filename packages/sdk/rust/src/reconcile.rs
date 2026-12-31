@@ -41,7 +41,7 @@ struct InputHistory {
     owners: BTreeMap<String, BTreeSet<Chain>>,
     // Direct keys, including "id", name independent inputs or template rows.
     collections: BTreeSet<String>,
-    // May also have a record edit. Keep these for collision checks only.
+    // Subset of collections that may also have a record edit.
     mixed: BTreeSet<String>,
     // Map siblings can affect an edited row even without editors of their own.
     map_bindings: BTreeSet<Vec<MapBinding>>,
@@ -65,6 +65,21 @@ impl InputHistory {
             })
         });
         removed
+    }
+
+    // A map edit survives an ID change. A possible record edit at the same
+    // path forbids the change only while a reader needs that record.
+    fn retire_mixed_records(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
+        let (live, retired) = std::mem::take(&mut self.mixed)
+            .into_iter()
+            .partition(|path| {
+                optional_equal(
+                    before.pointer(path).and_then(row_id),
+                    after.pointer(path).and_then(row_id),
+                )
+            });
+        self.mixed = live;
+        retired
     }
 
     fn retire_writes(&mut self, writes: &BTreeSet<String>) {
@@ -352,6 +367,7 @@ impl Reconciler {
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
                 inputs.retain_templates(&surface.data, &data);
+                inputs.retire_mixed_records(&surface.data, &data);
                 let collections = &inputs.collections;
                 let same = |path: &str, maps: &[usize]| {
                     same_record_with_maps(collections, path, &surface.data, &data, maps)
@@ -844,19 +860,20 @@ fn protect_inputs(
     {
         inputs.collections.extend(
             prefixes(path)
-                .filter(|key| {
-                    visible.contains(*key)
-                        || previous.inputs.collections.contains(*key)
-                        || previous.inputs.mixed.contains(*key)
-                })
+                .filter(|key| visible.contains(*key) || previous.inputs.collections.contains(*key))
                 .map(str::to_owned),
         );
     }
     inputs
         .collections
         .extend(owners.map(|owner| owner.collection().to_owned()));
-    // An ID is independent only when every possible edit saw a map.
-    inputs.mixed.clear();
+    // Preserve both possible roles across any number of screen changes.
+    inputs.mixed = previous
+        .inputs
+        .mixed
+        .intersection(&inputs.collections)
+        .cloned()
+        .collect();
     for (fields, maps) in [
         (&previous.inputs.paths, &previous.inputs.collections),
         (&old.paths, &visible),
@@ -877,7 +894,6 @@ fn protect_inputs(
         .difference(&protection.collections)
         .cloned()
         .collect();
-    inputs.collections.retain(|p| !inputs.mixed.contains(p));
     let mut reads = current.paths;
     reads.extend(current.submitted);
     let read_parents: BTreeSet<_> = reads
@@ -1061,6 +1077,13 @@ fn protect_inputs(
         };
     for path in &candidates {
         protect(&inputs, &mut parents, path)?;
+    }
+
+    if !inputs
+        .retire_mixed_records(before, after)
+        .is_disjoint(&parents)
+    {
+        return Err(Error::Declaration("edited row identity changed".into()));
     }
 
     // A confirmed outer row can contain its own sparse collection.
