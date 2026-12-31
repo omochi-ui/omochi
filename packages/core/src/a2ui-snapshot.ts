@@ -1244,11 +1244,13 @@ function validateScopedCalls(
     }
     Object.values(value).forEach(visit);
   }
-  // Context keys are literal data. All values and the user message resolve
-  // on the same click, so they share one set of path constraints.
+  // Context keys are literal data. A missing message binding is optional,
+  // but a message call must succeed on the same click as the context.
   if (record(context)) {
     const values = Object.values(context);
-    if (event?.userMessage !== undefined) values.push(event.userMessage);
+    const message = event?.userMessage;
+    if (record(message) && typeof message['@call'] === 'string')
+      values.push(message);
     if (!canMerge({ objects: [{ values }] }, false, scope))
       throw new Error('invalid merge input');
   }

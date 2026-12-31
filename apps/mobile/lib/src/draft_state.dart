@@ -20,12 +20,15 @@ typedef DraftOwnership = ({Set<String> maps, Map<String, Object?> localIds});
 class DraftInvalidation {
   const DraftInvalidation([this.paths = const {}])
     : record = null,
+      retiredRows = null,
       _recordPaths = paths;
-  DraftInvalidation.patch(this.paths, this.record)
+  DraftInvalidation.patch(this.paths, this.record, {this.retiredRows})
     : _recordPaths = record == null ? paths : {...paths, record};
   final Set<String> paths;
   final String? record;
   final Set<String> _recordPaths;
+  // A write supersedes edits below it, but can preserve template owners.
+  final Set<String>? retiredRows;
 
   Set<String> forMaps(Set<String> maps) =>
       record == null || maps.contains(record) ? paths : _recordPaths;
@@ -137,6 +140,7 @@ DraftInvalidation _invalidated(
   Iterable<DraftOwner> owners,
   Set<String> collections,
   Iterable<String> previousMaps,
+  Iterable<String> templateRows,
 ) {
   final changedId =
       path.endsWith('/id') &&
@@ -153,8 +157,8 @@ DraftInvalidation _invalidated(
     ...previousMaps,
     for (final owner in owners) owner.collection,
   };
-  bool record(String row) => isRecordPath(row, const [], rowMaps);
-  final invalidated = {path};
+  bool identifiedById(String row) => isRecordPath(row, const [], rowMaps);
+  final invalidated = <String>{};
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
@@ -170,17 +174,42 @@ DraftInvalidation _invalidated(
     if (rows is! List || rows.length < 2) continue;
     final row = after.get(prefix);
     if (row is! Map || sameValue(before.get(prefix), row)) continue;
-    final identified = recordId(row['id']) != null && record(prefix);
+    final identified = recordId(row['id']) != null && identifiedById(prefix);
     for (final (index, sibling) in rows.indexed) {
       if (index.toString() == segment) continue;
       final other = '${_parent(prefix)}/$index';
-      if ((!identified || !record(other)) && sameValue(row, sibling)) {
+      if ((!identified || !identifiedById(other)) && sameValue(row, sibling)) {
         invalidated.add(prefix);
         invalidated.add(other);
       }
     }
   }
-  return DraftInvalidation.patch(invalidated, changedId ? _parent(path) : null);
+  // Compare enclosing records on the confirmed models, including when the
+  // server replaced a whole array. A retained map's id is still a row key.
+  final retired = {...invalidated};
+  for (final row in templateRows) {
+    if (!_covers(path, row)) continue;
+    if (before.hasPath(row) && missingDraftRow(before, after, row)) {
+      retired.add(row);
+      continue;
+    }
+    for (final record in _ancestors(row, const [])) {
+      if (!_covers(path, record)) break;
+      if (isRecordPath(record, const [], collections) &&
+          recordId(before.get('$record/id')) !=
+              recordId(after.get('$record/id'))) {
+        retired.add(record);
+        break;
+      }
+    }
+  }
+  final record = changedId ? _parent(path) : null;
+  if (record != null && !collections.contains(record)) retired.add(record);
+  return DraftInvalidation.patch(
+    invalidated..add(path),
+    record,
+    retiredRows: retired,
+  );
 }
 
 /// One immutable candidate per operation. The model has no subscriptions,
@@ -639,6 +668,7 @@ class DraftState {
     Json body, {
     Set<String> collections = const {},
     Iterable<String> ruleMaps = const [],
+    Iterable<String> templateRows = const [],
   }) {
     // Only the confirmed model can determine whether a server write is legal.
     final data = patchedModel(confirmed.get('/'), body);
@@ -659,6 +689,7 @@ class DraftState {
           .expand((change) => change.maps)
           .followedBy(ruleMaps)
           .followedBy(watchedMaps),
+      templateRows,
     );
     final edits = Map.of(changes);
     var rebuild = false;
