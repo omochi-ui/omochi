@@ -751,11 +751,12 @@ function protectInputs(
     const hidden = mode === 'hidden';
     let retained = false;
     for (const occurrence of inputs.owners.get(path)?.values() ?? []) {
-      if (replaced(path, occurrence)) {
-        if (hidden) continue;
-        if (source !== undefined || candidates.has(path))
-          throw new DeclarationError('edited row identity changed');
-      }
+      if (
+        !hidden &&
+        (source !== undefined || candidates.has(path)) &&
+        replaced(path, occurrence)
+      )
+        throw new DeclarationError('edited row identity changed');
       const { chain } = occurrence;
       const endpoint =
         source === undefined
@@ -947,10 +948,12 @@ function protectInputs(
       }
     }
   }
+  // An endpoint represents every gap up to it. Check the target separately
+  // and let sameOwners find a surviving position even if the endpoint changed.
   pruneOwners(
     inputs,
     (site, path) =>
-      replaced(path, site) ||
+      !sameRecord(inputs, path, previous.data, data, site.maps.target) ||
       site.chain.some(rebound) ||
       !sameOwners(site.chain, site.maps),
   );
@@ -1130,10 +1133,12 @@ function releaseStage(
   if (!object(before) || !object(after) || requiresReplacement(before, after))
     return after;
   const stage = { ...before };
-  for (const key of Object.keys(before)) {
+  // A newly supplied ID can release a registration just like a deletion.
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const child = path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
     if (!removed.has(child)) continue;
     if (!Object.hasOwn(after, key)) delete stage[key];
+    else if (!Object.hasOwn(before, key)) stage[key] = after[key]!;
     else stage[key] = releaseStage(before[key]!, after[key]!, removed, child);
   }
   return stage;
