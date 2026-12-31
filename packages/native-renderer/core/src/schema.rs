@@ -35,7 +35,7 @@ static VALIDATORS: LazyLock<HashMap<String, jsonschema::Validator>> = LazyLock::
     let mut basic = bundled(include_str!("../schema/catalog.json"), "basic");
     basic["functions"]["openUrl"]["properties"]["args"]["properties"]["url"] = json!({
         "oneOf": [
-            {"type":"string","format":"uri-reference"},
+            {"type":"string","format":"uri"},
             {"$ref":"#/$defs/common/$defs/DataBinding"},
             {"$ref":"#/$defs/common/$defs/FunctionCall"}
         ]

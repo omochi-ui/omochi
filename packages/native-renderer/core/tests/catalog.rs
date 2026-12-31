@@ -171,10 +171,15 @@ fn urls_require_explicit_interaction_and_a_host_for_relative_paths() {
         p.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Image","url":url}]}})).unwrap();
         assert_eq!(p.tree("main").unwrap().props["url"].as_str(), expected);
     }
-    let button = |url: &str| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"@call":"openUrl","args":{"url":url}}}}]}});
-    p.apply(&button("docs/index.html")).unwrap();
+    let button = |url: Value| json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Button","child":"saveLabel","action":{"functionCall":{"@call":"openUrl","args":{"url":url}}}}]}});
+    assert!(p.apply(&button(json!("docs/index.html"))).is_err());
+    p.apply(&json!({"version":"1.0","updateDataModel":{
+        "surfaceId":"main","path":"/url","value":"docs/index.html"
+    }}))
+    .unwrap();
+    p.apply(&button(json!({"@path":"/url"}))).unwrap();
     assert!(p.can_activate("main", "root"));
-    p.apply(&button("file:///private")).unwrap();
+    p.apply(&button(json!("file:///private"))).unwrap();
     assert!(!p.can_activate("main", "root"));
     assert!(p.activate("main", "root").is_err());
 }

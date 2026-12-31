@@ -1080,6 +1080,29 @@ fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
 }
 
 #[test]
+fn filling_a_confirmed_slot_clears_fixed_edits_alongside_bound_drafts() {
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"groups":[null]},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"row","path":"/groups"}},
+                {"id":"row","component":"Column","children":["bound","fixed"]},
+                {"id":"bound","component":"TextField","label":"Bound","value":{"@path":"name"}},
+                {"id":"fixed","component":"TextField","label":"Fixed","value":"initial"}
+            ]
+        }}))
+        .unwrap();
+    panel.edit("main", "bound", json!("local name")).unwrap();
+    panel.edit("main", "fixed", json!("memo")).unwrap();
+    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+    let root = panel.tree("main").unwrap();
+    let fields = &root.children[0].children;
+    assert_eq!(fields[0].props["value"], "local name");
+    assert_eq!(fields[1].props["value"], "initial");
+}
+
+#[test]
 fn hidden_absolute_lists_follow_their_displayed_parent() {
     let transitions: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/template-owners.json"

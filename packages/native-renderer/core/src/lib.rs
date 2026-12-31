@@ -256,11 +256,13 @@ impl Panel {
         }
         if let Some(old) = existing {
             let previous = local.len();
+            let mut local_reset = invalidation.local_rows;
+            local_reset.extend(reset.iter().cloned());
             old.retain_local(
                 &mut local,
                 &drafts,
                 snapshot.data_model(id).unwrap_or(&json!({})),
-                &reset,
+                &local_reset,
                 invalidation.record.as_deref(),
             );
             changed_identity |= previous != local.len();

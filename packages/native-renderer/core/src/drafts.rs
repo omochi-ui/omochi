@@ -117,6 +117,7 @@ pub(super) struct Ownership {
 #[derive(Default)]
 pub(super) struct Invalidation {
     pub paths: BTreeSet<String>,
+    pub local_rows: BTreeSet<String>,
     pub record: Option<String>,
 }
 
@@ -836,7 +837,7 @@ impl Drafts {
                 next,
                 Invalidation {
                     paths: BTreeSet::from([path]),
-                    record: None,
+                    ..Default::default()
                 },
             ));
         }
@@ -845,19 +846,25 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        // A confirmed no-op must not clear a local row. A newly filled
-        // slot invalidates both bound and fixed-value controls in that row.
+        // Fixed-value edits belong to the confirmed row. Bound edits also
+        // contribute to the displayed row and can survive a sibling write.
+        let replaces_confirmed_row = |row: &str| {
+            covers(row, &path) && replaced_row_value(before.pointer(row), after.pointer(row))
+        };
+        let local_rows = mounted
+            .clone()
+            .filter(|row| replaces_confirmed_row(row))
+            .map(str::to_owned)
+            .collect();
         reset.extend(
             self.owner_rows()
-                .chain(mounted.clone())
                 .filter(|row| {
-                    let old = before.pointer(row);
-                    let new = after.pointer(row);
-                    covers(row, &path)
-                        && replaced_row_value(old, new)
+                    replaces_confirmed_row(row)
                         && replaced_row_value(
-                            live.as_ref().and_then(|v| v.pointer(row)).or(old),
-                            new,
+                            live.as_ref()
+                                .and_then(|v| v.pointer(row))
+                                .or_else(|| before.pointer(row)),
+                            after.pointer(row),
                         )
                 })
                 .map(str::to_owned),
@@ -892,6 +899,7 @@ impl Drafts {
         }
         let invalidation = |paths| Invalidation {
             paths,
+            local_rows,
             record: changed_record.map(str::to_owned),
         };
         let Some(live) = live else {
