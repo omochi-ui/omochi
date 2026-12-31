@@ -692,6 +692,18 @@ impl Type {
                     ty => literals.push(ty),
                 }
             }
+            // A union narrowing a single expression (e.g. the allowed call
+            // names) may omit fields required by the enclosing intersection.
+            // Exclude keys only between competing expression or literal shapes.
+            if !expressions.is_empty()
+                && literals.is_empty()
+                && matches!(
+                    scope.expression(OBJECT),
+                    Some(Expression::Binding | Expression::Call)
+                )
+            {
+                return Ok(Self::Union(expressions));
+            }
             if !expressions.is_empty() {
                 return Ok(Self::ExpressionChoice {
                     expressions,

@@ -502,6 +502,9 @@ for (const initiallyMounted of [true, false])
     view.replace([{ ...root, children: ['save'] }]);
     await view.settle();
     await view.submit('2026-11-15', true);
+    view.replace([{ id: 'when', component: 'Text', text: 'Review' }]);
+    await view.settle();
+    await view.submit('2026-11-15', true);
     view.replace([
       {
         id: 'when',
@@ -513,6 +516,12 @@ for (const initiallyMounted of [true, false])
     ]);
     await view.settle();
     await view.submit('2026-11-15');
+    view.replace([
+      { ...root, children: ['alias', 'save'] },
+      { id: 'when', component: 'Text', text: 'Review' },
+    ]);
+    await view.type('replacement');
+    await view.submit('replacement');
   });
 
 test('a slider draft must fit its new range at submit time', async (t) => {
@@ -530,22 +539,28 @@ test('a slider draft must fit its new range at submit time', async (t) => {
   };
   await edit('80');
   await view.submit(80);
-  view.replace([
-    { ...slider, id: 'when', max: 50, value: { '@path': '/$local/book' } },
-  ]);
+  const when = { ...slider, id: 'when', value: { '@path': '/$local/book' } };
+  const limit = { ...when, max: 50 };
+  view.replace([limit]);
   await view.settle();
   await view.submit(80, true);
   view.replace([{ id: 'root', component: 'Column', children: ['save'] }]);
   await view.settle();
   expect(view.container.querySelector('input')).toBeNull();
   await view.submit(80, true);
+  view.replace([{ id: 'when', component: 'Text', text: 'Review' }]);
+  await view.settle();
+  await view.submit(80, true);
+  view.replace([{ ...limit, value: { '@path': '/other' } }]);
+  await view.settle();
+  await view.submit(80);
   view.replace([
+    limit,
     { id: 'root', component: 'Column', children: ['when', 'save'] },
   ]);
   await edit('40');
   await view.submit(40);
   view.update('/$local/book', 40);
-  const when = { ...slider, id: 'when', value: { '@path': '/$local/book' } };
   view.replace([{ ...when, max: 30 }]);
   await view.settle();
   await view.submit(40, true);

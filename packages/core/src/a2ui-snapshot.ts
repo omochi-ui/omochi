@@ -4,7 +4,7 @@ import {
 } from './surface-message.js';
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
-import { updateAtPointer } from './data-model.js';
+import { isArrayIndex, updateAtPointer } from './data-model.js';
 import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH } from './data-path.js';
 import {
   A2uiMessageSchema,
@@ -216,6 +216,13 @@ export function booleanArgument(name: unknown) {
   if (name === 'and' || name === 'or') return 'values';
   if (name === 'formatNumber' || name === 'formatCurrency') return 'grouping';
 }
+export function basicArgumentRole(name: unknown, key: string) {
+  if (key === booleanArgument(name)) return 'boolean';
+  if (name === 'length' && key === 'value') return 'length';
+  if (numberArgument(name, key)) return 'number';
+  return 'value';
+}
+
 function booleanOperands(name: unknown, args: unknown): unknown[] {
   const key = booleanArgument(name);
   if (!key || !record(args)) return [];
@@ -223,12 +230,30 @@ function booleanOperands(name: unknown, args: unknown): unknown[] {
   return key === 'values' && Array.isArray(value) ? value : [value];
 }
 
+// Only strict consumers narrow a binding. DynamicString and DynamicBoolean
+// also accept coercible values, unlike a validation result's valid field.
+const OBJECT = 1,
+  ARRAY = 2,
+  STRING = 4,
+  NUMBER = 8,
+  BOOLEAN = 16;
+
+function requireType(
+  types: Map<string, number>,
+  path: string,
+  allowed: number,
+) {
+  const common =
+    (types.get(path) ?? (path === '' ? OBJECT : allowed)) & allowed;
+  types.set(path, common);
+  return common !== 0;
+}
+
 // Each shallow merge owns its keys. All merges in one condition share
 // reads and restrictions on which paths can supply valid.
 type MergeBindings = {
   reads: Set<string>;
-  objects: Set<string>;
-  numbers: Set<string>;
+  types: Map<string, number>;
   forbidden: Set<string>;
   excludedBy: Map<string, Set<string>>;
   required: Set<string>[];
@@ -289,18 +314,20 @@ function canMerge(
       }
     }
   }
-  if (validPath === '') return false;
   // Every operand is resolved recursively, including call arguments.
   const bindings: MergeBindings = shared ?? {
     reads: new Set(),
-    objects: new Set(paths.keys()),
-    numbers: new Set(),
+    types: new Map(),
     forbidden: new Set(),
     excludedBy: new Map(),
     required: [],
     exclusive: [],
   };
-  const { reads, objects, numbers, forbidden, excludedBy, required } = bindings;
+  const { reads, types, forbidden, excludedBy, required } = bindings;
+  for (const path of paths.keys())
+    if (!requireType(types, path, OBJECT)) return false;
+  if (validPath !== undefined && !requireType(types, validPath, BOOLEAN))
+    return false;
   const nested: [unknown, boolean][] = [];
   const checks = new Set<unknown>();
   if (!shared) pending.push(args.objects);
@@ -309,38 +336,29 @@ function canMerge(
     if (record(value)) {
       const name = value['@call'];
       if ((basic || name === '@index') && record(value.args))
-        for (const [key, arg] of Object.entries(value.args))
+        for (const [key, arg] of Object.entries(value.args)) {
+          if (!record(arg) || typeof arg['@path'] !== 'string') continue;
+          const role = basicArgumentRole(name, key);
+          const allowed =
+            role === 'length' ? STRING | ARRAY : role === 'number' ? NUMBER : 0;
           if (
-            numberArgument(name, key) &&
-            record(arg) &&
-            typeof arg['@path'] === 'string'
+            allowed &&
+            !requireType(types, mergePath(arg['@path'], atRoot), allowed)
           )
-            numbers.add(mergePath(arg['@path'], atRoot));
+            return false;
+        }
       if (validation && basic) {
         for (const operand of booleanOperands(value['@call'], value.args))
           checks.add(operand);
       }
-      if (
-        value['@call'] === 'omochiMergeObjects' &&
-        record(value.args) &&
-        Array.isArray(value.args.objects)
-      ) {
-        if (validation) nested.push([value.args, checks.has(value)]);
-        for (const part of value.args.objects)
-          if (record(part) && typeof part['@path'] === 'string')
-            objects.add(mergePath(part['@path'], atRoot));
-      }
+      if (name === 'omochiMergeObjects')
+        nested.push([value.args, checks.has(value)]);
     }
     if (record(value) && typeof value['@path'] === 'string')
       reads.add(mergePath(value['@path'], atRoot));
     else if (value && typeof value === 'object')
       for (const item of Object.values(value)) pending.push(item);
   }
-  if (
-    validPath !== undefined &&
-    (objects.has(validPath) || numbers.has(validPath))
-  )
-    return false;
   for (const [child, check] of nested)
     if (!canMerge(child, check, scope, bindings)) return false;
   // Every descendant read forces an ancestor operand to contribute its
@@ -351,23 +369,33 @@ function canMerge(
   for (const source of [...reads, ...(collections ?? [])]) {
     // Mounting a template requires a nonempty collection.
     const collection = collections?.has(source);
-    if (numbers.has(source) && (collection || objects.has(source) || !source))
-      return false;
-    if (collection && (source === validPath || (paths.get(source) ?? 0) > 1))
-      return false;
-    if (validPath !== undefined && source.startsWith(validPath + '/'))
+    if (
+      collection &&
+      ((paths.get(source) ?? 0) > 1 ||
+        !requireType(types, source, OBJECT | ARRAY))
+    )
       return false;
     for (
       let i = source.indexOf('/');
       i !== -1;
       i = source.indexOf('/', i + 1)
     ) {
-      if (numbers.size && numbers.has(source.slice(0, i))) return false;
-      if (!lengths.has(i)) continue;
+      const end = source.indexOf('/', i + 1);
       const parent = source.slice(0, i);
+      if (!shared && types.has(parent)) {
+        const part = source.slice(i + 1, end < 0 ? undefined : end);
+        if (
+          !requireType(
+            types,
+            parent,
+            isArrayIndex(part) ? OBJECT | ARRAY : OBJECT,
+          )
+        )
+          return false;
+      }
+      if (!lengths.has(i)) continue;
       const count = paths.get(parent);
       if (!count) continue;
-      const end = source.indexOf('/', i + 1);
       const key = source
         .slice(i + 1, end < 0 ? undefined : end)
         .replaceAll('~1', '/')
@@ -376,10 +404,7 @@ function canMerge(
         count > 1 ||
         (validation &&
           key === 'valid' &&
-          (collection ||
-            objects.has(source) ||
-            numbers.has(source) ||
-            end !== -1)) ||
+          (end !== -1 || !requireType(types, source, BOOLEAN))) ||
         keys.has(key) ||
         (forced.has(key) && forced.get(key) !== parent)
       )
