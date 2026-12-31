@@ -1037,7 +1037,8 @@ fn unbound_edits_keep_their_map_roles_until_anonymous_rows_collide() {
 fn a_hidden_template_belongs_to_its_confirmed_parent() {
     let (_, mut surface) = ownership_fixture();
     let labels = json!({"id":"A","ja":"initial"});
-    surface["dataModel"]["orders"][0]["labels"] = labels.clone();
+    let original = json!([{"id":"A","labels":labels}]);
+    let anonymous = json!([{"labels":labels}]);
     for component in surface["components"].as_array_mut().unwrap() {
         match component["id"].as_str().unwrap() {
             "root" => component["id"] = json!("orders"),
@@ -1054,18 +1055,29 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":"root","component":"Column","children":["orders"]}));
-    for (change, expected) in [
-        (patch("/orders/0/id", json!("A")), "draft"),
-        (patch("/orders/0/id", json!("B")), "initial"),
+    for (initial, changes, expected) in [
+        (&original, vec![patch("/orders/0/id", json!("A"))], "draft"),
         (
-            patch("/orders", json!([{"id":"A","labels":labels}])),
-            "draft",
+            &original,
+            vec![patch("/orders/0/id", json!("B"))],
+            "initial",
+        ),
+        (&original, vec![patch("/orders", original.clone())], "draft"),
+        (
+            &original,
+            vec![patch("/orders", json!([{"id":"B","labels":labels}]))],
+            "initial",
         ),
         (
-            patch("/orders", json!([{"id":"B","labels":labels}])),
+            &anonymous,
+            vec![
+                patch("/orders", json!([null])),
+                patch("/orders", anonymous.clone()),
+            ],
             "initial",
         ),
     ] {
+        surface["dataModel"]["orders"] = initial.clone();
         let mut panel = Panel::default();
         panel
             .apply(&json!({"version":"1.0","createSurface":surface}))
@@ -1077,7 +1089,9 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
                 ]}}),
             )
             .unwrap();
-        panel.apply(&change).unwrap();
+        for change in &changes {
+            panel.apply(change).unwrap();
+        }
         panel.edit("main", "field", json!("draft")).unwrap();
         panel
             .apply(&patch("/orders/0/labels/id", json!("B")))
@@ -1085,7 +1099,7 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
         assert_eq!(
             panel.action("main", "save").unwrap()["action"]["context"]["input"],
             json!({"id":"B","ja":expected}),
-            "{change}"
+            "{changes:?}"
         );
     }
 }

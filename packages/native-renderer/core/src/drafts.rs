@@ -789,18 +789,29 @@ impl Drafts {
         // A hidden list can outlive every editor. Keep its original map role
         // only while the confirmed IDs of its enclosing rows still match.
         next.retain_collections(|source| {
-            source.scope.is_empty()
-                || prefixes(&source.scope).all(|record| {
-                    if reset.contains(record) {
-                        return false;
-                    }
-                    if !covers(&path, record) && path.strip_suffix("/id") != Some(record) {
-                        return true;
-                    }
-                    let key = format!("{record}/id");
-                    !self.record_id(record)
-                        || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
-                })
+            if source.scope.is_empty() {
+                return true;
+            }
+            // An existing gap may own an input, but a newly vacant row cannot.
+            if (covers(&path, &source.scope) || covers(&source.scope, &path))
+                && before
+                    .pointer(&source.scope)
+                    .is_some_and(|row| !row.is_null())
+                && after.pointer(&source.scope).is_none_or(Value::is_null)
+            {
+                return false;
+            }
+            prefixes(&source.scope).all(|record| {
+                if reset.contains(record) {
+                    return false;
+                }
+                if !covers(&path, record) && path.strip_suffix("/id") != Some(record) {
+                    return true;
+                }
+                let key = format!("{record}/id");
+                !self.record_id(record)
+                    || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
+            })
         });
         if path.is_empty() {
             return Ok((
@@ -977,13 +988,9 @@ impl Drafts {
                     || (current.is_some_and(Value::is_null)
                         && removed.range(format!("{owner}/").as_str()..).next()
                             .is_some_and(|(key, _)| covers(owner, key)))
-                    || owner
-                        .match_indices('/')
-                        .map(|(end, _)| end)
-                        .chain([owner.len()])
-                        .any(|end| {
-                            removed.get(&owner[..end]).is_some_and(|value| {
-                                !optional_equal(value.pointer(&owner[end..]), current)
+                    || prefixes(owner).any(|prefix| {
+                            removed.get(prefix).is_some_and(|value| {
+                                !optional_equal(value.pointer(&owner[prefix.len()..]), current)
                             })
                         })
             };
