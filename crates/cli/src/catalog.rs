@@ -1526,7 +1526,7 @@ type ExpressionShape<T> = { [K in keyof T as string extends K ? never : number e
 type ExpressionChoice<E, L = never> =
   (E extends readonly unknown[] ? E : E extends object ?
     ExcludeFields<ExpressionShape<E>, ChoiceKeys<L>> &
-      ((E extends { path: unknown } ? never : { call: string; args: Record<string, unknown>; path?: never }) |
+      ((E extends { path: unknown } ? never : { call: string; args: import('@omochi-ui/sdk').JsonObject; path?: never }) |
        (E extends { call: unknown } | { args: unknown } | { returnType: unknown } | { catalogId: unknown } ? never :
         { path: string; call?: never; args?: never; returnType?: never; catalogId?: never })) : E) |
   ExcludeFields<L, Extract<ChoiceKeys<E>, 'path' | 'call'>>
