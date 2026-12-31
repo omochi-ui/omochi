@@ -54,14 +54,19 @@ ComponentProps guardFormBinding(
   final path = context.dataContext.resolvePath(binding.path);
   final model = context.surface.dataModel;
   final owners = draftOwners(context.dataContext);
-  DraftBinding capture() =>
-      draftBinding(model, node.dataPath, path, owners: owners);
+  DraftBinding capture([Set<String>? maps]) => draftBinding(
+    model,
+    node.dataPath,
+    path,
+    owners: owners,
+    collections: maps,
+  );
   final initial = capture();
   // A replacement can reuse both the row ID and the displayed value.
   // Observe each accepted patch until this binding is rendered again.
   var stale = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
-  _bindingWatches[node] = watchDraftBinding(model, owners, path, initial, (
+  _bindingWatches[node] = watchDraftBinding(model, path, initial, (
     invalidated,
   ) {
     if (invalidated) stale = true;
@@ -86,7 +91,7 @@ ComponentProps guardFormBinding(
         if (target is! Map ||
             target['@path'] != binding.path ||
             !sameValue(model.get(path), expected) ||
-            !sameDraftRows(initial.rows, capture().rows)) {
+            !sameDraftRows(initial.rows, capture(initial.maps).rows)) {
           return;
         }
       }

@@ -1282,6 +1282,16 @@ void main() {
         });
         await tester.pumpAndSettle();
         expect(data.get('/items/0/id'), 'C');
+        hub.receive({
+          'version': '1.0',
+          'updateComponents': {
+            'surfaceId': counterId,
+            'components': [
+              {'id': 'labels', 'component': 'List', 'children': []},
+            ],
+          },
+        });
+        await tester.pumpAndSettle();
         confirm();
         await tester.pumpAndSettle();
         expect(
@@ -3271,6 +3281,7 @@ void _ownershipTests() {
     bool outside = true,
     bool hidden = false,
     bool hideFirst = false,
+    bool replaceParent = false,
     bool hideBoth = false,
     bool shared = false,
     String? rebind,
@@ -3278,7 +3289,7 @@ void _ownershipTests() {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final nested = shared || rebind == "outer";
+        final nested = replaceParent || shared || rebind == "outer";
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           // Indexing an unrelated editor must not freeze the set of maps
@@ -3311,7 +3322,7 @@ void _ownershipTests() {
           });
           if (nested) {
             data['groups'] = [
-              {'orders': data.remove('orders')},
+              {'id': 'X', 'orders': data.remove('orders')},
             ];
             data['other'] = [];
             if (shared) {
@@ -3378,6 +3389,10 @@ void _ownershipTests() {
           update('/progress', 1);
           await tester.pumpAndSettle();
         }
+        if (replaceParent) {
+          update('/groups/0/id', 'Y');
+          await tester.pumpAndSettle();
+        }
         if (rebind != null) {
           replace({
             ...component(rebind),
@@ -3401,7 +3416,7 @@ void _ownershipTests() {
         await tester.pumpAndSettle();
         await save(tester);
         expect(saved()['input'], {
-          'ja': rebind != null ? '氏名' : '名前',
+          'ja': rebind != null || replaceParent ? '氏名' : '名前',
           'id': 'B',
         });
         if (hidden) {
@@ -3410,7 +3425,10 @@ void _ownershipTests() {
           update('$orders/id', 'C');
           await tester.pumpAndSettle();
           await save(tester);
-          expect(saved()['input'], {'ja': 'お名前', 'id': 'C'});
+          expect(saved()['input'], {
+            'ja': replaceParent ? '氏名' : 'お名前',
+            'id': 'C',
+          });
         }
       },
     );
@@ -3427,6 +3445,13 @@ void _ownershipTests() {
   );
   checkMapOwnership('hide first', hidden: true, hideFirst: true);
   checkMapOwnership('hide both', hidden: true, hideFirst: true, hideBoth: true);
+  checkMapOwnership(
+    'new parent',
+    hidden: true,
+    hideFirst: true,
+    hideBoth: true,
+    replaceParent: true,
+  );
   checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
   checkMapOwnership('rebind outer', hideFirst: true, rebind: 'outer');
 
