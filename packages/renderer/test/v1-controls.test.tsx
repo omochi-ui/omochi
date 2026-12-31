@@ -921,22 +921,43 @@ const templateOwners = JSON.parse(
     'utf8',
   ),
 );
-for (const {
-  name,
-  before,
-  path = '/groups',
-  after,
-  expected,
-} of templateOwners) {
+for (const { name, before, path = '/groups', after, expected, rollback } of [
+  ...templateOwners,
+  {
+    name: 'rolled back selection',
+    before: ['Red'],
+    path: '/source/0/id',
+    after: 'Y',
+    expected: 'initial',
+    rollback: true,
+  },
+]) {
   for (const rootPatch of path === '/groups' ? [false, true] : [false]) {
     test(`a hidden absolute list retains its parent (${name}, root=${rootPatch})`, async (t) => {
       const view = fieldView(
         { id: 'A', ja: 'initial' },
         { ...rawInput('/$local/book/ja'), id: 'when' },
-        { groups: before },
+        { groups: before, source: [{ id: 'X' }] },
       );
       t.after(view.dispose);
       const root = { id: 'root', component: 'Column' };
+      if (rollback) {
+        view.replace([
+          { ...root, children: ['source'] },
+          template('source', 'pick', '/source'),
+          {
+            id: 'pick',
+            component: 'ChoicePicker',
+            variant: 'mutuallyExclusive',
+            options: choices('Red', 'Blue'),
+            value: { '@path': '/groups' },
+          },
+        ]);
+        await view.settle();
+        flushSync(() => view.container.querySelectorAll('input')[1]!.click());
+        await view.settle();
+        expect(view.model.get('/groups')).toEqual(['Blue']);
+      }
       view.replace([
         { ...root, children: ['groups'] },
         template('groups', 'labels', '/groups'),
@@ -951,6 +972,7 @@ for (const {
           groups: after,
         });
       else view.update(path, after);
+      if (rollback) expect(view.model.get('/groups')).toEqual(before);
       await view.type('draft');
       view.update('/$local/book/id', 'B');
       await view.submit({ id: 'B', ja: expected });
