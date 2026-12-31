@@ -61,7 +61,7 @@ ComponentProps guardFormBinding(
   final watched = {canonicalPointer(path), ...?initial.rows?.keys};
   var stale = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
-  _bindingWatches[node] = watchDraftVersion(model, owners, (invalidated) {
+  _bindingWatches[node] = watchDraftBinding(model, owners, path, (invalidated) {
     if (invalidated.isNotEmpty &&
         watched.any((key) => invalidatesDraft(invalidated, key))) {
       stale = true;

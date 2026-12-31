@@ -1201,6 +1201,21 @@ void main() {
             [
               {
                 'id': 'root',
+                'component': 'Column',
+                'children': ['time', 'labels'],
+              },
+              {
+                'id': 'labels',
+                'component': 'List',
+                'children': {'path': '/items/0', 'componentId': 'label'},
+              },
+              {
+                'id': 'label',
+                'component': 'Text',
+                'text': {'@path': '.'},
+              },
+              {
+                'id': 'time',
                 'component': 'DateTimeInput',
                 'value': {'@path': '/items/0/time'},
                 'enableTime': !dateOnly,
@@ -1254,18 +1269,19 @@ void main() {
         expect(data.get('/items/0/id'), 'B');
         expect(data.get('/items/0/time'), value);
         expect(data.get('/items/1/time'), value);
-        // A fresh picker on B still accepts the edit if only A changes.
+        // A fresh picker on B still accepts the edit when the map key 'id' changes.
         await tester.tap(icon);
         await tester.pumpAndSettle();
         hub.receive({
           'version': '1.0',
           'updateDataModel': {
             'surfaceId': counterId,
-            'path': '/items/1/id',
+            'path': '/items/0/id',
             'value': 'C',
           },
         });
         await tester.pumpAndSettle();
+        expect(data.get('/items/0/id'), 'C');
         confirm();
         await tester.pumpAndSettle();
         expect(

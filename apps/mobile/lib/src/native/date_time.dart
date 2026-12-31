@@ -120,7 +120,7 @@ class _WallTimeInputState extends State<WallTimeInput> {
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
     final watched = {canonicalPointer(path), ...?initial.rows?.keys};
-    final stopWatching = watchDraftVersion(model, owners, (invalidated) {
+    final stopWatching = watchDraftBinding(model, owners, path, (invalidated) {
       stale =
           initial.rows == null ||
           watched.any((key) => invalidatesDraft(invalidated, key)) ||

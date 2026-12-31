@@ -43,6 +43,30 @@ void main() {
     });
   }
 
+  test('adding a map does not detach edits from a temporary ID', () {
+    final live = core.DataModel({
+      'labels': {'id': 'A', 'name': 'A', 'ja': 'a'},
+    });
+    var state = DraftState(live.get('/'));
+    void edit(String key, String value, {bool mapped = false}) {
+      final plan = state.edit(
+        live,
+        '/labels/$key',
+        value,
+        source,
+        collections: {if (mapped) '/labels'},
+      );
+      live.set('/', plan.data);
+      state = plan.state;
+    }
+
+    edit('id', 'B');
+    edit('name', 'for B');
+    edit('ja', 'draft', mapped: true);
+    edit('id', 'C', mapped: true);
+    expect(live.get('/labels'), {'id': 'C', 'name': 'A', 'ja': 'draft'});
+  });
+
   test('a former map and a new record use their own id semantics', () {
     final live = core.DataModel({
       'labels': {'id': 'A', 'ja': '氏名', 'es': 'Nombre'},

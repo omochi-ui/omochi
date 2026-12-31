@@ -294,8 +294,10 @@ if it would reset an otherwise unchanged input. This includes replacing
 an owning map row when the field itself lives elsewhere, and replacing a
 resized array while a retained row still has pending input. Hiding a
 collection preserves the meaning of its keys for standalone editors too.
-Release a protected range
-when its last owning template switches collections. Consider rows that
+If a path has served as both a map and a record, protect any surviving
+map edits across an ID change. Reject the change if the new screen still
+reads a possible edit to the old record. Release a protected range when
+its last owning template switches collections. Consider rows that
 local writes can create. Check each intermediate model in delivery order.
 Prefer the usual order, defer independent changes that would temporarily
 collapse distinct anonymous rows, and reject unsafe transitions before

@@ -850,6 +850,41 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
     await view.submit({ ja: '氏名', id: 'E' });
   });
 
+for (const map of [true, false])
+  test(`a hidden picker keeps the edited row's ${map ? 'map' : 'record'} identity`, async (t) => {
+    const view = fieldView(
+      ['a', 'b'],
+      { ...rawInput('/$local/book/0'), id: 'when' },
+      { items: [{ id: 'A', ja: 'B' }] },
+    );
+    t.after(view.dispose);
+    const root = { id: 'root', component: 'Column' };
+    view.replace([
+      { ...root, children: ['when', 'list', 'save'] },
+      template('list', 'row', '/items'),
+      {
+        id: 'row',
+        component: 'Row',
+        children: map ? ['picker', 'inner'] : ['picker'],
+      },
+      template('inner', 'text', '.'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+      {
+        id: 'picker',
+        component: 'ChoicePicker',
+        variant: 'multipleSelection',
+        options: choices('a', 'b'),
+        value: { '@path': '/$local/book' },
+      },
+    ]);
+    await view.type('b');
+    view.replace([{ ...root, children: ['save'] }]);
+    await view.settle();
+    await view.submit(['b', 'b'], true);
+    view.update('/items/0/id', 'C');
+    await view.submit(['b', 'b'], map);
+  });
+
 test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {
     component: 'ChoicePicker',

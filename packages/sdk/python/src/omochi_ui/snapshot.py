@@ -10,6 +10,7 @@ from .v1 import (
     _STRING_CALLS,
     _VALIDATION_CALLS,
     BASIC_V1,
+    _argument_role,
     _boolean_argument,
     _finite_number,
     _invalid_merge,
@@ -55,8 +56,8 @@ def _basic_expression(value: Any, expected: str) -> bool:
     if expected == "string" or (expected == "boolean" and name != "omochiMergeObjects"):
         return True
     if name == "@index":
-        return expected == "number"
-    if expected == "length" and name in _STRING_CALLS:
+        return expected in ("number", "numeric")
+    if expected in ("length", "numeric") and name in _STRING_CALLS:
         return True
     if name == "omochiNull":
         return False
@@ -75,8 +76,9 @@ def _string(v: Any) -> bool:
     return isinstance(v, str) or _basic_expression(v, "string")
 
 
-def _number(v: Any) -> bool:
-    return _finite_number(v) or _basic_expression(v, "number")
+def _number(v: Any, name: str = "", key: str = "value") -> bool:
+    expected = "numeric" if _argument_role(name, key) == "numeric" else "number"
+    return _finite_number(v) or _basic_expression(v, expected)
 
 
 def _boolean(v: Any) -> bool:
@@ -92,7 +94,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
     keys = args.keys()
     match name:
         case "@index":
-            return "offset" not in args or _number(args["offset"])
+            return "offset" not in args or _number(args["offset"], name, "offset")
         case "required":
             return keys == {"value"}
         case "regex":
@@ -117,7 +119,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "numeric":
             return (
                 {"value"} < keys <= {"value", "min", "max"}
-                and _number(value)
+                and _number(value, name)
                 and all(
                     k not in args or _finite_number(args[k]) for k in ("min", "max")
                 )
@@ -127,13 +129,16 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "formatNumber" | "formatCurrency":
             return (
                 keys <= {"value", "currency", "decimals", "grouping"}
-                and _number(value)
+                and _number(value, name)
                 and (
                     _string(args.get("currency"))
                     if name == "formatCurrency"
                     else "currency" not in args
                 )
-                and ("decimals" not in args or _number(args["decimals"]))
+                and (
+                    "decimals" not in args
+                    or _number(args["decimals"], name, "decimals")
+                )
                 and ("grouping" not in args or _boolean(args["grouping"]))
             )
         case "formatDate":
@@ -145,7 +150,7 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
         case "pluralize":
             return (
                 keys <= {"value", "zero", "one", "two", "few", "many", "other"}
-                and _number(value)
+                and _number(value, name)
                 and _string(args.get("other"))
                 and all(
                     k not in args or _string(args[k])
@@ -726,15 +731,15 @@ def _validate_scoped_calls(
     collections: set[_Path] | None = None,
     together: _MountTest | None = None,
 ) -> None:
-    # Revisit boolean consumers once the enclosing template paths are known.
+    # Revisit merges and boolean consumers once the enclosing template paths are known.
     context = node.get("action", {}).get("event", {}).get("context")
 
-    def operand(value: Any) -> None:
+    def operand(value: Any, *, validation: bool = True) -> None:
         if not isinstance(value, dict) or not isinstance(value.get("@call"), str):
             return
         if _invalid_merge(
             _operand_args(value),
-            validation=True,
+            validation=validation,
             at_root=at_root,
             collections=collections or (),
             together=together,
@@ -748,6 +753,8 @@ def _validate_scoped_calls(
                 raise ValueError("@index outside a template")
             if _boolean_argument(name):
                 operand(value)
+            if name == "omochiMergeObjects":
+                operand(value, validation=False)
             for item in value.values():
                 visit(item)
         elif isinstance(value, (list, tuple)):

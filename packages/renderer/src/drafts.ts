@@ -239,7 +239,7 @@ type Ownership = {
   localIds: ReadonlySet<string>;
 };
 type Rule = Pick<ComponentModel, 'type' | 'properties'>;
-type Editor = {
+type Binding = {
   saved?: ReturnType<typeof saveRule>;
   id: string;
   base: string;
@@ -248,6 +248,7 @@ type Editor = {
   owners: Owners;
   key: string;
 };
+type Editor = Binding & Ownership;
 type Draft = Ownership & { value: unknown; bytes: number; editors: Editor[] };
 
 function choiceValues(options: { value: string }[]) {
@@ -282,7 +283,7 @@ function saveRule({ type, properties }: Rule) {
 
 // Re-read the declaration and resolve relative bounds in the editor's row.
 // The editor can be unmounted by the time a confirmation screen submits.
-function validInput(context: DataContext, editor: Editor) {
+function validInput(context: DataContext, editor: Binding) {
   const { path } = editor;
   const surface = context.surface;
   const component = editor.saved ?? surface?.componentsModel.get(editor.id);
@@ -392,6 +393,13 @@ function checkDraftBudget(
 }
 
 // A standalone draft can outlive a constraint contributed by a template row.
+function editorBytes(editor: Editor) {
+  let bytes = jsonStringBytes(editor.key);
+  for (const map of editor.maps) bytes += jsonStringBytes(map);
+  for (const id of editor.localIds) bytes += jsonStringBytes(id);
+  return bytes;
+}
+
 function reviseEditors(
   edits: Map<string, Draft>,
   revise: (editor: Editor) => Editor | undefined,
@@ -405,7 +413,7 @@ function reviseEditors(
       const next = revise(editor);
       if (next) editors.push(next);
       if (next !== editor) {
-        if (!next) bytes -= jsonStringBytes(editor.key);
+        if (!next) bytes -= editorBytes(editor);
         revised = true;
       }
     }
@@ -438,7 +446,7 @@ function remember(
     return;
   }
   let bytes = jsonStringBytes(path) + measureJson(value, 'literal').byteSize;
-  for (const editor of editors) bytes += jsonStringBytes(editor.key);
+  for (const editor of editors) bytes += editorBytes(editor);
   for (const { template, binding, row } of owners)
     bytes +=
       jsonStringBytes(template) +
@@ -555,7 +563,7 @@ class SurfaceDrafts {
   private installingRoot?: { target: string; remount: boolean };
   private version = 0;
   private source: Owners = [];
-  private constraints = new Set<Editor>();
+  private constraints = new Set<Binding>();
   private templates = new Set<DataContext>();
   private templateScopes = new Map<string, { id: string; owners: Owners }>();
   private surface?: DataContext['surface'];
@@ -611,6 +619,14 @@ class SurfaceDrafts {
 
   // Bind just the mounted editor. Other writes to the public model have
   // no implicit template owner, even when the same path is on screen.
+  // Capture the collection roles when the constraint starts guarding an
+  // edit. Mount order alone cannot tell whether a sibling List owns a map.
+  private retain(editor: Binding | Editor): Editor {
+    return 'maps' in editor
+      ? editor
+      : { ...editor, ...this.ownership(editor.path, editor.owners) };
+  }
+
   bindEditor(context: DataContext, owners: Owners, id?: string) {
     const set = context.set;
     const field = id ? context.surface?.componentsModel.get(id) : undefined;
@@ -636,7 +652,7 @@ class SurfaceDrafts {
           continue;
         remember(this.edits, this.base!, key, draft.value, {
           ...draft,
-          editors: [...draft.editors, editor],
+          editors: [...draft.editors, this.retain(editor)],
         });
       }
       this.constraints.add(editor);
@@ -678,14 +694,8 @@ class SurfaceDrafts {
     for (;;) {
       const projection = overlay(base, edits);
       const before = edits.size;
-      function expired({
-        owners,
-        localIds,
-      }: {
-        owners: Owners;
-        localIds?: ReadonlySet<string>;
-      }) {
-        for (const id of localIds ?? [])
+      function expired({ owners, localIds }: Ownership) {
+        for (const id of localIds)
           if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
             return true;
         return owners.some(({ row }) => {
@@ -818,7 +828,7 @@ class SurfaceDrafts {
   // A whole-value write supersedes the old field's hidden rules. Editing
   // one element still has to satisfy the rules on its enclosing selection.
   private editors(remaining = this.edits, target?: string) {
-    const editors = new Map<string, Editor>();
+    const editors = new Map<string, Binding | Editor>();
     for (const [path, draft] of this.edits)
       for (const editor of draft.editors)
         if (
@@ -999,9 +1009,9 @@ class SurfaceDrafts {
       ...this.ownership(target, this.source),
       // Retain all the constraints on this binding, including controls
       // that share it with the field used for the edit.
-      editors: this.editors(edits, target).filter((editor) =>
-        overlaps(editor.path, target),
-      ),
+      editors: this.editors(edits, target)
+        .filter((editor) => overlaps(editor.path, target))
+        .map((editor) => this.retain(editor)),
     });
     dropEditors(edits, (editor) => editor.owners.some(replaced));
     const restore =
@@ -1086,7 +1096,7 @@ class SurfaceDrafts {
     for (const draft of this.edits.values()) {
       for (const map of draft.maps) collections.add(map);
       for (const editor of draft.editors)
-        for (const { row } of editor.owners) collections.add(parentPath(row));
+        for (const map of editor.maps) collections.add(map);
     }
     for (const field of this.fields)
       if (field.incomplete) for (const map of field.maps) collections.add(map);
@@ -1102,18 +1112,8 @@ class SurfaceDrafts {
           )
         : new Set<string>();
     const remount = invalidated.size > 0 || liveTarget !== update;
-    function affectedFor({
-      owners,
-      maps,
-    }: {
-      owners: Owners;
-      maps?: ReadonlySet<string>;
-    }) {
-      return affected !== update &&
-        (maps?.has(affected) ||
-          owners.some(({ row }) => parentPath(row) === affected))
-        ? update
-        : affected;
+    function affectedFor({ maps }: Ownership) {
+      return affected !== update && maps.has(affected) ? update : affected;
     }
     function invalidates(path: string, target: string) {
       for (;;) {
@@ -1136,7 +1136,7 @@ class SurfaceDrafts {
       [...this.fields].filter((field) => expired(field.path, field)),
     );
     const edits = new Map(this.edits);
-    dropEditors(edits, (editor) => lostRow(editor.owners, affectedFor(editor)));
+    dropEditors(edits, (editor) => expired(editor.path, editor));
     for (const [key, draft] of edits) {
       if (expired(key, draft)) {
         edits.delete(key);

@@ -110,6 +110,17 @@ bool isRecordPath(
   Set<String> collections,
 ) => _recordCandidate(path) && !_isMapPath(path, owners, collections);
 
+Iterable<String> _ancestors(String target, List<DraftOwner> owners) sync* {
+  final seen = <String>{};
+  for (var record in [target, for (final owner in owners) owner.row]) {
+    while (seen.add(record)) {
+      yield record;
+      if (record.isEmpty) break;
+      record = _parent(record);
+    }
+  }
+}
+
 Set<String> choiceValues(Object? options) => {
   if (options is List)
     for (final option in options)
@@ -267,19 +278,14 @@ class DraftState {
   ) {
     final maps = <String>{};
     final localIds = <String, Object?>{};
-    final seen = <String>{};
-    for (var record in [target, for (final owner in owners) owner.row]) {
-      while (seen.add(record)) {
-        final id = '$record/id';
-        if (_isMapPath(record, owners, collections)) {
-          maps.add(record);
-        } else if (isRecordPath(record, owners, collections) &&
-            !_covers(target, id) &&
-            recordId(confirmed.get(id)) != recordId(live.get(id))) {
-          localIds[id] = recordId(live.get(id));
-        }
-        if (record.isEmpty) break;
-        record = _parent(record);
+    for (final record in _ancestors(target, owners)) {
+      final id = '$record/id';
+      if (_isMapPath(record, owners, collections)) {
+        maps.add(record);
+      } else if (_recordCandidate(record) &&
+          !_covers(target, id) &&
+          recordId(confirmed.get(id)) != recordId(live.get(id))) {
+        localIds[id] = recordId(live.get(id));
       }
     }
     return (maps: maps, localIds: localIds);
@@ -510,9 +516,7 @@ class DraftState {
       eligible: source.eligible,
     );
     final changedId =
-        path.endsWith('/id') &&
-        isRecordPath(_parent(path), owners, collections) &&
-        recordId(live.get(path)) != recordId(value);
+        path.endsWith('/id') && recordId(live.get(path)) != recordId(value);
     var rebuild = value == null;
     // A choice picker can replace a complete collection. Compare only the
     // actual owning rows, including those whose editors are not mounted.
@@ -640,12 +644,10 @@ class DraftState {
     final data = patchedModel(confirmed.get('/'), body);
     final path = canonicalPointer(body['path'] as String? ?? '/');
     final server = core.DataModel(data);
-    final owners = changes.values
-        .expand((change) => change.owners)
-        .followedBy(
-          _versions[live]?.watchers.values.expand((owners) => owners) ??
-              const [],
-        );
+    final owners = changes.values.expand((change) => change.owners);
+    final watchedMaps =
+        _versions[live]?.watchers.values.expand((maps) => maps) ??
+        const <String>[];
     final reset = _invalidated(
       confirmed,
       server,
@@ -653,7 +655,10 @@ class DraftState {
       path,
       owners,
       collections,
-      changes.values.expand((change) => change.maps).followedBy(ruleMaps),
+      changes.values
+          .expand((change) => change.maps)
+          .followedBy(ruleMaps)
+          .followedBy(watchedMaps),
     );
     final edits = Map.of(changes);
     var rebuild = false;
@@ -730,7 +735,7 @@ class DraftState {
 
 class _DraftVersion {
   final number = core.signal(0);
-  final watchers = <void Function(Set<String>), List<DraftOwner>>{};
+  final watchers = <void Function(Set<String>), Set<String>>{};
 }
 
 final _versions = Expando<_DraftVersion>();
@@ -743,9 +748,15 @@ bool hasDraftWatchers(core.DataModel model) =>
 void Function() watchDraftVersion(
   core.DataModel model,
   List<DraftOwner> owners,
+  String path,
+  Set<String> collections,
   void Function(Set<String> invalidated) check,
 ) {
-  final watchers = _version(model).watchers..[check] = owners;
+  final maps = {
+    for (final record in _ancestors(canonicalPointer(path), owners))
+      if (_isMapPath(record, owners, collections)) record,
+  };
+  final watchers = _version(model).watchers..[check] = maps;
   return () => watchers.remove(check);
 }
 
@@ -757,8 +768,6 @@ void advanceDraftVersion(
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
   for (final entry in version.watchers.entries) {
-    entry.key(
-      invalidated.forMaps({for (final owner in entry.value) owner.collection}),
-    );
+    entry.key(invalidated.forMaps(entry.value));
   }
 }

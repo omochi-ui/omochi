@@ -1,4 +1,5 @@
 {
+  "loadingText": {"key":"root","component":"Text","props":{"text":"Loading"}},
   "firstRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
   "secondRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/1/name"}}},
   "redirectMap": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[

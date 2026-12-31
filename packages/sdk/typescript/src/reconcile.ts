@@ -54,7 +54,7 @@ interface InputHistory {
   owners: Map<string, Map<string, Owner[]>>;
   // Direct keys, including "id", name independent inputs or template rows.
   collections: Set<string>;
-  // May also have a record edit. Keep these for collision checks only.
+  // Subset of collections that may also have a record edit.
   mixed: Set<string>;
 }
 
@@ -568,6 +568,23 @@ function ownerMatcher(
   return { mapDepths, sameOwners, sparsePositions };
 }
 
+// A map edit survives an ID change. A possible record edit at the same
+// path forbids the change only while a reader needs that record.
+function retireMixedRecords(
+  inputs: InputHistory,
+  before: JsonObject,
+  after: JsonObject,
+) {
+  const retired = new Set<string>();
+  for (const path of inputs.mixed) {
+    if (equal(rowId(lookup(before, path)), rowId(lookup(after, path))))
+      continue;
+    inputs.mixed.delete(path);
+    retired.add(path);
+  }
+  return retired;
+}
+
 // Expand only rows addressed by the new screen, or rows the server now
 // declares. One absent row covers the rest of a submitted sparse range.
 function protectInputs(
@@ -651,11 +668,7 @@ function protectInputs(
           !submitsPath(resets, base) || localValue(locals, base) !== undefined,
       ),
     );
-  const prior = new Set([
-    ...visible,
-    ...previous.inputs.collections,
-    ...previous.inputs.mixed,
-  ]);
+  const prior = new Set([...visible, ...previous.inputs.collections]);
   function retainMaps(path: string) {
     for (const key of prefixes(path))
       if (prior.has(key)) inputs.collections.add(key);
@@ -667,8 +680,9 @@ function protectInputs(
         retainMaps(row);
         inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
       }
-  // Either screen may have supplied the latest draft. Ignore an ID only
-  // when every possible edit agrees it was an independent map key.
+  // Preserve both possible roles across any number of screen changes.
+  for (const path of previous.inputs.mixed)
+    if (inputs.collections.has(path)) inputs.mixed.add(path);
   function noteRecords(paths: Set<string>, maps: Set<string>) {
     for (const path of paths)
       for (const key of ancestorsOf(path))
@@ -678,7 +692,6 @@ function protectInputs(
   noteRecords(previous.inputs.paths, previous.inputs.collections);
   noteRecords(old.paths, visible);
   for (const key of inputs.collections) collections.add(key);
-  for (const key of inputs.mixed) inputs.collections.delete(key);
   for (const key of collections) retiring.delete(key);
   const reads = new Set([...current.paths, ...current.submitted]);
   const readParents = new Set<string>();
@@ -802,6 +815,10 @@ function protectInputs(
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+
+  for (const path of retireMixedRecords(inputs, previous.data, data))
+    if (parents.has(path))
+      throw new DeclarationError('edited row identity changed');
 
   // Only provisional outer rows are represented by an enclosing range.
   // A confirmed row can contain an independent sparse collection.
@@ -1318,6 +1335,7 @@ export class Reconciler {
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
         retainTemplates(inputs, surface.data, data);
+        retireMixedRecords(inputs, surface.data, data);
         const unchanged = (path: string, maps?: number[]) =>
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
