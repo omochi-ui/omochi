@@ -2,10 +2,22 @@
   "transitions": [
     {
       "source":"nestedLabels","loading":1,
+      "before":{"groups":[{"labels":{"id":"A","ja":"initial"}}]},
+      "via":{"groups":[null]},"loadingPatches":[["/groups",[null]]],
+      "steps":[
+        {"root":"loadingText","data":{"groups":[{"labels":{"id":"A","ja":"initial"}}]},"patches":[["/groups",[{"labels":{"id":"A","ja":"initial"}}]]]},
+        {"root":"standaloneJapanese","patches":[]},
+        {"root":"loadingText","patches":[]}
+      ],
+      "retry":{"groups":[{"labels":{"id":"B","ja":"initial","extra":null}}]},
+      "patches":[["/groups",[{"labels":{"id":"B","ja":"initial","extra":null}}]]]
+    },
+    {
+      "source":"nestedLabels","loading":1,
       "before":{"groups":[{"id":"X","labels":{"id":"A","ja":"initial"}}]},
       "steps":[
         {"root":"loadingText","data":{"groups":[{"id":"Y","labels":{"id":"A","ja":"initial"}}]},"patches":[["/groups",[{"id":"Y","labels":{"id":"A","ja":"initial"}}]]]},
-        {"root":{"key":"root","component":"TextField","props":{"label":"Japanese","value":{"path":"/groups/0/labels/ja"}}},"patches":[]},
+        {"root":"standaloneJapanese","patches":[]},
         {"root":"loadingText","patches":[]}
       ],
       "retry":{"groups":[{"id":"Y","labels":{"id":"B","ja":"initial","extra":null}}]},

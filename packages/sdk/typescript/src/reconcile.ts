@@ -1022,9 +1022,12 @@ function retainTemplates(
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
     chain.every(([, base]) => {
       if (!base) return true;
+      const next = lookup(after, base);
+      const prior = lookup(before, base);
+      // An existing gap can own an input. A newly vacant slot loses its row.
       if (
-        lookup(after, base) === undefined &&
-        lookup(before, base) !== undefined
+        prior !== undefined &&
+        (next === undefined || (next === null && prior !== null))
       ) {
         for (const key of prefixes(base)) removed.add(key);
         return false;

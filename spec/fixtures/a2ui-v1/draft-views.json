@@ -1,4 +1,5 @@
 {
+  "standaloneJapanese": {"key":"root","component":"TextField","props":{"label":"Japanese","value":{"path":"/groups/0/labels/ja"}}},
   "standaloneName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}},
   "recordFrench": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
         {"key":"fr","component":"TextField","props":{"label":"French","value":{"path":"/profile/rows/0/fr"}}},

@@ -85,7 +85,14 @@ DraftInvalidation _invalidatedRows(
         }
       }
     }
-    return DraftInvalidation.patch(invalidated, plan.invalidated.record);
+    final retired = plan.invalidated.retiredRows;
+    return DraftInvalidation.patch(
+      invalidated,
+      plan.invalidated.record,
+      retiredRows: retired == null
+          ? null
+          : {...retired, ...invalidated.difference(plan.invalidated.paths)},
+    );
   } finally {
     next.dispose();
   }
@@ -171,7 +178,8 @@ class _Bindings {
     final model = surface.dataModel;
     if (_bindings[model] != null || restored.isNotEmpty) {
       final previous = _bindings[model] ?? _Bindings();
-      final current = invalidated.forMaps(previous.collections);
+      final current =
+          invalidated.retiredRows ?? invalidated.forMaps(previous.collections);
       bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&
@@ -301,6 +309,9 @@ class _ReconnectRows {
       scope.base,
       owners: owners,
       collections: draftMaps(scope.base, owners, collections),
+      // These snapshots are shared by row and carry no editable value.
+      // A large confirmed parent must not lose its child map on reconnect.
+      identityLimit: DraftState.maxSize,
       snapshots: _snapshots,
     );
   }
@@ -324,6 +335,7 @@ DraftBinding draftBinding(
   List<DraftOwner> owners = const [],
   Map<String, DraftRow>? snapshots,
   Set<String>? collections,
+  int identityLimit = 32768,
 }) {
   collections ??= draftMaps(
     path,
@@ -345,7 +357,9 @@ DraftBinding draftBinding(
   if (id != null && isRecordPath('', owners, collections)) {
     final identity = jsonEncode([false, id]);
     size += identity.length;
-    if (size <= 32768) rows['/'] = (snapshot: false, identity: identity);
+    if (size <= identityLimit) {
+      rows['/'] = (snapshot: false, identity: identity);
+    }
   }
   // An absolute binding can reach an array outside its template, even
   // when the field itself is at the root. Check both sets of ancestors.
@@ -373,7 +387,7 @@ DraftBinding draftBinding(
       final snapshot =
           (collection || template) &&
           (snapshots != null || row is! Map && row is! List);
-      if (size > 32768) continue;
+      if (size > identityLimit) continue;
       final shared = snapshot ? snapshots : null;
       final captured =
           shared?[prefix] ??
@@ -382,13 +396,13 @@ DraftBinding draftBinding(
             identity: jsonEncode([parent is List, snapshot ? row : key]),
           );
       size += prefix.length + captured.identity.length;
-      if (size > 32768) continue;
+      if (size > identityLimit) continue;
       shared?[prefix] = captured;
       rows[prefix] = captured;
     }
   }
   return (
-    rows: size > 32768 ? null : rows,
+    rows: size > identityLimit ? null : rows,
     present: present,
     maps: collections,
   );
@@ -627,6 +641,7 @@ class FormDrafts {
       model,
       body,
       collections: _bindings[model]?.collections ?? const {},
+      templateRows: _bindings[model]?.rows ?? const [],
       ruleMaps:
           _bindings[model]?._identities.values.expand((owner) => owner.maps) ??
           const [],

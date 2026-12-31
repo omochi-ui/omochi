@@ -95,7 +95,12 @@ impl InputHistory {
                 if base.is_empty() {
                     return true;
                 }
-                if after.pointer(base).is_none() && before.pointer(base).is_some() {
+                // An existing gap can own an input. A newly vacant slot loses its row.
+                if let Some(prior) = before.pointer(base)
+                    && after
+                        .pointer(base)
+                        .is_none_or(|next| next.is_null() && !prior.is_null())
+                {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
