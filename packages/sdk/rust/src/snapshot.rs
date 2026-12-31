@@ -155,7 +155,7 @@ fn assign(
     Ok(())
 }
 
-fn update_at_pointer(
+pub(crate) fn update_at_pointer(
     root: Option<&Value>,
     path: &str,
     value: Option<Value>,

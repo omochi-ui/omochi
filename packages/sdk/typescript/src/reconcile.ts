@@ -2,6 +2,7 @@ import {
   ambiguousRows,
   replacedRowValue,
   isArrayIndex,
+  planDataPatch,
   validateReplayDepth,
 } from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
@@ -749,7 +750,8 @@ function protectInputs(
   );
   // Absolute bindings can have different maps at their target and at their owners.
   // A standalone edit can outlive its registration, even on the first update.
-  inputs.mapBindings = [...maps.values()];
+  const registered = [...maps.values()];
+  inputs.mapBindings = registered;
   const removed = retainTemplates(inputs, previous.data, data);
   const retiring = new Set([...maps.values()].map(collectionOf));
   for (const chain of inputs.mapBindings) collections.add(collectionOf(chain));
@@ -1014,7 +1016,7 @@ function protectInputs(
     if (coveredByRange(path)) continue;
     protect(path);
   }
-  return { parents, inputs, collections, retiring, removed };
+  return { parents, inputs, collections, retiring, removed, registered };
 }
 
 // Each occurrence has its own chain. Losing any enclosing row retires
@@ -1057,6 +1059,7 @@ function retainTemplates(
   inputs: InputHistory,
   before: JsonObject,
   after: JsonObject,
+  beforePatch = false,
 ) {
   const removed = new Set<string>();
   const mappedPaths = () =>
@@ -1091,7 +1094,7 @@ function retainTemplates(
     }),
   );
   // Pruned registrations no longer make identified rows anonymous.
-  const collections = mappedPaths();
+  const collections = beforePatch ? beforeMaps : mappedPaths();
   const parents = new Set(collections);
   for (const chain of inputs.mapBindings)
     for (const [, base] of chain)
@@ -1460,6 +1463,7 @@ export class Reconciler {
               collections: inputs.collections,
               removed: new Set<string>(),
               retiring: new Set<string>(),
+              registered: [] as MapBinding[][],
             };
       inputs = protection.inputs;
       const protectedParents = protection.parents;
@@ -1469,7 +1473,28 @@ export class Reconciler {
         protection,
         this.version === '1.0',
       );
-      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
+      if (this.version === '1.0') {
+        if (protection.removed.size && inputs.mapBindings.length) {
+          // A collision in a patch still uses the maps active before it.
+          // A later release cannot restore a template lost earlier in the batch.
+          const replay = { ...emptyInputs(), mapBindings: protection.registered };
+          let applied = previous.data;
+          for (const { path, value } of changes) {
+            const next = planDataPatch(
+              applied, path, value !== undefined, value, true, 'literal',
+            ).materialize() as JsonObject;
+            retainTemplates(replay, applied, next, true);
+            applied = next;
+          }
+          const retained = new Set(
+            replay.mapBindings.map((chain) => JSON.stringify(chain)),
+          );
+          inputs.mapBindings = inputs.mapBindings.filter((chain) =>
+            retained.has(JSON.stringify(chain)),
+          );
+        }
+        finishInputs(inputs, changes, previous.data);
+      }
       for (const change of changes) {
         if (protectedParents.has(change.path))
           throw new DeclarationError('replacement would reset an input');

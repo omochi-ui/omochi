@@ -82,7 +82,12 @@ struct InputHistory {
 impl InputHistory {
     // Parent replacement can preserve rows. A row absent on both sides
     // may exist only in the client's projection.
-    fn retain_templates(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
+    fn retain_templates(
+        &mut self,
+        before: &Value,
+        after: &Value,
+        before_patch: bool,
+    ) -> BTreeSet<String> {
         let mut removed = BTreeSet::new();
         let mapped_paths = |bindings: &BTreeSet<Vec<MapBinding>>| {
             let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
@@ -120,7 +125,11 @@ impl InputHistory {
             })
         });
         // Pruned registrations no longer make identified rows anonymous.
-        let collections = mapped_paths(&self.map_bindings);
+        let collections = if before_patch {
+            before_maps
+        } else {
+            mapped_paths(&self.map_bindings)
+        };
         let mut parents: BTreeSet<_> = collections.iter().map(String::as_str).collect();
         for chain in &self.map_bindings {
             for (_, base, _) in chain {
@@ -229,6 +238,7 @@ struct InputProtection {
     removed: BTreeSet<String>,
     retiring: BTreeSet<String>,
     prerequisites: Option<BTreeSet<String>>,
+    registered: BTreeSet<Vec<MapBinding>>,
 }
 
 #[derive(Clone)]
@@ -397,6 +407,29 @@ impl Reconciler {
                 self.version == WireVersion::V1,
             )?;
             if self.version == WireVersion::V1 {
+                if !protection.removed.is_empty() && !protection.inputs.map_bindings.is_empty() {
+                    // Collisions use the map roles active before each wire patch.
+                    let mut replay = InputHistory {
+                        map_bindings: std::mem::take(&mut protection.registered),
+                        ..Default::default()
+                    };
+                    let mut applied = std::borrow::Cow::Borrowed(before);
+                    for change in &changes {
+                        let candidate = crate::snapshot::update_at_pointer(
+                            Some(&applied),
+                            &change.path,
+                            change.value.clone(),
+                            true,
+                        )?
+                        .expect("a model root cannot be deleted");
+                        replay.retain_templates(&applied, &candidate, true);
+                        applied = std::borrow::Cow::Owned(candidate);
+                    }
+                    protection
+                        .inputs
+                        .map_bindings
+                        .retain(|chain| replay.map_bindings.contains(chain));
+                }
                 finish_inputs(&mut protection.inputs, &changes, before)?;
             }
             for change in changes {
@@ -473,7 +506,7 @@ impl Reconciler {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
-                inputs.retain_templates(&surface.data, &data);
+                inputs.retain_templates(&surface.data, &data, false);
                 let collections = &inputs.collections;
                 let unambiguous = collision_matcher(&surface.data, &data);
                 let same = |path: &str, maps: &[usize]| {
@@ -905,7 +938,8 @@ fn protect_inputs(
     // maps belong in the history for future identity checks.
     let retiring: BTreeSet<_> = inputs.map_bindings.iter().map(collection_of).collect();
     let mut protection = InputProtection {
-        removed: inputs.retain_templates(before, after),
+        registered: inputs.map_bindings.clone(),
+        removed: inputs.retain_templates(before, after, false),
         collections: inputs.map_bindings.iter().map(collection_of).collect(),
         ..Default::default()
     };
@@ -922,7 +956,11 @@ fn protect_inputs(
                 !submits_path(resets, base) || local_value(locals, base).is_some()
             })
         });
-        inputs.retain_templates(&initial_data(&previous.locals), &initial_data(locals));
+        inputs.retain_templates(
+            &initial_data(&previous.locals),
+            &initial_data(locals),
+            false,
+        );
     }
     inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);

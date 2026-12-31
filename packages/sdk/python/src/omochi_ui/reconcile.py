@@ -9,7 +9,7 @@ from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import AMBIGUOUS_ROWS, ambiguous_rows, order_rows, row_id
-from .snapshot import _clone
+from .snapshot import _clone, _update_at_pointer
 from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
     PROTOCOL_VERSION,
@@ -199,6 +199,8 @@ class _InputHistory:
         self,
         before: dict[str, Any],
         after: dict[str, Any],
+        *,
+        before_patch: bool = False,
     ) -> set[str]:
         # Parent replacement can preserve rows. A row absent on both sides
         # may exist only in the client's projection.
@@ -231,7 +233,8 @@ class _InputHistory:
         }
         # Check collisions after dropping registrations whose parents were
         # replaced. Their old maps no longer make an identified row anonymous.
-        collections = mapped_paths()
+        if not before_patch:
+            collections = mapped_paths()
         parents = collections | {
             parent
             for chain in self.map_bindings
@@ -298,6 +301,7 @@ class _InputProtection:
 
     retiring: set[str] = field(default_factory=set)
     prerequisites: set[str] | None = None
+    registered: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -711,11 +715,13 @@ def _protect_inputs(
         inputs,
     )
     # Keep live registrations separate from maps belonging to prior edits.
-    retiring = set(map(collection_of, inputs.map_bindings))
+    registered = inputs.map_bindings.copy()
+    retiring = set(map(collection_of, registered))
     removed = inputs.retain_templates(previous.data, data)
     protection = _InputProtection(
         inputs=inputs,
         removed=removed,
+        registered=registered,
         collections=set(map(collection_of, inputs.map_bindings)),
     )
     # Local updates follow server data and only affect the next screen.
@@ -1285,6 +1291,15 @@ class Reconciler:
                 previous.data, data, protection, self._version == "1.0"
             )
             if self._version == "1.0":
+                if protection.removed and protection.inputs.map_bindings:
+                    # Collisions use the map roles active before each wire patch.
+                    replay = _InputHistory(map_bindings=protection.registered)
+                    applied = previous.data
+                    for path, present, value in changes:
+                        candidate = _update_at_pointer(applied, path, present, value, True)
+                        replay.retain_templates(applied, candidate, before_patch=True)
+                        applied = candidate
+                    protection.inputs.map_bindings.intersection_update(replay.map_bindings)
                 _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
