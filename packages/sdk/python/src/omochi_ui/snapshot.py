@@ -13,6 +13,7 @@ from .v1 import (
     _boolean_argument,
     _finite_number,
     _invalid_merge,
+    _is_array_index,
     _merge_path,
     _MountTest,
     _non_condition_call,
@@ -431,8 +432,6 @@ def _calls(value: Any, catalog: str, *, action: bool = False) -> None:
             _calls(v, catalog)
 
 
-_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
-
 # `None` is a valid JSON value, so absence needs a distinct sentinel.
 _MISSING = object()
 
@@ -455,10 +454,6 @@ def _pointer_parts(path: str) -> list[str]:
     if not path.startswith("/"):
         raise ValueError(f"data model path must start with '/': {path!r}")
     return [part.replace("~1", "/").replace("~0", "~") for part in path[1:].split("/")]
-
-
-def _is_array_index(value: str) -> bool:
-    return bool(_ARRAY_INDEX.fullmatch(value))
 
 
 def _is_container(value: Any) -> bool:
