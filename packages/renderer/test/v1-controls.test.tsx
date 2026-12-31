@@ -850,8 +850,8 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
     await view.submit({ ja: '氏名', id: 'E' });
   });
 
-for (const map of [true, false])
-  test(`a hidden picker keeps the edited row's ${map ? 'map' : 'record'} identity`, async (t) => {
+for (const mode of ['record', 'map', 'late map'])
+  test(`a hidden picker keeps the edited row's ${mode} identity`, async (t) => {
     const view = fieldView(
       ['a', 'b'],
       { ...rawInput('/$local/book/0'), id: 'when' },
@@ -859,6 +859,8 @@ for (const map of [true, false])
     );
     t.after(view.dispose);
     const root = { id: 'root', component: 'Column' };
+    const map = mode !== 'record';
+    if (mode === 'late map') await view.type('b');
     view.replace([
       { ...root, children: ['when', 'list', 'save'] },
       template('list', 'row', '/items'),
@@ -877,7 +879,7 @@ for (const map of [true, false])
         value: { '@path': '/$local/book' },
       },
     ]);
-    await view.type('b');
+    if (mode !== 'late map') await view.type('b');
     view.replace([{ ...root, children: ['save'] }]);
     await view.settle();
     await view.submit(['b', 'b'], true);
