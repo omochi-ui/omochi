@@ -312,11 +312,15 @@ fn encode(
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
     if matches!(kind, Some("binding" | "nullable-binding")) {
-        *value = binding(value, kind == Some("nullable-binding"))?;
+        if !scope.capabilities_only {
+            *value = binding(value, kind == Some("nullable-binding"))?;
+        }
         return Ok(());
     }
     if kind == Some("fields") {
-        check_bindings(path, value, roles)?;
+        if !scope.capabilities_only {
+            check_bindings(path, value, roles)?;
+        }
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
                 if !scope.capabilities_only && has_invalid_call(argument, catalog, false) {
