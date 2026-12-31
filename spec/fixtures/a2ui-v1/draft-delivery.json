@@ -3,6 +3,27 @@
     {
       "source": "sparseDetails", "loading": 1,
       "before": { "profile": { "rows": [] } },
+      "syncs": [
+        {"profile":{"rows":[{"id":"A"},{"detail":{"id":"B"}},{"sku":"T","detail":{"name":"T"}}]}},
+        {"profile":{"rows":[{"id":"A"},{"detail":{"id":"C"}},{"sku":"T","detail":{"name":"T"}}]}}
+      ],
+      "unsafeRoot":"skuOnly", "error":"unrepresentable data patch",
+      "unsafe":{"profile":{"rows":[{"id":"A"},{"detail":{"id":"C"}},{"sku":"T","detail":{"name":"T"}}],"extra":null}},
+      "retry":{"profile":{"rows":[{"id":"A"},{"detail":{"id":"C"}},{"sku":"T","detail":{"name":"T"}}],"extra":"ok"}},
+      "patches":[["/profile/extra","ok"]]
+    },
+    {
+      "source": "twoGaps", "loading": 1,
+      "before": {"profile":{"rows":[]}},
+      "syncs": [{"profile":{"rows":[{"id":"A"},null,{"id":"C"},{"id":"D","sku":"D"}]}}],
+      "unsafeRoot":"lastSku", "error":"replacement would reset an input",
+      "unsafe":{"profile":{"rows":[{"id":"A"},{"items":[null,null,null,{"id":"T","sku":"T"}]},{"id":"C"},{"id":"D","sku":"D"}]}},
+      "retry":{"profile":{"rows":[{"id":"A"},null,{"id":"C"},{"id":"D","sku":"D"}],"extra":"ok"}},
+      "patches":[["/profile/extra","ok"]]
+    },
+    {
+      "source": "sparseDetails", "loading": 1,
+      "before": { "profile": { "rows": [] } },
       "viaRoot": "skuOnly",
       "error": "replacement would reset an input",
       "unsafeVia": { "profile": { "rows": [{"id":"A"}, {"detail":{"id":"B"}}, {"sku":"T","detail":{"name":"T"}}] } },

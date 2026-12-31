@@ -313,13 +313,15 @@ impl Reconciler {
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
                 let collections = &inputs.collections;
-                let same = |path: &String| {
-                    same_record(collections, path, &surface.data, &data)
+                let same = |path: &str, maps: &[usize]| {
+                    same_record_with_maps(collections, path, &surface.data, &data, maps)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
-                inputs.rows.retain(same);
+                inputs.rows.retain(|row| same(row, &[]));
                 let owners = std::mem::take(&mut inputs.owners);
-                inputs.paths.retain(|p| !owners.contains_key(p) && same(p));
+                inputs
+                    .paths
+                    .retain(|p| !owners.contains_key(p) && same(p, &[]));
                 let same_owners = owner_matcher(&surface.data, &data);
                 // An endpoint stands for the entire prefix of new positions.
                 // Project each shared binding only once, at its furthest endpoint.
@@ -341,21 +343,34 @@ impl Reconciler {
                             last.row = parent.to_owned();
                             end = Some(index);
                         }
-                        let key = (binding, pattern, end.is_some());
+                        let key = (
+                            binding,
+                            pattern,
+                            end.is_some(),
+                            map_depths(collections, &path),
+                        );
                         if selected.get(&key).is_none_or(|(prior, _)| *prior < end) {
                             selected.insert(key, (end, chain));
                         }
                     }
                 }
                 let mut projection = Projection::default();
-                for ((binding, _, _), (_, chain)) in selected {
+                // Rebuild relative ranges at every surviving parent. Keep the
+                // original collection layout immutable until projection finishes.
+                inputs.ranges.clear();
+                let mut projected_maps = BTreeSet::new();
+                let mut project_maps = |path: &str, depths: &[usize]| {
+                    for (depth, prefix) in prefixes(path).enumerate() {
+                        if depths.contains(&depth) {
+                            projected_maps.insert(prefix.to_owned());
+                        }
+                    }
+                };
+                for ((binding, _, _, maps), (_, chain)) in selected {
                     same_owners(collections, &chain, Some(&mut projection));
                     if projection.count > HISTORY_LIMIT {
                         // sync_data is infallible. Never publish a partial projection.
-                        *inputs = InputHistory {
-                            overflow: true,
-                            ..Default::default()
-                        };
+                        inputs.overflow = true;
                         break;
                     }
                     for current in std::mem::take(&mut projection.chains) {
@@ -365,13 +380,32 @@ impl Reconciler {
                             }
                             _ => binding.clone(),
                         };
-                        if same(&target) {
-                            inputs.paths.insert(target.clone());
-                            inputs.owners.entry(target).or_default().insert(current);
+                        if same(&target, &maps) {
+                            project_maps(&target, &maps);
+                            for (source, owner) in chain.iter().zip(&current) {
+                                if source.row != owner.row {
+                                    project_maps(&owner.row, &map_depths(collections, &source.row));
+                                }
+                            }
+                            register_binding(
+                                &mut inputs.owners,
+                                &mut inputs.ranges,
+                                &data,
+                                &target,
+                                current,
+                            );
+                            inputs.paths.insert(target);
                         }
                     }
                 }
-                inputs.prune_owners(|_, _| false);
+                if inputs.overflow {
+                    *inputs = InputHistory {
+                        overflow: true,
+                        ..Default::default()
+                    };
+                } else {
+                    inputs.collections.extend(projected_maps);
+                }
             }
             surface.data = data;
         }
@@ -1097,6 +1131,41 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
     Ok(())
 }
 
+fn register_binding(
+    owners: &mut BTreeMap<String, BTreeSet<Chain>>,
+    ranges: &mut SparseRanges,
+    data: &Value,
+    binding: &str,
+    chain: Chain,
+) {
+    if chain.last().is_some_and(|o| o.relative_field) {
+        // Relative descendants mount in every enclosing gap, up to
+        // the first absolutely bound collection.
+        for owner in chain.iter().rev() {
+            if let Some((collection, index)) = array_row(&owner.row) {
+                let start = match data.pointer(collection) {
+                    Some(Value::Array(rows)) => rows.len(),
+                    None | Some(Value::Null) => 0,
+                    _ => index,
+                };
+                if index > start {
+                    ranges
+                        .entry(collection.to_owned())
+                        .or_default()
+                        .entry(binding[owner.row.len()..].to_owned())
+                        .or_default()
+                        .insert(index);
+                }
+            }
+            if !owner.relative {
+                break;
+            }
+        }
+    }
+
+    owners.entry(binding.to_owned()).or_default().insert(chain);
+}
+
 fn input_paths(
     components: &BTreeMap<String, JsonObject>,
     scopes: &BTreeMap<String, crate::v1::IndexScope>,
@@ -1148,35 +1217,7 @@ fn input_paths(
             if let Some(last) = chain.last_mut() {
                 last.relative_field = !path.starts_with('/');
             }
-            bindings
-                .owners
-                .entry(binding.clone())
-                .or_default()
-                .insert(chain);
-            if !path.starts_with('/') {
-                // Relative descendants mount in every enclosing gap, up to
-                // the first absolutely bound collection.
-                for owner in owners.iter().rev() {
-                    if let Some((collection, index)) = array_row(&owner.row) {
-                        let start = match data.pointer(collection) {
-                            Some(Value::Array(rows)) => rows.len(),
-                            None | Some(Value::Null) => 0,
-                            _ => index,
-                        };
-                        if index > start {
-                            ranges
-                                .entry(collection.to_owned())
-                                .or_default()
-                                .entry(binding[owner.row.len()..].to_owned())
-                                .or_default()
-                                .insert(index);
-                        }
-                    }
-                    if !owner.relative {
-                        break;
-                    }
-                }
-            }
+            register_binding(&mut bindings.owners, ranges, data, &binding, chain);
             let mut mark_row = |collection: &str, row: &str| {
                 bindings.created.insert(row.to_owned());
                 if new_rows
