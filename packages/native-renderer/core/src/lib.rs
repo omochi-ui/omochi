@@ -231,6 +231,7 @@ impl Panel {
                     snapshot.data_model(id).unwrap_or(&empty),
                     body,
                     s.mounted_rows(),
+                    s.local_ownerships(),
                 )?;
                 let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
                 let changed = s.changes_identity(confirmed, &path, &body["value"]);

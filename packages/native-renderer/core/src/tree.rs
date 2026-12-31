@@ -308,13 +308,13 @@ impl Surface {
             .chain(enclosing_templates(&self.templates, key).map(|t| t.scope.as_str()))
     }
 
+    pub fn local_ownerships(&self) -> impl Iterator<Item = &Ownership> {
+        self.local.values().map(|edit| &edit.ownership)
+    }
+
     pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
-        self.drafts.changes_identity(
-            confirmed,
-            path,
-            value,
-            self.local.values().map(|edit| &edit.ownership),
-        )
+        self.drafts
+            .changes_identity(confirmed, path, value, self.local_ownerships())
     }
 
     pub fn retain_local(

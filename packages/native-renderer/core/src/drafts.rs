@@ -167,11 +167,14 @@ pub(super) fn covers(parent: &str, path: &str) -> bool {
             .is_some_and(|s| s.starts_with('/'))
 }
 
+fn prefixes(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(end, _)| &path[..end])
+        .chain([path])
+}
+
 pub(super) fn invalidated(paths: &BTreeSet<String>, path: &str) -> bool {
-    paths.contains(path)
-        || path
-            .match_indices('/')
-            .any(|(end, _)| paths.contains(&path[..end]))
+    prefixes(path).any(|prefix| paths.contains(prefix))
 }
 
 pub(super) fn overlaps(paths: &BTreeSet<String>, path: &str) -> bool {
@@ -188,16 +191,16 @@ fn id(value: Option<&Value>) -> Option<&Value> {
 
 // A partial write can make two previously distinct anonymous rows identical.
 // Do not keep either one's edits when their identities become ambiguous.
-fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) -> BTreeSet<String> {
+fn ambiguous_rows(
+    drafts: &Drafts,
+    before: &Value,
+    after: &Value,
+    path: &str,
+    edited_maps: &BTreeSet<&str>,
+) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
-    let edited_maps: BTreeSet<_> = drafts
-        .ownerships()
-        .flat_map(|ownership| &ownership.maps)
-        .map(String::as_str)
-        .collect();
     let record = |row: &str| drafts.record_id(row) && !edited_maps.contains(row);
-    for (end, _) in path.match_indices('/').skip(1).chain([(path.len(), "")]) {
-        let prefix = &path[..end];
+    for prefix in prefixes(path) {
         let Some((parent, index)) = prefix.rsplit_once('/') else {
             continue;
         };
@@ -276,23 +279,23 @@ impl Drafts {
         self.edits.is_empty()
     }
 
+    fn retain_collections(&mut self, keep: impl Fn(&Template) -> bool) {
+        Arc::make_mut(&mut self.collections).retain(|_, sources| {
+            sources.retain(|chain| chain.iter().all(&keep));
+            !sources.is_empty()
+        });
+    }
+
     pub fn set_collections(
         &mut self,
         mounted: impl Iterator<Item = Vec<Template>>,
         defs: &HashMap<String, crate::schema::ViewProps>,
         model: Option<&Value>,
     ) {
-        let collections = Arc::make_mut(&mut self.collections);
         // A hidden inner list still depends on every enclosing template.
         // A static replacement no longer identifies a collection.
-        collections.retain(|_, sources| {
-            sources.retain(|chain| {
-                chain
-                    .iter()
-                    .all(|source| source.retained(defs, model, false))
-            });
-            !sources.is_empty()
-        });
+        self.retain_collections(|source| source.retained(defs, model, false));
+        let collections = Arc::make_mut(&mut self.collections);
         for chain in mounted {
             if let Some(template) = chain.first() {
                 collections
@@ -303,15 +306,15 @@ impl Drafts {
         }
     }
 
-    fn ownerships(&self) -> impl Iterator<Item = &Ownership> {
+    fn ownerships<'a>(
+        &'a self,
+        local: impl Iterator<Item = &'a Ownership>,
+    ) -> impl Iterator<Item = &'a Ownership> {
         self.edits
             .values()
             .map(|edit| &edit.ownership)
             .chain(self.rules.values().map(|rule| &rule.ownership))
-    }
-
-    fn edited_as_map(&self, path: &str) -> bool {
-        self.ownerships().any(|owner| owner.maps.contains(path))
+            .chain(local)
     }
 
     fn record_candidate(record: &str) -> bool {
@@ -499,8 +502,7 @@ impl Drafts {
         self.id_changed(confirmed, path, Some(value))
             && (self.record_id(record)
                 || self
-                    .ownerships()
-                    .chain(local)
+                    .ownerships(local)
                     .any(|owner| owner.local_ids.contains(path)))
     }
 
@@ -523,8 +525,7 @@ impl Drafts {
     ) -> Ownership {
         let mut ownership = Ownership::default();
         for owner in owners {
-            for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
-                let record = &owner[..end];
+            for record in prefixes(owner) {
                 if self.collections.contains_key(record) {
                     ownership.maps.insert(record.to_owned());
                 } else if self.record_id(record) {
@@ -767,17 +768,40 @@ impl Drafts {
 
     /// Apply a confirmed write before deciding which local controls survive.
     pub fn server<'a>(
-        &self,
+        &'a self,
         before: &Value,
         after: &Value,
         body: &Value,
         mounted: impl Iterator<Item = &'a str>,
+        local: impl Iterator<Item = &'a Ownership>,
     ) -> Result<(Self, Invalidation), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
         let mut next = Self {
             collections: self.collections.clone(),
             ..Self::default()
         };
+        let edited_maps: BTreeSet<_> = self
+            .ownerships(local)
+            .flat_map(|ownership| &ownership.maps)
+            .map(String::as_str)
+            .collect();
+        let mut reset = ambiguous_rows(self, before, after, &path, &edited_maps);
+        // A hidden list can outlive every editor. Keep its original map role
+        // only while the confirmed IDs of its enclosing rows still match.
+        next.retain_collections(|source| {
+            source.scope.is_empty()
+                || prefixes(&source.scope).all(|record| {
+                    if reset.contains(record) {
+                        return false;
+                    }
+                    if !covers(&path, record) && path.strip_suffix("/id") != Some(record) {
+                        return true;
+                    }
+                    let key = format!("{record}/id");
+                    !self.record_id(record)
+                        || optional_equal(id(before.pointer(&key)), id(after.pointer(&key)))
+                })
+        });
         if path.is_empty() {
             return Ok((
                 next,
@@ -792,7 +816,6 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        let mut reset = ambiguous_rows(self, before, after, &path);
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && Self::record_candidate(record)
@@ -816,7 +839,7 @@ impl Drafts {
             || container(&body["value"])
             || after.pointer(parent).is_some_and(Value::is_array)
             || self.collections.contains_key(parent)
-            || self.edited_as_map(parent)
+            || edited_maps.contains(parent)
             || self.owner_rows().any(|owner| owner == path)
         {
             reset.insert(path.clone());
@@ -1010,6 +1033,7 @@ mod tests {
                 &after,
                 &json!({"path":"/id","value":1.0}),
                 std::iter::empty(),
+                std::iter::empty(),
             )
             .unwrap();
         assert!(reset.paths.is_empty() && reset.record.is_none());
@@ -1019,6 +1043,7 @@ mod tests {
             &json!({"a":[{"n":1},{"n":2}]}),
             &json!({"a":[{"n":1},{"n":1.0}]}),
             "/a/1/n",
+            &BTreeSet::new(),
         );
         assert_eq!(rows, BTreeSet::from(["/a/0".into(), "/a/1".into()]));
     }
@@ -1035,6 +1060,7 @@ mod tests {
                 &before,
                 &before,
                 &json!({"path":"/items/1/id","value":null}),
+                std::iter::empty(),
                 std::iter::empty(),
             )
             .unwrap();
@@ -1059,6 +1085,7 @@ mod tests {
                 &before,
                 &before,
                 &json!({"path":"/a/0/name","value":null}),
+                std::iter::empty(),
                 std::iter::empty(),
             )
             .unwrap();
@@ -1097,6 +1124,7 @@ mod tests {
                     &after,
                     &json!({"path":"/groups/0/id","value":"B"}),
                     ["/choices/0"].into_iter(),
+                    std::iter::empty(),
                 )
                 .unwrap();
             assert_eq!(reset.paths.contains("/choices/0"), replaced);

@@ -993,6 +993,104 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
 }
 
 #[test]
+fn unbound_edits_keep_their_map_roles_until_anonymous_rows_collide() {
+    let map = |id: &str, path: &str| json!({"id":id,"component":"List","children":{"path":path,"componentId":"text"}});
+    let mut panel = Panel::default();
+    panel
+        .apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,
+            "dataModel":{"rows":[{"id":"A","v":1},{"id":"A","v":2}],"other":[]},
+            "components":[
+                {"id":"root","component":"Column","children":["rows","left","right"]},
+                {"id":"rows","component":"List","children":{"path":"/rows","componentId":"note"}},
+                {"id":"note","component":"TextField","label":"Note","value":"initial"},
+                map("left","/rows/0"), map("right","/rows/1"),
+                {"id":"text","component":"Text","text":"Label"}
+            ]
+        }}))
+        .unwrap();
+    let notes = |p: &Panel| p.tree("main").unwrap().children[0].children.clone();
+    for (index, note) in notes(&panel).iter().enumerate() {
+        panel
+            .edit_instance("main", &note.key, json!(format!("memo-{index}")))
+            .unwrap();
+    }
+    panel
+        .apply(
+            &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                map("left","/other"), map("right","/other")
+            ]}}),
+        )
+        .unwrap();
+    let values = |p: &Panel| {
+        notes(p)
+            .into_iter()
+            .map(|note| note.props["value"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values(&panel), ["memo-0", "memo-1"]);
+    panel.apply(&patch("/rows/1/v", json!(1))).unwrap();
+    assert_eq!(values(&panel), ["initial", "initial"]);
+}
+
+#[test]
+fn a_hidden_template_belongs_to_its_confirmed_parent() {
+    let (_, mut surface) = ownership_fixture();
+    let labels = json!({"id":"A","ja":"initial"});
+    surface["dataModel"]["orders"][0]["labels"] = labels.clone();
+    for component in surface["components"].as_array_mut().unwrap() {
+        match component["id"].as_str().unwrap() {
+            "root" => component["id"] = json!("orders"),
+            "inner" => component["children"]["path"] = json!("labels"),
+            "field" => component["value"]["@path"] = json!("/orders/0/labels/ja"),
+            "save" => {
+                component["action"]["event"]["context"] =
+                    json!({"input":{"@path":"/orders/0/labels"}})
+            }
+            _ => {}
+        }
+    }
+    surface["components"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"root","component":"Column","children":["orders"]}));
+    for (change, expected) in [
+        (patch("/orders/0/id", json!("A")), "draft"),
+        (patch("/orders/0/id", json!("B")), "initial"),
+        (
+            patch("/orders", json!([{"id":"A","labels":labels}])),
+            "draft",
+        ),
+        (
+            patch("/orders", json!([{"id":"B","labels":labels}])),
+            "initial",
+        ),
+    ] {
+        let mut panel = Panel::default();
+        panel
+            .apply(&json!({"version":"1.0","createSurface":surface}))
+            .unwrap();
+        panel
+            .apply(
+                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                    {"id":"root","component":"Column","children":["field","save"]}
+                ]}}),
+            )
+            .unwrap();
+        panel.apply(&change).unwrap();
+        panel.edit("main", "field", json!("draft")).unwrap();
+        panel
+            .apply(&patch("/orders/0/labels/id", json!("B")))
+            .unwrap();
+        assert_eq!(
+            panel.action("main", "save").unwrap()["action"]["context"]["input"],
+            json!({"id":"B","ja":expected}),
+            "{change}"
+        );
+    }
+}
+
+#[test]
 fn hiding_a_map_cannot_break_a_chain_of_temporary_ids() {
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
     let fields = json!(["identity", "list", "name", "save"]);
