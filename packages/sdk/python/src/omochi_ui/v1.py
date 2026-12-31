@@ -538,14 +538,44 @@ def properties(
         extra = path + ".~3"
         return extra if extra in custom and exact not in custom else exact
 
+    def binding(path: str, value: Any) -> Any:
+        if value is None and custom.get(path) == "nullable-binding":
+            return None
+        if (
+            not isinstance(value, dict)
+            or value.keys() != {"path"}
+            or not isinstance(value["path"], str)
+        ):
+            raise DeclarationError("invalid data binding")
+        return {"@path": value["path"]}
+
+    binding_sites = {
+        path for path, kind in custom.items() if kind in ("binding", "nullable-binding")
+    }
+
+    def check_bindings(path: str, value: Any) -> None:
+        if path in binding_sites:
+            binding(path, value)
+        elif any(site.startswith(path + ".") for site in binding_sites):
+            if isinstance(value, list):
+                for item in value:
+                    check_bindings(path + ".*", item)
+            elif isinstance(value, dict):
+                for key, item in value.items():
+                    check_bindings(field_path(path, key), item)
+
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
+        if kind in ("binding", "nullable-binding"):
+            return binding(path, value)
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
             if not capabilities_only and any(
                 _has_invalid_call(item, catalog) for item in value.values()
             ):
                 raise DeclarationError("invalid call in action context")
+            if not capabilities_only:
+                check_bindings(path, value)
             result = {k: expression(v, scope) for k, v in value.items()}
             if capabilities_only:
                 return result
@@ -587,6 +617,7 @@ def properties(
                     raise DeclarationError("invalid function return type")
             if _has_invalid_call(value, catalog, action=action):
                 raise DeclarationError("invalid expression call")
+            check_bindings(path, value)
             encoded = expression(value, scope)
             if (
                 catalog == BASIC_V1

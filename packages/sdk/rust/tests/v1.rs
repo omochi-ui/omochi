@@ -17,6 +17,10 @@ fn catalog_sites() {
             ("action.event.context", "fields"),
             ("children", "children"),
             ("dynamic", "expression"),
+            ("binding", "binding"),
+            ("nullableBinding", "nullable-binding"),
+            ("wrapped", "expression"),
+            ("wrapped.args.query", "binding"),
         ];
         fn into_props(self) -> JsonObject {
             self.0
