@@ -28,6 +28,7 @@ export {
   basicCatalog,
   validateBasicTree,
   basicCallKind,
+  basicArgumentRole,
   booleanArgument,
   numberArgument,
   isNonConditionCall,
