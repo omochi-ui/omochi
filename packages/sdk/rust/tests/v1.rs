@@ -426,8 +426,13 @@ fn v1_replay() {
     snapshot.apply(&case["mergedChecks"]).unwrap();
     let replay = snapshot.messages();
     assert_eq!(replay[2]["updateDataModel"]["value"], case["expectedData"]);
-    assert!(snapshot.apply(&case["invalidCustomCheck"]).is_err());
-    assert_eq!(snapshot.messages(), replay);
+    let mut custom = A2uiSnapshot::new();
+    custom.apply(&case["customChecks"]["valid"]).unwrap();
+    let before = custom.messages();
+    for message in case["customChecks"]["invalid"].as_array().unwrap() {
+        assert!(custom.apply(message).is_err(), "{message}");
+        assert_eq!(custom.messages(), before);
+    }
     for node in case["invalidComponents"].as_array().unwrap() {
         let message = json!({
             "version": "1.0",

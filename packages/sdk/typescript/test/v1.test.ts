@@ -638,8 +638,14 @@ test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
     path: '/',
     value: expectedData,
   });
-  assert.throws(() => snapshot.apply(fixture('snapshot').invalidCustomCheck));
-  assert.deepEqual(snapshot.messages(), replay);
+  const custom = new A2uiSnapshot();
+  const checks = fixture('snapshot').customChecks;
+  custom.apply(checks.valid);
+  const before = custom.messages();
+  for (const message of checks.invalid) {
+    assert.throws(() => custom.apply(message), JSON.stringify(message));
+    assert.deepEqual(custom.messages(), before);
+  }
   for (const node of fixture('snapshot').invalidComponents) {
     assert.throws(
       () =>

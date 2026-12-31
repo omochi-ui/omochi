@@ -758,8 +758,7 @@ type MountGroup = HashSet<Vec<String>>;
 struct MergeBindings {
     excluded_by: HashMap<Vec<String>, MountGroup>,
     reads: MountGroup,
-    objects: MountGroup,
-    numbers: MountGroup,
+    types: HashMap<Vec<String>, u8>,
     forbidden: MountGroup,
     required: Vec<MountGroup>,
     exclusive: Vec<MountGroup>,
@@ -1016,13 +1015,41 @@ impl MergeBindings {
     }
 }
 
-pub(crate) fn number_argument(name: &str, key: &str) -> bool {
-    matches!(
-        (name, key),
+// Only strict consumers narrow a binding. DynamicString and DynamicBoolean
+// also accept coercible values, unlike a validation result's valid field.
+const OBJECT: u8 = 1;
+const ARRAY: u8 = 2;
+const STRING: u8 = 4;
+const NUMBER: u8 = 8;
+const BOOLEAN: u8 = 16;
+
+fn require_type(types: &mut HashMap<Vec<String>, u8>, path: &[String], allowed: u8) -> bool {
+    if let Some(current) = types.get_mut(path) {
+        *current &= allowed;
+        return *current != 0;
+    }
+    let common = if path == ["/"] {
+        OBJECT & allowed
+    } else {
+        allowed
+    };
+    types.insert(path.to_vec(), common);
+    common != 0
+}
+
+pub(crate) enum StrictArgument {
+    Number,
+    Length,
+}
+
+pub(crate) fn strict_argument(name: &str, key: &str) -> Option<StrictArgument> {
+    match (name, key) {
+        ("length", "value") => Some(StrictArgument::Length),
         ("@index", "offset")
-            | ("formatNumber" | "formatCurrency", "decimals" | "value")
-            | ("numeric" | "pluralize", "value")
-    )
+        | ("formatNumber" | "formatCurrency", "decimals" | "value")
+        | ("numeric" | "pluralize", "value") => Some(StrictArgument::Number),
+        _ => None,
+    }
 }
 
 pub(crate) fn boolean_argument(name: &str) -> Option<&'static str> {
@@ -1122,17 +1149,22 @@ fn invalid_merge(
             }
         }
     }
-    if valid.as_ref().is_some_and(|p| p == &["/"]) {
-        return true;
-    }
     // Every operand is resolved recursively, including call arguments.
     let root = shared.is_none();
     let mut local = MergeBindings::default();
     let bindings = shared.unwrap_or(&mut local);
     let mut nested = Vec::new();
     let mut checks = HashSet::new();
+    if paths
+        .keys()
+        .any(|path| !require_type(&mut bindings.types, path, OBJECT))
+        || valid
+            .as_ref()
+            .is_some_and(|path| !require_type(&mut bindings.types, path, BOOLEAN))
+    {
+        return true;
+    }
     if root {
-        bindings.objects.extend(paths.keys().cloned());
         pending.push(&args["objects"]);
     }
     while let Some(item) = pending.pop() {
@@ -1143,28 +1175,28 @@ fn invalid_merge(
                     && let Some(args) = item["args"].as_object()
                 {
                     for (key, arg) in args {
-                        if number_argument(name, key)
-                            && let Some(path) = arg["@path"].as_str()
+                        if let Some(path) = arg["@path"].as_str()
+                            && let Some(role) = strict_argument(name, key)
                         {
-                            bindings.numbers.insert(merge_path(path, at_root));
+                            let allowed = match role {
+                                StrictArgument::Number => NUMBER,
+                                StrictArgument::Length => STRING | ARRAY,
+                            };
+                            if !require_type(
+                                &mut bindings.types,
+                                &merge_path(path, at_root),
+                                allowed,
+                            ) {
+                                return true;
+                            }
                         }
                     }
                 }
                 if validation && basic {
                     checks.extend(boolean_operands(item).iter().map(std::ptr::from_ref));
                 }
-                if item["@call"] == "omochiMergeObjects"
-                    && let Some(parts) = item["args"]["objects"].as_array()
-                {
-                    if validation {
-                        nested.push((&item["args"], checks.contains(&std::ptr::from_ref(item))));
-                    }
-                    bindings.objects.extend(
-                        parts
-                            .iter()
-                            .filter_map(|part| part["@path"].as_str())
-                            .map(|path| merge_path(path, at_root)),
-                    );
+                if item["@call"] == "omochiMergeObjects" {
+                    nested.push((&item["args"], checks.contains(&std::ptr::from_ref(item))));
                 }
                 if let Some(path) = item["@path"].as_str() {
                     bindings.reads.insert(merge_path(path, at_root));
@@ -1176,18 +1208,12 @@ fn invalid_merge(
             _ => {}
         }
     }
-    if valid
-        .as_ref()
-        .is_some_and(|path| bindings.objects.contains(path) || bindings.numbers.contains(path))
-    {
-        return true;
-    }
     for (child, check) in nested {
         if invalid_merge(child, check, scope, Some(bindings)) {
             return true;
         }
     }
-    let (reads, objects, numbers) = (&bindings.reads, &bindings.objects, &bindings.numbers);
+    let (reads, types) = (&bindings.reads, &mut bindings.types);
     // Each ancestor operand must provide the next key of every descendant
     // read. Repeated reads through one operand still supply that key once.
     let mut forced = HashMap::new();
@@ -1196,38 +1222,33 @@ fn invalid_merge(
     for source in reads.iter().chain(collections) {
         // Mounting a template requires a nonempty collection.
         let collection = collections.contains(source);
-        if numbers.contains(source) && (collection || objects.contains(source) || source == &["/"])
-        {
-            return true;
-        }
         if collection
-            && (valid.as_ref() == Some(source) || paths.get(source).is_some_and(|n| *n > 1))
-        {
-            return true;
-        }
-        if valid
-            .as_ref()
-            .is_some_and(|p| source.len() > p.len() && source.starts_with(p))
+            && (paths.get(source).is_some_and(|n| *n > 1)
+                || !require_type(types, source, OBJECT | ARRAY))
         {
             return true;
         }
         for i in 1..source.len() {
-            if !numbers.is_empty() && numbers.contains(&source[..i]) {
-                return true;
+            let parent = &source[..i];
+            if root && types.contains_key(parent) {
+                let allowed = if is_array_index(&source[i]) {
+                    OBJECT | ARRAY
+                } else {
+                    OBJECT
+                };
+                if !require_type(types, parent, allowed) {
+                    return true;
+                }
             }
             if !lengths.contains(&i) {
                 continue;
             }
-            let parent = &source[..i];
             if let Some(count) = paths.get(parent) {
                 let key = source[i].as_str();
                 if *count > 1
                     || (validation
                         && key == "valid"
-                        && (collection
-                            || objects.contains(source)
-                            || numbers.contains(source)
-                            || source.len() > i + 1))
+                        && (source.len() > i + 1 || !require_type(types, source, BOOLEAN)))
                     || keys.contains(key)
                     || forced.get(key).is_some_and(|seen| *seen != parent)
                 {

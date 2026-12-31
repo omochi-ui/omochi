@@ -1,8 +1,7 @@
 import {
   a2uiIdentifier,
   basicCallKind,
-  booleanArgument,
-  numberArgument,
+  basicArgumentRole,
   isNonConditionCall,
   validCheckPattern,
   validIndex,
@@ -274,13 +273,6 @@ type Role =
   | 'number'
   | 'array';
 
-function argumentRole(name: string, key: string): Role {
-  if (key === booleanArgument(name)) return 'boolean';
-  if (name === 'length' && key === 'value') return 'length';
-  if (numberArgument(name, key)) return 'number';
-  return 'value';
-}
-
 // Distinguish arbitrary object sources from validation result sources.
 function validateHints(
   value: JsonValue,
@@ -333,7 +325,7 @@ function validateHints(
   for (const [key, item] of Object.entries(args)) {
     const expected =
       catalog === BASIC_V1 || name === '@index'
-        ? argumentRole(name, key)
+        ? basicArgumentRole(name, key)
         : 'value';
     if (expected === 'boolean' && key === 'values' && Array.isArray(item)) {
       for (const operand of item)

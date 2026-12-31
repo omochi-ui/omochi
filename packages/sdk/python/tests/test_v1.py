@@ -831,9 +831,13 @@ class WireTests(unittest.TestCase):
         snapshot.apply(case["mergedChecks"])
         replay = snapshot.messages()
         self.assertEqual(replay[2]["updateDataModel"]["value"], case["expectedData"])
-        with self.assertRaises(ValueError):
-            snapshot.apply(case["invalidCustomCheck"])
-        self.assertEqual(snapshot.messages(), replay)
+        custom = A2uiSnapshot()
+        custom.apply(case["customChecks"]["valid"])
+        before = custom.messages()
+        for message in case["customChecks"]["invalid"]:
+            with self.subTest(message=message), self.assertRaises(ValueError):
+                custom.apply(message)
+            self.assertEqual(custom.messages(), before)
         for component in case["invalidComponents"]:
             with self.subTest(component=component), self.assertRaises(ValueError):
                 snapshot.apply(
