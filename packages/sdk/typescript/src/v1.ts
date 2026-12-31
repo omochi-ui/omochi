@@ -472,6 +472,7 @@ export function properties(
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
     if (kind === 'binding' || kind === 'nullable-binding') {
+      if (capabilitiesOnly) return value;
       const result = binding(path, value);
       if (path === 'value' && result) scope.binding = result['@path'];
       return result;

@@ -416,6 +416,9 @@ fn encode(
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
     if matches!(kind, Some("binding" | "nullable-binding")) {
+        if scope.capabilities_only {
+            return Ok(());
+        }
         *value = binding(value, kind == Some("nullable-binding"))?;
         if path == "value" {
             scope.binding = value["@path"].as_str().map(str::to_owned);
@@ -423,7 +426,9 @@ fn encode(
         return Ok(());
     }
     if kind == Some("fields") {
-        check_bindings(path, value, roles)?;
+        if !scope.capabilities_only {
+            check_bindings(path, value, roles)?;
+        }
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
                 if !scope.capabilities_only {
