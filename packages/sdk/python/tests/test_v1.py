@@ -984,9 +984,12 @@ class WireTests(unittest.TestCase):
     def test_nested_draft_delivery_validates_path_before_replay(self) -> None:
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])
         r = Reconciler(version="1.0")
-        d = Declaration("main", STANDARD_CATALOG, root, {
-            "rows": [{"id": "x", "items": [{"name": "item", "s": 0}]}]
-        })
+        d = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            root,
+            {"rows": [{"id": "x", "items": [{"name": "item", "s": 0}]}]},
+        )
         r.render(d)
         d.data["x" * 1025] = 1
         with self.assertRaises(DeclarationError):

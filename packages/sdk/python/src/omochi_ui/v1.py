@@ -58,9 +58,15 @@ def _is_call(value: dict[str, Any]) -> bool:
 
 
 _STRICT_EXPRESSION_SITES = {
-    "binding", "nullable-binding", "binding-value",
-    "call", "nullable-call", "call-value",
-    "expression-object", "nullable-expression-object", "expression-value",
+    "binding",
+    "nullable-binding",
+    "binding-value",
+    "call",
+    "nullable-call",
+    "call-value",
+    "expression-object",
+    "nullable-expression-object",
+    "expression-value",
 }
 
 
@@ -1153,7 +1159,11 @@ def properties(
                     raise DeclarationError("invalid expression value")
             else:
                 binding = value.keys() == {"path"} and isinstance(value["path"], str)
-                if ("call" in kind if binding else "binding" in kind or not _is_call(value)):
+                if (
+                    "call" in kind
+                    if binding
+                    else "binding" in kind or not _is_call(value)
+                ):
                     raise DeclarationError("invalid binding or function call")
         if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
@@ -1181,7 +1191,8 @@ def properties(
             return result
         site = component + "." + path
         if (
-            kind == "expression" or kind in _STRICT_EXPRESSION_SITES
+            kind == "expression"
+            or kind in _STRICT_EXPRESSION_SITES
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
@@ -1313,22 +1324,29 @@ def properties(
         ] = encode(segment(name), value)
     action = props.get("action")
     if (
-        providers != scope.providers and catalog == BASIC_V1 and component == "Button"
-        and isinstance(action, dict) and isinstance(action.get("event"), dict)
+        providers != scope.providers
+        and catalog == BASIC_V1
+        and component == "Button"
+        and isinstance(action, dict)
+        and isinstance(action.get("event"), dict)
     ):
         event = encode_input(action["event"])
         projection = IndexScope(project_hints=_extension)
         context = event.get("context", {})
-        values = [
-            expression(item, projection) for item in context.values()
-        ] if isinstance(context, dict) else []
+        values = (
+            [expression(item, projection) for item in context.values()]
+            if isinstance(context, dict)
+            else []
+        )
         message = event.get("userMessage")
         if isinstance(message, dict) and _is_call(message):
             values.append(expression(message, projection))
-        scope.hinted_checks.append({
-            "@call": "omochiMergeObjects",
-            "args": {"objects": [{"valid": True, "values": values}]},
-        })
+        scope.hinted_checks.append(
+            {
+                "@call": "omochiMergeObjects",
+                "args": {"objects": [{"valid": True, "values": values}]},
+            }
+        )
     return result
 
 

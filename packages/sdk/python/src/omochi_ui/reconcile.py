@@ -207,7 +207,11 @@ class _InputHistory:
         removed: set[str] = set()
 
         def mapped_paths() -> set[str]:
-            return {"/inputs", "/$local", *(chain[-1][2] for chain in self.map_bindings)}
+            return {
+                "/inputs",
+                "/$local",
+                *(chain[-1][2] for chain in self.map_bindings),
+            }
 
         collections = mapped_paths()
 
@@ -218,10 +222,14 @@ class _InputHistory:
                 return False
             for path in sorted(_prefixes(base), key=len):
                 old, new = _lookup(before, path), _lookup(after, path)
-                if old is not ... and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple)):
+                if old is not ... and isinstance(old, (list, tuple)) != isinstance(
+                    new, (list, tuple)
+                ):
                     removed.update(_prefixes(path))
                     return False
-                if path not in collections and not _json_equal(row_id(old), row_id(new)):
+                if path not in collections and not _json_equal(
+                    row_id(old), row_id(new)
+                ):
                     removed.update(_prefixes(path + "/id"))
                     return False
             return True
@@ -574,8 +582,11 @@ def _sparse_positions(
 
 
 def _owner_matcher(
-    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any],
-    *, synchronized: bool = False,
+    inputs: _InputHistory,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    synchronized: bool = False,
 ) -> tuple[
     Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
 ]:
@@ -590,7 +601,9 @@ def _owner_matcher(
                 parent, _ = position
                 if parent not in collisions:
                     collisions[parent] = ambiguous_rows(
-                        parent, _lookup(before, parent), _lookup(after, parent),
+                        parent,
+                        _lookup(before, parent),
+                        _lookup(after, parent),
                         inputs.collections,
                     )
                 if path in collisions[parent]:
@@ -737,7 +750,11 @@ def _protect_inputs(
             )
         }
         inputs.retain_templates(
-            {"$local": {key: local["initial"] for key, local in previous.locals.items()}},
+            {
+                "$local": {
+                    key: local["initial"] for key, local in previous.locals.items()
+                }
+            },
             {"$local": {key: local["initial"] for key, local in locals_.items()}},
         )
     # Capture only this screen's roles, after visiting all sibling templates.
@@ -1019,7 +1036,10 @@ def _needs_owner_replay(
     if not changes:
         return False
     owners = {
-        path for chain in registered for _, base, _ in chain if base
+        path
+        for chain in registered
+        for _, base, _ in chain
+        if base
         for path in _prefixes(base)
     }
     maps = {chain[-1][2] for chain in registered}
@@ -1040,7 +1060,8 @@ def _needs_owner_replay(
                     break
     return any(
         path in owners
-        or path.endswith("/id") and path[:-3] in owners
+        or path.endswith("/id")
+        and path[:-3] in owners
         or any(
             parent in ambiguous
             or parent in owners
@@ -1384,7 +1405,9 @@ class Reconciler:
                     return (
                         unambiguous(path)
                         and history.same_record(path, surface.data, data, maps)
-                        and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                        and _json_equal(
+                            _lookup(surface.data, path), _lookup(data, path)
+                        )
                     )
 
                 history.rows = {p for p in history.rows if unchanged(p)}
