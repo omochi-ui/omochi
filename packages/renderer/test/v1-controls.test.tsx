@@ -851,6 +851,42 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
     await view.submit({ ja: '氏名', id: 'E' });
   });
 
+for (const change of ['id', 'array', 'same']) {
+  test(`a hidden nested map belongs to its confirmed parent (${change})`, async (t) => {
+    const labels = { ja: 'initial', id: 'A' };
+    const view = fieldView([{ id: 'X', labels }], {
+      ...rawInput('/$local/book/0/labels/ja'),
+      id: 'when',
+    });
+    t.after(view.dispose);
+    const root = (...children: string[]) => ({
+      id: 'root',
+      component: 'Column',
+      children: [...children, 'save'],
+    });
+    view.replace([
+      root('groups'),
+      template('groups', 'labels', '/$local/book'),
+      template('labels', 'text', 'labels'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.settle();
+    view.replace([root()]);
+    await view.settle();
+    const id = change === 'same' ? 'X' : 'Y';
+    if (change === 'id') view.update('/$local/book/0/id', id);
+    else view.update('/$local/book', [{ id, labels }]);
+    view.replace([root('when')]);
+    await view.type('draft');
+    view.replace([root()]);
+    await view.settle();
+    view.update('/$local/book/0/labels/id', 'B');
+    await view.submit([
+      { id, labels: { id: 'B', ja: change === 'same' ? 'draft' : 'initial' } },
+    ]);
+  });
+}
+
 for (const mode of ['record', 'map', 'late map'])
   test(`a hidden picker keeps the edited row's ${mode} identity`, async (t) => {
     const view = fieldView(
@@ -888,35 +924,45 @@ for (const mode of ['record', 'map', 'late map'])
     await view.submit(['b', 'b'], map);
   });
 
-test('a shared edit resolves the nested lists once per write', async (t) => {
-  async function lookups(count: number) {
-    const items = Array.from({ length: count }, () => ({ choices: [{}] }));
-    const view = editableRows({ items, selection: '1' }, { inner: 'choices' });
-    t.after(view.dispose);
-    view.replace([
-      {
-        id: 'field',
-        component: 'TextField',
-        variant: 'number',
-        label: 'Qty',
-        value: { '@path': '/selection' },
-      },
-    ]);
-    await view.settle();
-    expect(view.inputs()).toHaveLength(count);
-    const get = spyOn(view.components, 'get');
-    try {
-      await view.edit(0, '2');
-      expect(view.model.get('/selection')).toBe('2');
-      return get.mock.calls.filter(([id]) => id === 'inner').length;
-    } finally {
-      get.mockRestore();
+for (const editFirst of [false, true]) {
+  test(`a shared edit resolves the nested lists once (editFirst=${editFirst})`, async (t) => {
+    async function lookups(count: number) {
+      const items = Array.from({ length: count }, () => ({ choices: [{}] }));
+      const view = editableRows(
+        { items, selection: '1' },
+        { inner: 'choices' },
+      );
+      t.after(view.dispose);
+      const constrain = async () => {
+        view.replace([
+          {
+            id: 'field',
+            component: 'TextField',
+            variant: 'number',
+            label: 'Qty',
+            value: { '@path': '/selection' },
+          },
+        ]);
+        await view.settle();
+      };
+      const edit = () => view.edit(0, '2');
+      await (editFirst ? edit() : constrain());
+      expect(view.inputs()).toHaveLength(count);
+      const get = spyOn(view.components, 'get');
+      try {
+        await (editFirst ? constrain() : edit());
+        expect(view.model.get('/selection')).toBe('2');
+        expect(view.inputs()[0]!.type).toBe('number');
+        return get.mock.calls.filter(([id]) => id === 'inner').length;
+      } finally {
+        get.mockRestore();
+      }
     }
-  }
-  const small = await lookups(8);
-  expect(small).toBeGreaterThan(0);
-  expect(await lookups(16)).toBeLessThanOrEqual(2 * small);
-});
+    const small = await lookups(8);
+    expect(small).toBeGreaterThan(0);
+    expect(await lookups(16)).toBeLessThanOrEqual(2 * small);
+  });
+}
 
 test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {
