@@ -333,6 +333,8 @@
   "custom": {
     "invalidProps": [
       {"binding": {"path":"/title","extra":"hello"}},
+      {"nullableBinding": {"path":"/title","extra":"hello"}},
+      {"wrapped": {"call":"lookup","args":{"query":{"path":"/title","extra":"hello"}}}},
       { "dynamic": { "call": "bad:name", "args": {} } },
       { "dynamic": { "call": "valid", "args": { "bad:name": true } } },
       { "children": ["b"] },
@@ -340,6 +342,8 @@
     ],
     "props": {
       "binding": {"path":"/title"},
+      "nullableBinding": null,
+      "wrapped": {"call":"lookup","args":{"query":{"path":"/title"}}},
       "label": "Badge",
       "dynamic": {
         "path": "/title"
@@ -395,6 +399,8 @@
     },
     "expected": {
       "binding": {"@path":"/title"},
+      "nullableBinding": null,
+      "wrapped": {"@call":"lookup","args":{"query":{"@path":"/title"}}},
       "id": "x62",
       "component": "Badge",
       "label": "Badge",

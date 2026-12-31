@@ -310,10 +310,16 @@ impl<'a> Constraints<'a> {
         layer_sites(&layers, path, out, self.kinds())?;
         if out.get(path) == Some(&"expression")
             && self.kinds() == OBJECT
-            && !self.nullable
             && self.expression(OBJECT) == Some(Expression::Binding)
         {
-            out.insert(path.to_owned(), "binding");
+            out.insert(
+                path.to_owned(),
+                if self.nullable {
+                    "nullable-binding"
+                } else {
+                    "binding"
+                },
+            );
         }
         let item = format!("{path}.*");
         let component = format!("{path}.componentId");
@@ -857,17 +863,40 @@ impl Type {
                     };
                     for wire in candidates {
                         let name = sdk_key(wire);
-                        if schema["properties"].get(*wire).is_none() {
+                        let mut pattern_types = Vec::new();
+                        for (pattern, constraint) in schema["patternProperties"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                        {
+                            if regex::Regex::new(pattern)
+                                .with_context(|| {
+                                    format!("unsupported expression key pattern {pattern:?}")
+                                })?
+                                .is_match(wire)
+                            {
+                                pattern_types.push(Self::analyze(
+                                    constraint,
+                                    &scope.child(Position::Property(wire)),
+                                )?);
+                            }
+                        }
+                        if schema["properties"].get(*wire).is_none() || !pattern_types.is_empty() {
+                            let constraint = if pattern_types.is_empty() {
+                                (**fallback).clone()
+                            } else {
+                                Type::Intersection(pattern_types)
+                            };
                             if let Some(field) = fields.iter_mut().find(|f| f.name == name) {
                                 field.kind = Some(Type::Intersection(vec![
                                     field.kind.take().unwrap_or(Type::UNKNOWN),
-                                    (**fallback).clone(),
+                                    constraint,
                                 ]));
                             } else {
                                 fields.push(Field {
                                     name,
                                     required: false,
-                                    kind: Some((**fallback).clone()),
+                                    kind: Some(constraint),
                                 });
                             }
                         }
@@ -923,7 +952,8 @@ impl Property {
             for (at, _) in site.match_indices('.') {
                 if let Some(&parent) = sites.get(&site[..at])
                     && parent != "literal"
-                    && !(matches!(parent, "expression" | "fields") && *role == "expression")
+                    && !(matches!(parent, "expression" | "fields")
+                        && matches!(*role, "expression" | "binding" | "nullable-binding"))
                 {
                     if parent == "children" {
                         // The template owns componentId and array entries. Other

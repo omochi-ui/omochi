@@ -1760,6 +1760,40 @@ mod tests {
     }
 
     #[test]
+    fn generated_bindings_preserve_nullable_and_nested_roles() {
+        let binding = common_ref("DataBinding");
+        let patterned = json!({"allOf":[binding,{
+            "type":"object",
+            "patternProperties":{"^@path$":{"enum":["/ok"]}},
+            "additionalProperties":{"enum":["/bad"]}
+        }]});
+        let kind = ty(&patterned, Language::Ts).unwrap();
+        assert!(kind.contains(r#""path"?: "/ok""#), "{kind}");
+
+        let catalog = json!({"$id":"urn:probe","components":{
+            "Panel":{"properties":{
+                "nullable":{"anyOf":[binding,{"type":"null"}]},
+                "wrapped":{"allOf":[
+                    common_ref("DynamicValue"),
+                    {"type":"object","required":["@call"],"properties":{
+                        "args":{"type":"object","properties":{"query":binding}}
+                    }}
+                ]}
+            }}
+        }});
+        let m = model(catalog, None, String::new()).unwrap();
+        let source = render(&m, Language::Ts).unwrap();
+        assert!(
+            source.contains(r#""nullable", "nullable-binding""#),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#""wrapped.args.query", "binding""#),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn unions_can_dispatch_by_array_or_object_shape() {
         let child = common_ref("Child");
         let array = json!({"type":"array","items":child});
