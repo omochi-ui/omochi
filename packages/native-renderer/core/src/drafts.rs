@@ -776,7 +776,7 @@ impl Drafts {
         before: &Value,
         after: &Value,
         body: &Value,
-        mounted: impl Iterator<Item = &'a str>,
+        mounted: impl Iterator<Item = &'a str> + Clone,
         local: impl Iterator<Item = &'a Ownership>,
     ) -> Result<(Self, Invalidation), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
@@ -845,16 +845,23 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        if let Some(live) = &live {
-            reset.extend(
-                self.owner_rows()
-                    .filter(|row| {
-                        covers(row, &path)
-                            && replaced_row_value(live.pointer(row), after.pointer(row))
-                    })
-                    .map(str::to_owned),
-            );
-        }
+        // A confirmed no-op must not clear a local row. A newly filled
+        // slot invalidates both bound and fixed-value controls in that row.
+        reset.extend(
+            self.owner_rows()
+                .chain(mounted.clone())
+                .filter(|row| {
+                    let old = before.pointer(row);
+                    let new = after.pointer(row);
+                    covers(row, &path)
+                        && replaced_row_value(old, new)
+                        && replaced_row_value(
+                            live.as_ref().and_then(|v| v.pointer(row)).or(old),
+                            new,
+                        )
+                })
+                .map(str::to_owned),
+        );
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
             && Self::record_candidate(record)

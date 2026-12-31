@@ -1052,6 +1052,34 @@ fn unbound_edits_keep_their_map_roles_until_anonymous_rows_collide() {
 }
 
 #[test]
+fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
+    for (binding, path, value, expected) in [
+        (
+            json!({"@path":"name"}),
+            "/groups/0/missing",
+            Value::Null,
+            "memo",
+        ),
+        (json!("initial"), "/groups/0/n", json!(1), "initial"),
+    ] {
+        let mut panel = Panel::default();
+        panel.apply(&json!({"version":"1.0","createSurface":{
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"groups":[null]},
+            "components":[
+                {"id":"root","component":"List","children":{"componentId":"field","path":"/groups"}},
+                {"id":"field","component":"TextField","label":"Name","value":binding}
+            ]
+        }})).unwrap();
+        panel.edit("main", "field", json!("memo")).unwrap();
+        panel.apply(&patch(path, value)).unwrap();
+        assert_eq!(
+            panel.tree("main").unwrap().children[0].props["value"],
+            expected
+        );
+    }
+}
+
+#[test]
 fn hidden_absolute_lists_follow_their_displayed_parent() {
     let transitions: Value = serde_json::from_str(include_str!(
         "../../../../spec/fixtures/a2ui-v1/template-owners.json"

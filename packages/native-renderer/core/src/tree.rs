@@ -294,7 +294,7 @@ impl Surface {
             })
     }
 
-    pub fn mounted_rows(&self) -> impl Iterator<Item = &str> {
+    pub fn mounted_rows(&self) -> impl Iterator<Item = &str> + Clone {
         self.mounts.rows.values().map(String::as_str)
     }
 
