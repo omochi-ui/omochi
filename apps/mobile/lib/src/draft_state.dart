@@ -13,7 +13,26 @@ typedef DraftSource = ({
   bool eligible,
 });
 typedef DraftOwner = ({String template, String collection, String row});
+typedef DraftOwnership = ({Set<String> maps, Map<String, Object?> localIds});
+
+// After a template is replaced by static children, an earlier edit may
+// still refer to a map while a new edit sees a record at the same path.
+class DraftInvalidation {
+  const DraftInvalidation([this.paths = const {}])
+    : record = null,
+      _recordPaths = paths;
+  DraftInvalidation.patch(this.paths, this.record)
+    : _recordPaths = record == null ? paths : {...paths, record};
+  final Set<String> paths;
+  final String? record;
+  final Set<String> _recordPaths;
+
+  Set<String> forMaps(Set<String> maps) =>
+      record == null || maps.contains(record) ? paths : _recordPaths;
+}
+
 typedef DraftChange = ({
+  Set<String> maps,
   Object? value,
   DraftSource source,
   List<DraftOwner> owners,
@@ -25,7 +44,7 @@ typedef DraftPlan = ({
   Json data,
   DraftState state,
   bool rebuild,
-  Set<String> invalidated,
+  DraftInvalidation invalidated,
 });
 
 bool _covers(String parent, String target) =>
@@ -75,15 +94,22 @@ Object? recordId(Object? value) =>
 
 // An "id" key can name a form field or a map row (e.g. the language
 // Indonesian). Only an ID on the record itself identifies its siblings.
+bool _isMapPath(
+  String path,
+  Iterable<DraftOwner> owners,
+  Set<String> collections,
+) =>
+    collections.contains(path) ||
+    owners.any((owner) => owner.collection == path);
+
 bool isRecordPath(
   String path,
   Iterable<DraftOwner> owners,
   Set<String> collections,
 ) =>
-    !collections.contains(path) &&
     path != r'/$local' &&
     path != '/inputs' &&
-    !owners.any((owner) => owner.collection == path);
+    !_isMapPath(path, owners, collections);
 
 Set<String> choiceValues(Object? options) => {
   if (options is List)
@@ -93,24 +119,25 @@ Set<String> choiceValues(Object? options) => {
 
 // A changed ID identifies the entire record. If an anonymous row becomes
 // indistinguishable from a sibling, a positional swap cannot be ruled out.
-Set<String> _invalidated(
+DraftInvalidation _invalidated(
   core.DataModel before,
   core.DataModel after,
   core.DataModel live,
   String path,
   Iterable<DraftOwner> owners,
   Set<String> collections,
+  Iterable<String> previousMaps,
 ) {
   final changedId =
       path.endsWith('/id') &&
-      isRecordPath(_parent(path), owners, collections) &&
+      isRecordPath(_parent(path), const [], collections) &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
           before.get(_parent(path)) == null &&
               recordId(after.get(path)) == null &&
               recordId(live.get(path)) != null);
-  final invalidated = {changedId ? _parent(path) : path};
+  final invalidated = {path};
   var prefix = '';
   for (final segment in path.split('/').where((s) => s.isNotEmpty)) {
     final rows = after.get(prefix);
@@ -126,8 +153,9 @@ Set<String> _invalidated(
     if (rows is! List || rows.length < 2) continue;
     final row = after.get(prefix);
     if (row is! Map ||
-        (isRecordPath(prefix, owners, collections) &&
-            recordId(row['id']) != null) ||
+        (recordId(row['id']) != null &&
+            isRecordPath(prefix, owners, collections) &&
+            !previousMaps.contains(prefix)) ||
         sameValue(before.get(prefix), row)) {
       continue;
     }
@@ -138,7 +166,7 @@ Set<String> _invalidated(
       }
     }
   }
-  return invalidated;
+  return DraftInvalidation.patch(invalidated, changedId ? _parent(path) : null);
 }
 
 /// One immutable candidate per operation. The model has no subscriptions,
@@ -182,6 +210,7 @@ class DraftState {
     DraftSource source,
     List<DraftOwner> owners,
     Map<String, String> dependencies, {
+    required Set<String> maps,
     bool incomplete = false,
   }) {
     final (original, present) = _inherited(changes, server, path);
@@ -195,6 +224,7 @@ class DraftState {
         path.length +
         source.base.length +
         source.component.length +
+        maps.fold<int>(0, (size, path) => size + path.length) +
         dependencies.entries.fold<int>(
           0,
           (n, entry) => n + entry.key.length + entry.value.length,
@@ -214,6 +244,7 @@ class DraftState {
       throw core.A2uiDataError('Form edit limit exceeded', path: path);
     }
     changes[path] = (
+      maps: maps,
       value: value,
       source: source,
       owners: owners,
@@ -225,24 +256,30 @@ class DraftState {
 
   // Only temporary identities depend on local edits. A constraint from the
   // confirmed row must survive typing and then reverting a temporary ID.
-  Iterable<String> localRecordIds(
+  DraftOwnership ownership(
     core.DataModel live,
     List<DraftOwner> owners,
-    Set<String> collections, {
-    String? target,
-  }) sync* {
+    Set<String> collections,
+    String target,
+  ) {
+    final maps = <String>{};
+    final localIds = <String, Object?>{};
     final seen = <String>{};
-    for (var record in [?target, for (final owner in owners) owner.row]) {
+    for (var record in [target, for (final owner in owners) owner.row]) {
       while (seen.add(record)) {
         final id = '$record/id';
-        if (isRecordPath(record, owners, collections) &&
+        if (_isMapPath(record, owners, collections)) {
+          maps.add(record);
+        } else if (isRecordPath(record, owners, collections) &&
+            !_covers(target, id) &&
             recordId(confirmed.get(id)) != recordId(live.get(id))) {
-          yield id;
+          localIds[id] = recordId(live.get(id));
         }
         if (record.isEmpty) break;
         record = _parent(record);
       }
     }
+    return (maps: maps, localIds: localIds);
   }
 
   // Each dependency records both the observed path and the edit supplying
@@ -250,17 +287,10 @@ class DraftState {
   Map<String, String> _dependencies(
     core.DataModel live,
     List<DraftOwner> owners,
-    String target, [
-    Set<String> collections = const {},
-  ]) {
+    DraftOwnership ownership,
+  ) {
     final result = <String, String>{};
-    for (final id in localRecordIds(
-      live,
-      owners,
-      collections,
-      target: target,
-    )) {
-      if (_covers(target, id)) continue;
+    for (final id in ownership.localIds.keys) {
       final provider = _nearest(id, changes.containsKey);
       if (provider != null) result[id] = provider;
     }
@@ -365,7 +395,7 @@ class DraftState {
     Json? data, {
     core.DataModel? previous,
     String changedPath = '',
-    Set<String> invalidated = const {},
+    DraftInvalidation invalidated = const DraftInvalidation(),
   }) {
     final rebuild = data == null;
     final dependents = rebuild
@@ -419,7 +449,7 @@ class DraftState {
         final current = state._dependencies(
           projection!,
           change.owners,
-          entry.key,
+          state.ownership(projection, change.owners, change.maps, entry.key),
         );
         final next = <String, String>{
           for (final dep in change.dependencies.entries)
@@ -436,6 +466,7 @@ class DraftState {
           change.source,
           change.owners,
           next,
+          maps: change.maps,
           incomplete: change.incomplete,
         );
       }
@@ -524,6 +555,7 @@ class DraftState {
             options: null,
             eligible: false,
           );
+    final owner = ownership(live, owners, collections, path);
     _put(
       edits,
       confirmed,
@@ -533,7 +565,8 @@ class DraftState {
           : value,
       binding,
       owners,
-      _dependencies(live, owners, path, collections),
+      _dependencies(live, owners, owner),
+      maps: owner.maps,
       incomplete: incomplete,
     );
     final reverted = prior != null && !edits.containsKey(path);
@@ -543,7 +576,7 @@ class DraftState {
       rebuild || reverted ? null : data,
       previous: live,
       changedPath: path,
-      invalidated: invalidated,
+      invalidated: DraftInvalidation(invalidated),
     );
   }
 
@@ -598,6 +631,7 @@ class DraftState {
     core.DataModel live,
     Json body, {
     Set<String> collections = const {},
+    Iterable<String> ruleMaps = const [],
   }) {
     // Only the confirmed model can determine whether a server write is legal.
     final data = patchedModel(confirmed.get('/'), body);
@@ -609,13 +643,14 @@ class DraftState {
           _versions[live]?.watchers.values.expand((owners) => owners) ??
               const [],
         );
-    final invalidated = _invalidated(
+    final reset = _invalidated(
       confirmed,
       server,
       live,
       path,
       owners,
       collections,
+      changes.values.expand((change) => change.maps).followedBy(ruleMaps),
     );
     final edits = Map.of(changes);
     var rebuild = false;
@@ -623,6 +658,7 @@ class DraftState {
       final key = entry.key;
       final change = entry.value;
       final base = change.source.base;
+      final invalidated = reset.forMaps(change.maps);
       if (invalidatesDraft(invalidated, key) ||
           invalidatesDraft(invalidated, base) ||
           change.dependencies.containsKey(path) ||
@@ -664,6 +700,7 @@ class DraftState {
           change.source,
           change.owners,
           change.dependencies,
+          maps: change.maps,
           incomplete: change.incomplete,
         );
         rebuild = true;
@@ -683,7 +720,7 @@ class DraftState {
       projected,
       previous: live,
       changedPath: path,
-      invalidated: invalidated,
+      invalidated: reset,
     );
   }
 }
@@ -711,12 +748,14 @@ void Function() watchDraftVersion(
 
 void advanceDraftVersion(
   core.DataModel model, {
-  Set<String> invalidated = const {},
+  DraftInvalidation invalidated = const DraftInvalidation(),
 }) {
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
-  for (final check in version.watchers.keys) {
-    check(invalidated);
+  for (final entry in version.watchers.entries) {
+    entry.key(
+      invalidated.forMaps({for (final owner in entry.value) owner.collection}),
+    );
   }
 }

@@ -17,6 +17,22 @@ void main() {
     options: null,
     eligible: false,
   );
+  test('a former map and a new record use their own id semantics', () {
+    final live = core.DataModel({
+      'labels': {'id': 'A', 'ja': '氏名', 'es': 'Nombre'},
+    });
+    final first = DraftState(live.get('/'))
+        .edit(live, '/labels/ja', '名前', source, collections: {'/labels'});
+    live.set('/', first.data);
+    final second = first.state.edit(live, '/labels/es', 'nuevo', source);
+    live.set('/', second.data);
+    final plan = second.state.server(live, {
+      'path': '/labels/id',
+      'value': 'B',
+    });
+    expect(plan.data['labels'], {'id': 'B', 'ja': '名前', 'es': 'Nombre'});
+  });
+
   test(
     'rolling back an edited collection also releases its dependent inputs',
     () {
@@ -228,6 +244,7 @@ void main() {
               row: row,
             ),
         ],
+        maps: const {},
         dependencies: requires == null ? {} : {requires: requires},
         incomplete: false,
         size: 1,

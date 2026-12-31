@@ -400,7 +400,7 @@ class HubSession extends ChangeNotifier {
               create ? null : existing,
               components: body['components'],
               data: root,
-              invalidated: update?.invalidated ?? const {},
+              invalidated: update?.invalidated ?? const DraftInvalidation(),
             );
           } on ExpansionExceeded {
             if (scope == null) rethrow;
@@ -440,7 +440,7 @@ class HubSession extends ChangeNotifier {
       if (key == 'updateDataModel' || key == 'updateComponents') {
         advanceDraftVersion(
           renderer.model.getSurface(renderId)!.dataModel,
-          invalidated: update?.invalidated ?? const {},
+          invalidated: update?.invalidated ?? const DraftInvalidation(),
         );
       }
       // Snapshot replay sends create, definitions, and the root model as
@@ -478,7 +478,7 @@ class HubSession extends ChangeNotifier {
       if (scope != null && key != 'deleteSurface') {
         if (overLimit(id)) {
           final surface = renderer.model.getSurface(renderId)!;
-          final invalidated = update?.invalidated ?? const <String>{};
+          final invalidated = update?.invalidated ?? const DraftInvalidation();
           try {
             _drafts.planExpansion(id, surface, invalidated: invalidated)(
               surface,
