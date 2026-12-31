@@ -1,4 +1,8 @@
 {
+  "mapWithName": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
+        {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+      ]}]},
   "loadingText": {"key":"root","component":"Text","props":{"text":"Loading"}},
   "firstRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
   "secondRowName": {"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/1/name"}}},
