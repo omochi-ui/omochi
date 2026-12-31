@@ -37,6 +37,31 @@ def row_id(row: Any, mapped: bool = False) -> Any:
     )
 
 
+def ambiguous_rows(
+    parent: str, before: Any, after: Any, collections: set[str]
+) -> set[str]:
+    if (
+        not isinstance(before, (list, tuple))
+        or not isinstance(after, (list, tuple))
+        or len(after) < 2
+    ):
+        return set()
+    groups: dict[Any, list[int]] = {}
+    for i, row in enumerate(after):
+        if isinstance(row, dict):
+            groups.setdefault(_key(row), []).append(i)
+    result = set()
+    for key, indices in groups.items():
+        if len(indices) < 2:
+            continue
+        paths = {f"{parent}/{i}" for i in indices}
+        if row_id(after[indices[0]]) is not ... and not paths.intersection(collections):
+            continue
+        if any(i >= len(before) or _key(before[i]) != key for i in indices):
+            result.update(paths)
+    return result
+
+
 def _conflicts(protection: _InputProtection, path: str, other: str, value: Any) -> bool:
     """Equal siblings need a draft at risk and at least one side without a record ID."""
     maps = protection.collections

@@ -1,4 +1,9 @@
-import { isArrayIndex, validateReplayDepth } from '@omochi-ui/core/browser';
+import {
+  ambiguousRows,
+  replacedRowValue,
+  isArrayIndex,
+  validateReplayDepth,
+} from '@omochi-ui/core/browser';
 import { MERGE_OBJECTS_CAPABILITY } from './expression.js';
 import {
   assertDeclarationSurfaceId,
@@ -1022,20 +1027,35 @@ function retainTemplates(
     '/$local',
     ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
   ]);
+  const ambiguous = new Set<string>();
+  for (const parent of collections)
+    for (const row of ambiguousRows(
+      parent,
+      lookup(before, parent),
+      lookup(after, parent),
+      collections,
+    ))
+      ambiguous.add(row);
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
     chain.every(([, base]) => {
       if (!base) return true;
       const next = lookup(after, base);
       const prior = lookup(before, base);
-      if (vacated(prior, next)) {
+      if (prior !== undefined && replacedRowValue(prior, next)) {
         for (const key of prefixes(base)) removed.add(key);
         return false;
       }
       for (const key of prefixes(base)) {
+        const old = lookup(before, key);
+        const current = lookup(after, key);
         if (
-          !collections.has(key) &&
-          !equal(rowId(lookup(before, key)), rowId(lookup(after, key)))
+          ambiguous.has(key) ||
+          (old !== undefined && Array.isArray(old) !== Array.isArray(current))
         ) {
+          for (const path of prefixes(key)) removed.add(path);
+          return false;
+        }
+        if (!collections.has(key) && !equal(rowId(old), rowId(current))) {
           for (const path of prefixes(key + '/id')) removed.add(path);
           return false;
         }
@@ -1139,15 +1159,18 @@ function releaseStage(
   if (!object(before) || !object(after) || requiresReplacement(before, after))
     return after;
   const stage = { ...before };
+  let selected = false;
   // A newly supplied ID can release a registration just like a deletion.
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const child = path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
     if (!removed.has(child)) continue;
+    selected = true;
     if (!Object.hasOwn(after, key)) delete stage[key];
     else if (!Object.hasOwn(before, key)) stage[key] = after[key]!;
     else stage[key] = releaseStage(before[key]!, after[key]!, removed, child);
   }
-  return stage;
+  // A collision can retire the entire row without a particular ID leaf.
+  return selected ? stage : after;
 }
 
 function planChanges(

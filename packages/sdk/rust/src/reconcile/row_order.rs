@@ -2,6 +2,7 @@
 pub(super) const AMBIGUOUS_ROWS: &str = "ambiguous intermediate array rows";
 
 use super::{Change, InputProtection, row_id};
+use crate::data_path::normalize_json_numbers as normalize;
 use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -51,23 +52,6 @@ impl NestedArray {
             );
             group.conflicts(anonymous, kept)
         })
-    }
-}
-
-// Match the SDK's JSON equality for integer and floating representations.
-fn normalize(value: &mut Value) {
-    match value {
-        Value::Number(n) if n.is_f64() => {
-            let f = n.as_f64().unwrap();
-            if f.fract() == 0.0 {
-                if let Some(integer) = serde_json::Number::from_i128(f as i128) {
-                    *n = integer;
-                }
-            }
-        }
-        Value::Object(map) => map.values_mut().for_each(normalize),
-        Value::Array(array) => array.iter_mut().for_each(normalize),
-        _ => {}
     }
 }
 

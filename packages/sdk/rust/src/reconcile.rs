@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
+use crate::data_path::{json_equal, optional_equal};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -89,17 +90,43 @@ impl InputHistory {
                 .iter()
                 .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
         );
+        let ambiguous: BTreeSet<_> = collections
+            .iter()
+            .flat_map(|parent| {
+                crate::data_path::ambiguous_rows(
+                    parent,
+                    before.pointer(parent),
+                    after.pointer(parent),
+                    |path| collections.contains(path),
+                )
+            })
+            .collect();
         self.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
                 if base.is_empty() {
                     return true;
                 }
-                if vacated(before.pointer(base), after.pointer(base)) {
+                let (prior, next) = (before.pointer(base), after.pointer(base));
+                let scalar = |v: &Value| !v.is_object() && !v.is_array();
+                if prior.is_some()
+                    && (next.is_none()
+                        || ((prior.is_some_and(scalar) || next.is_some_and(scalar))
+                            && !optional_equal(prior, next)))
+                {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
                 for key in prefixes(base) {
-                    if !same_identity(&collections, key, before.pointer(key), after.pointer(key)) {
+                    let (old, new) = (before.pointer(key), after.pointer(key));
+                    if ambiguous.contains(key)
+                        || old.is_some_and(|value| {
+                            value.is_array() != new.is_some_and(Value::is_array)
+                        })
+                    {
+                        removed.extend(prefixes(key).map(str::to_owned));
+                        return false;
+                    }
+                    if !same_identity(&collections, key, old, new) {
                         removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
                         return false;
                     }
@@ -519,38 +546,6 @@ impl Reconciler {
 struct Change {
     path: String,
     value: Option<Value>,
-}
-
-// Compare an integer and float without rounding a large integer through f64.
-fn json_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) if x.is_f64() != y.is_f64() => {
-            let (f, n) = if x.is_f64() { (x, y) } else { (y, x) };
-            let f = f.as_f64().unwrap();
-            f.fract() == 0.0
-                && f as i128
-                    == n.as_i64()
-                        .map(i128::from)
-                        .unwrap_or_else(|| i128::from(n.as_u64().unwrap()))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| json_equal(v, w)))
-        }
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| json_equal(v, w))
-        }
-        _ => a == b,
-    }
-}
-
-fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => json_equal(x, y),
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 fn resolve(base: &str, path: &str) -> String {
@@ -1627,6 +1622,7 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
         ),
         (Value::Object(left), Value::Object(right)) if !requires_replacement(left, right) => {
             let mut stage = left.clone();
+            let mut selected = false;
             // A newly supplied ID can release a registration just like a deletion.
             for key in left
                 .keys()
@@ -1636,6 +1632,7 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
                 if !removed.contains(&child) {
                     continue;
                 }
+                selected = true;
                 if let Some(next) = right.get(key) {
                     stage.insert(
                         key.clone(),
@@ -1645,7 +1642,12 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
                     stage.remove(key);
                 }
             }
-            Value::Object(stage)
+            // A collision can retire the entire row without a particular ID leaf.
+            if selected {
+                Value::Object(stage)
+            } else {
+                after.clone()
+            }
         }
         _ => after.clone(),
     }
