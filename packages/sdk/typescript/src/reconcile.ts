@@ -625,7 +625,7 @@ function ownerMatcher(
     return true;
   }
 
-  return { sameOwners, sparsePositions };
+  return { sameOwners, sparsePositions, unambiguous };
 }
 
 function indexMaps(inputs: InputHistory) {
@@ -754,21 +754,20 @@ function protectInputs(
   const retiring = new Set([...maps.values()].map(collectionOf));
   for (const chain of inputs.mapBindings) collections.add(collectionOf(chain));
   // Local writes follow server data, so they only affect the next screen.
-  if (resets.size)
+  if (resets.size) {
+    const initialData = (locals: Declaration['locals']): JsonObject => ({
+      $local: Object.fromEntries(
+        Object.entries(locals).map(([key, local]) => [key, local.initial]),
+      ),
+    });
     inputs.mapBindings = inputs.mapBindings.filter((chain) =>
       chain.every(
         ([, base]) =>
-          !submitsPath(resets, base) ||
-          (localValue(locals, base) !== undefined &&
-            prefixes(base).every((path) =>
-              visible.has(path) ||
-              equal(
-                rowId(localValue(previous.locals, path)),
-                rowId(localValue(locals, path)),
-              ),
-            )),
+          !submitsPath(resets, base) || localValue(locals, base) !== undefined,
       ),
     );
+    retainTemplates(inputs, initialData(previous.locals), initialData(locals));
+  }
   indexMaps(inputs);
   for (const key of inputs.collections) collections.add(key);
   for (const key of collections) retiring.delete(key);
@@ -1236,6 +1235,16 @@ function planChanges(
     ...protection,
     collections: new Set([...collections, ...retiring]),
   };
+  // Publish releases before changes that are interpreted under new map roles.
+  const released = releaseStage(before, after, removed);
+  try {
+    return [
+      ...dataDiff(before, released, active, modern),
+      ...dataDiff(released, after, protection, modern),
+    ];
+  } catch (error) {
+    if (!(error instanceof DeclarationError)) throw error;
+  }
   try {
     return dataDiff(before, after, active, modern);
   } catch (error) {
@@ -1244,21 +1253,6 @@ function planChanges(
       error.message !== AMBIGUOUS_ROWS
     )
       throw error;
-    // First try the releases alone. A collision under the old map roles
-    // may disappear as soon as the registrations expire.
-    const released = releaseStage(before, after, removed);
-    try {
-      return [
-        ...dataDiff(before, released, active, modern),
-        ...dataDiff(released, after, protection, modern),
-      ];
-    } catch (releaseError) {
-      if (
-        !(releaseError instanceof DeclarationError) ||
-        releaseError.message !== AMBIGUOUS_ROWS
-      )
-        throw releaseError;
-    }
     // Find a safe prefix ending at the last release. Verify both
     // halves under the collection roles in effect for each.
     const prerequisites = new Set(removed);
@@ -1522,7 +1516,13 @@ export class Reconciler {
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
         retainTemplates(inputs, surface.data, data);
+        const { sameOwners, sparsePositions, unambiguous } = ownerMatcher(
+          inputs,
+          surface.data,
+          data,
+        );
         const unchanged = (path: string, maps?: number[]) =>
+          unambiguous(path) &&
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
         for (const row of inputs.rows)
@@ -1530,11 +1530,6 @@ export class Reconciler {
         for (const path of inputs.paths)
           if (inputs.owners.has(path) || !unchanged(path))
             inputs.paths.delete(path);
-        const { sameOwners, sparsePositions } = ownerMatcher(
-          inputs,
-          surface.data,
-          data,
-        );
         // An endpoint stands for the entire prefix of new positions.
         // Project each shared binding only once, at its furthest endpoint.
         const selected = new Map<

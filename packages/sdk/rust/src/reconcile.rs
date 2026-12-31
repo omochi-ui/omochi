@@ -475,8 +475,10 @@ impl Reconciler {
                 let inputs = &mut surface.inputs;
                 inputs.retain_templates(&surface.data, &data);
                 let collections = &inputs.collections;
+                let unambiguous = collision_matcher(&surface.data, &data);
                 let same = |path: &str, maps: &[usize]| {
-                    same_record_with_maps(collections, path, &surface.data, &data, maps)
+                    unambiguous(collections, path)
+                        && same_record_with_maps(collections, path, &surface.data, &data, maps)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
                 inputs
@@ -707,6 +709,32 @@ fn sparse_positions<'a>(
     (end >= start).then_some((parent, start, end, len))
 }
 
+fn collision_matcher<'a>(
+    before: &'a Value,
+    after: &'a Value,
+) -> impl Fn(&BTreeSet<String>, &str) -> bool + 'a {
+    let collisions = std::cell::RefCell::new(BTreeMap::new());
+    move |collections, row| {
+        let mut collisions = collisions.borrow_mut();
+        prefixes(row).all(|path| {
+            let Some((parent, _)) = array_row(path) else {
+                return true;
+            };
+            !collisions
+                .entry(parent.to_owned())
+                .or_insert_with(|| {
+                    crate::data_path::ambiguous_rows(
+                        parent,
+                        before.pointer(parent),
+                        after.pointer(parent),
+                        |path| collections.contains(path),
+                    )
+                })
+                .contains(path)
+        })
+    }
+}
+
 // One projection shares the sorted prefix of surviving positions across
 // endpoints of the same collection and map layout.
 fn owner_matcher<'a>(
@@ -714,34 +742,15 @@ fn owner_matcher<'a>(
     after: &'a Value,
 ) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
-    let collisions = std::cell::RefCell::new(BTreeMap::new());
+    let unambiguous = collision_matcher(before, after);
     move |collections, chain, depths, mut confirmed| {
-        let unambiguous = |row: &str| {
-            let mut collisions = collisions.borrow_mut();
-            prefixes(row).all(|path| {
-                let Some((parent, _)) = array_row(path) else {
-                    return true;
-                };
-                !collisions
-                    .entry(parent.to_owned())
-                    .or_insert_with(|| {
-                        crate::data_path::ambiguous_rows(
-                            parent,
-                            before.pointer(parent),
-                            after.pointer(parent),
-                            |path| collections.contains(path),
-                        )
-                    })
-                    .contains(path)
-            })
-        };
         // A changed scalar replaces an owner, but not a field of the same row.
         // Pre-existing gaps can still contain local edits.
         let same_owner = |row: &str, maps: &[usize]| {
             let prior = before.pointer(row);
             (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
                 && same_record_with_maps(collections, row, before, after, maps)
-                && unambiguous(row)
+                && unambiguous(collections, row)
         };
         if confirmed.is_none()
             && chain
@@ -902,20 +911,18 @@ fn protect_inputs(
     };
     // Local writes follow server data and only affect the next screen.
     if !resets.is_empty() {
+        let initial_data = |locals: &BTreeMap<String, LocalDeclaration>| {
+            serde_json::json!({
+                "$local": locals.iter().map(|(key, local)|
+                    (key.clone(), local.initial.clone())).collect::<JsonObject>()
+            })
+        };
         inputs.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
-                !submits_path(resets, base)
-                    || (local_value(locals, base).is_some()
-                        && prefixes(base).all(|path| {
-                            same_identity(
-                                &visible,
-                                path,
-                                local_value(&previous.locals, path),
-                                local_value(locals, path),
-                            )
-                        }))
+                !submits_path(resets, base) || local_value(locals, base).is_some()
             })
         });
+        inputs.retain_templates(&initial_data(&previous.locals), &initial_data(locals));
     }
     inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);
@@ -1718,11 +1725,8 @@ fn plan_changes(
     protection
         .collections
         .extend(protection.retiring.iter().cloned());
-    let result = data_diff(Some(before), after, "", protection, modern);
-    if !protection.retiring.is_empty()
-        && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
-    {
-        // Try the releases alone. Old map roles may be the only cause of a collision.
+    if !protection.retiring.is_empty() {
+        // Publish releases before changes interpreted under the new map roles.
         let released = release_stage(before, after, &protection.removed, "");
         let attempt = (|| {
             let mut changes = data_diff(Some(before), &released, "", protection, modern)?;
@@ -1732,13 +1736,17 @@ fn plan_changes(
             changes.extend(data_diff(Some(&released), after, "", protection, modern)?);
             Ok(changes)
         })();
-        match &attempt {
-            Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS => {}
-            _ => return attempt,
+        if attempt.is_ok() {
+            return attempt;
         }
         protection
             .collections
             .extend(protection.retiring.iter().cloned());
+    }
+    let result = data_diff(Some(before), after, "", protection, modern);
+    if !protection.retiring.is_empty()
+        && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
+    {
         // Find a safe prefix ending at the last release. Verify both
         // halves under the collection roles in effect for each.
         protection.prerequisites = Some(protection.removed.clone());

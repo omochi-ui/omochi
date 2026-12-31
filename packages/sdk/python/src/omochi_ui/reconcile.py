@@ -571,7 +571,9 @@ def _sparse_positions(
 
 def _owner_matcher(
     inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
-) -> Callable[[_Chain, _Depths, set[_Chain] | None], bool]:
+) -> tuple[
+    Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
+]:
     # Each render or sync has its own projection. Endpoints in the same
     # collection share a sorted prefix of surviving sparse positions.
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
@@ -656,7 +658,7 @@ def _owner_matcher(
             confirmed.update(prefixes)
         return True
 
-    return same_owners
+    return same_owners, unambiguous
 
 
 def _protect_inputs(
@@ -723,20 +725,14 @@ def _protect_inputs(
             for chain in inputs.map_bindings
             if all(
                 not _submits_path(resets, base)
-                or (
-                    _local_value(locals_, base) is not ...
-                    and all(
-                        path in visible
-                        or _json_equal(
-                            row_id(_local_value(previous.locals, path)),
-                            row_id(_local_value(locals_, path)),
-                        )
-                        for path in _prefixes(base)
-                    )
-                )
+                or _local_value(locals_, base) is not ...
                 for _, base, _ in chain
             )
         }
+        inputs.retain_templates(
+            {"$local": {key: local["initial"] for key, local in previous.locals.items()}},
+            {"$local": {key: local["initial"] for key, local in locals_.items()}},
+        )
     # Capture only this screen's roles, after visiting all sibling templates.
     for binding, occurrences in inputs.owners.items():
         inputs.owners[binding] = {
@@ -843,7 +839,7 @@ def _protect_inputs(
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
 
-    same_owners = _owner_matcher(inputs, previous.data, data)
+    same_owners, _ = _owner_matcher(inputs, previous.data, data)
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -1102,17 +1098,16 @@ def _plan_changes(
         protection.inputs,
         protection.collections | protection.retiring,
     )
-    try:
-        return _data_diff(before, after, active, modern)
-    except DeclarationError as error:
-        if str(error) != AMBIGUOUS_ROWS:
-            raise
-    # Try the releases alone. Old map roles may be the only cause of a collision.
+    # Publish releases before changes interpreted under the new map roles.
     released = _release_stage(before, after, protection.removed)
     try:
         return _data_diff(before, released, active, modern) + _data_diff(
             released, after, protection, modern
         )
+    except DeclarationError:
+        pass
+    try:
+        return _data_diff(before, after, active, modern)
     except DeclarationError as error:
         if str(error) != AMBIGUOUS_ROWS:
             raise
@@ -1340,13 +1335,16 @@ class Reconciler:
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
 
+                same_owners, unambiguous = _owner_matcher(history, surface.data, data)
+
                 def unchanged(path: str, maps: tuple[int, ...] | None = None) -> bool:
-                    return history.same_record(
-                        path, surface.data, data, maps
-                    ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                    return (
+                        unambiguous(path)
+                        and history.same_record(path, surface.data, data, maps)
+                        and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                    )
 
                 history.rows = {p for p in history.rows if unchanged(p)}
-                same_owners = _owner_matcher(history, surface.data, data)
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
                 selected: dict[
