@@ -262,6 +262,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
+  capacityBlocked?: boolean;
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -464,7 +465,8 @@ function remember(
     maps,
     localIds,
     editors,
-  }: Ownership & { editors: Map<string, Editor> },
+    capacityBlocked,
+  }: Omit<Draft, 'bytes' | 'value'>,
 ) {
   const original = inherited(edits, base, path);
   if (equal(original, value)) {
@@ -507,7 +509,15 @@ function remember(
   const stored = retain(value, original);
   if (!edits.has(path) && edits.size >= fieldLimit)
     throw new SessionFault('CapacityExceeded');
-  const draft = { value: stored, bytes, owners, maps, localIds, editors };
+  const draft = {
+    value: stored,
+    bytes,
+    owners,
+    maps,
+    localIds,
+    editors,
+    capacityBlocked,
+  };
   checkDraftBudget(edits, [path, draft]);
   edits.set(path, draft);
 }
@@ -550,7 +560,11 @@ function invalidatedBranches(
   }
   // Whole-array replacement and leaf updates have the same ambiguity.
   for (const collection of collections)
-    for (let parent = collection; covers(path, parent); parent = parentPath(parent)) {
+    for (
+      let parent = collection;
+      covers(path, parent);
+      parent = parentPath(parent)
+    ) {
       arrays.add(parent);
       if (parent === path) break;
     }
@@ -698,6 +712,7 @@ class SurfaceDrafts {
           (this.draftBytes ?? checkDraftBudget(this.edits)) +
           bytes * targets.length;
         if (total > draftLimit) {
+          for (const draft of targets) draft.capacityBlocked = true;
           const fault = new SessionFault('CapacityExceeded');
           void context.surface?.dispatchError({
             code: 'CAPACITY_EXCEEDED',
@@ -977,6 +992,8 @@ class SurfaceDrafts {
       if (this.writing || version !== this.version) return false;
       for (const field of this.fields)
         if (field.incomplete && uses(field.path)) return false;
+      for (const [path, draft] of this.edits)
+        if (draft.capacityBlocked && uses(path)) return false;
       return true;
     };
     // Confirmation can remove some or all editors. A server echo can
@@ -1241,12 +1258,13 @@ class SurfaceDrafts {
             collections,
           )
         : new Set<string>();
-    const replacedByChildWrite = (row: string) => {
-      if (row === update || !covers(row, update)) return false;
-      const next = lookup(after, row);
-      return replacedRowValue(old.get(row), next) &&
-        replacedRowValue(this.model.get(row), next);
-    };
+    const replacedConfirmedRow = (row: string) =>
+      row !== update &&
+      covers(row, update) &&
+      replacedRowValue(old.get(row), lookup(after, row));
+    const replacedByChildWrite = (row: string) =>
+      replacedConfirmedRow(row) &&
+      replacedRowValue(this.model.get(row), lookup(after, row));
     for (const ownership of [...this.edits.values(), ...this.fields])
       for (const { row } of ownership.owners)
         if (replacedByChildWrite(row)) invalidated.add(row);
@@ -1258,7 +1276,8 @@ class SurfaceDrafts {
     // first edit. Check their IDs before apply mutates the live model.
     function replacedOwner({ row }: DraftOwner) {
       for (let record = row; ; record = parentPath(record)) {
-        if (invalidated.has(record) || replacedByChildWrite(record)) return true;
+        if (invalidated.has(record) || replacedByChildWrite(record))
+          return true;
         if (covers(update, record)) {
           const previous = old.get<unknown>(record);
           const next = lookup(after, record);
@@ -1301,6 +1320,12 @@ class SurfaceDrafts {
       return (
         invalidates(path, target) ||
         lostRow(edit.owners, target) ||
+        edit.owners.some(
+          ({ row }) =>
+            old.get(row) === null &&
+            !covers(row, path) &&
+            replacedConfirmedRow(row),
+        ) ||
         edit.localIds.has(update)
       );
     };

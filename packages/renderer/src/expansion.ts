@@ -114,7 +114,11 @@ export function validateExpansion<T extends ComponentApi>(
   candidate: () => DataModel = () => surface.dataModel,
   finalOrder?: Set<string>,
   onTemplate?: (binding: string) => void,
-  onTemplateInstance?: (id: string, owners: readonly DraftOwner[], path: string) => void,
+  onTemplateInstance?: (
+    id: string,
+    owners: readonly DraftOwner[],
+    path: string,
+  ) => void,
 ): number {
   const legacy = surface.protocolVersion === 'v0.9';
   const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
