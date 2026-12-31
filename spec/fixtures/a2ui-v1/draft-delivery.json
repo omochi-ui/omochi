@@ -1,5 +1,6 @@
 {
   "transitions": [
+    {"source":"edit a sibling column","loading":1,"before":{"rows":[{"n":1,"name":"same"},{"n":2,"name":"same"}]},"unsafe":{"rows":[{"n":2,"name":"same"},{"n":2,"name":"same"}]},"unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},"error":"ambiguous intermediate array rows","retry":{"rows":[{"n":3,"name":"same"},{"n":2,"name":"same"}]},"patches":[["/rows/0/n",3]]},
     {
       "source": "coalescedMapRelease",
       "loading": 1,

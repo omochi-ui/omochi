@@ -113,7 +113,11 @@ export function validateExpansion<T extends ComponentApi>(
   candidate: () => DataModel = () => surface.dataModel,
   finalOrder?: Set<string>,
   onTemplate?: (binding: string) => void,
-  onTemplateInstance?: (id: string, owners: readonly DraftOwner[]) => void,
+  onTemplateInstance?: (
+    id: string,
+    owners: readonly DraftOwner[],
+    path: string,
+  ) => void,
 ): number {
   const changes = new Map<string, Definition>();
   const ancestors = new Set<string>();
@@ -148,7 +152,7 @@ export function validateExpansion<T extends ComponentApi>(
           new DataContext(model, path).resolvePath(value.path),
         );
         onTemplate?.(base);
-        onTemplateInstance?.(id, owners);
+        onTemplateInstance?.(id, owners, base);
         const rows = model.get<unknown>(base || '/');
         for (const row of templateRows(base, rows))
           visit(

@@ -399,8 +399,14 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
                 )).expect("valid URI pattern")
             });
             only(&["url"])
-                && (basic_expression(&args["url"], "string")
-                    || args["url"].as_str().is_some_and(|url| URI.is_match(url)))
+                && (args["url"].as_str().is_some_and(|url| URI.is_match(url))
+                    || (basic_expression(&args["url"], "string")
+                        && args["url"]["@call"].as_str().is_none_or(|name| {
+                            string_call(name)
+                                || (!non_condition_scalar(name)
+                                    && !validation_call(name)
+                                    && !matches!(name, "and" | "or" | "not" | "omochiMergeObjects"))
+                        })))
         }
         "omochiMergeObjects" => {
             only(&["objects"])
@@ -1493,15 +1499,15 @@ fn validate_scoped_calls(
                     ) {
                         return Err("invalid action function arguments");
                     }
-                    pending.push(function_call);
+                    pending.push((function_call, true));
                 }
-                pending.push(&value["event"]["userMessage"]);
+                pending.push((&value["event"]["userMessage"], true));
                 if let Some(event) = value.get("event") {
                     // Context keys are data. A missing message binding is
                     // optional, but a call must succeed on the same click.
                     let context = event.get("context").and_then(Value::as_object);
                     let entries = context.into_iter().flat_map(Map::values);
-                    pending.extend(entries.clone());
+                    pending.extend(entries.clone().map(|entry| (entry, true)));
                     let values: Vec<_> = entries
                         .chain(
                             event
@@ -1519,14 +1525,25 @@ fn validate_scoped_calls(
                     }
                 }
             }
-            _ => pending.push(value),
+            _ => pending.push((value, false)),
         }
     }
-    while let Some(value) = pending.pop() {
+    while let Some((value, mut within_call)) = pending.pop() {
         match value {
             Value::Object(o) => {
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
+                }
+                if !within_call && value["@call"].is_string() {
+                    if invalid_merge(
+                        &serde_json::json!({"objects":[{"expression":value}]}),
+                        false,
+                        scope,
+                        None,
+                    ) {
+                        return Err("invalid function arguments");
+                    }
+                    within_call = true;
                 }
                 if value["@call"] == "omochiMergeObjects"
                     && invalid_merge(&value["args"], false, scope, None)
@@ -1536,9 +1553,9 @@ fn validate_scoped_calls(
                 if value["@call"].as_str().and_then(boolean_argument).is_some() && invalid(value) {
                     return Err("invalid check condition");
                 }
-                pending.extend(o.values());
+                pending.extend(o.values().map(|item| (item, within_call)));
             }
-            Value::Array(items) => pending.extend(items),
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, within_call))),
             _ => (),
         }
     }

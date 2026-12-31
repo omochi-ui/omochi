@@ -574,7 +574,8 @@ def _sparse_positions(
 
 
 def _owner_matcher(
-    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
+    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any],
+    *, synchronized: bool = False,
 ) -> tuple[
     Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
 ]:
@@ -603,7 +604,7 @@ def _owner_matcher(
         return (
             (old in (..., None) or not _replaced_row_value(old, _lookup(after, row)))
             and inputs.same_record(row, before, after, maps)
-            and unambiguous(row)
+            and (not synchronized or unambiguous(row))
         )
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
@@ -1009,6 +1010,44 @@ def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
     )
 
 
+def _needs_owner_replay(
+    registered: set[tuple[_MapBinding, ...]],
+    changes: list[tuple[str, bool, Any]],
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> bool:
+    if not changes:
+        return False
+    owners = {
+        path for chain in registered for _, base, _ in chain if base
+        for path in _prefixes(base)
+    }
+    maps = {chain[-1][2] for chain in registered}
+    ambiguous = set()
+    # A field change on an identified row cannot make two positional rows
+    # indistinguishable unless one sibling is anonymous or used as a map.
+    for path in owners:
+        for model in (before, after):
+            rows = _lookup(model, path)
+            if isinstance(rows, (list, tuple)) and len(rows) > 1 and any(
+                isinstance(row, dict)
+                and (row_id(row) is ... or f"{path}/{index}" in maps)
+                for index, row in enumerate(rows)
+            ):
+                ambiguous.add(path)
+    return any(
+        path in owners
+        or path.endswith("/id") and path[:-3] in owners
+        or any(
+            parent in ambiguous
+            or parent in owners
+            and _replaced_row_value(_lookup(before, parent), _lookup(after, parent))
+            for parent in _ancestors(path)
+        )
+        for path, _, _ in changes
+    )
+
+
 def _finish_inputs(
     inputs: _InputHistory, changes: list[tuple[str, bool, Any]], before: dict[str, Any]
 ) -> None:
@@ -1022,6 +1061,7 @@ def _finish_inputs(
                 writes.add(parent)
     count = size = 0
     _retire_writes(inputs, writes)
+    inputs.index_maps()
     for sources in inputs.map_bindings:
         count += 3 * len(sources)
         size += sum(len(part.encode()) for binding in sources for part in binding)
@@ -1269,10 +1309,13 @@ class Reconciler:
             protection = _protect_inputs(
                 previous, components, scopes, data, resets, locals_
             )
-            protected = protection.parents
             changes = _plan_changes(previous.data, data, protection)
-            if protection.inputs.map_bindings and any(
-                base for chain in protection.registered for _, base, _ in chain
+            for path, has_value, value in changes:
+                if path in protection.parents:
+                    raise DeclarationError("replacement would reset an input")
+                messages.append(wire.data(path, has_value, value))
+            if protection.inputs.map_bindings and _needs_owner_replay(
+                protection.registered, changes, previous.data, data
             ):
                 # Collisions use the map roles active before each wire patch.
                 replay = _InputHistory(map_bindings=protection.registered)
@@ -1285,10 +1328,6 @@ class Reconciler:
                     applied = candidate
                 protection.inputs.map_bindings.intersection_update(replay.map_bindings)
             _finish_inputs(protection.inputs, changes, previous.data)
-            for path, has_value, value in changes:
-                if path in protected:
-                    raise DeclarationError("replacement would reset an input")
-                messages.append(wire.data(path, has_value, value))
             messages.extend(local_updates)
 
         self._surfaces[surface_id] = SurfaceSnapshot(
@@ -1334,7 +1373,9 @@ class Reconciler:
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
 
-                same_owners, unambiguous = _owner_matcher(history, surface.data, data)
+                same_owners, unambiguous = _owner_matcher(
+                    history, surface.data, data, synchronized=True
+                )
 
                 def unchanged(path: str, maps: tuple[int, ...] | None = None) -> bool:
                     return (

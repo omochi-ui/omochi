@@ -57,6 +57,13 @@ def _is_call(value: dict[str, Any]) -> bool:
     )
 
 
+_STRICT_EXPRESSION_SITES = {
+    "binding", "nullable-binding", "binding-value",
+    "call", "nullable-call", "call-value",
+    "expression-object", "nullable-expression-object", "expression-value",
+}
+
+
 def expression(
     value: Any, scope: IndexScope | None = None, on_press: bool = False
 ) -> Any:
@@ -1128,25 +1135,23 @@ def properties(
         extra = path + ".~3"
         return extra if extra in custom and exact not in custom else exact
 
-    def binding(path: str, value: Any) -> Any:
-        if value is None and custom.get(path) == "nullable-binding":
-            return None
-        if (
-            not isinstance(value, dict)
-            or value.keys() != {"path"}
-            or not isinstance(value["path"], str)
-        ):
-            raise DeclarationError("invalid data binding")
-        return {"@path": value["path"]}
-
     binding_sites = {
-        path for path, kind in custom.items() if kind in ("binding", "nullable-binding")
+        path for path, kind in custom.items() if kind in _STRICT_EXPRESSION_SITES
     }
 
     def check_bindings(path: str, value: Any) -> None:
-        if path in binding_sites:
-            binding(path, value)
-        elif any(site.startswith(path + ".") for site in binding_sites):
+        kind = custom.get(path, "")
+        if kind in _STRICT_EXPRESSION_SITES:
+            if not isinstance(value, dict):
+                if not kind.endswith("-value") and not (
+                    value is None and kind.startswith("nullable-")
+                ):
+                    raise DeclarationError("invalid expression value")
+            else:
+                binding = value.keys() == {"path"} and isinstance(value["path"], str)
+                if ("call" in kind if binding else "binding" in kind or not _is_call(value)):
+                    raise DeclarationError("invalid binding or function call")
+        if any(site.startswith(path + ".") for site in binding_sites):
             if isinstance(value, list):
                 for item in value:
                     check_bindings(path + ".*", item)
@@ -1156,13 +1161,6 @@ def properties(
 
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
-        if kind in ("binding", "nullable-binding"):
-            if capabilities_only:
-                return value
-            result = binding(path, value)
-            if path == "value" and result is not None:
-                scope.binding = result["@path"]
-            return result
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
             if not capabilities_only:
@@ -1179,7 +1177,7 @@ def properties(
             return result
         site = component + "." + path
         if (
-            kind == "expression"
+            kind == "expression" or kind in _STRICT_EXPRESSION_SITES
             or (path in _COMMON and path.partition(".")[0] not in custom)
             or (catalog == BASIC_V1 and site in _DYNAMIC)
         ):
@@ -1285,6 +1283,7 @@ def properties(
             encode(segment(name), value)
         return props
 
+    providers = scope.providers
     result = {}
     for name, value in props.items():
         if name == "@catalogId" and value != catalog:
@@ -1308,6 +1307,24 @@ def properties(
                 else name
             )
         ] = encode(segment(name), value)
+    action = props.get("action")
+    if (
+        providers != scope.providers and catalog == BASIC_V1 and component == "Button"
+        and isinstance(action, dict) and isinstance(action.get("event"), dict)
+    ):
+        event = encode_input(action["event"])
+        projection = IndexScope(project_hints=_extension)
+        context = event.get("context", {})
+        values = [
+            expression(item, projection) for item in context.values()
+        ] if isinstance(context, dict) else []
+        message = event.get("userMessage")
+        if isinstance(message, dict) and _is_call(message):
+            values.append(expression(message, projection))
+        scope.hinted_checks.append({
+            "@call": "omochiMergeObjects",
+            "args": {"objects": [{"valid": True, "values": values}]},
+        })
     return result
 
 

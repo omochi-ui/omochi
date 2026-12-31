@@ -74,6 +74,25 @@ pub struct Gateway {
 pub struct Subscription {
     pub snapshot: Vec<Value>,
     pub events: omochi_protocol::fanout::Receiver,
+    gateway: Gateway,
+    service: String,
+    generation: u64,
+    watermark: u64,
+}
+impl Subscription {
+    /// Submit an action from the captured snapshot. To act on a surface
+    /// created after that snapshot, open a new subscription before sending.
+    pub async fn action(&self, message: Value) -> Result<()> {
+        self.gateway
+            .action_from(
+                &self.service,
+                self.generation,
+                message,
+                CommandOrigin::Local,
+                self.watermark,
+            )
+            .await
+    }
 }
 impl Default for Gateway {
     fn default() -> Self {
@@ -114,24 +133,21 @@ impl Gateway {
             .context("service disconnected or replaced")
     }
     pub async fn subscribe(&self, id: &str, generation: u64) -> Result<Subscription> {
-        Ok(self.subscribe_with_generation(id, generation).await?.0)
-    }
-    async fn subscribe_with_generation(
-        &self,
-        id: &str,
-        generation: u64,
-    ) -> Result<(Subscription, u64)> {
         let service = self.running(id, generation).await?;
         let state = service.state.lock().await;
         // Capture the frozen replay, cursor and generation under one lock.
-        Ok((
-            Subscription {
-                snapshot: state.snapshot.messages(),
-                events: state.events.subscribe(),
-            },
-            state.snapshot.generation_watermark(),
-        ))
+        Ok(Subscription {
+            snapshot: state.snapshot.messages(),
+            events: state.events.subscribe(),
+            gateway: self.clone(),
+            service: id.to_owned(),
+            generation,
+            watermark: state.snapshot.generation_watermark(),
+        })
     }
+
+    /// Submit an action against the service's current state. Call
+    /// [`Subscription::action`] for actions from a subscription's snapshot.
     pub async fn action(&self, id: &str, generation: u64, message: Value) -> Result<()> {
         self.action_from(id, generation, message, CommandOrigin::Local, u64::MAX)
             .await
@@ -919,6 +935,7 @@ mod tests {
             .lock()
             .await
             .insert("app".into(), running.clone());
+        let direct = gateway.subscribe("app", 1).await.unwrap();
         let (stream, mut hub) = tokio::io::duplex(512);
         let (read, write) = tokio::io::split(stream);
         let first = gateway.clone();
@@ -951,6 +968,26 @@ mod tests {
                 state.events.send(Arc::new(message)).unwrap();
             }
         }
+        direct.action(click("main", "old direct")).await.unwrap();
+        direct
+            .action(click("sibling", "alive direct"))
+            .await
+            .unwrap();
+        let (Command::Action(message, _, Some(1)), _) = receiver.try_recv().unwrap().into_parts()
+        else {
+            panic!("only the snapshot's sibling should receive a direct action");
+        };
+        assert_eq!(message["action"]["name"], "alive direct");
+        let refreshed = gateway.subscribe("app", 1).await.unwrap();
+        refreshed
+            .action(click("main", "fresh direct"))
+            .await
+            .unwrap();
+        let (Command::Action(message, _, Some(3)), _) = receiver.try_recv().unwrap().into_parts()
+        else {
+            panic!("a fresh snapshot should be bound to the new surface");
+        };
+        assert_eq!(message["action"]["name"], "fresh direct");
         // Do not read the update until the sibling action proves that both
         // inbound frames were processed.
         write_frame(&mut hub, &click("main", "old")).await.unwrap();
@@ -1209,13 +1246,13 @@ mod tests {
                         assert_eq!(subscription.snapshot[0]["createSurface"]["surfaceId"], "main");
                         let second = gateway.subscribe("app", service.generation).await.unwrap();
                         assert_eq!(second.snapshot, subscription.snapshot);
-                        gateway.action("app", service.generation, json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"click"}})).await.unwrap();
+                        subscription.action(json!({"version":"1.0","action":{"sourceComponentId":"root","timestamp":"2026-12-17T01:00:00Z","context":{},"surfaceId":"main","name":"click"}})).await.unwrap();
                         let result = gateway.resource("app", service.generation, json!({"op":"stat","resource":"a".repeat(32)})).await.unwrap();
                         assert_eq!(result["size"], 3);
                         finish_tx.send(()).unwrap(); sdk.await.unwrap();
                         gateway.shutdown(); task.await.unwrap().unwrap();
                         assert!(gateway.list().await.is_empty());
-                        assert!(gateway.action("app", service.generation, json!({"version":"1.0","action":{"surfaceId":"main"}})).await.is_err());
+                        assert!(subscription.action(json!({"version":"1.0","action":{"surfaceId":"main"}})).await.is_err());
                         break
                     }
                 }

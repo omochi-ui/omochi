@@ -3476,6 +3476,40 @@ void _ownershipTests() {
     expect(displayed(tester), 'pending B');
   });
 
+  testWidgets('a replacement editor in the same template row can restore', (
+    tester,
+  ) async {
+    control('unused', {});
+    data['rows'] = [
+      {'id': 'A', 'name': 'initial'},
+    ];
+    component('root')['children'] = ['rows', 'save'];
+    component('field')['value'] = {'@path': 'name'};
+    final rows = {
+      'id': 'rows',
+      'component': 'List',
+      'children': {'path': '/rows', 'componentId': 'field'},
+    };
+    components.addAll([
+      rows,
+      {...component('field'), 'id': 'next'},
+    ]);
+    await mount(tester);
+    await edit(tester, value: 'pending A');
+    rows['children'] = {'path': '/rows', 'componentId': 'next'};
+    replace(rows);
+    await tester.pumpAndSettle();
+    await edit(tester, value: 'pending B');
+    await tester.pumpWidget(const SizedBox());
+    client.onRetract(channelOf(counterId));
+    client.scope = TestScope('restore');
+    client.onMessage(_create(components, data: data));
+    expect(hub.canRestore(counterId), isTrue);
+    hub.reviewInput(counterId, restore: true);
+    await _mount(tester, hub);
+    expect(displayed(tester), 'pending B');
+  });
+
   void checkMapOwnership(
     String scenario, {
     bool outside = true,

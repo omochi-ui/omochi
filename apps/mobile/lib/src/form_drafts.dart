@@ -581,8 +581,7 @@ class FormDrafts {
       owners: owners,
       collections: _bindings[model]?.collections ?? const {},
       boundRows: _bindings[model]?.rows ?? const [],
-      replacesPreviousSource:
-          owners.isEmpty && active.previous.contains(canonicalPointer(path)),
+      replacesPreviousSource: active.previous.contains(canonicalPointer(path)),
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&

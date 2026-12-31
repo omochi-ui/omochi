@@ -397,12 +397,16 @@ impl Reconciler {
                 &declaration.locals,
             )?;
             let changes = plan_changes(before, &after, &mut protection)?;
+            for change in &changes {
+                if protection.parents.contains(&change.path) {
+                    return Err(Error::Declaration(
+                        "replacement would reset an input".into(),
+                    ));
+                }
+                messages.push(wire.data(&change.path, change.value.clone())?);
+            }
             if !protection.inputs.map_bindings.is_empty()
-                && protection
-                    .registered
-                    .iter()
-                    .flatten()
-                    .any(|(_, base, _)| !base.is_empty())
+                && needs_owner_replay(&protection.registered, &changes, before, &after)
             {
                 // Collisions use the map roles active before each wire patch.
                 let mut replay = InputHistory {
@@ -432,14 +436,6 @@ impl Reconciler {
                     .retain(|chain| replay.map_bindings.contains(chain));
             }
             finish_inputs(&mut protection.inputs, &changes, before)?;
-            for change in changes {
-                if protection.parents.contains(&change.path) {
-                    return Err(Error::Declaration(
-                        "replacement would reset an input".into(),
-                    ));
-                }
-                messages.push(wire.data(&change.path, change.value)?);
-            }
             messages.extend(local_updates);
         } else {
             let values: Vec<_> = component_values
@@ -519,7 +515,7 @@ impl Reconciler {
                 inputs
                     .paths
                     .retain(|p| !owners.contains_key(p) && same(p, &map_depths(collections, p)));
-                let same_owners = owner_matcher(&surface.data, &data);
+                let same_owners = owner_matcher(&surface.data, &data, true);
                 // An endpoint stands for the entire prefix of new positions.
                 // Project each shared binding only once, at its furthest endpoint.
                 let mut selected = BTreeMap::new();
@@ -771,6 +767,7 @@ fn collision_matcher<'a>(
 fn owner_matcher<'a>(
     before: &'a Value,
     after: &'a Value,
+    synchronized: bool,
 ) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
     let unambiguous = collision_matcher(before, after);
@@ -781,7 +778,7 @@ fn owner_matcher<'a>(
             let prior = before.pointer(row);
             (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
                 && same_record_with_maps(collections, row, before, after, maps)
-                && unambiguous(collections, row)
+                && (!synchronized || unambiguous(collections, row))
         };
         if confirmed.is_none()
             && chain
@@ -1107,7 +1104,7 @@ fn protect_inputs(
     }
     let changed = inputs.changed_maps(before, after);
     let rebound = |owner: &Owner| rebinds(&owner.template, &owner.base, owner.collection(), false);
-    let same_owners = owner_matcher(before, after);
+    let same_owners = owner_matcher(before, after, false);
 
     enum Exposure {
         Visible,
@@ -1342,6 +1339,59 @@ fn protect_inputs(
 
 // Only actual overwrites retire hidden fields. Check the candidate budget
 // before replacing any live history.
+// Ordinary field writes to identified rows cannot expire a template owner.
+fn needs_owner_replay(
+    registered: &BTreeSet<Vec<MapBinding>>,
+    changes: &[Change],
+    before: &Value,
+    after: &Value,
+) -> bool {
+    if changes.is_empty() {
+        return false;
+    }
+    let owners: BTreeSet<_> = registered
+        .iter()
+        .flatten()
+        .filter(|(_, base, _)| !base.is_empty())
+        .flat_map(|(_, base, _)| prefixes(base))
+        .collect();
+    let maps: BTreeSet<_> = registered
+        .iter()
+        .filter_map(|chain| chain.last().map(|(_, _, path)| path.as_str()))
+        .collect();
+    let ambiguous: BTreeSet<_> = owners
+        .iter()
+        .copied()
+        .filter(|path| {
+            [before, after].iter().any(|model| {
+                model
+                    .pointer(path)
+                    .and_then(Value::as_array)
+                    .is_some_and(|rows| {
+                        rows.len() > 1
+                            && rows.iter().enumerate().any(|(index, row)| {
+                                row.is_object()
+                                    && (row_id(row).is_none()
+                                        || maps.contains(format!("{path}/{index}").as_str()))
+                            })
+                    })
+            })
+        })
+        .collect();
+    changes.iter().any(|change| {
+        let path = change.path.as_str();
+        owners.contains(path)
+            || path
+                .strip_suffix("/id")
+                .is_some_and(|parent| owners.contains(parent))
+            || prefixes(path).any(|parent| {
+                ambiguous.contains(parent)
+                    || (owners.contains(parent)
+                        && replaced_row_value(before.pointer(parent), after.pointer(parent)))
+            })
+    })
+}
+
 fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) -> Result<()> {
     let mut writes: BTreeSet<_> = changes.iter().map(|c| c.path.clone()).collect();
     // A changed record ID retires hidden inputs on the whole record.
@@ -1361,6 +1411,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         }
     }
     inputs.retire_writes(&writes);
+    inputs.index_maps();
     let map_count: usize = inputs
         .owners
         .values()
