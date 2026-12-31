@@ -18,6 +18,19 @@ export const PROHIBITED_KEYS: ReadonlySet<string> = new Set([
   'constructor',
 ]);
 
+/** Compare model rows independently of object key order, treating holes as null. */
+export function canonicalRow(value: unknown): string {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+
 /** 1.0 ignores empty segments but still bounds the original wire string. */
 export function dataPath(path: string, modern = false): readonly string[] {
   let parts: string[];
