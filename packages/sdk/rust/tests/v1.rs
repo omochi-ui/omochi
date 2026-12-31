@@ -44,6 +44,23 @@ fn catalog_sites() {
             .unwrap();
         ui
     };
+    let mut malformed = Ui::new("main", "urn:test:catalog");
+    malformed
+        .component(
+            "b",
+            Badge(
+                json!({"binding":{"path":"/title","extra":true}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .unwrap();
+    assert!(
+        malformed
+            .render(&mut Reconciler::with_version([], WireVersion::V1))
+            .is_err()
+    );
     let messages = build_ui()
         .render(&mut Reconciler::with_version([], WireVersion::V1))
         .unwrap();

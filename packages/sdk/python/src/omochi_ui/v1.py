@@ -1157,6 +1157,8 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind in ("binding", "nullable-binding"):
+            if capabilities_only:
+                return value
             result = binding(path, value)
             if path == "value" and result is not None:
                 scope.binding = result["@path"]
