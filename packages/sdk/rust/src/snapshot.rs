@@ -1443,11 +1443,15 @@ fn validate_scoped_calls(
             "action" => {
                 pending.extend([&value["functionCall"], &value["event"]["userMessage"]]);
                 if let Some(context) = value["event"]["context"].as_object() {
-                    // Context keys are data. The values and user message
-                    // share one set of path constraints on the same click.
+                    // Context keys are data. A missing message binding is
+                    // optional, but a call must succeed on the same click.
                     let values: Vec<_> = context
                         .values()
-                        .chain(value["event"].get("userMessage"))
+                        .chain(
+                            value["event"]
+                                .get("userMessage")
+                                .filter(|message| message["@call"].is_string()),
+                        )
                         .collect();
                     if invalid_merge(
                         &serde_json::json!({"objects":[{"values":values}]}),

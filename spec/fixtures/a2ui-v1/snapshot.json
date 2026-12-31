@@ -209,7 +209,11 @@
             "details": {"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile/other"}]}},
             "display": { "@call": "omochiMergeObjects", "args": { "objects": [{ "@path": "/form" }, { "display": { "@path": "form/name" } }] } }
           } } }
-        }
+        },
+        { "id": "preview", "component": "Button", "child": "item", "action": { "event": {
+          "name": "preview", "userMessage": {"@path":"/profile/name"},
+          "context": {"input":{"@call":"omochiMergeObjects","args":{"objects":[{"@path":"/profile"},{"name":"new"}]}}}
+        } } }
       ]
     }
   },
