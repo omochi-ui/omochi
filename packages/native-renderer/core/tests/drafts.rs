@@ -993,6 +993,38 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
 }
 
 #[test]
+fn hiding_a_map_cannot_break_a_chain_of_temporary_ids() {
+    let root = |children: Value| json!({"id":"root","component":"Column","children":children});
+    let fields = json!(["identity", "list", "name", "save"]);
+    let mut panel = Panel::default();
+    panel.apply(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"main","catalogId":BASIC_CATALOG,
+        "dataModel":{"labels":{"id":"A","items":[{}]},"other":{"id":"X","name":"original"}},
+        "components":[
+            root(fields.clone()),
+            {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/labels/id"}},
+            {"id":"map","component":"List","children":{"path":"/labels","componentId":"text"}},
+            {"id":"list","component":"List","children":{"path":"/labels/items","componentId":"otherId"}},
+            {"id":"otherId","component":"TextField","label":"Other ID","value":{"@path":"/other/id"}},
+            {"id":"name","component":"TextField","label":"Name","value":{"@path":"/other/name"}},
+            {"id":"save","component":"Button","child":"text","action":{"event":{
+                "name":"save","context":{"input":{"@path":"/other"}}}}},
+            {"id":"text","component":"Text","text":"Save"}
+        ]
+    }})).unwrap();
+    panel.edit("main", "identity", json!("B")).unwrap();
+    panel.edit("main", "otherId", json!("Y")).unwrap();
+    panel.edit("main", "name", json!("for Y")).unwrap();
+    for children in [json!(["map", "identity", "list", "name", "save"]), fields] {
+        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[root(children)]}})).unwrap();
+    }
+    let saved = |p: &Panel| p.action("main", "save").unwrap()["action"]["context"]["input"].clone();
+    assert_eq!(saved(&panel), json!({"id":"Y","name":"for Y"}));
+    panel.edit("main", "identity", json!("A")).unwrap();
+    assert_eq!(saved(&panel), json!({"id":"X","name":"original"}));
+}
+
+#[test]
 fn redirecting_a_display_list_keeps_the_owner_of_a_shared_editor() {
     let display = |path: &str| json!({"id":"display","component":"List","children":{"componentId":"text","path":path}});
     let mut panel = Panel::default();

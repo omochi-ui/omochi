@@ -468,16 +468,28 @@ impl Drafts {
             .or_else(|| self.inherited(confirmed, path))
     }
 
-    // Saved local_ids already identify record dependencies. Only mounted
-    // callbacks need to classify the path against the current templates.
+    // Saved local_ids already identify record dependencies, independently
+    // of which templates are currently mounted.
     fn id_changed(&self, confirmed: &Value, path: &str, next: Option<&Value>) -> bool {
         !optional_equal(id(self.current(confirmed, path)), id(next))
     }
 
     pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
-        path.strip_suffix("/id")
-            .is_some_and(|record| self.record_id(record))
-            && self.id_changed(confirmed, path, Some(value))
+        let Some(record) = path.strip_suffix("/id") else {
+            return false;
+        };
+        // A hidden map can mask an older temporary ID. Its dependents can
+        // themselves supply IDs, so the whole projection needs rechecking.
+        self.id_changed(confirmed, path, Some(value))
+            && (self.record_id(record)
+                || self
+                    .edits
+                    .values()
+                    .any(|edit| edit.ownership.local_ids.contains(path))
+                || self
+                    .rules
+                    .values()
+                    .any(|rule| rule.ownership.local_ids.contains(path)))
     }
 
     pub fn local_ids<'a>(
