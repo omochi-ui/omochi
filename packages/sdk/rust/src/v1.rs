@@ -41,14 +41,14 @@ fn expression(value: &Value, scope: &mut IndexScope) -> Value {
                         .collect(),
                 );
             }
-            if scope.project_hints
+            if let Some(project) = scope.project_hints
                 && value["call"] == "omochiMergeObjects"
                 && let Some(sources) = value["args"]["objects"].as_array()
             {
                 // Include guaranteed keys at their own merge, retaining all argument reads.
                 for source in sources {
                     if source.as_object().is_some_and(is_call)
-                        && source["call"].as_str().is_some_and(extension)
+                        && source["call"].as_str().is_some_and(project)
                         && source["returnType"] == "validationResult"
                     {
                         result["args"]["objects"]
@@ -88,7 +88,7 @@ pub(crate) struct IndexScope {
     uses_index: bool,
     rejects_root_check: bool,
     pub(crate) hinted_checks: Vec<Value>,
-    project_hints: bool,
+    project_hints: Option<fn(&str) -> bool>,
     providers: usize,
     children: Vec<String>,
     templates: Vec<String>,
@@ -237,7 +237,7 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
                 source,
                 catalog,
                 scope,
-                if matches!(role, Condition | Boolean | Source) {
+                if matches!(role, Condition | Source) || (catalog == BASIC_V1 && role == Boolean) {
                     Source
                 } else {
                     Object
@@ -290,7 +290,9 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     ) {
         return Err(Error::Declaration("invalid function return type".into()));
     }
-    if catalog == BASIC_V1 && matches!(role, Source | Object) && hint == Some("validationResult") {
+    if (role == Source || (catalog == BASIC_V1 && role == Object))
+        && hint == Some("validationResult")
+    {
         scope.providers += 1;
     }
     Ok(())
@@ -410,19 +412,33 @@ fn encode(
         let before = scope.providers;
         let check_result = matches!(role, Role::Condition | Role::Boolean);
         validate_hints(value, catalog, scope, role)?;
+        let mut projected = None;
         if scope.providers != before {
             let mut projection = IndexScope {
-                project_hints: true,
+                project_hints: Some(if catalog == BASIC_V1 {
+                    extension
+                } else {
+                    |name| name != "omochiMergeObjects"
+                }),
                 ..Default::default()
             };
-            let projected = expression(value, &mut projection);
-            scope.hinted_checks.push(if check_result{projected}else{json!({"@call":"omochiMergeObjects","args":{"objects":[{"valid":true,"expression":projected}]}})});
+            let result = expression(value, &mut projection);
+            if catalog == BASIC_V1 {
+                scope.hinted_checks.push(if check_result {
+                    result
+                } else {
+                    json!({"@call": "omochiMergeObjects","args":{"objects":[{"valid":true,"expression":result}]}})
+                });
+            } else {
+                projected = Some(result);
+            }
         }
         let encoded = expression(value, scope);
         if check {
-            validate_check_call(&encoded, catalog)?;
+            let condition = projected.as_ref().unwrap_or(&encoded);
+            validate_check_call(condition, catalog)?;
             scope.rejects_root_check |=
-                catalog == BASIC_V1 && crate::snapshot::non_condition_call(&encoded, true, true);
+                crate::snapshot::non_condition_call(condition, true, catalog == BASIC_V1);
         }
         *value = encoded;
         return validate_calls(value, catalog, scope);
