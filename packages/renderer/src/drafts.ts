@@ -1336,7 +1336,8 @@ class SurfaceDrafts {
               const previous = displayed.get(row);
               const next = this.model.get(row);
               return (
-                missingRow(next, previous == null) ||
+                // A mounted null slot still renders its child templates.
+                next === undefined ||
                 (!mounts && replacedRowValue(previous, next))
               );
             }),
