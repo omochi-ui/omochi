@@ -41,21 +41,27 @@ def _source(owner: _Owner) -> _MapBinding:
     return owner.template, owner.base, owner.row.rpartition("/")[0]
 
 
-# Depths survive projection to another sparse row. The first entry describes
-# the binding and each subsequent entry describes one enclosing owner.
-_Depths = tuple[tuple[int, ...], ...]
+# Map depths stay valid when an endpoint is projected to another sparse row.
+def _map_depths(path: str, collections: set[str]) -> tuple[int, ...]:
+    return tuple(sorted(p.count("/") for p in _prefixes(path) & collections))
 
 
-def _sites(binding: str, chain: _Chain) -> tuple[str, ...]:
-    return (binding, *(o.row for o in chain))
+class _Depths(NamedTuple):
+    target: tuple[int, ...] = ()
+    owners: tuple[tuple[int, ...], ...] = ()
 
 
 class _Occurrence(NamedTuple):
     chain: _Chain
-    maps: _Depths = ()
+    maps: _Depths = _Depths()
+
+    def sites(self, binding: str) -> Iterator[tuple[str, tuple[int, ...]]]:
+        yield binding, self.maps.target
+        for owner, depths in zip(self.chain, self.maps.owners, strict=True):
+            yield owner.row, depths
 
     def mapped_paths(self, binding: str) -> Iterator[str]:
-        for path, depths in zip(_sites(binding, self.chain), self.maps, strict=True):
+        for path, depths in self.sites(binding):
             for key in _prefixes(path):
                 if key.count("/") in depths:
                     yield key
@@ -63,9 +69,9 @@ class _Occurrence(NamedTuple):
     def replaced(self, binding: str, changed: set[str]) -> bool:
         if not changed:
             return False
-        for i, path in enumerate(_sites(binding, self.chain)):
+        for i, (path, depths) in enumerate(self.sites(binding)):
             for key in _prefixes(path) & changed:
-                if (i or key != path) and key.count("/") not in self.maps[i]:
+                if (i or key != path) and key.count("/") not in depths:
                     return True
         return False
 
@@ -102,9 +108,13 @@ class _InputHistory:
     map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
     def register(
-        self, data: dict[str, Any], binding: str, chain: _Chain, maps: _Depths = ()
+        self,
+        data: dict[str, Any],
+        binding: str,
+        occurrence: _Occurrence,
     ) -> None:
-        self.owners.setdefault(binding, set()).add(_Occurrence(chain, maps))
+        self.owners.setdefault(binding, set()).add(occurrence)
+        chain = occurrence.chain
         # Relative descendants mount in every enclosing gap, up to
         # the first absolutely bound collection.
         if chain and chain[-1].relative_field:
@@ -162,15 +172,19 @@ class _InputHistory:
         path: str,
         before: dict[str, Any],
         after: dict[str, Any],
-        map_depths: tuple[int, ...] = (),
+        map_depths: tuple[int, ...] | None = None,
     ) -> bool:
         if (
             _lookup(before, path) is not ... and _lookup(after, path) is ...
         ) or self.removed_row(path, before, after):
             return False
         return all(
-            key.count("/") in map_depths
-            or self.same_identity(key, _lookup(before, key), _lookup(after, key))
+            (
+                key in self.collections
+                if map_depths is None
+                else key.count("/") in map_depths
+            )
+            or _json_equal(row_id(_lookup(before, key)), row_id(_lookup(after, key)))
             for key in _prefixes(path)
         )
 
@@ -183,11 +197,23 @@ class _InputHistory:
         # may exist only in the client's projection.
         removed: set[str] = set()
 
+        collections = {
+            "/inputs",
+            "/$local",
+            *(chain[-1][2] for chain in self.map_bindings),
+        }
+
         def live(base: str) -> bool:
-            if _lookup(after, base) is not ... or _lookup(before, base) is ...:
-                return True
-            removed.update(_prefixes(base))
-            return False
+            if _lookup(after, base) is ... and _lookup(before, base) is not ...:
+                removed.update(_prefixes(base))
+                return False
+            for path in _prefixes(base) - collections:
+                if not _json_equal(
+                    row_id(_lookup(before, path)), row_id(_lookup(after, path))
+                ):
+                    removed.update(_prefixes(path + "/id"))
+                    return False
+            return True
 
         self.map_bindings = {
             chain
@@ -366,7 +392,7 @@ def _bindings(
                 chain = owners
                 if owners and not scope.binding.startswith("/"):
                     chain = (*owners[:-1], owners[-1]._replace(relative_field=True))
-                history.register(data, binding, chain)
+                history.register(data, binding, _Occurrence(chain))
             if component["component"] == "ChoicePicker":
                 # A picker can populate an empty collection. Visit one representative.
                 mark_row(binding, binding + "/0")
@@ -493,15 +519,10 @@ def _sparse_positions(
 
 def _owner_matcher(
     inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
-) -> tuple[
-    Callable[[str], tuple[int, ...]], Callable[[_Chain, set[_Chain] | None], bool]
-]:
+) -> Callable[[_Chain, _Depths, set[_Chain] | None], bool]:
     # Each render or sync has its own projection. Endpoints in the same
     # collection share a sorted prefix of surviving sparse positions.
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
-
-    def map_depths(path: str) -> tuple[int, ...]:
-        return tuple(sorted(p.count("/") for p in _prefixes(path) & inputs.collections))
 
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
@@ -525,15 +546,18 @@ def _owner_matcher(
 
     projected = 0
 
-    def same_owners(chain: _Chain, confirmed: set[_Chain] | None) -> bool:
+    def same_owners(
+        chain: _Chain, depths: _Depths, confirmed: set[_Chain] | None
+    ) -> bool:
         nonlocal projected
         if confirmed is None and all(
-            inputs.same_record(o.row, before, after) for o in chain
+            inputs.same_record(o.row, before, after, depths.owners[i])
+            for i, o in enumerate(chain)
         ):
             return True
         prefixes: list[_Chain] = [()]
         for i, owner in enumerate(chain):
-            maps = map_depths(owner.row)
+            maps = depths.owners[i]
             suffix = owner.row[len(owner.base) :] if owner.relative else owner.row
             rows = []
             for prefix in prefixes:
@@ -557,7 +581,7 @@ def _owner_matcher(
             confirmed.update(prefixes)
         return True
 
-    return map_depths, same_owners
+    return same_owners
 
 
 def _protect_inputs(
@@ -633,9 +657,9 @@ def _protect_inputs(
         inputs.owners[binding] = {
             _Occurrence(
                 chain,
-                tuple(
-                    tuple(sorted(p.count("/") for p in _prefixes(path) & visible))
-                    for path in _sites(binding, chain)
+                _Depths(
+                    _map_depths(binding, visible),
+                    tuple(_map_depths(o.row, visible) for o in chain),
                 ),
             )
             for chain, _ in occurrences
@@ -734,7 +758,7 @@ def _protect_inputs(
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
 
-    map_depths, same_owners = _owner_matcher(inputs, previous.data, data)
+    same_owners = _owner_matcher(inputs, previous.data, data)
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -759,7 +783,7 @@ def _protect_inputs(
                 if hidden:
                     continue
                 raise DeclarationError("replacement would rebind an input")
-            if hidden and not same_owners(outer, None):
+            if hidden and not same_owners(outer, occurrence.maps, None):
                 continue
             retained = True
             # The addressed gap replaces the endpoint row. Keep outer owners.
@@ -839,7 +863,7 @@ def _protect_inputs(
             for end in ends:
                 source = f"{collection}/{end}"
                 field = source + suffix
-                maps = map_depths(field)
+                maps = _map_depths(field, inputs.collections)
                 first = first_by_maps.get(maps, start)
                 if isinstance(after, (list, tuple)):
                     while first < min(len(after), end + 1) and (
@@ -867,7 +891,7 @@ def _protect_inputs(
         lambda path, site: (
             site.replaced(path, changed)
             or any(map(rebound, site.chain))
-            or not same_owners(site.chain, None)
+            or not same_owners(site.chain, site.maps, None)
         )
     )
     # Unconfirmed sparse positions are covered by the range calculation.
@@ -921,7 +945,7 @@ def _finish_inputs(
         size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
         for chain, maps in chains:
-            count += sum(map(len, maps))
+            count += len(maps.target) + sum(map(len, maps.owners))
             for owner in chain:
                 count += 3
                 size += sum(
@@ -1189,25 +1213,21 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
-                changed = history.changed_maps(surface.data, data)
 
-                def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
+                def unchanged(path: str, maps: tuple[int, ...] | None = None) -> bool:
                     return history.same_record(
                         path, surface.data, data, maps
                     ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
 
                 history.rows = {p for p in history.rows if unchanged(p)}
-                _, same_owners = _owner_matcher(history, surface.data, data)
+                same_owners = _owner_matcher(history, surface.data, data)
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
                 selected: dict[
                     tuple[str, _Chain, bool, _Depths], tuple[int, _Chain]
                 ] = {}
                 for path, chains in history.owners.items():
-                    for occurrence in chains:
-                        if occurrence.replaced(path, changed):
-                            continue
-                        chain, maps = occurrence
+                    for chain, maps in chains:
                         binding = (
                             path[len(chain[-1].row) :]
                             if chain and chain[-1].relative_field
@@ -1237,16 +1257,16 @@ class Reconciler:
                     if history.overflow:
                         break
                     projected: set[_Chain] = set()
-                    same_owners(chain, projected)
+                    same_owners(chain, maps, projected)
                     for current in projected:
                         target = (
                             current[-1].row + binding
                             if current and current[-1].relative_field
                             else binding
                         )
-                        if unchanged(target, maps[0]):
+                        if unchanged(target, maps.target):
                             history.paths.add(target)
-                            history.register(data, target, current, maps)
+                            history.register(data, target, _Occurrence(current, maps))
                 history.index_maps()
                 # sync_data is infallible. Never publish a partial projection.
                 if history.overflow:

@@ -21,30 +21,36 @@ struct Owner {
 const HISTORY_LIMIT: usize = 100_000;
 
 type Chain = Vec<Owner>;
-// Depths survive projection to another sparse row. The first entry describes
-// the binding and each subsequent entry describes one enclosing owner.
+// Map depths stay valid when an endpoint is projected to another sparse row.
+#[derive(Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+struct MapDepths {
+    target: Vec<usize>,
+    owners: Vec<Vec<usize>>,
+}
+
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct Occurrence {
     chain: Chain,
-    maps: Vec<Vec<usize>>,
+    maps: MapDepths,
 }
 
 impl Occurrence {
-    fn sites<'a>(&'a self, binding: &'a str) -> impl Iterator<Item = &'a str> {
-        std::iter::once(binding).chain(self.chain.iter().map(|owner| owner.row.as_str()))
+    fn sites<'a>(&'a self, binding: &'a str) -> impl Iterator<Item = (&'a str, &'a Vec<usize>)> {
+        std::iter::once((binding, &self.maps.target)).chain(
+            self.chain
+                .iter()
+                .map(|owner| owner.row.as_str())
+                .zip(&self.maps.owners),
+        )
     }
 
     fn replaced(&self, binding: &str, changed: &BTreeSet<String>) -> bool {
         !changed.is_empty()
-            && self
-                .sites(binding)
-                .zip(&self.maps)
-                .enumerate()
-                .any(|(i, (path, maps))| {
-                    prefixes(path).enumerate().any(|(depth, key)| {
-                        (i > 0 || key != path) && changed.contains(key) && !maps.contains(&depth)
-                    })
+            && self.sites(binding).enumerate().any(|(i, (path, maps))| {
+                prefixes(path).enumerate().any(|(depth, key)| {
+                    (i > 0 || key != path) && changed.contains(key) && !maps.contains(&depth)
                 })
+            })
     }
 }
 
@@ -78,16 +84,28 @@ impl InputHistory {
     // may exist only in the client's projection.
     fn retain_templates(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
         let mut removed = BTreeSet::new();
+        let mut collections = BTreeSet::from(["/inputs".to_owned(), "/$local".to_owned()]);
+        collections.extend(
+            self.map_bindings
+                .iter()
+                .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
+        );
         self.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
-                if base.is_empty()
-                    || after.pointer(base).is_some()
-                    || before.pointer(base).is_none()
-                {
+                if base.is_empty() {
                     return true;
                 }
-                removed.extend(prefixes(base).map(str::to_owned));
-                false
+                if after.pointer(base).is_none() && before.pointer(base).is_some() {
+                    removed.extend(prefixes(base).map(str::to_owned));
+                    return false;
+                }
+                for key in prefixes(base) {
+                    if !same_identity(&collections, key, before.pointer(key), after.pointer(key)) {
+                        removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
+                        return false;
+                    }
+                }
+                true
             })
         });
         removed
@@ -97,7 +115,7 @@ impl InputHistory {
         self.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
         for (binding, occurrences) in &self.owners {
             for site in occurrences {
-                for (path, depths) in site.sites(binding).zip(&site.maps) {
+                for (path, depths) in site.sites(binding) {
                     self.collections.extend(
                         prefixes(path)
                             .enumerate()
@@ -399,27 +417,24 @@ impl Reconciler {
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
                 inputs.retain_templates(&surface.data, &data);
-                let changed = inputs.changed_maps(&surface.data, &data);
                 let collections = &inputs.collections;
                 let same = |path: &str, maps: &[usize]| {
                     same_record_with_maps(collections, path, &surface.data, &data, maps)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
-                inputs.rows.retain(|row| same(row, &[]));
+                inputs
+                    .rows
+                    .retain(|row| same(row, &map_depths(collections, row)));
                 let owners = std::mem::take(&mut inputs.owners);
                 inputs
                     .paths
-                    .retain(|p| !owners.contains_key(p) && same(p, &[]));
+                    .retain(|p| !owners.contains_key(p) && same(p, &map_depths(collections, p)));
                 let same_owners = owner_matcher(&surface.data, &data);
                 // An endpoint stands for the entire prefix of new positions.
                 // Project each shared binding only once, at its furthest endpoint.
                 let mut selected = BTreeMap::new();
                 for (path, chains) in owners {
-                    for site in chains {
-                        if site.replaced(&path, &changed) {
-                            continue;
-                        }
-                        let Occurrence { chain, maps } = site;
+                    for Occurrence { chain, maps } in chains {
                         let mut pattern = chain.clone();
                         let binding = match chain.last() {
                             Some(owner) if owner.relative_field => {
@@ -446,7 +461,7 @@ impl Reconciler {
                 // original collection layout immutable until projection finishes.
                 inputs.ranges.clear();
                 for ((binding, _, _, maps), (_, chain)) in selected {
-                    same_owners(collections, &chain, Some(&mut projection));
+                    same_owners(collections, &chain, &maps, Some(&mut projection));
                     if projection.count > HISTORY_LIMIT {
                         // sync_data is infallible. Never publish a partial projection.
                         inputs.overflow = true;
@@ -459,7 +474,7 @@ impl Reconciler {
                             }
                             _ => binding.clone(),
                         };
-                        if same(&target, &maps[0]) {
+                        if same(&target, &maps.target) {
                             register_binding(
                                 &mut inputs.owners,
                                 &mut inputs.ranges,
@@ -640,13 +655,13 @@ fn sparse_positions<'a>(
 fn owner_matcher<'a>(
     before: &'a Value,
     after: &'a Value,
-) -> impl Fn(&BTreeSet<String>, &[Owner], Option<&mut Projection>) -> bool + 'a {
+) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
-    move |collections, chain, mut confirmed| {
+    move |collections, chain, depths, mut confirmed| {
         if confirmed.is_none()
-            && chain
-                .iter()
-                .all(|owner| same_record(collections, &owner.row, before, after))
+            && chain.iter().zip(&depths.owners).all(|(owner, maps)| {
+                same_record_with_maps(collections, &owner.row, before, after, maps)
+            })
         {
             return true;
         }
@@ -654,7 +669,7 @@ fn owner_matcher<'a>(
         let mut prefixes: Vec<Chain> = vec![Vec::new()];
         for (i, owner) in chain.iter().enumerate() {
             let mut rows = Vec::new();
-            let maps = map_depths(collections, &owner.row);
+            let maps = &depths.owners[i];
             let last = confirmed.is_none() && i + 1 == chain.len();
             for prefix in &prefixes {
                 let base = prefix.last().map_or("", |o| o.row.as_str());
@@ -691,7 +706,7 @@ fn owner_matcher<'a>(
                             &format!("{parent}/{cursor}"),
                             before,
                             after,
-                            &maps,
+                            maps,
                         ) {
                             survivors.push(*cursor);
                         }
@@ -709,7 +724,7 @@ fn owner_matcher<'a>(
                             return false;
                         }
                     }
-                } else if same_record_with_maps(collections, &row, before, after, &maps) {
+                } else if same_record_with_maps(collections, &row, before, after, maps) {
                     if last {
                         return true;
                     }
@@ -819,10 +834,14 @@ fn protect_inputs(
     for (path, owners) in old.owners {
         let occurrences = inputs.owners.entry(path.clone()).or_default();
         for mut site in owners {
-            site.maps = site
-                .sites(&path)
-                .map(|target| map_depths(&visible, target))
-                .collect();
+            site.maps = MapDepths {
+                target: map_depths(&visible, &path),
+                owners: site
+                    .chain
+                    .iter()
+                    .map(|owner| map_depths(&visible, &owner.row))
+                    .collect(),
+            };
             occurrences.insert(site);
         }
     }
@@ -997,7 +1016,7 @@ fn protect_inputs(
                     "replacement would rebind an input".into(),
                 ));
             }
-            if hidden && !same_owners(&inputs.collections, owners, None) {
+            if hidden && !same_owners(&inputs.collections, owners, &site.maps, None) {
                 continue;
             }
             retained = true;
@@ -1171,7 +1190,7 @@ fn protect_inputs(
     inputs.prune_owners(|path, site, collections| {
         site.replaced(path, &changed)
             || site.chain.iter().any(rebound)
-            || !same_owners(collections, &site.chain, None)
+            || !same_owners(collections, &site.chain, &site.maps, None)
     });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
@@ -1214,8 +1233,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .owners
         .values()
         .flatten()
-        .flat_map(|site| &site.maps)
-        .map(Vec::len)
+        .map(|site| site.maps.target.len() + site.maps.owners.iter().map(Vec::len).sum::<usize>())
         .sum();
     let mut size = 0;
     for (i, key) in inputs
@@ -1363,7 +1381,7 @@ fn input_paths(
                 &binding,
                 Occurrence {
                     chain,
-                    maps: Vec::new(),
+                    maps: MapDepths::default(),
                 },
             );
             let mut mark_row = |collection: &str, row: &str| {
@@ -1499,7 +1517,13 @@ fn prefixes(path: &str) -> impl Iterator<Item = &str> {
 }
 
 fn same_record(collections: &BTreeSet<String>, path: &str, before: &Value, after: &Value) -> bool {
-    same_record_with_maps(collections, path, before, after, &[])
+    same_record_with_maps(
+        collections,
+        path,
+        before,
+        after,
+        &map_depths(collections, path),
+    )
 }
 
 fn map_depths(collections: &BTreeSet<String>, path: &str) -> Vec<usize> {
@@ -1524,7 +1548,10 @@ fn same_record_with_maps(
     }
     prefixes(path).enumerate().all(|(depth, key)| {
         map_depths.contains(&depth)
-            || same_identity(collections, key, before.pointer(key), after.pointer(key))
+            || optional_equal(
+                before.pointer(key).and_then(row_id),
+                after.pointer(key).and_then(row_id),
+            )
     })
 }
 

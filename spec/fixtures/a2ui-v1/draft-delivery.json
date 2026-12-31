@@ -1,6 +1,17 @@
 {
   "transitions": [
     {
+      "source":"nestedLabels","loading":1,
+      "before":{"groups":[{"id":"X","labels":{"id":"A","ja":"initial"}}]},
+      "steps":[
+        {"root":"loadingText","data":{"groups":[{"id":"Y","labels":{"id":"A","ja":"initial"}}]},"patches":[["/groups",[{"id":"Y","labels":{"id":"A","ja":"initial"}}]]]},
+        {"root":{"key":"root","component":"TextField","props":{"label":"Japanese","value":{"path":"/groups/0/labels/ja"}}},"patches":[]},
+        {"root":"loadingText","patches":[]}
+      ],
+      "retry":{"groups":[{"id":"Y","labels":{"id":"B","ja":"initial","extra":null}}]},
+      "patches":[["/groups",[{"id":"Y","labels":{"id":"B","ja":"initial","extra":null}}]]]
+    },
+    {
       "source":"recordName","loading":1,
       "before":{"profile":{"rows":[{"id":"A","name":"init"},{"id":"C"}]}},
       "viaRoot":{"key":"root","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]},
@@ -286,8 +297,17 @@
       "patches": []
     },
     {
+      "source":"sparseSelection","loading":1,"viaRoot":"mapWithName",
+      "before":{"profile":{"rows":[]},"form":{"selection":"initial"}},
+      "steps":[{"root":"loadingText","patches":[]}],
+      "syncs":[{"profile":{"rows":[{"id":"A"},{"id":"B"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}}],
+      "retry":{"profile":{"rows":[{"id":"A"},{"id":"B"},{"id":"T","sku":"T"}]},"form":{"selection":"initial","extra":null}},
+      "patches":[["/form",{"selection":"initial","extra":null}]]
+    },
+    {
       "source": "sparseSelection", "loading": 1,
       "before": { "profile": { "rows": [] }, "form":{"selection":"initial"} },
+      "viaRoot":"mapAtEndpoint","steps":[{"root":"loadingText","patches":[]}],
       "syncs": [
         { "profile": { "rows": [{"id":"A"}, null, {"id":"T","sku":"T"}] }, "form":{"selection":"initial"} },
         { "profile": { "rows": [{"id":"A"}, null, {"id":"U","sku":"T"}] }, "form":{"selection":"initial"} }
@@ -1781,6 +1801,9 @@
     }
   ],
   "views": {
+    "nestedLabels":{"root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"groups","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/groups","nodes":[
+      {"key":"labels","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"labels","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
+    ]}]}]}]},"afterRoot":"loadingText"},
     "nestedSelection": {
       "root": {
         "key": "root", "component": "Column", "props": {},
