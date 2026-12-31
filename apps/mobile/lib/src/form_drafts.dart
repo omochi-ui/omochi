@@ -72,26 +72,25 @@ DraftInvalidation _invalidatedRows(
       .toSet();
   if (removed.isEmpty) return plan.invalidated;
   final invalidated = {...plan.invalidated.paths};
+  final retired = plan.invalidated.retiredRows?.toSet();
   final next = core.DataModel(plan.data);
   try {
     for (final row in bindings.rows) {
-      if (invalidatesDraft(invalidated, row)) continue;
-      if (missingDraftRow(live, next, row)) {
+      // A server write may cover the row without changing its confirmed
+      // value. Removing a local edit can still leave a newly vacant slot.
+      if (missingDraftRow(live, next, row) ||
+          !invalidatesDraft(invalidated, row) &&
+              invalidatesDraft(removed, row) &&
+              (live.hasPath(row) != next.hasPath(row) ||
+                  !sameValue(live.get(row), next.get(row)))) {
         invalidated.add(row);
-      } else if (invalidatesDraft(removed, row)) {
-        if (live.hasPath(row) != next.hasPath(row) ||
-            !sameValue(live.get(row), next.get(row))) {
-          invalidated.add(row);
-        }
+        retired?.add(row);
       }
     }
-    final retired = plan.invalidated.retiredRows;
     return DraftInvalidation.patch(
       invalidated,
       plan.invalidated.record,
-      retiredRows: retired == null
-          ? null
-          : {...retired, ...invalidated.difference(plan.invalidated.paths)},
+      retiredRows: retired,
     );
   } finally {
     next.dispose();
@@ -365,20 +364,23 @@ DraftBinding draftBinding(
   // when the field itself is at the root. Check both sets of ancestors.
   final owned = {for (final owner in owners) owner.row, canonicalPointer(base)};
   for (final target in {...owned, canonicalPointer(path)}) {
+    if (owned.contains(target) && target.isNotEmpty && !model.hasPath(target)) {
+      return (rows: null, present: present, maps: collections);
+    }
     var prefix = '';
     for (final segment in target.split('/').where((s) => s.isNotEmpty)) {
       final parent = model.get(prefix);
       final collection = parent is List || collections.contains(prefix);
       prefix = '$prefix/$segment';
+      // A full confirmed row already covers every nested record and list.
+      // Reuse it for each owner without charging its descendants again.
+      if (snapshots != null && rows[prefix]?.snapshot == true) break;
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
       final key = row is Map && isRecordPath(prefix, owners, collections)
           ? recordId(row['id'])
           : null;
       final template = owned.contains(prefix);
-      if (template && !model.hasPath(prefix)) {
-        return (rows: null, present: present, maps: collections);
-      }
       if (!collection && !template && key == null) {
         continue;
       }
@@ -399,6 +401,7 @@ DraftBinding draftBinding(
       if (size > identityLimit) continue;
       shared?[prefix] = captured;
       rows[prefix] = captured;
+      if (shared != null) break;
     }
   }
   return (
