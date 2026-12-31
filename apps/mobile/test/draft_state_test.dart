@@ -43,6 +43,29 @@ void main() {
     });
   }
 
+  test('a child write filling a null row discards only its owned draft', () {
+    final live = core.DataModel({
+      'groups': [null],
+      'selection': 'original',
+      'memo': 'initial',
+    });
+    addTearDown(live.dispose);
+    final unrelated = DraftState(live.get('/'))
+        .edit(live, '/memo', 'pending', source);
+    live.set('/', unrelated.data);
+    final owned = unrelated.state.edit(
+      live,
+      '/selection',
+      'for null row',
+      source,
+      owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
+    );
+    live.set('/', owned.data);
+    final plan = owned.state.server(live, {'path': '/groups/0/n', 'value': 1});
+    expect(plan.data['selection'], 'original');
+    expect(plan.data['memo'], 'pending');
+  });
+
   test('adding a map does not detach edits from a temporary ID', () {
     final live = core.DataModel({
       'labels': {'id': 'A', 'name': 'A', 'ja': 'a'},

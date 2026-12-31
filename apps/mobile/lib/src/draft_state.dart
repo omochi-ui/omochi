@@ -196,6 +196,7 @@ DraftInvalidation _invalidated(
   arrays.addAll(
     rowMaps
         .followedBy(templateRows)
+        .where((entry) => _covers(path, entry))
         .expand((entry) => _ancestors(entry, const []))
         .where((entry) => _covers(path, entry)),
   );
@@ -750,8 +751,14 @@ class DraftState {
             (owner) =>
                 invalidatesDraft(invalidated, owner.row) ||
                 _covers(owner.row, path) &&
-                    confirmed.hasPath(owner.row) &&
-                    !server.hasPath(owner.row),
+                    (confirmed.hasPath(owner.row) &&
+                            !server.hasPath(owner.row) ||
+                        body['value'] != null &&
+                            server.get(owner.row) != null &&
+                            replacedRowValue(
+                              live.get(owner.row),
+                              server.get(owner.row),
+                            )),
           )) {
         edits.remove(key);
         rebuild = true;
