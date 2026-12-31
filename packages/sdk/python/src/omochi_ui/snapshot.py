@@ -739,14 +739,17 @@ def _validate_scoped_calls(
     context = node.get("action", {}).get("event", {}).get("context")
 
     def operand(value: Any, *, validation: bool = True) -> None:
-        if validation and (
-            not isinstance(value, dict) or not isinstance(value.get("@call"), str)
-        ):
+        if not isinstance(value, dict):
+            return
+        if value is context:
+            # Context keys are data. Only their values are expressions.
+            args = {"objects": [{"values": list(value.values())}]}
+        elif isinstance(value.get("@call"), str):
+            args = _operand_args(value)
+        else:
             return
         if _invalid_merge(
-            _operand_args(value)
-            if isinstance(value, dict)
-            else {"objects": [{"input": value}]},
+            args,
             validation=validation,
             at_root=at_root,
             collections=collections or (),
@@ -771,14 +774,7 @@ def _validate_scoped_calls(
             for item in value:
                 visit(item)
 
-    # A sibling read can force a duplicate key in a nested merge.
-    if isinstance(context, dict) and "input" in context:
-        submitted = context["input"]
-        if (
-            not isinstance(submitted, dict)
-            or submitted.get("@call") != "omochiMergeObjects"
-        ):
-            operand(submitted, validation=False)
+    operand(context, validation=False)
     for condition in hinted_checks or ():
         operand(condition)
     if node["component"] == "CheckBox":
