@@ -38,12 +38,28 @@ type Template = {
 
 type MapBinding = [template: string, base: string, collection: string];
 
-// Depths survive projection to another sparse row. The first entry describes
-// the binding and each subsequent entry describes one enclosing owner.
-type Occurrence = { chain: Owner[]; maps: number[][] };
+// Map depths stay valid when an endpoint is projected to another sparse row.
+type MapDepths = { target: number[]; owners: number[][] };
+type Occurrence = { chain: Owner[]; maps: MapDepths };
 
-function sites(binding: string, chain: Owner[]) {
-  return [binding, ...chain.map((o) => o.row)];
+function mapDepths(path: string, collections: Set<string>) {
+  return prefixes(path).flatMap((key, depth) =>
+    collections.has(key) ? [depth] : [],
+  );
+}
+
+function sites(
+  binding: string,
+  { chain, maps }: Occurrence,
+): [string, number[]][] {
+  return [
+    [binding, maps.target],
+    ...chain.map<[string, number[]]>((o, i) => [o.row, maps.owners[i]!]),
+  ];
+}
+
+function addOccurrence(occurrences: Map<string, Occurrence>, site: Occurrence) {
+  occurrences.set(JSON.stringify(site), site);
 }
 
 interface InputHistory {
@@ -206,8 +222,8 @@ function sameRecord(
     return false;
   return prefixes(path).every(
     (key, depth) =>
-      mapDepths?.includes(depth) ||
-      sameIdentity(inputs, key, lookup(before, key), lookup(after, key)),
+      (mapDepths?.includes(depth) ?? inputs.collections.has(key)) ||
+      equal(rowId(lookup(before, key)), rowId(lookup(after, key))),
   );
 }
 
@@ -216,10 +232,10 @@ function registerBinding(
   data: JsonObject,
   bound: string,
   chain: Owner[],
-  maps: number[][] = [],
+  maps: MapDepths = { target: [], owners: [] },
 ) {
   const chains = history.owners.get(bound) ?? new Map<string, Occurrence>();
-  chains.set(JSON.stringify([chain, maps]), { chain, maps });
+  addOccurrence(chains, { chain, maps });
   history.owners.set(bound, chains);
   if (!chain.at(-1)?.relativeField) return;
   // A relative nested binding also exists at every enclosing gap.
@@ -469,12 +485,6 @@ function ownerMatcher(
   // A projection shares the sorted prefix of surviving positions across
   // endpoints of the same collection and map layout.
   const cache = new Map<string, { cursor: number; rows: number[] }>();
-  function mapDepths(path: string) {
-    return prefixes(path).flatMap((key, depth) =>
-      inputs.collections.has(key) ? [depth] : [],
-    );
-  }
-
   function sparsePositions(row: string) {
     const position = arrayRow(row);
     if (position) {
@@ -530,16 +540,22 @@ function ownerMatcher(
   }
 
   let projected = 0;
-  function sameOwners(chain: Owner[], confirmed?: Map<string, Owner[]>) {
+  function sameOwners(
+    chain: Owner[],
+    depths: MapDepths,
+    confirmed?: Map<string, Owner[]>,
+  ) {
     if (
       !confirmed &&
-      chain.every(({ row }) => sameRecord(inputs, row, before, after))
+      chain.every(({ row }, i) =>
+        sameRecord(inputs, row, before, after, depths.owners[i]),
+      )
     )
       return true;
     let prefixes: Owner[][] = [[]];
     for (const [i, owner] of chain.entries()) {
       const rows: Owner[][] = [];
-      const maps = mapDepths(owner.row);
+      const maps = depths.owners[i]!;
       const suffix = owner.relative
         ? owner.row.slice(owner.base.length)
         : owner.row;
@@ -567,17 +583,17 @@ function ownerMatcher(
     return true;
   }
 
-  return { mapDepths, sameOwners, sparsePositions };
+  return { sameOwners, sparsePositions };
 }
 
 function indexMaps(inputs: InputHistory) {
   inputs.collections = new Set(['/inputs', '/$local']);
   for (const [binding, occurrences] of inputs.owners) {
-    for (const { chain, maps } of occurrences.values()) {
-      sites(binding, chain).forEach((path, i) => {
+    for (const occurrence of occurrences.values()) {
+      for (const [path, depths] of sites(binding, occurrence)) {
         const keys = prefixes(path);
-        for (const depth of maps[i]!) inputs.collections.add(keys[depth]!);
-      });
+        for (const depth of depths) inputs.collections.add(keys[depth]!);
+      }
     }
   }
 }
@@ -593,14 +609,14 @@ function recordReplacement(
       (key) => !equal(rowId(lookup(before, key)), rowId(lookup(after, key))),
     ),
   );
-  return (binding: string, { chain, maps }: Occurrence) =>
+  return (binding: string, site: Occurrence) =>
     changed.size > 0 &&
-    sites(binding, chain).some((path, i) =>
+    sites(binding, site).some(([path, depths], i) =>
       prefixes(path).some(
         (key, depth) =>
           (i > 0 || key !== path) &&
           changed.has(key) &&
-          !maps[i]!.includes(depth),
+          !depths.includes(depth),
       ),
     );
 }
@@ -658,12 +674,11 @@ function protectInputs(
   for (const [path, occurrences] of inputs.owners) {
     const captured = new Map<string, Occurrence>();
     for (const { chain } of occurrences.values()) {
-      const maps = sites(path, chain).map((target) =>
-        prefixes(target).flatMap((key, depth) =>
-          visible.has(key) ? [depth] : [],
-        ),
-      );
-      captured.set(JSON.stringify([chain, maps]), { chain, maps });
+      const maps = {
+        target: mapDepths(path, visible),
+        owners: chain.map((o) => mapDepths(o.row, visible)),
+      };
+      addOccurrence(captured, { chain, maps });
     }
     inputs.owners.set(path, captured);
   }
@@ -726,7 +741,7 @@ function protectInputs(
     readParents.has(path) || submitsPath(reads, path);
   const rebound = (owner: Owner) => rebinds(source(owner));
   const parents = new Set<string>();
-  const { mapDepths, sameOwners } = ownerMatcher(inputs, previous.data, data);
+  const { sameOwners } = ownerMatcher(inputs, previous.data, data);
 
   function protectOwners(
     path: string,
@@ -753,7 +768,7 @@ function protectInputs(
       }
       // The addressed gap replaces the endpoint row. Keep outer owners.
       const outer = chain.slice(0, endpoint);
-      if (hidden && !sameOwners(outer)) continue;
+      if (hidden && !sameOwners(outer, occurrence.maps)) continue;
       retained = true;
       for (const { row } of outer) {
         parents.add(row);
@@ -885,7 +900,7 @@ function protectInputs(
       for (const end of ends) {
         const source = collection + '/' + end;
         const field = source + suffix;
-        const maps = mapDepths(field);
+        const maps = mapDepths(field, inputs.collections);
         const signature = maps.join(',');
         let first = firstByMaps.get(signature) ?? start;
         if (Array.isArray(after)) {
@@ -937,7 +952,7 @@ function protectInputs(
     (site, path) =>
       replaced(path, site) ||
       site.chain.some(rebound) ||
-      !sameOwners(site.chain),
+      !sameOwners(site.chain, site.maps),
   );
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
@@ -992,16 +1007,31 @@ function retainTemplates(
   after: JsonObject,
 ) {
   const removed = new Set<string>();
+  const collections = new Set([
+    '/inputs',
+    '/$local',
+    ...inputs.mapBindings.map((chain) => chain.at(-1)![2]),
+  ]);
   inputs.mapBindings = inputs.mapBindings.filter((chain) =>
     chain.every(([, base]) => {
+      if (!base) return true;
       if (
-        !base ||
-        lookup(after, base) !== undefined ||
-        lookup(before, base) === undefined
-      )
-        return true;
-      for (const path of prefixes(base)) removed.add(path);
-      return false;
+        lookup(after, base) === undefined &&
+        lookup(before, base) !== undefined
+      ) {
+        for (const key of prefixes(base)) removed.add(key);
+        return false;
+      }
+      for (const key of prefixes(base)) {
+        if (
+          !collections.has(key) &&
+          !equal(rowId(lookup(before, key)), rowId(lookup(after, key)))
+        ) {
+          for (const path of prefixes(key + '/id')) removed.add(path);
+          return false;
+        }
+      }
+      return true;
     }),
   );
   return removed;
@@ -1056,7 +1086,8 @@ function finishInputs(
     for (const binding of chain) for (const part of binding) charge(part);
   for (const chains of inputs.owners.values())
     for (const { chain, maps } of chains.values()) {
-      for (const depths of maps) count += depths.length;
+      count += maps.target.length;
+      for (const depths of maps.owners) count += depths.length;
       for (const { row, template, base } of chain) {
         charge(row);
         charge(template);
@@ -1387,7 +1418,6 @@ export class Reconciler {
         // may still be needed by a later confirmation screen.
         const inputs = surface.inputs;
         retainTemplates(inputs, surface.data, data);
-        const replaced = recordReplacement(inputs, surface.data, data);
         const unchanged = (path: string, maps?: number[]) =>
           sameRecord(inputs, path, surface.data, data, maps) &&
           equal(lookup(surface.data, path), lookup(data, path));
@@ -1408,9 +1438,7 @@ export class Reconciler {
           Occurrence & { binding: string; end: number }
         >();
         for (const [path, chains] of inputs.owners) {
-          for (const occurrence of chains.values()) {
-            if (replaced(path, occurrence)) continue;
-            const { chain, maps } = occurrence;
+          for (const { chain, maps } of chains.values()) {
             const last = chain.at(-1);
             const binding = last?.relativeField
               ? path.slice(last.row.length)
@@ -1437,11 +1465,11 @@ export class Reconciler {
         for (const { binding, chain, maps } of selected.values()) {
           if (inputs.overflow) break;
           const projected = new Map<string, Owner[]>();
-          sameOwners(chain, projected);
+          sameOwners(chain, maps, projected);
           for (const current of projected.values()) {
             const owner = current.at(-1);
             const target = owner?.relativeField ? owner.row + binding : binding;
-            if (!unchanged(target, maps[0])) continue;
+            if (!unchanged(target, maps.target)) continue;
             inputs.paths.add(target);
             registerBinding(inputs, data, target, current, maps);
           }

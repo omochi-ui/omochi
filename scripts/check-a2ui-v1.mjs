@@ -72,9 +72,13 @@ const delivery = fixture('draft-delivery');
 const models = fixture('data-model');
 const views = fixture('draft-views');
 const used = new Set();
+const transitions = delivery.transitions.flatMap((item) => [
+  item,
+  ...(item.steps ?? []),
+]);
 for (const sample of [
   ...models,
-  ...delivery.transitions,
+  ...transitions,
   ...Object.values(delivery.views),
 ])
   for (const key of ['root', 'viaRoot', 'afterRoot', 'unsafeRoot'])
@@ -84,10 +88,7 @@ assert.deepEqual(
   new Set(Object.keys(views)),
   'missing or unused draft view',
 );
-for (const { patches, loadingPatches } of [
-  ...delivery.transitions,
-  ...delivery.rows,
-])
+for (const { patches, loadingPatches } of [...transitions, ...delivery.rows])
   for (const [path, value] of [...(loadingPatches ?? []), ...(patches ?? [])])
     validateDraftUpdate({ path, value });
 const basic = fixture('basic');
