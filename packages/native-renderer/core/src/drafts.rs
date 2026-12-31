@@ -468,10 +468,16 @@ impl Drafts {
             .or_else(|| self.inherited(confirmed, path))
     }
 
+    // Saved local_ids already identify record dependencies. Only mounted
+    // callbacks need to classify the path against the current templates.
+    fn id_changed(&self, confirmed: &Value, path: &str, next: Option<&Value>) -> bool {
+        !optional_equal(id(self.current(confirmed, path)), id(next))
+    }
+
     pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
         path.strip_suffix("/id")
             .is_some_and(|record| self.record_id(record))
-            && !optional_equal(id(self.current(confirmed, path)), id(Some(value)))
+            && self.id_changed(confirmed, path, Some(value))
     }
 
     pub fn local_ids<'a>(
@@ -516,12 +522,8 @@ impl Drafts {
     }
 
     pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, ids: &BTreeSet<String>) -> bool {
-        ids.iter().all(|path| {
-            optional_equal(
-                id(prior.current(confirmed, path)),
-                id(self.current(confirmed, path)),
-            )
-        })
+        ids.iter()
+            .all(|path| !prior.id_changed(confirmed, path, self.current(confirmed, path)))
     }
 
     fn remember(&mut self, confirmed: &Value, path: String, edit: Edit) {
@@ -699,7 +701,7 @@ impl Drafts {
                 return Err("conflicting row for nested input".into());
             }
         }
-        let changed = self.changes_identity(confirmed, &path, value);
+        let changed = path.ends_with("/id") && self.id_changed(confirmed, &path, Some(value));
         self.edits.retain(|key, edit| {
             !covers(&path, key) && !(changed && edit.ownership.local_ids.contains(&path))
         });
@@ -937,13 +939,10 @@ impl Drafts {
             };
             // Recheck temporary identities after dependent edits disappear.
             let lost_identity = |ownership: &Ownership| {
-                ownership.local_ids.iter().any(|path| {
-                    prior.changes_identity(
-                        confirmed,
-                        path,
-                        projected.pointer(path).unwrap_or(&Value::Null),
-                    )
-                })
+                ownership
+                    .local_ids
+                    .iter()
+                    .any(|path| prior.id_changed(confirmed, path, projected.pointer(path)))
             };
             self.rules.retain(|binding, rule| {
                 !lost_identity(&rule.ownership) && !binding.scopes().any(replaced)

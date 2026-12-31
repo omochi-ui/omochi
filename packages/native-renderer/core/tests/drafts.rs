@@ -895,11 +895,11 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
         ),
     ] {
         let mut panel = Panel::default();
-        let visible = json!(["list", "field", "save", "second"]);
+        let visible = json!(["list", "field", "save", "second", "identity", "spanish"]);
         let children = if hide_first {
             visible.clone()
         } else {
-            json!(["field", "save"])
+            json!(["field", "save", "identity", "spanish"])
         };
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
@@ -910,6 +910,7 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
             {"id":"second","component":"List","children":{"path":"/groups","componentId":"nested"}},
             {"id":"text","component":"Text","text":{"@path":"."}},
             {"id":"field","component":"TextField","label":"Name","value":{"@path":"/labels/ja"}},
+            {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/labels/id"}},
             {"id":"spanish","component":"TextField","label":"Spanish","value":{"@path":"/labels/es"}},
             {"id":"save","component":"Button","child":"label","action":{"event":{
                 "name":"save","context":{"input":{"@path":"/labels"}}}}},
@@ -918,11 +919,19 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
     }})).unwrap();
         if !hide_first {
             panel.edit("main", "field", json!("draft A")).unwrap();
+            panel.edit("main", "identity", json!("B")).unwrap();
+            panel.edit("main", "spanish", json!("for B")).unwrap();
             panel
                 .apply(&update(json!([
                     {"id":"root","component":"Column","children":visible}
                 ])))
                 .unwrap();
+            // Adding the list cannot transfer the temporary record's edits.
+            let save =
+                |p: &Panel| p.action("main", "save").unwrap()["action"]["context"]["input"].clone();
+            assert_eq!(save(&panel)["es"], "for B");
+            panel.edit("main", "identity", json!("A")).unwrap();
+            assert_eq!(save(&panel), json!({"id":"A","ja":"draft A","es":"Nombre"}));
             panel.apply(&patch("/labels/id", json!("new"))).unwrap();
             assert_eq!(
                 panel.action("main", "save").unwrap()["action"]["context"]["input"]["ja"],
