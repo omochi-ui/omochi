@@ -27,6 +27,21 @@ function fixture(name: string) {
   );
 }
 
+test('a built declaration retains the inputs from its component tree', () => {
+  const ui = new UI('main', BASIC_CATALOG);
+  ui.textField('a', { label: 'A' });
+  const declaration = ui.build();
+  ui.textField('b', { label: 'B' });
+
+  const messages = new Reconciler([], '1.0').render(declaration);
+  assert.deepEqual(messages.at(-1)?.updateDataModel, {
+    surfaceId: 'main',
+    path: '/',
+    value: { inputs: { a: '' }, $local: {} },
+  });
+  assert.deepEqual(ui.build().data.inputs, { a: '', b: '' });
+});
+
 test('1.0 identities and dynamic values', () => {
   for (const { key, id } of fixture('component-ids'))
     assert.equal(componentId(key), id);

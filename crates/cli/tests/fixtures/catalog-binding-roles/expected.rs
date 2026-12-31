@@ -40,6 +40,6 @@ pub struct PanelProps {
 }
 impl ComponentProps for PanelProps {
     const NAME: &'static str = "Panel";
-    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("caption", "expression"), ("name", "expression"), ("targets", "children"), ("source", "expression"), ("choice", "expression"), ("lookup", "expression"), ("selection", "expression"), ("details", "expression"), ("layout.filtered", "children"), ("layout.nested", "children"), ("layout.shared", "children"), ("layout.single.componentId", "child"), ("summary", "expression")];
+    const WIRE_SITES: &'static [(&'static str, &'static str)] = &[("caption", "binding"), ("name", "expression"), ("name.svgPath", "expression-value"), ("targets", "children"), ("source", "binding"), ("choice", "expression"), ("lookup", "expression-object"), ("selection", "binding-value"), ("details", "expression"), ("layout.filtered", "children"), ("layout.nested", "children"), ("layout.shared", "children"), ("layout.single.componentId", "child"), ("summary", "call")];
     fn into_props(self) -> JsonObject { serde_json::to_value(self).unwrap().as_object().unwrap().clone() }
 }

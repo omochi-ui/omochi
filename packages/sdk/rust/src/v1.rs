@@ -315,31 +315,58 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     Ok(())
 }
 
-fn binding(value: &Value, nullable: bool) -> Result<Value> {
-    if nullable && value.is_null() {
-        return Ok(Value::Null);
-    }
-    let path = value
-        .as_object()
-        .filter(|binding| binding.len() == 1)
-        .and_then(|binding| binding.get("path"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| Error::Declaration("invalid data binding".into()))?;
-    Ok(serde_json::json!({"@path": path}))
+fn strict_expression_site(role: &str) -> bool {
+    matches!(
+        role,
+        "binding"
+            | "nullable-binding"
+            | "binding-value"
+            | "call"
+            | "nullable-call"
+            | "call-value"
+            | "expression-object"
+            | "nullable-expression-object"
+            | "expression-value"
+    )
+}
+
+fn is_call(obj: &JsonObject) -> bool {
+    obj.get("call").is_some_and(Value::is_string)
+        && obj.get("args").is_some_and(Value::is_object)
+        && obj
+            .keys()
+            .all(|key| matches!(key.as_str(), "call" | "args" | "returnType" | "catalogId"))
 }
 
 fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
     let prefix = format!("{path}.");
     if let Some((_, role)) = roles
         .iter()
-        .find(|(site, role)| *site == path && matches!(*role, "binding" | "nullable-binding"))
+        .find(|(site, role)| *site == path && strict_expression_site(role))
     {
-        binding(value, *role == "nullable-binding")?;
-        return Ok(());
+        match value.as_object() {
+            Some(obj) => {
+                let binding = obj.len() == 1 && value["path"].is_string();
+                let invalid = if binding {
+                    role.contains("call")
+                } else {
+                    role.contains("binding") || !is_call(obj)
+                };
+                if invalid {
+                    return Err(Error::Declaration(
+                        "invalid binding or function call".into(),
+                    ));
+                }
+            }
+            None if role.ends_with("-value")
+                || (value.is_null() && role.starts_with("nullable-")) => {}
+            None => return Err(Error::Declaration("invalid expression value".into())),
+        }
     }
-    if !roles.iter().any(|(site, role)| {
-        site.starts_with(&prefix) && matches!(*role, "binding" | "nullable-binding")
-    }) {
+    if !roles
+        .iter()
+        .any(|(site, role)| site.starts_with(&prefix) && strict_expression_site(role))
+    {
         return Ok(());
     }
     if let Some(items) = value.as_array() {
@@ -375,12 +402,6 @@ fn encode(
         .iter()
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
-    if matches!(kind, Some("binding" | "nullable-binding")) {
-        if !scope.capabilities_only {
-            *value = binding(value, kind == Some("nullable-binding"))?;
-        }
-        return Ok(());
-    }
     if kind == Some("fields") {
         if !scope.capabilities_only {
             check_bindings(path, value, roles)?;
@@ -399,7 +420,7 @@ fn encode(
         return Ok(());
     }
     let site = format!("{component}.{path}");
-    if kind == Some("expression")
+    if kind.is_some_and(|kind| kind == "expression" || strict_expression_site(kind))
         || matches!(
             path,
             "@accessibility.label"
