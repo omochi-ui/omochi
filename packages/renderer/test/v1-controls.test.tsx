@@ -851,10 +851,11 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
     await view.submit({ ja: '氏名', id: 'E' });
   });
 
-for (const change of ['id', 'array', 'same']) {
+for (const change of ['id', 'array', 'same', 'vacancy']) {
   test(`a hidden nested map belongs to its confirmed parent (${change})`, async (t) => {
     const labels = { ja: 'initial', id: 'A' };
-    const view = fieldView([{ id: 'X', labels }], {
+    const initial = change === 'vacancy' ? {} : { id: 'X' };
+    const view = fieldView([{ ...initial, labels }], {
       ...rawInput('/$local/book/0/labels/ja'),
       id: 'when',
     });
@@ -873,16 +874,21 @@ for (const change of ['id', 'array', 'same']) {
     await view.settle();
     view.replace([root()]);
     await view.settle();
-    const id = change === 'same' ? 'X' : 'Y';
-    if (change === 'id') view.update('/$local/book/0/id', id);
-    else view.update('/$local/book', [{ id, labels }]);
+    const parent =
+      change === 'id' || change === 'array' ? { id: 'Y' } : initial;
+    if (change === 'vacancy') view.update('/$local/book', [null]);
+    if (change === 'id') view.update('/$local/book/0/id', 'Y');
+    else view.update('/$local/book', [{ ...parent, labels }]);
     view.replace([root('when')]);
     await view.type('draft');
     view.replace([root()]);
     await view.settle();
     view.update('/$local/book/0/labels/id', 'B');
     await view.submit([
-      { id, labels: { id: 'B', ja: change === 'same' ? 'draft' : 'initial' } },
+      {
+        ...parent,
+        labels: { id: 'B', ja: change === 'same' ? 'draft' : 'initial' },
+      },
     ]);
   });
 }

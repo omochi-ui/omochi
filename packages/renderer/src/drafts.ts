@@ -493,6 +493,11 @@ function remember(
   edits.set(path, draft);
 }
 
+// A pre-existing gap can still own an edit. A row that becomes a gap cannot.
+function vacatedRow(before: DataModel, row: string, next: unknown) {
+  return next == null && before.get(row) != null;
+}
+
 // When a leaf update makes two anonymous rows identical either position
 // could represent the old record. Invalidate both, regardless of patch order.
 function invalidatedBranches(
@@ -723,8 +728,7 @@ class SurfaceDrafts {
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
           // A child edit can materialize an entire row in a vacant slot.
-          if (next === undefined || (next === null && live.get(row) != null))
-            return true;
+          if (next === undefined || vacatedRow(live, row, next)) return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return !equal(live.get(row), next);
@@ -738,6 +742,18 @@ class SurfaceDrafts {
       for (const field of this.fields) if (expired(field)) reset.add(field);
       return projection;
     }
+  }
+
+  private retiringTemplates(replaced: (scope: { owners: Owners }) => boolean) {
+    const retired: string[] = [];
+    for (const [key, scope] of this.templateScopes)
+      if (replaced(scope)) retired.push(key);
+    return retired;
+  }
+
+  private retireTemplates(keys: string[]) {
+    this.resolvedCollections = undefined;
+    for (const key of keys) this.templateScopes.delete(key);
   }
 
   planComponents(
@@ -766,9 +782,7 @@ class SurfaceDrafts {
           pointer(base.resolvePath(binding))
         );
       });
-    const retired: string[] = [];
-    for (const [key, scope] of this.templateScopes)
-      if (reassigned(scope, true)) retired.push(key);
+    const retired = this.retiringTemplates((scope) => reassigned(scope, true));
     const edits = new Map(this.edits);
     function rebound(
       model: DataModel,
@@ -830,8 +844,7 @@ class SurfaceDrafts {
     reset: Set<Field>;
     retired: string[];
   }) {
-    this.resolvedCollections = undefined;
-    if (plan) for (const key of plan.retired) this.templateScopes.delete(key);
+    this.retireTemplates(plan?.retired ?? []);
     if (plan?.root === undefined) {
       if (plan) {
         this.edits = plan.edits;
@@ -1139,6 +1152,8 @@ class SurfaceDrafts {
     // A retained List belongs to its confirmed parents, even before the
     // first edit. Check their IDs before apply mutates the live model.
     function replacedOwner({ row }: DraftOwner) {
+      if (covers(update, row) && vacatedRow(old, row, lookup(after, row)))
+        return true;
       for (let record = row; ; record = parentPath(record)) {
         if (invalidated.has(record)) return true;
         const id = record + '/id';
@@ -1151,9 +1166,9 @@ class SurfaceDrafts {
         if (!record) return false;
       }
     }
-    const retired: string[] = [];
-    for (const [key, { owners }] of this.templateScopes)
-      if (owners.some(replacedOwner)) retired.push(key);
+    const retired = this.retiringTemplates(({ owners }) =>
+      owners.some(replacedOwner),
+    );
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
       return affected !== update && maps.has(affected) ? update : affected;
@@ -1234,7 +1249,7 @@ class SurfaceDrafts {
             Array.isArray(value),
         };
         apply(root);
-        for (const key of retired) this.templateScopes.delete(key);
+        this.retireTemplates(retired);
         this.liveBytes = projected.byteSize;
         this.resetFields(fields);
       });
