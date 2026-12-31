@@ -17,6 +17,7 @@ from .v1 import (
     _merge_path,
     _MountTest,
     _non_condition_call,
+    _operand_args,
     _Path,
     _valid_pattern,
     _wire_expression,
@@ -731,14 +732,8 @@ def _validate_scoped_calls(
     def operand(value: Any) -> None:
         if not isinstance(value, dict) or not isinstance(value.get("@call"), str):
             return
-        # A non-merge consumer can impose constraints across its arguments.
-        args = (
-            value.get("args")
-            if value["@call"] == "omochiMergeObjects"
-            else {"objects": [{"valid": True, "expression": value}]}
-        )
         if _invalid_merge(
-            args,
+            _operand_args(value),
             validation=True,
             at_root=at_root,
             collections=collections or (),
