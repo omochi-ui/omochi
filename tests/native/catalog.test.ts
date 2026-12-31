@@ -635,6 +635,24 @@ test(
                 properties: { event: { properties: { context: fields } } },
               },
               lookup: alternatives,
+              access: common('AccessibilityAttributes'),
+              binding: { ...common('DataBinding'), properties: { label: {} } },
+              dynamic: {
+                ...common('DynamicString'),
+                properties: { label: {} },
+              },
+              path: {
+                ...common('DynamicValue'),
+                type: 'object',
+                required: ['@path'],
+                properties: { '@path': {} },
+              },
+              call: {
+                ...common('DynamicValue'),
+                type: 'object',
+                required: ['@call'],
+                properties: { args: {} },
+              },
               named: { ...common('FunctionCall'), oneOf: names },
               query: {
                 ...common('FunctionCall'),
@@ -697,6 +715,23 @@ const panel: PanelProps = {
   query: {call:'lookup', args:fields, returnType:'string'},
   targets:['entry'], target:null,
 };
+const fn = {call:'get', args:{}, returnType:'string'} as const;
+panel.access = {label: fn, description: {path:'/title'}};
+const mixed = {path:'/title', ...fn};
+// @ts-expect-error Accessibility fields encode one expression each.
+panel.access = {label: mixed};
+const labelled = {path:'/title', label:'tea'};
+panel.binding = panel.path = {path:'/title'};
+panel.dynamic = fn;
+panel.call = {call:'now', args:{}};
+// @ts-expect-error A declared extra field still prevents path conversion.
+panel.binding = labelled;
+// @ts-expect-error The same rule applies to a dynamic expression.
+panel.dynamic = labelled;
+// @ts-expect-error Empty property schemas cannot override the encoder's key types.
+panel.path = {path:42};
+// @ts-expect-error A function needs a map of arguments.
+panel.call = {call:'now',args:123};
 panel.lookup = {path:'/title'};
 panel.lookup = {call:'get', args:{}, returnType:'string'};
 // @ts-expect-error Mixing the two direct references would encode a literal.
