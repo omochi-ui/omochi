@@ -384,6 +384,19 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
             {"id":"cancel","component":"Button","child":"label","action":{"event":{"name":"cancel"}}},
             {"id":"label","component":"Text","text":"OK"}]
     }})).unwrap();
+    // Follow the Japanese entry across remounts regardless of map iteration order.
+    let amounts = |panel: &Panel| {
+        panel
+            .tree("main")
+            .unwrap()
+            .children
+            .remove(0)
+            .children
+            .into_iter()
+    };
+    let ja = amounts(&panel)
+        .find(|field| field.props["value"] == "1")
+        .unwrap();
     for (text, valid) in [
         ("-2", true),
         ("-", false),
@@ -394,7 +407,11 @@ fn incomplete_numbers_block_only_actions_reading_the_field_even_after_unmount() 
         ("", true),
     ] {
         assert!(omochi_renderer_core::number_input_text(text));
-        let amount = || panel.tree("main").unwrap().children[0].children[1].clone();
+        let amount = || {
+            amounts(&panel)
+                .find(|field| field.view_key().1 == ja.view_key().1)
+                .unwrap()
+        };
         panel
             .edit_instance("main", &amount().key, json!(text))
             .unwrap();
@@ -777,6 +794,17 @@ fn external_edits_follow_the_owning_template_paths() {
         panel.apply(&patch("/items/1/ja", json!("A"))).unwrap();
         assert_eq!(panel.tree("main").unwrap().children[1].props["value"], "A");
     }
+
+    // The map belongs only to hidden constraints on this absolute binding.
+    let mut panel = maps();
+    panel.edit("main", "alias", json!("abc")).unwrap();
+    panel.apply(&close()).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.apply(&patch("/items/1/ja", json!("A"))).unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        "abc"
+    );
 
     for change in [
         patch("/items/0/id", json!("B")),

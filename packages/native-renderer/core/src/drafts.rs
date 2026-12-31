@@ -148,9 +148,8 @@ fn id(value: Option<&Value>) -> Option<&Value> {
 fn ambiguous_rows(drafts: &Drafts, before: &Value, after: &Value, path: &str) -> BTreeSet<String> {
     let mut ambiguous = BTreeSet::new();
     let edited_maps: BTreeSet<_> = drafts
-        .edits
-        .values()
-        .flat_map(|edit| &edit.ownership.maps)
+        .ownerships()
+        .flat_map(|ownership| &ownership.maps)
         .map(String::as_str)
         .collect();
     let record = |row: &str| drafts.record_id(row) && !edited_maps.contains(row);
@@ -261,10 +260,15 @@ impl Drafts {
         }
     }
 
-    fn edited_as_map(&self, path: &str) -> bool {
+    fn ownerships(&self) -> impl Iterator<Item = &Ownership> {
         self.edits
             .values()
-            .any(|edit| edit.ownership.maps.contains(path))
+            .map(|edit| &edit.ownership)
+            .chain(self.rules.values())
+    }
+
+    fn edited_as_map(&self, path: &str) -> bool {
+        self.ownerships().any(|owner| owner.maps.contains(path))
     }
 
     fn record_id(&self, record: &str) -> bool {
