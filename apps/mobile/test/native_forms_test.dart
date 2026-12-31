@@ -3406,6 +3406,27 @@ void _ownershipTests() {
     );
   }
 
+  testWidgets('a new form restores a replacement edit to the same path', (
+    tester,
+  ) async {
+    control('A', {});
+    components.add({...component('field'), 'id': 'next'});
+    await mount(tester);
+    await edit(tester, value: 'pending A');
+    component('root')['children'] = ['next', 'save'];
+    replace(component('root'));
+    await tester.pumpAndSettle();
+    await edit(tester, value: 'pending B');
+    await tester.pumpWidget(const SizedBox());
+    client.onRetract(channelOf(counterId));
+    client.scope = TestScope('restore');
+    client.onMessage(_create(components, data: data));
+    expect(hub.canRestore(counterId), isTrue);
+    hub.reviewInput(counterId, restore: true);
+    await _mount(tester, hub);
+    expect(displayed(tester), 'pending B');
+  });
+
   void checkMapOwnership(
     String scenario, {
     bool outside = true,
@@ -3447,7 +3468,9 @@ void _ownershipTests() {
               'id': 'rating',
               if (selection) ...{
                 'component': 'ChoicePicker',
-                'variant': 'mutuallyExclusive',
+                'variant': transition?['multiple'] == true
+                    ? 'multipleSelection'
+                    : 'mutuallyExclusive',
                 'value': {'@path': '/groups'},
                 'options': [
                   for (final v in ['Red', 'Blue']) {'label': v, 'value': v},
@@ -3495,7 +3518,10 @@ void _ownershipTests() {
             components.add({
               'id': 'outer',
               'component': 'List',
-              'children': {'path': '/groups', 'componentId': 'inner'},
+              'children': {
+                'path': transition?['outer'] ?? '/groups',
+                'componentId': 'inner',
+              },
             });
           }
           component('inner')['children'] = {
@@ -3547,7 +3573,9 @@ void _ownershipTests() {
           await mount(tester);
         }
         if (selection) {
-          await tester.tap(find.text('Blue'));
+          await tester.tap(
+            find.text(transition?['multiple'] == true ? 'Red' : 'Blue'),
+          );
           await tester.pumpAndSettle();
           expect(hub.contextForSurface(counterId).dataModel.get('/groups'), [
             'Blue',
@@ -3659,6 +3687,56 @@ void _ownershipTests() {
       },
     );
   }
+  checkMapOwnership(
+    'child selection confirmation',
+    hide: _HideMap.withField,
+    transition: {
+      'selection': true,
+      'multiple': true,
+      'before': ['Red', 'Blue'],
+      'path': '/groups/0',
+      'after': 'Red',
+      'expected': 'initial',
+    },
+  );
+  checkMapOwnership(
+    'child write fills a vacancy',
+    hide: _HideMap.withField,
+    transition: {
+      'before': [null],
+      'path': '/groups/0/n',
+      'after': 1,
+      'expected': 'initial',
+    },
+  );
+  checkMapOwnership(
+    'ancestor array replacement',
+    hide: _HideMap.withField,
+    transition: {
+      'outer': '/groups/0/items',
+      'before': [
+        {
+          'n': 1,
+          'items': ['a'],
+        },
+        {
+          'n': 2,
+          'items': ['a'],
+        },
+      ],
+      'after': [
+        {
+          'n': 1,
+          'items': ['a'],
+        },
+        {
+          'n': 1,
+          'items': ['a'],
+        },
+      ],
+      'expected': 'initial',
+    },
+  );
   checkMapOwnership('row', outside: false);
   checkMapOwnership('outside');
   checkMapOwnership('hide', hide: _HideMap.afterEdit);

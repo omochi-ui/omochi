@@ -66,14 +66,20 @@ void Function() watchDraftBinding(
 DraftInvalidation _invalidatedRows(
   core.DataModel live,
   DraftState previous,
-  DraftPlan plan,
-) {
+  DraftPlan plan, {
+  String? changedPath,
+}) {
   final bindings = _bindings[live];
   if (bindings == null || bindings.rows.isEmpty) return plan.invalidated;
   final removed = previous.changes.keys
       .where((key) => !plan.state.changes.containsKey(key))
       .toSet();
-  if (removed.isEmpty) return plan.invalidated;
+  final changesProjectedAncestor =
+      changedPath != null &&
+      previous.changes.keys.any(
+        (key) => key != changedPath && invalidatesDraft({key}, changedPath),
+      );
+  if (removed.isEmpty && !changesProjectedAncestor) return plan.invalidated;
   final invalidated = {...plan.invalidated.paths};
   final retired = plan.invalidated.retiredRows?.toSet();
   final next = core.DataModel(plan.data);
@@ -87,7 +93,13 @@ DraftInvalidation _invalidatedRows(
               ? replacedRowValue(live.get(row), next.get(row))
               : live.hasPath(row) != next.hasPath(row) ||
                     !sameValue(live.get(row), next.get(row)));
-      if (missingDraftRow(live, next, row) || rolledBack) {
+      final replacedByChildWrite =
+          changesProjectedAncestor &&
+          overlappingDraftPaths(changedPath, row) &&
+          replacedRowValue(live.get(row), next.get(row));
+      if (missingDraftRow(live, next, row) ||
+          rolledBack ||
+          replacedByChildWrite) {
         invalidated.add(row);
         retired?.add(row);
       }
@@ -569,6 +581,8 @@ class FormDrafts {
       owners: owners,
       collections: _bindings[model]?.collections ?? const {},
       boundRows: _bindings[model]?.rows ?? const [],
+      replacesPreviousSource:
+          owners.isEmpty && active.previous.contains(canonicalPointer(path)),
       incomplete:
           component.type == 'TextField' &&
           component.properties['variant'] == 'number' &&
@@ -664,7 +678,12 @@ class FormDrafts {
     );
     return (
       data: plan.data,
-      invalidated: _invalidatedRows(model, state, plan),
+      invalidated: _invalidatedRows(
+        model,
+        state,
+        plan,
+        changedPath: canonicalPointer(body['path'] as String? ?? '/'),
+      ),
       commit: () {
         if (active != null) _accept(id, active, plan.state);
       },

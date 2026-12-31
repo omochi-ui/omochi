@@ -193,7 +193,12 @@ DraftInvalidation _invalidated(
     prefix = '$prefix/$segment';
   }
   // Compare the final siblings for both leaf patches and array replacements.
-  arrays.addAll(rowMaps.where((collection) => _covers(path, collection)));
+  arrays.addAll(
+    rowMaps
+        .followedBy(templateRows)
+        .expand((entry) => _ancestors(entry, const []))
+        .where((entry) => _covers(path, entry)),
+  );
   for (final parent in arrays) {
     final rows = after.get(parent);
     if (rows is! List || rows.length < 2) continue;
@@ -220,13 +225,13 @@ DraftInvalidation _invalidated(
   // server replaced a whole array. A retained map's id is still a row key.
   final retired = {...invalidated};
   for (final row in templateRows) {
-    if (!_covers(path, row)) continue;
+    if (!overlappingDraftPaths(path, row)) continue;
     if (before.hasPath(row) && missingDraftRow(before, after, row)) {
       retired.add(row);
       continue;
     }
     for (final record in _ancestors(row, const [])) {
-      if (!_covers(path, record)) break;
+      if (!overlappingDraftPaths(path, record)) break;
       final old = before.get(record);
       final next = after.get(record);
       final replaced = record == row
@@ -571,6 +576,7 @@ class DraftState {
     Set<String> collections = const {},
     Iterable<String> boundRows = const [],
     bool incomplete = false,
+    bool replacesPreviousSource = false,
   }) {
     final path = canonicalPointer(pointer);
     final edits = Map.of(changes);
@@ -618,7 +624,8 @@ class DraftState {
     final data = patchedModel(live.get('/'), {'path': pointer, 'value': value});
     final prior = changes[path];
     final binding =
-        prior == null ||
+        replacesPreviousSource ||
+            prior == null ||
             prior.source == source ||
             prior.source.base != source.base ||
             !listEquals(prior.owners, owners)
