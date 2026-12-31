@@ -36,7 +36,7 @@ test('a built declaration retains the inputs from its component tree', () => {
   assert.deepEqual(messages.at(-1)?.updateDataModel, {
     surfaceId: 'main',
     path: '/',
-    value: { inputs: { a: '' } },
+    value: { inputs: { a: '' }, $local: {} },
   });
   assert.deepEqual(ui.build().data.inputs, { a: '', b: '' });
 });
