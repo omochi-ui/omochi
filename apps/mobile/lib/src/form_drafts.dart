@@ -15,16 +15,6 @@ typedef _Draft = ({
   Set<TemplateScope> templates,
 });
 
-// Only a surviving template can classify a future edit. Maps recorded
-// on a draft still describe that edit after the template is redirected.
-Set<TemplateScope> _templatesFor(
-  Iterable<TemplateScope> templates,
-  Iterable<DraftChange> edits,
-) {
-  final maps = edits.expand((change) => change.maps).toSet();
-  return templates.where((scope) => maps.contains(scope.collection)).toSet();
-}
-
 typedef _Editor = ({String component, String base, TemplateScope? scope});
 
 typedef FormUpdate = ({
@@ -153,13 +143,13 @@ class _Bindings {
     core.SurfaceModel surface,
     DraftState? state, {
     String? edited,
+    Iterable<TemplateScope> restored = const [],
     DraftInvalidation invalidated = const DraftInvalidation(),
   }) {
     final model = surface.dataModel;
-    final previous = _bindings[model];
-    final pending = state?.changes.keys.toSet() ?? <String>{};
-    if (previous != null) {
-      final current = invalidated.forMaps(const {});
+    if (_bindings[model] != null || restored.isNotEmpty) {
+      final previous = _bindings[model] ?? _Bindings();
+      final current = invalidated.forMaps(previous.collections);
       bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&
@@ -186,7 +176,7 @@ class _Bindings {
         return true;
       }
 
-      if (edited != null) pending.remove(edited);
+      final pending = state?.changes.keys.toSet() ?? <String>{};
       final ancestors = <String>{};
       for (var path in pending) {
         while (path.isNotEmpty) {
@@ -194,6 +184,9 @@ class _Bindings {
           if (!ancestors.add(path)) break;
         }
       }
+      // Replacing an element keeps the rule on its enclosing array.
+      // Only a replacement of the whole binding supersedes that rule.
+      if (edited != null) pending.remove(edited);
       bool touches(String path) =>
           ancestors.contains(path) || invalidatesDraft(pending, path);
       for (final entry in previous.editors.entries) {
@@ -231,7 +224,7 @@ class _Bindings {
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
-      templates.addAll(previous.templates.where(retained));
+      templates.addAll(previous.templates.followedBy(restored).where(retained));
     }
     for (final scope in templates) {
       collections.add(scope.collection);
@@ -658,10 +651,7 @@ class FormDrafts {
       form: draft.form,
       edits: edits,
       omitted: state.changes.length > edits.length,
-      templates: _templatesFor(
-        _bindings[surface.dataModel]?.templates ?? const {},
-        edits.values.map((edit) => edit.change).whereType<DraftChange>(),
-      ),
+      templates: _bindings[surface.dataModel]?.templates ?? const {},
     );
   }
 
@@ -858,10 +848,11 @@ class FormDrafts {
       core.batch(() {
         model.set('/', plan.data);
         _active[id] = _LiveForm(_pending[id]!.form, plan.state);
-        bindings.templates.addAll(
-          _templatesFor(_pending[id]!.templates, fields.values),
+        bindings.install(
+          surface,
+          plan.state,
+          restored: _pending[id]!.templates,
         );
-        bindings.install(surface, plan.state);
         advanceDraftVersion(model);
       });
     }

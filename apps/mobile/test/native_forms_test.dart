@@ -3166,6 +3166,11 @@ void _ownershipTests() {
     await mount(tester);
     await edit(tester, value: 'x');
     await onlyCancel(tester);
+    replace({
+      ...component('root'),
+      'children': ['field', 'save', 'cancel'],
+    });
+    await tester.pumpAndSettle();
     await edit(tester, value: 'b');
     await onlyCancel(tester);
     await edit(tester, value: 'c');
@@ -3328,7 +3333,22 @@ void _ownershipTests() {
         component('save')['action']['event']['context'] = {
           'input': {'@path': orders},
         };
-        await mount(tester);
+        if (scenario == 'outside') {
+          final root = component('root');
+          final children = root['children'];
+          root['children'] = ['field', 'save'];
+          await mount(tester);
+          await edit(tester, value: 'draft A');
+          replace({...root, 'children': children});
+          await tester.pumpAndSettle();
+          update('$orders/id', 'new');
+          await tester.pumpAndSettle();
+          await save(tester);
+          expect(saved()['input'], {'ja': '氏名', 'id': 'new'});
+          client.scope!.actions.clear();
+        } else {
+          await mount(tester);
+        }
         if (!outside) await edit(tester, index: 1, value: 'temporary');
         // An edit after redirection must use its new owner, even when
         // replacing a draft made while the map was still registered.
@@ -3437,17 +3457,33 @@ void _ownershipTests() {
         data['orders'] = {
           'a': {'id': 7, 'name': 'A', 'note': ''},
         };
-        component('root')['children'] = ['inner', 'field', 'save'];
+        data['memo'] = '';
+        components.add({
+          ...component('field'),
+          'id': 'memo',
+          'value': {'@path': '/memo'},
+        });
+        component('root')['children'] = ['inner', 'field', 'memo', 'save'];
         component('inner')['children'] = {
           'path': '/orders',
           'componentId': 'label',
         };
         await mount(tester);
         if (hide) {
-          component('root')['children'] = ['field', 'save'];
+          component('root')['children'] = ['field', 'memo', 'save'];
           replace(component('root'));
           await tester.pumpAndSettle();
         }
+        // Restoring an unrelated edit must keep the live row registration.
+        await edit(tester, index: 1, value: 'memo');
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('memo');
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        update('/memo', 'memo');
+        await _mount(tester, hub);
         await edit(tester);
         await tester.pumpWidget(const SizedBox());
         client.onRetract(channelOf(counterId));
