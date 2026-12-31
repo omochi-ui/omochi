@@ -983,6 +983,29 @@ void main() {
       });
     }
 
+    test('restore counts a nested row only once in the parent snapshot', () {
+      final model = core.DataModel({
+        'groups': [
+          {
+            'rows': [
+              {'padding': 'x' * 20000, 'name': 'before'},
+            ],
+          },
+        ],
+      });
+      DraftBinding capture() => draftBinding(
+        model,
+        '/groups/0/rows/0',
+        '/groups/0/rows/0/name',
+        snapshots: {},
+      );
+      final saved = capture();
+      expect(sameDraftRows(saved.rows, capture().rows), isTrue);
+      model.set('/groups/0/rows/0/name', 'after');
+      expect(sameDraftRows(saved.rows, capture().rows), isFalse);
+      model.dispose();
+    });
+
     test('opposite row owners cannot share a parent and child draft', () {
       for (final childFirst in [true, false]) {
         final state = FormDrafts();
@@ -2644,11 +2667,14 @@ void main() {
   );
 }
 
+enum _HideMap { never, afterEdit, beforeEdit, withField }
+
 enum _ParentUpdate {
   id,
   sameArray,
   newArray,
   vacancy,
+  localVacancy,
   reconnect,
   reconnectNew;
 
@@ -3291,10 +3317,8 @@ void _ownershipTests() {
   void checkMapOwnership(
     String scenario, {
     bool outside = true,
-    bool hidden = false,
-    bool hideFirst = false,
+    _HideMap hide = _HideMap.never,
     _ParentUpdate? parent,
-    bool hideBoth = false,
     bool shared = false,
     String? rebind,
   }) {
@@ -3302,7 +3326,12 @@ void _ownershipTests() {
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
         final nested = parent != null || shared || rebind == "outer";
+        final hidden = hide != _HideMap.never;
+        final hideBoth = hide == _HideMap.withField;
+        final hideFirst =
+            hideBoth || hide == _HideMap.beforeEdit || rebind != null;
         final replaceParent = parent?.replaced ?? false;
+        final local = parent == _ParentUpdate.localVacancy;
         final reconnect = parent?.reconnecting ?? false;
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
@@ -3337,7 +3366,7 @@ void _ownershipTests() {
           if (nested) {
             data['groups'] = [
               {
-                if (parent != _ParentUpdate.vacancy) 'id': 'X',
+                if (!local && parent != _ParentUpdate.vacancy) 'id': 'X',
                 if (reconnect) 'padding': 'x' * 32768,
                 'orders': data.remove('orders'),
               },
@@ -3386,7 +3415,14 @@ void _ownershipTests() {
             'value': {'@path': '/memo'},
           });
         }
-        if (scenario == 'outside') {
+        if (local) {
+          final groups = data['groups'];
+          data['groups'] = [null];
+          await mount(tester);
+          data['groups'] = groups;
+          await edit(tester, value: 'created');
+          await tester.pumpAndSettle();
+        } else if (scenario == 'outside') {
           final root = component('root');
           final children = root['children'];
           root['children'] = ['field', 'save'];
@@ -3429,7 +3465,9 @@ void _ownershipTests() {
           update('/groups/0/id', 'Y');
           await tester.pumpAndSettle();
         } else if (parent != null) {
-          if (parent == _ParentUpdate.vacancy) update('/groups', [null]);
+          if (local || parent == _ParentUpdate.vacancy) {
+            update('/groups', [null]);
+          }
           if (parent == _ParentUpdate.newArray) data['groups'][0]['id'] = 'Y';
           update('/groups', data['groups']);
           await tester.pumpAndSettle();
@@ -3477,26 +3515,19 @@ void _ownershipTests() {
 
   checkMapOwnership('row', outside: false);
   checkMapOwnership('outside');
-  checkMapOwnership('hide', hidden: true);
-  checkMapOwnership(
-    'shared child',
-    shared: true,
-    hidden: true,
-    hideFirst: true,
-  );
-  checkMapOwnership('hide first', hidden: true, hideFirst: true);
-  checkMapOwnership('hide both', hidden: true, hideFirst: true, hideBoth: true);
+  checkMapOwnership('hide', hide: _HideMap.afterEdit);
+  checkMapOwnership('shared child', shared: true, hide: _HideMap.beforeEdit);
+  checkMapOwnership('hide first', hide: _HideMap.beforeEdit);
+  checkMapOwnership('hide both', hide: _HideMap.withField);
   for (final parent in _ParentUpdate.values) {
     checkMapOwnership(
       'parent ${parent.name}',
-      hidden: true,
-      hideFirst: true,
-      hideBoth: true,
+      hide: _HideMap.withField,
       parent: parent,
     );
   }
-  checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
-  checkMapOwnership('rebind outer', hideFirst: true, rebind: 'outer');
+  checkMapOwnership('rebind', rebind: 'inner');
+  checkMapOwnership('rebind outer', rebind: 'outer');
 
   for (final (change, id, note) in [
     ('replacement', 'B', 'new'),
