@@ -630,6 +630,13 @@ test(
               lookup: {
                 oneOf: [common('DataBinding'), common('FunctionCall')],
               },
+              named: {
+                ...common('FunctionCall'),
+                oneOf: ['foo', 'bar'].map((name) => ({
+                  required: ['@call'],
+                  properties: { '@call': { enum: [name] } },
+                })),
+              },
               query: {
                 ...common('FunctionCall'),
                 properties: { args: fields },
@@ -695,6 +702,10 @@ panel.lookup = {path:'/title'};
 panel.lookup = {call:'get', args:{}, returnType:'string'};
 // @ts-expect-error Mixing the two direct references would encode a literal.
 panel.lookup = {path:'/title', call:'get', args:{}, returnType:'string'};
+panel.named = {call:'foo', args:{}, returnType:'string'};
+panel.named = {call:'bar', args:{}, returnType:'string'};
+// @ts-expect-error Only the call name is narrowed by these alternatives.
+panel.named = {call:'other', args:{}, returnType:'string'};
 panel.target = {target:'entry'};
 // @ts-expect-error Object-only requirements still apply to objects.
 panel.target = {};
