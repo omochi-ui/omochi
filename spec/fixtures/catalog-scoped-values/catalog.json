@@ -3,6 +3,16 @@
   "title": "ScopedValues",
   "protocolVersion": "1.0",
   "$defs": {
+    "names": { "oneOf": [
+      { "required": ["@call"], "properties": { "@call": { "enum": ["foo"] } } },
+      { "required": ["@call"], "properties": { "@call": { "enum": ["bar"] } } }
+    ] },
+    "constraints": { "oneOf": [
+      { "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/x"] } } },
+      { "required": ["args"], "properties": { "args": {
+        "type": "object", "required": ["q"], "properties": { "q": { "type": "string" } }
+      } } }
+    ] },
     "card": {
       "$id": "schemas/card.json",
       "properties": { "ref": { "$ref": "target.json" } }
@@ -52,6 +62,24 @@
             {
               "type": "object",
               "properties": {
+                "dynamicFirst": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" },
+                  { "$ref": "#/$defs/names" }
+                ] },
+                "callFirst": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" },
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "#/$defs/names" }
+                ] },
+                "constrained": { "allOf": [
+                  { "oneOf": [{ "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }, { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }] },
+                  { "$ref": "#/$defs/constraints" }
+                ] },
+                "dynamicConstraint": { "allOf": [
+                  { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+                  { "$ref": "#/$defs/constraints" }
+                ] },
                 "dynamic": {
                   "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
                   "type": "object", "required": ["@path"], "properties": { "@path": { "enum": ["/name"] } }
