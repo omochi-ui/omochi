@@ -355,31 +355,50 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     Ok(())
 }
 
-fn binding(value: &Value, nullable: bool) -> Result<Value> {
-    if nullable && value.is_null() {
-        return Ok(Value::Null);
-    }
-    let path = value
-        .as_object()
-        .filter(|binding| binding.len() == 1)
-        .and_then(|binding| binding.get("path"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| Error::Declaration("invalid data binding".into()))?;
-    Ok(serde_json::json!({"@path": path}))
+fn strict_expression_site(role: &str) -> bool {
+    matches!(
+        role,
+        "binding"
+            | "nullable-binding"
+            | "binding-value"
+            | "call"
+            | "nullable-call"
+            | "call-value"
+            | "expression-object"
+            | "nullable-expression-object"
+            | "expression-value"
+    )
 }
 
 fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)]) -> Result<()> {
     let prefix = format!("{path}.");
     if let Some((_, role)) = roles
         .iter()
-        .find(|(site, role)| *site == path && matches!(*role, "binding" | "nullable-binding"))
+        .find(|(site, role)| *site == path && strict_expression_site(role))
     {
-        binding(value, *role == "nullable-binding")?;
-        return Ok(());
+        match value.as_object() {
+            Some(obj) => {
+                let binding = obj.len() == 1 && value["path"].is_string();
+                let invalid = if binding {
+                    role.contains("call")
+                } else {
+                    role.contains("binding") || !is_call(obj)
+                };
+                if invalid {
+                    return Err(Error::Declaration(
+                        "invalid binding or function call".into(),
+                    ));
+                }
+            }
+            None if role.ends_with("-value")
+                || (value.is_null() && role.starts_with("nullable-")) => {}
+            None => return Err(Error::Declaration("invalid expression value".into())),
+        }
     }
-    if !roles.iter().any(|(site, role)| {
-        site.starts_with(&prefix) && matches!(*role, "binding" | "nullable-binding")
-    }) {
+    if !roles
+        .iter()
+        .any(|(site, role)| site.starts_with(&prefix) && strict_expression_site(role))
+    {
         return Ok(());
     }
     if let Some(items) = value.as_array() {
@@ -415,16 +434,6 @@ fn encode(
         .iter()
         .find(|(field, _)| *field == path)
         .map(|(_, kind)| *kind);
-    if matches!(kind, Some("binding" | "nullable-binding")) {
-        if scope.capabilities_only {
-            return Ok(());
-        }
-        *value = binding(value, kind == Some("nullable-binding"))?;
-        if path == "value" {
-            scope.binding = value["@path"].as_str().map(str::to_owned);
-        }
-        return Ok(());
-    }
     if kind == Some("fields") {
         if !scope.capabilities_only {
             check_bindings(path, value, roles)?;
@@ -443,7 +452,7 @@ fn encode(
         return Ok(());
     }
     let site = format!("{component}.{path}");
-    if kind == Some("expression")
+    if kind.is_some_and(|kind| kind == "expression" || strict_expression_site(kind))
         || matches!(
             path,
             "@accessibility.label"
@@ -673,7 +682,8 @@ fn properties(
     sites: &CatalogSites,
     scope: &mut IndexScope,
 ) -> Result<JsonObject> {
-    props
+    let providers = scope.providers;
+    let encoded = props
         .iter()
         .map(|(name, v)| {
             let roles = if catalog == BASIC_V1 {
@@ -704,7 +714,33 @@ fn properties(
             };
             Ok((key, value))
         })
-        .collect()
+        .collect::<Result<JsonObject>>()?;
+    if providers != scope.providers
+        && catalog == BASIC_V1
+        && component == "Button"
+        && let Some(event) = props.get("action").and_then(|action| action.get("event"))
+    {
+        let mut projection = IndexScope {
+            project_hints: Some(extension),
+            ..Default::default()
+        };
+        let values = event.get("context").and_then(Value::as_object);
+        let mut values: Vec<_> = values
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .map(|item| expression(item, &mut projection, false))
+            .collect();
+        if let Some(message) = event
+            .get("userMessage")
+            .filter(|message| message.as_object().is_some_and(is_call))
+        {
+            values.push(expression(message, &mut projection, false));
+        }
+        scope.hinted_checks.push(json!({
+            "@call": "omochiMergeObjects", "args": {"objects": [{"valid": true, "values": values}]}
+        }));
+    }
+    Ok(encoded)
 }
 
 fn dynamic(v: &Value) -> bool {

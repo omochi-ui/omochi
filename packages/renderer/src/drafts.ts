@@ -262,6 +262,7 @@ type Draft = Ownership & {
   value: unknown;
   bytes: number;
   editors: Map<string, Editor>;
+  capacityBlocked?: boolean;
 };
 
 function choiceValues(options: { value: string }[]) {
@@ -464,7 +465,8 @@ function remember(
     maps,
     localIds,
     editors,
-  }: Ownership & { editors: Map<string, Editor> },
+    capacityBlocked,
+  }: Omit<Draft, 'bytes' | 'value'>,
 ) {
   const original = inherited(edits, base, path);
   if (equal(original, value)) {
@@ -507,7 +509,15 @@ function remember(
   const stored = retain(value, original);
   if (!edits.has(path) && edits.size >= fieldLimit)
     throw new SessionFault('CapacityExceeded');
-  const draft = { value: stored, bytes, owners, maps, localIds, editors };
+  const draft = {
+    value: stored,
+    bytes,
+    owners,
+    maps,
+    localIds,
+    editors,
+    capacityBlocked,
+  };
   checkDraftBudget(edits, [path, draft]);
   edits.set(path, draft);
 }
@@ -550,7 +560,11 @@ function invalidatedBranches(
   }
   // Whole-array replacement and leaf updates have the same ambiguity.
   for (const collection of collections)
-    for (let parent = collection; covers(path, parent); parent = parentPath(parent)) {
+    for (
+      let parent = collection;
+      covers(path, parent);
+      parent = parentPath(parent)
+    ) {
       arrays.add(parent);
       if (parent === path) break;
     }
@@ -593,6 +607,7 @@ class SurfaceDrafts {
   private constraints = new Set<Binding>();
   private templates = new Set<DataContext>();
   private templateScopes = new Map<string, TemplateScope>();
+  private mountedTemplates = new Set<TemplateScope>();
   private surface?: DataContext['surface'];
   private resolvedCollections?: ReadonlySet<string>;
 
@@ -610,10 +625,11 @@ class SurfaceDrafts {
     const scope =
       previous?.path === path ? previous : { id, owners, path, mounts: 0 };
     scope.mounts++;
+    this.mountedTemplates.add(scope);
     this.templateScopes.set(key, scope);
     this.resolvedCollections = undefined;
     return () => {
-      scope.mounts--;
+      if (--scope.mounts === 0) this.mountedTemplates.delete(scope);
       this.templates.delete(context);
     };
   }
@@ -695,12 +711,21 @@ class SurfaceDrafts {
         const total =
           (this.draftBytes ?? checkDraftBudget(this.edits)) +
           bytes * targets.length;
-        if (total > draftLimit) throw new SessionFault('CapacityExceeded');
-        for (const draft of targets) {
-          draft.editors.set(editor.key, retained);
-          draft.bytes += bytes;
+        if (total > draftLimit) {
+          for (const draft of targets) draft.capacityBlocked = true;
+          const fault = new SessionFault('CapacityExceeded');
+          void context.surface?.dispatchError({
+            code: 'CAPACITY_EXCEEDED',
+            surfaceId: context.surface.id,
+            message: fault.message,
+          });
+        } else {
+          for (const draft of targets) {
+            draft.editors.set(editor.key, retained);
+            draft.bytes += bytes;
+          }
+          this.draftBytes = total;
         }
-        this.draftBytes = total;
       }
       this.constraints.add(editor);
       cleanup = () => this.constraints.delete(editor);
@@ -768,8 +793,10 @@ class SurfaceDrafts {
   private templateVisibility() {
     const surface = this.surface;
     let visible: Set<string> | undefined;
-    return ({ id, owners, mounts }: TemplateScope) => {
-      if (!surface) return mounts > 0;
+    return ({ id, owners, path, mounts }: TemplateScope) => {
+      // An unselected tab can be reachable from the graph but unmounted.
+      if (!mounts) return false;
+      if (!surface) return true;
       if (!visible) {
         const instances = new Set<string>();
         validateExpansion(
@@ -778,12 +805,26 @@ class SurfaceDrafts {
           undefined,
           undefined,
           undefined,
-          (template, chain) => instances.add(JSON.stringify([template, chain])),
+          (template, chain, path) =>
+            instances.add(JSON.stringify([template, chain, path])),
         );
         visible = instances;
       }
-      return visible.has(JSON.stringify([id, owners]));
+      return visible.has(JSON.stringify([id, owners, path]));
     };
+  }
+
+  // The final binding can equal the currently mounted one after several
+  // updates in one React commit, so its insertion effect may not run again.
+  private restoreMountedTemplates() {
+    const visible = this.templateVisibility();
+    for (const scope of this.mountedTemplates) {
+      const key = JSON.stringify([scope.id, scope.owners]);
+      if (this.templateScopes.get(key) !== scope && visible(scope)) {
+        this.templateScopes.set(key, scope);
+        this.resolvedCollections = undefined;
+      }
+    }
   }
 
   private retiringTemplates(replaced: (scope: TemplateScope) => boolean) {
@@ -912,6 +953,7 @@ class SurfaceDrafts {
         this.installEdits(plan.edits);
         this.resetFields(plan.reset);
       }
+      this.restoreMountedTemplates();
       this.version++;
       return;
     }
@@ -920,6 +962,7 @@ class SurfaceDrafts {
       this.model.set('/', plan.root);
       this.resetFields(plan.reset);
       this.liveBytes = undefined;
+      this.restoreMountedTemplates();
     });
   }
 
@@ -949,6 +992,8 @@ class SurfaceDrafts {
       if (this.writing || version !== this.version) return false;
       for (const field of this.fields)
         if (field.incomplete && uses(field.path)) return false;
+      for (const [path, draft] of this.edits)
+        if (draft.capacityBlocked && uses(path)) return false;
       return true;
     };
     // Confirmation can remove some or all editors. A server echo can
@@ -1213,11 +1258,26 @@ class SurfaceDrafts {
             collections,
           )
         : new Set<string>();
+    const replacedConfirmedRow = (row: string) =>
+      row !== update &&
+      covers(row, update) &&
+      replacedRowValue(old.get(row), lookup(after, row));
+    const replacedByChildWrite = (row: string) =>
+      replacedConfirmedRow(row) &&
+      replacedRowValue(this.model.get(row), lookup(after, row));
+    for (const ownership of [...this.edits.values(), ...this.fields])
+      for (const { row } of ownership.owners)
+        if (replacedByChildWrite(row)) invalidated.add(row);
+    for (const draft of this.edits.values())
+      for (const editor of draft.editors.values())
+        for (const { row } of editor.owners)
+          if (replacedByChildWrite(row)) invalidated.add(row);
     // A retained List belongs to its confirmed parents, even before the
     // first edit. Check their IDs before apply mutates the live model.
     function replacedOwner({ row }: DraftOwner) {
       for (let record = row; ; record = parentPath(record)) {
-        if (invalidated.has(record)) return true;
+        if (invalidated.has(record) || replacedByChildWrite(record))
+          return true;
         if (covers(update, record)) {
           const previous = old.get<unknown>(record);
           const next = lookup(after, record);
@@ -1260,6 +1320,12 @@ class SurfaceDrafts {
       return (
         invalidates(path, target) ||
         lostRow(edit.owners, target) ||
+        edit.owners.some(
+          ({ row }) =>
+            old.get(row) === null &&
+            !covers(row, path) &&
+            replacedConfirmedRow(row),
+        ) ||
         edit.localIds.has(update)
       );
     };
