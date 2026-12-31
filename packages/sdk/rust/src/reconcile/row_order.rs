@@ -1,5 +1,5 @@
 //! Plan anonymous row updates without transient collisions.
-use super::{Change, row_id};
+use super::{Change, InputProtection, row_id};
 use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -20,12 +20,12 @@ struct NestedArray {
 
 impl NestedArray {
     // Reordering an outer row must preserve the edits in each child array.
-    fn collision(&self, before: &Value, after: &Value, protected: &BTreeSet<String>) -> bool {
+    fn collision(&self, before: &Value, after: &Value, protection: &InputProtection) -> bool {
         let Some(rows) = after.pointer(&self.relative).and_then(Value::as_array) else {
             return false;
         };
         let row = &rows[self.index];
-        if !anonymous(row)
+        if !row.is_object()
             || before
                 .pointer(&self.relative)
                 .and_then(|a| a.get(self.index))
@@ -33,11 +33,15 @@ impl NestedArray {
         {
             return false;
         }
-        let kept = protected.contains(&format!("{}/{}", self.path, self.index));
+        let child = format!("{}/{}", self.path, self.index);
+        let kept = protection.parents.contains(&child);
+        let maps = &protection.inputs.collections;
+        let anonymous = maps.contains(&child) || row_id(row).is_none();
         rows.iter().enumerate().any(|(i, other)| {
             i != self.index
                 && row == other
-                && (kept || protected.contains(&format!("{}/{i}", self.path)))
+                && (kept || protection.parents.contains(&format!("{}/{i}", self.path)))
+                && (anonymous || maps.contains(&format!("{}/{i}", self.path)))
         })
     }
 }
@@ -59,8 +63,16 @@ fn normalize(value: &mut Value) {
     }
 }
 
-fn anonymous(value: &Value) -> bool {
-    value.is_object() && row_id(value).is_none()
+// A record can also collide with a map sibling carrying the same id key.
+struct RowKinds {
+    mapped: Vec<bool>,
+    map_ids: HashSet<Value>,
+}
+
+impl RowKinds {
+    fn stable(&self, row: &Value) -> bool {
+        row_id(row).is_some_and(|id| !self.map_ids.contains(id))
+    }
 }
 
 // A numeric key cannot create a missing object. Its non-numeric sibling
@@ -91,11 +103,22 @@ fn apply(row: &Value, op: &Operation, change: &Change) -> Option<Value> {
     Some(result)
 }
 
+// Keep collision queries constant-time even when many unprotected rows
+// share a value. Identified records need only check the map subset.
+#[derive(Default)]
+struct Occupants {
+    total: usize,
+    protected: usize,
+    maps: usize,
+    protected_maps: usize,
+}
+
 struct Plan<'a> {
     rows: Vec<Value>,
     protected: Vec<bool>,
-    paths: &'a BTreeSet<String>,
-    occupied: HashMap<Value, (usize, usize)>,
+    protection: &'a InputProtection,
+    kinds: RowKinds,
+    occupied: HashMap<Value, Occupants>,
     changes: &'a [Change],
     ops: Vec<Operation>,
     remaining: usize,
@@ -123,19 +146,26 @@ impl Waiting {
 impl Plan<'_> {
     fn register(&mut self, index: usize) {
         let row = &self.rows[index];
-        if anonymous(row) {
-            let counts = self.occupied.entry(row.clone()).or_default();
-            counts.0 += 1;
-            counts.1 += usize::from(self.protected[index]);
+        if row.is_object() && !self.kinds.stable(row) {
+            let group = self.occupied.entry(row.clone()).or_default();
+            group.total += 1;
+            group.protected += usize::from(self.protected[index]);
+            if self.kinds.mapped[index] {
+                group.maps += 1;
+                group.protected_maps += usize::from(self.protected[index]);
+            }
         }
     }
     fn replace(&mut self, index: usize, row: Value) -> Value {
         let prior = std::mem::replace(&mut self.rows[index], row);
-        if anonymous(&prior) {
-            let counts = self.occupied.get_mut(&prior).unwrap();
-            counts.0 -= 1;
-            counts.1 -= usize::from(self.protected[index]);
-            if counts.0 == 0 {
+        if let Some(group) = self.occupied.get_mut(&prior) {
+            group.total -= 1;
+            group.protected -= usize::from(self.protected[index]);
+            if self.kinds.mapped[index] {
+                group.maps -= 1;
+                group.protected_maps -= usize::from(self.protected[index]);
+            }
+            if group.total == 0 {
                 self.occupied.remove(&prior);
             }
         }
@@ -143,9 +173,15 @@ impl Plan<'_> {
         prior
     }
     fn collides(&self, index: usize, value: &Value) -> bool {
+        let anonymous = self.kinds.mapped[index] || row_id(value).is_none();
         self.occupied
             .get(value)
-            .is_some_and(|(_, kept)| self.protected[index] || *kept > 0)
+            .is_some_and(|group| match (anonymous, self.protected[index]) {
+                (true, true) => true,
+                (true, false) => group.protected > 0,
+                (false, true) => group.maps > 0,
+                (false, false) => group.protected_maps > 0,
+            })
     }
     fn schedule(&mut self, active: &[usize], before: &[Value]) -> Result<Vec<usize>> {
         let mut waiting = Waiting::default();
@@ -177,7 +213,7 @@ impl Plan<'_> {
                 let Some(value) = apply(&self.rows[index], op, &self.changes[i]).filter(|value| {
                     !op.nested
                         .iter()
-                        .any(|array| array.collision(&self.rows[index], value, self.paths))
+                        .any(|array| array.collision(&self.rows[index], value, self.protection))
                 }) else {
                     waiting.defer(index, None, pos);
                     continue;
@@ -384,7 +420,7 @@ pub(super) fn order_rows(
     before: &[Value],
     after: &[Value],
     path: &str,
-    protected: &BTreeSet<String>,
+    protection: &InputProtection,
     changes: Vec<Change>,
 ) -> Result<Vec<Change>> {
     if changes.is_empty() || before.len() < 2 {
@@ -394,7 +430,24 @@ pub(super) fn order_rows(
     rows.iter_mut().for_each(normalize);
     // Stable identified rows cannot collide here. Keep their validated
     // inner order without counting them towards the search budget.
-    let mut fixed: Vec<_> = rows.iter().map(|row| row_id(row).is_some()).collect();
+    let mut kinds = RowKinds {
+        mapped: Vec::with_capacity(rows.len()),
+        map_ids: HashSet::new(),
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let mapped = protection
+            .inputs
+            .collections
+            .contains(&format!("{path}/{i}"));
+        kinds.mapped.push(mapped);
+        if mapped {
+            for mut id in [row, &after[i]].into_iter().filter_map(row_id).cloned() {
+                normalize(&mut id);
+                kinds.map_ids.insert(id);
+            }
+        }
+    }
+    let mut fixed: Vec<_> = rows.iter().map(|row| kinds.stable(row)).collect();
     let mut ops = Vec::new();
     for change in &changes {
         let mut parts = change.path[path.len() + 1..].split('/');
@@ -436,9 +489,10 @@ pub(super) fn order_rows(
     }
     let mut plan = Plan {
         rows,
-        paths: protected,
+        protection,
+        kinds,
         protected: (0..before.len())
-            .map(|i| protected.contains(&format!("{path}/{i}")))
+            .map(|i| protection.parents.contains(&format!("{path}/{i}")))
             .collect(),
         occupied: HashMap::new(),
         changes: &changes,

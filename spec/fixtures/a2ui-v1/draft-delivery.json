@@ -1,6 +1,14 @@
 {
   "transitions": [
     {
+      "source":"sparseMapSelection", "loading":0,
+      "before":{"profile":{"rows":[{"id":"A","fr":"a"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "error":"ambiguous intermediate array rows",
+      "unsafe":{"profile":{"rows":[{"id":"A","fr":"b"},{"id":"A","fr":"b"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b"},{"id":"A","fr":"c"},{"id":"T","sku":"T"}]},"form":{"selection":"initial"}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
+    {
       "source":"sparseMapSelection", "loading":1,
       "before":{"profile":{"rows":[]},"form":{"selection":"initial"}},
       "syncs":[

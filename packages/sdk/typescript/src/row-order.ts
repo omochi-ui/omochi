@@ -7,24 +7,19 @@ export function arrayItem(rows: JsonValue[], index: number): JsonValue {
   return Object.hasOwn(rows, index) ? rows[index]! : null;
 }
 
+type Protection = {
+  parents: ReadonlySet<string>;
+  inputs: { collections: ReadonlySet<string> };
+};
+
 type Change = { path: string; value?: JsonValue };
-export function rowId(value: JsonValue | undefined): JsonValue | undefined {
+export function rowId(value: JsonValue | undefined, mapped = false) {
+  if (mapped) return;
   const id =
     value && typeof value === 'object' && !Array.isArray(value)
       ? value.id
       : undefined;
   return typeof id === 'string' || typeof id === 'number' ? id : undefined;
-}
-
-function identity(row: JsonValue) {
-  if (
-    !row ||
-    typeof row !== 'object' ||
-    Array.isArray(row) ||
-    rowId(row) !== undefined
-  )
-    return;
-  return canonical(row);
 }
 
 // JSON object member order is not part of a row's identity.
@@ -48,7 +43,7 @@ function apply(
   at: number,
   change: Change,
   path: string,
-  protectedPaths: Set<string>,
+  protection: Protection,
 ): JsonValue | undefined {
   if (at === keys.length) return change.value;
   const key = keys[at]!;
@@ -60,29 +55,31 @@ function apply(
   if (at + 1 === keys.length && change.value === undefined) delete fields[key];
   else {
     const child = path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
-    const next = apply(
-      fields[key],
-      keys,
-      at + 1,
-      change,
-      child,
-      protectedPaths,
-    );
+    const next = apply(fields[key], keys, at + 1, change, child, protection);
     if (next === undefined) return;
     // Reordering the outer row must also preserve each inner draft.
     if (Array.isArray(row)) {
-      const id = identity(next);
-      if (
-        id !== undefined &&
-        id !== identity(row[Number(key)]!) &&
-        row.some(
-          (sibling, i) =>
-            i !== Number(key) &&
-            (protectedPaths.has(child) || protectedPaths.has(path + '/' + i)) &&
-            identity(sibling) === id,
+      const {
+        parents,
+        inputs: { collections },
+      } = protection;
+      if (next && typeof next === 'object' && !Array.isArray(next)) {
+        const id = canonical(next);
+        const anonymous = rowId(next, collections.has(child)) === undefined;
+        if (
+          id !== canonical(row[Number(key)]!) &&
+          row.some((sibling, i) => {
+            const other = path + '/' + i;
+            return (
+              i !== Number(key) &&
+              (parents.has(child) || parents.has(other)) &&
+              (anonymous || collections.has(other)) &&
+              canonical(sibling) === id
+            );
+          })
         )
-      )
-        return;
+          return;
+      }
     }
     fields[key] = next;
   }
@@ -196,11 +193,30 @@ export function orderRows(
   before: JsonValue[],
   after: JsonValue[],
   path: string,
-  protectedPaths: Set<string>,
+  protection: Protection,
   changes: Change[],
 ): Change[] {
   if (!changes.length || before.length < 2) return changes;
-  const protectedRow = before.map((_, i) => protectedPaths.has(path + '/' + i));
+  const {
+    parents,
+    inputs: { collections },
+  } = protection;
+  const protectedRow = before.map((_, i) => parents.has(path + '/' + i));
+  const mapped = before.map((_, i) => collections.has(path + '/' + i));
+  // A record can also collide with a map sibling carrying the same id key.
+  const mapIds = new Set(
+    mapped.flatMap((map, i) =>
+      map ? [rowId(before[i]), rowId(after[i])] : [],
+    ),
+  );
+  function stable(row: JsonValue) {
+    const id = rowId(row);
+    return id !== undefined && !mapIds.has(id);
+  }
+  function identity(row: JsonValue) {
+    if (row && typeof row === 'object' && !Array.isArray(row) && !stable(row))
+      return canonical(row);
+  }
   const occupied = new Map<string, Set<number>>();
   const rows = before.slice();
   function put(index: number, row: JsonValue) {
@@ -213,7 +229,7 @@ export function orderRows(
   }
   // Stable identified rows cannot collide here. Keep their validated
   // inner order.
-  const fixed = before.map((row) => rowId(row) !== undefined);
+  const fixed = before.map(stable);
   const ops = changes.map((change) => {
     const fields = change.path.slice(path.length + 1).split('/');
     const index = Number(fields.shift());
@@ -231,14 +247,15 @@ export function orderRows(
     group.delete(index);
     if (!group.size) occupied.delete(key);
   }
-  function collides(index: number, key: string | undefined) {
+  function collides(index: number, key: string | undefined, row: JsonValue) {
     if (key === undefined) return false;
     const group = occupied.get(key);
-    return (
-      group &&
-      !group.has(index) &&
-      (protectedRow[index] || [...group].some((j) => protectedRow[j]))
-    );
+    if (!group || group.has(index)) return false;
+    const anonymous = rowId(row, mapped[index]!) === undefined;
+    for (const j of group)
+      if ((protectedRow[index] || protectedRow[j]) && (anonymous || mapped[j]))
+        return true;
+    return false;
   }
 
   // A collision in the final state cannot be solved by reordering. Ignore
@@ -248,7 +265,7 @@ export function orderRows(
     if (!changed.has(i)) put(i, row);
   });
   for (const i of changed) {
-    if (collides(i, identity(after[i]!)))
+    if (collides(i, identity(after[i]!), after[i]!))
       throw new DeclarationError('ambiguous intermediate array rows');
     put(i, after[i]!);
   }
@@ -265,7 +282,7 @@ export function orderRows(
       0,
       changes[i]!,
       path + '/' + index,
-      protectedPaths,
+      protection,
     );
   }
   const result = changes.map((change, rank) => ({ change, rank }));
@@ -309,7 +326,7 @@ export function orderRows(
         const target = next === undefined ? undefined : identity(next);
         // Either a sibling write or a released identity can unblock this
         // operation. Keep just the earliest cursor for each dependency.
-        if (next === undefined || collides(index, target)) {
+        if (next === undefined || collides(index, target, next)) {
           defer(index, pos);
           if (target !== undefined) defer(target, pos);
           continue;

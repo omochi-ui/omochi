@@ -9,8 +9,8 @@ from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
 from .row_order import order_rows, row_id
-from .snapshot import _clone, _is_array_index
-from .v1 import BASIC_V1, IndexScope
+from .snapshot import _clone
+from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
     PROTOCOL_VERSION,
     STANDARD_CATALOG,
@@ -89,7 +89,8 @@ class _InputHistory:
                     break
 
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
-        return path in self.collections or _json_equal(row_id(before), row_id(after))
+        mapped = path in self.collections
+        return _json_equal(row_id(before, mapped), row_id(after, mapped))
 
     def removed_row(
         self, path: str, before: dict[str, Any], after: dict[str, Any]
@@ -801,7 +802,7 @@ def _data_diff(
                 continue
             row_path = f"{path}/{index}"
             patches.extend(_data_diff(left, right, protection, modern, row_path))
-        return order_rows(before, after, path, protected, patches)
+        return order_rows(before, after, path, protection, patches)
     creating = (before is ... or before is None) and path in protected
     if creating:
         before = {}
