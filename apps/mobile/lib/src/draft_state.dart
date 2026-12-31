@@ -102,14 +102,13 @@ bool _isMapPath(
     collections.contains(path) ||
     owners.any((owner) => owner.collection == path);
 
+bool _recordCandidate(String path) => path != r'/$local' && path != '/inputs';
+
 bool isRecordPath(
   String path,
   Iterable<DraftOwner> owners,
   Set<String> collections,
-) =>
-    path != r'/$local' &&
-    path != '/inputs' &&
-    !_isMapPath(path, owners, collections);
+) => _recordCandidate(path) && !_isMapPath(path, owners, collections);
 
 Set<String> choiceValues(Object? options) => {
   if (options is List)
@@ -130,7 +129,7 @@ DraftInvalidation _invalidated(
 ) {
   final changedId =
       path.endsWith('/id') &&
-      isRecordPath(_parent(path), const [], collections) &&
+      _recordCandidate(_parent(path)) &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
