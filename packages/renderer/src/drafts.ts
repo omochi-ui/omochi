@@ -60,9 +60,9 @@ function recordId(v: unknown) {
 
 // A map key is independent of its siblings even if the editor lives
 // outside the template.
-function dictionary(parent: string, collections: ReadonlySet<string>) {
+function dictionary(parent: string, collections?: ReadonlySet<string>) {
   return (
-    parent === '/$local' || parent === '/inputs' || collections.has(parent)
+    parent === '/$local' || parent === '/inputs' || !!collections?.has(parent)
   );
 }
 
@@ -71,10 +71,10 @@ function affectedIdPath(
   before: DataModel,
   live: DataModel,
   value: unknown,
-  collections: ReadonlySet<string>,
 ) {
   const parent = parentPath(update);
-  if (dictionary(parent, collections)) return update;
+  // A template added after an edit cannot change the edit's record boundary.
+  if (dictionary(parent)) return update;
   const id = recordId(before.get(update));
   // An edit to the ID itself never transfers ownership to the local ID.
   // Removing a local-only ID can also cancel the row that contained it.
@@ -815,15 +815,16 @@ class SurfaceDrafts {
     });
   }
 
-  // A hidden picker can constrain edits to several siblings. Retain its
-  // rule until the last overlapping edit has been confirmed.
-  private editors(remaining = this.edits) {
+  // A whole-value write supersedes the old field's hidden rules. Editing
+  // one element still has to satisfy the rules on its enclosing selection.
+  private editors(remaining = this.edits, target?: string) {
     const editors = new Map<string, Editor>();
     for (const [path, draft] of this.edits)
       for (const editor of draft.editors)
-        // A saved rule belongs to the old edit. A live declaration still
-        // applies to its replacement, even when the control is off screen.
-        if (!editor.saved || remaining.has(path))
+        if (
+          remaining.has(path) ||
+          (target !== undefined && !covers(target, editor.path))
+        )
           editors.set(editor.key, editor);
     for (const editor of this.constraints) editors.set(editor.key, editor);
     return [...editors.values()];
@@ -998,7 +999,7 @@ class SurfaceDrafts {
       ...this.ownership(target, this.source),
       // Retain all the constraints on this binding, including controls
       // that share it with the field used for the edit.
-      editors: this.editors(edits).filter((editor) =>
+      editors: this.editors(edits, target).filter((editor) =>
         overlaps(editor.path, target),
       ),
     });
@@ -1075,13 +1076,13 @@ class SurfaceDrafts {
     const old = this.base ?? this.model;
     const collections = this.collections();
     const affected = update.endsWith('/id')
-      ? affectedIdPath(update, old, this.model, value, collections)
+      ? affectedIdPath(update, old, this.model, value)
       : update;
     const after = overlay(this.confirmed, [
       [update, { value: value ?? undefined }],
     ]);
     // Old map roles still matter when two confirmed rows become identical.
-    // Keep these out of affectedIdPath so later edits use the current schema.
+    const liveTarget = collections.has(affected) ? update : affected;
     for (const draft of this.edits.values()) {
       for (const map of draft.maps) collections.add(map);
       for (const editor of draft.editors)
@@ -1100,7 +1101,7 @@ class SurfaceDrafts {
             collections,
           )
         : new Set<string>();
-    const remount = invalidated.size > 0 || affected !== update;
+    const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({
       owners,
       maps,
@@ -1182,7 +1183,7 @@ class SurfaceDrafts {
         // Core publishes the projected root. Preserve the original path
         // so expansion can still recognize a replaced map or row.
         this.installingRoot = {
-          target: affected,
+          target: liveTarget,
           remount:
             !update ||
             remount ||
