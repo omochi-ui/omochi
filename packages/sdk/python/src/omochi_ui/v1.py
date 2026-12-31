@@ -1129,7 +1129,7 @@ def properties(
     def encode(path: str, value: Any) -> Any:
         kind = custom.get(path)
         if kind in ("binding", "nullable-binding"):
-            return binding(path, value)
+            return value if capabilities_only else binding(path, value)
         if kind == "fields" and isinstance(value, dict):
             value = encode_input(value)
             if not capabilities_only:
