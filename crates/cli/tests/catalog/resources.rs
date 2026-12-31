@@ -68,7 +68,7 @@ fn expression_constraints_follow_properties_split_across_object_layers() {
             "summary":common_ref("FunctionCall")
         }}
     ]});
-    let expected = r#"{ "source"?: DataBinding; "summary"?: { "call": "getName" } } & { "source"?: { "path": "/name" }; "summary"?: FunctionCall }"#;
+    let expected = r#"{ "source"?: ExpressionChoice<DataBinding>; "summary"?: ExpressionChoice<{ "call": "getName" }> } & { "source"?: ExpressionChoice<{ "path": "/name" }>; "summary"?: ExpressionChoice<FunctionCall> }"#;
     assert_eq!(ty(&opts, Language::Ts).unwrap(), expected);
     let mut sites = Sites::new();
     wire_sites(&opts, "opts", &mut sites).unwrap();
@@ -270,7 +270,7 @@ fn required_dictionary_keys_use_the_entry_schema() {
     let prop = Property::analyze("entry".into(), schema, true, false).unwrap();
     assert_eq!(
         prop.kind.render(Language::Ts),
-        r#"{ "chosen": DataBinding; [key: string]: DataBinding }"#
+        r#"{ "chosen": ExpressionChoice<DataBinding>; [key: string]: ExpressionChoice<DataBinding> }"#
     );
     assert_eq!(prop.sites["entry.~3"], "expression");
 }

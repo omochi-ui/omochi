@@ -64,6 +64,7 @@ export type WireAction = EventAction | FunctionAction;
 
 export interface CommonProps {
   accessibility?: Accessibility;
+  metadata?: { extensions?: JsonObject };
   weight?: number;
 }
 export interface TextProps extends CommonProps {
