@@ -10,6 +10,8 @@ from .v1 import _is_array_index
 if TYPE_CHECKING:
     from .reconcile import _InputProtection
 
+AMBIGUOUS_ROWS = "ambiguous intermediate array rows"
+
 _Change = tuple[str, bool, Any]
 
 
@@ -237,7 +239,7 @@ def order_rows(
             put(index, row)
     for index in changed:
         if collides(index, _identity(after[index]), after[index]):
-            raise DeclarationError("ambiguous intermediate array rows")
+            raise DeclarationError(AMBIGUOUS_ROWS)
         put(index, after[index])
     for index in changed:
         remove(index)
@@ -319,7 +321,7 @@ def order_rows(
                 if retry or index in waiting or _identity(rows[index]) in waiting:
                     break
             else:
-                raise DeclarationError("ambiguous intermediate array rows")
+                raise DeclarationError(AMBIGUOUS_ROWS)
             cursor = pos + 1
             retry = searching = True
             waiting.clear()

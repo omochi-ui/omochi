@@ -2,6 +2,8 @@ import { isArrayIndex } from '@omochi-ui/core/browser';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
+export const AMBIGUOUS_ROWS = 'ambiguous intermediate array rows';
+
 // JSON represents a missing array slot as null, unlike an out-of-bounds read.
 export function arrayItem(rows: JsonValue[], index: number): JsonValue {
   return Object.hasOwn(rows, index) ? rows[index]! : null;
@@ -270,7 +272,7 @@ export function orderRows(
   });
   for (const i of changed) {
     if (collides(i, identity(after[i]!), after[i]!))
-      throw new DeclarationError('ambiguous intermediate array rows');
+      throw new DeclarationError(AMBIGUOUS_ROWS);
     put(i, after[i]!);
   }
   for (const i of changed) {
@@ -366,8 +368,7 @@ export function orderRows(
       const restore = new Set<number>();
       for (;;) {
         const pos = order.pop();
-        if (pos === undefined)
-          throw new DeclarationError('ambiguous intermediate array rows');
+        if (pos === undefined) throw new DeclarationError(AMBIGUOUS_ROWS);
         done[pos] = 0;
         const { index } = ops[active[pos]!]!;
         restore.add(index);

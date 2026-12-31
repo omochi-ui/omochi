@@ -41,6 +41,8 @@ struct InputHistory {
     owners: BTreeMap<String, BTreeSet<Chain>>,
     // Direct keys, including "id", name independent inputs or template rows.
     collections: BTreeSet<String>,
+    // May also have a record edit. Keep these for collision checks only.
+    mixed: BTreeSet<String>,
     // Map siblings can affect an edited row even without editors of their own.
     map_bindings: BTreeSet<Vec<MapBinding>>,
 }
@@ -106,17 +108,7 @@ struct InputProtection {
     inputs: InputHistory,
     collections: BTreeSet<String>,
     removed: BTreeSet<String>,
-}
-
-impl InputProtection {
-    // Keep each array's planned sequence together during parent removals.
-    fn releases(&self, before: &Value, path: &str) -> bool {
-        !self.removed.is_empty()
-            && prefixes(path).any(|p| {
-                self.removed.contains(p)
-                    && (p == path || before.pointer(p).is_some_and(Value::is_array))
-            })
-    }
+    retiring: BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -254,10 +246,11 @@ impl Reconciler {
             for key in local_keys {
                 let before = previous.locals.get(&key);
                 let after = declaration.locals.get(&key);
-                if after.is_some()
-                    && before.is_some()
-                    && before.unwrap().reset_key == after.unwrap().reset_key
+                if let Some(old) =
+                    before.filter(|old| after.is_some_and(|next| old.reset_key == next.reset_key))
                 {
+                    // Only a delivered initializer supplies local rows.
+                    declaration.locals.insert(key, old.clone());
                     continue;
                 }
                 let path = format!("/$local/{}", key.replace('~', "~0").replace('/', "~1"));
@@ -275,17 +268,13 @@ impl Reconciler {
                     &declaration.locals,
                 )?;
             }
-            let mut changes = data_diff(
-                Some(before),
+            let changes = plan_changes(
+                before,
                 &after,
-                "",
-                &protection,
+                &mut protection,
                 self.version == WireVersion::V1,
             )?;
             if self.version == WireVersion::V1 {
-                if !protection.removed.is_empty() {
-                    changes.sort_by_key(|change| !protection.releases(before, &change.path));
-                }
                 finish_inputs(&mut protection.inputs, &changes, before)?;
             }
             for change in changes {
@@ -766,11 +755,11 @@ fn protect_inputs(
             _ => registration && components.contains_key(template),
         }
     };
-    let mut prior = previous.inputs.collections.clone();
+    let mut visible = inputs.collections.clone();
+    let collection_of = |chain: &Vec<MapBinding>| chain.last().unwrap().2.clone();
     let previous_bindings = std::mem::take(&mut inputs.map_bindings);
     let mut register = |chain: Vec<MapBinding>| {
-        let collection = &chain.last().unwrap().2;
-        prior.insert(collection.clone());
+        visible.insert(collection_of(&chain));
         if chain
             .iter()
             .any(|(id, base, path)| rebinds(id, base, path, true))
@@ -806,25 +795,12 @@ fn protect_inputs(
     )?;
     // Live registrations are needed to order patches, but only edit-time
     // maps belong in the history for future identity checks.
-    let sources: BTreeSet<_> = inputs
-        .map_bindings
-        .iter()
-        .map(|c| c.last().unwrap().2.clone())
-        .collect();
+    let retiring: BTreeSet<_> = inputs.map_bindings.iter().map(collection_of).collect();
     let mut protection = InputProtection {
         removed: inputs.retain_templates(before, after),
+        collections: inputs.map_bindings.iter().map(collection_of).collect(),
         ..Default::default()
     };
-    for path in sources {
-        if protection.releases(before, &path) {
-            protection.collections.insert(path);
-        }
-    }
-    for chain in &inputs.map_bindings {
-        protection
-            .collections
-            .insert(chain.last().unwrap().2.clone());
-    }
     // Local writes follow server data and only affect the next screen.
     if !resets.is_empty() {
         inputs.map_bindings.retain(|chain| {
@@ -833,7 +809,7 @@ fn protect_inputs(
             })
         });
     }
-    inputs.paths.extend(old.paths);
+    inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);
     for (path, owners) in old.owners {
         inputs.owners.entry(path).or_default().extend(owners);
@@ -868,13 +844,40 @@ fn protect_inputs(
     {
         inputs.collections.extend(
             prefixes(path)
-                .filter(|key| prior.contains(*key))
+                .filter(|key| {
+                    visible.contains(*key)
+                        || previous.inputs.collections.contains(*key)
+                        || previous.inputs.mixed.contains(*key)
+                })
                 .map(str::to_owned),
         );
     }
     inputs
         .collections
         .extend(owners.map(|owner| owner.collection().to_owned()));
+    // An ID is independent only when every possible edit saw a map.
+    inputs.mixed.clear();
+    for (fields, maps) in [
+        (&previous.inputs.paths, &previous.inputs.collections),
+        (&old.paths, &visible),
+    ] {
+        for path in fields {
+            for (end, _) in path.match_indices('/').skip(1) {
+                let key = &path[..end];
+                if inputs.collections.contains(key) && !maps.contains(key) {
+                    inputs.mixed.insert(key.to_owned());
+                }
+            }
+        }
+    }
+    protection
+        .collections
+        .extend(inputs.collections.iter().cloned());
+    protection.retiring = retiring
+        .difference(&protection.collections)
+        .cloned()
+        .collect();
+    inputs.collections.retain(|p| !inputs.mixed.contains(p));
     let mut reads = current.paths;
     reads.extend(current.submitted);
     let read_parents: BTreeSet<_> = reads
@@ -1193,9 +1196,6 @@ fn protect_inputs(
         }
         protect(&inputs, &mut parents, path)?;
     }
-    protection
-        .collections
-        .extend(inputs.collections.iter().cloned());
     protection.parents = parents;
     protection.inputs = inputs;
     Ok(protection)
@@ -1228,6 +1228,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .iter()
         .chain(&inputs.rows)
         .chain(&inputs.collections)
+        .chain(&inputs.mixed)
         .chain(
             inputs
                 .map_bindings
@@ -1416,10 +1417,9 @@ fn input_paths(
             };
             let local = prefix == "/$local" || prefix.starts_with("/$local/");
             let rows = if local {
-                // Use real map keys to check nested template bases after a
-                // reset. Arrays may have client-created rows.
+                // A later row may own a nested relative collection.
                 let rows = local_value(locals, &prefix);
-                if !rows.is_some_and(Value::is_object) {
+                if !rows.is_some_and(|row| row.is_object() || row.is_array()) {
                     pending.push(edge.occurrence(format!("{prefix}/0")));
                     continue;
                 }
@@ -1536,6 +1536,59 @@ fn requires_replacement(left: &JsonObject, right: &JsonObject) -> bool {
         || right
             .iter()
             .any(|(key, value)| value.is_null() && left.get(key) != Some(value))
+}
+
+// Project just the branches removing parent rows, even if another write
+// targets a sibling in the same protected array.
+fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path: &str) -> Value {
+    if !removed.contains(path) {
+        return before.clone();
+    }
+    match (before, after) {
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => Value::Array(
+            left.iter()
+                .enumerate()
+                .map(|(i, row)| release_stage(row, &right[i], removed, &format!("{path}/{i}")))
+                .collect(),
+        ),
+        (Value::Object(left), Value::Object(right)) if !requires_replacement(left, right) => {
+            let mut stage = JsonObject::new();
+            for (key, value) in left {
+                let child = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
+                if !removed.contains(&child) {
+                    stage.insert(key.clone(), value.clone());
+                } else if let Some(next) = right.get(key) {
+                    stage.insert(key.clone(), release_stage(value, next, removed, &child));
+                }
+            }
+            Value::Object(stage)
+        }
+        _ => after.clone(),
+    }
+}
+
+fn plan_changes(
+    before: &Value,
+    after: &Value,
+    protection: &mut InputProtection,
+    modern: bool,
+) -> Result<Vec<Change>> {
+    protection
+        .collections
+        .extend(protection.retiring.iter().cloned());
+    let result = data_diff(Some(before), after, "", protection, modern);
+    if !protection.retiring.is_empty()
+        && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
+    {
+        let stage = release_stage(before, after, &protection.removed, "");
+        let mut changes = data_diff(Some(before), &stage, "", protection, modern)?;
+        protection
+            .collections
+            .retain(|key| !protection.retiring.contains(key));
+        changes.extend(data_diff(Some(&stage), after, "", protection, modern)?);
+        return Ok(changes);
+    }
+    result
 }
 
 fn data_diff(

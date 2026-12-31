@@ -5,7 +5,7 @@ import {
   CapabilityError,
   DeclarationError,
 } from './errors.js';
-import { arrayItem, orderRows, rowId } from './row-order.js';
+import { AMBIGUOUS_ROWS, arrayItem, orderRows, rowId } from './row-order.js';
 import { BASIC_V1, type IndexScope } from './v1.js';
 import { BASIC_CATALOG, type WireSites } from './catalog.js';
 import { flatten, SurfaceWire } from './wire.js';
@@ -50,6 +50,8 @@ interface InputHistory {
   owners: Map<string, Map<string, Owner[]>>;
   // Direct keys, including "id", name independent inputs or template rows.
   collections: Set<string>;
+  // May also have a record edit. Keep these for collision checks only.
+  mixed: Set<string>;
 }
 
 function emptyInputs(): InputHistory {
@@ -60,6 +62,7 @@ function emptyInputs(): InputHistory {
     owners: new Map(),
     mapBindings: [],
     collections: new Set(['/inputs', '/$local']),
+    mixed: new Set(),
   };
 }
 
@@ -120,10 +123,14 @@ function object(value: JsonValue | undefined): value is JsonObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function decodeKey(segment: string) {
+  return segment.replaceAll('~1', '/').replaceAll('~0', '~');
+}
+
 function lookup(data: JsonValue, path: string): JsonValue | undefined {
   let value: JsonValue | undefined = data;
   for (const segment of path.split('/').slice(1)) {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
+    const key = decodeKey(segment);
     if (Array.isArray(value) && /^(0|[1-9][0-9]*)$/.test(key))
       value =
         Number(key) < value.length ? arrayItem(value, Number(key)) : undefined;
@@ -237,7 +244,7 @@ function registerBinding(
 function localValue(locals: Declaration['locals'], path: string) {
   const [, , part, ...tail] = path.split('/');
   if (!part) return;
-  const key = part.replaceAll('~1', '/').replaceAll('~0', '~');
+  const key = decodeKey(part);
   if (Object.hasOwn(locals, key))
     return lookup(locals[key]!.initial, ['', ...tail].join('/'));
 }
@@ -356,9 +363,9 @@ function inputPaths(
       const local = prefix === '/$local' || prefix.startsWith('/$local/');
       const rows = local ? localValue(locals, prefix) : lookup(data, prefix);
       if (local) {
-        // Keep a representative for client-created rows, and real keys for
-        // local maps so a reset can verify each nested template's base.
-        if (!object(rows)) {
+        // A nested relative collection may occur only under a later row.
+        // Use a representative only when the client owns the whole list.
+        if (!object(rows) && !Array.isArray(rows)) {
           mount(edge, prefix + '/0');
           continue;
         }
@@ -594,10 +601,10 @@ function protectInputs(
     row.slice(0, row.lastIndexOf('/')),
   ];
   const maps = new Map<string, MapBinding[]>();
-  const prior = new Set(previous.inputs.collections);
+  const collectionOf = (chain: MapBinding[]) => chain.at(-1)![2];
+  const visible = new Set(inputs.collections);
   function register(chain: MapBinding[]) {
-    const collection = chain.at(-1)![2];
-    prior.add(collection);
+    visible.add(collectionOf(chain));
     if (chain.some((binding) => rebinds(binding, true))) return;
     maps.set(JSON.stringify(chain), chain);
   }
@@ -634,19 +641,8 @@ function protectInputs(
   // A standalone edit can outlive its registration, even on the first update.
   inputs.mapBindings = [...maps.values()];
   const removed = retainTemplates(inputs, previous.data, data);
-  // Deliver parent removals first. Never split an array's planned sequence:
-  // within that group a disappearing registration can still be live.
-  const releases = (path: string) =>
-    removed.size > 0 &&
-    (removed.has(path) ||
-      ancestorsOf(path).some(
-        (p) => removed.has(p) && Array.isArray(lookup(previous.data, p)),
-      ));
-  for (const chain of maps.values()) {
-    const path = chain.at(-1)![2];
-    if (releases(path)) collections.add(path);
-  }
-  for (const chain of inputs.mapBindings) collections.add(chain.at(-1)![2]);
+  const retiring = new Set([...maps.values()].map(collectionOf));
+  for (const chain of inputs.mapBindings) collections.add(collectionOf(chain));
   // Local writes follow server data, so they only affect the next screen.
   if (resets.size)
     inputs.mapBindings = inputs.mapBindings.filter((chain) =>
@@ -655,6 +651,11 @@ function protectInputs(
           !submitsPath(resets, base) || localValue(locals, base) !== undefined,
       ),
     );
+  const prior = new Set([
+    ...visible,
+    ...previous.inputs.collections,
+    ...previous.inputs.mixed,
+  ]);
   function retainMaps(path: string) {
     for (const key of prefixes(path))
       if (prior.has(key)) inputs.collections.add(key);
@@ -666,6 +667,19 @@ function protectInputs(
         retainMaps(row);
         inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
       }
+  // Either screen may have supplied the latest draft. Ignore an ID only
+  // when every possible edit agrees it was an independent map key.
+  function noteRecords(paths: Set<string>, maps: Set<string>) {
+    for (const path of paths)
+      for (const key of ancestorsOf(path))
+        if (inputs.collections.has(key) && !maps.has(key))
+          inputs.mixed.add(key);
+  }
+  noteRecords(previous.inputs.paths, previous.inputs.collections);
+  noteRecords(old.paths, visible);
+  for (const key of inputs.collections) collections.add(key);
+  for (const key of inputs.mixed) inputs.collections.delete(key);
+  for (const key of collections) retiring.delete(key);
   const reads = new Set([...current.paths, ...current.submitted]);
   const readParents = new Set<string>();
   const indices = new Map<string, Set<number>>();
@@ -897,8 +911,7 @@ function protectInputs(
     if (coveredByRange(path)) continue;
     protect(path);
   }
-  for (const path of inputs.collections) collections.add(path);
-  return { parents, inputs, collections, releases };
+  return { parents, inputs, collections, retiring, removed };
 }
 
 // Each occurrence has its own chain. Losing any enclosing row retires
@@ -1000,6 +1013,7 @@ function finishInputs(
     inputs.rows,
     inputs.ranges,
     inputs.collections,
+    inputs.mixed,
   ])
     for (const path of paths.keys()) charge(path);
   for (const chain of inputs.mapBindings)
@@ -1022,6 +1036,64 @@ function requiresReplacement(left: JsonObject, right: JsonObject) {
     !equal(left[''], right['']) ||
     Object.keys(right).some((key) => right[key] === null && left[key] !== null)
   );
+}
+
+// A disappearing template matters until its parent row has actually gone.
+// On collision, first deliver only the branches removing such rows. Keep
+// other leaves unchanged, including siblings in the same protected array.
+function releaseStage(
+  before: JsonValue,
+  after: JsonValue,
+  removed: Set<string>,
+  path = '',
+): JsonValue {
+  if (!removed.has(path)) return before;
+  if (
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    before.length === after.length
+  )
+    return before.map((row, i) =>
+      releaseStage(row, after[i]!, removed, path + '/' + i),
+    );
+  if (!object(before) || !object(after) || requiresReplacement(before, after))
+    return after;
+  const stage = { ...before };
+  for (const key of Object.keys(before)) {
+    const child = path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
+    if (!removed.has(child)) continue;
+    if (!Object.hasOwn(after, key)) delete stage[key];
+    else stage[key] = releaseStage(before[key]!, after[key]!, removed, child);
+  }
+  return stage;
+}
+
+function planChanges(
+  before: JsonObject,
+  after: JsonObject,
+  protection: ReturnType<typeof protectInputs>,
+  modern: boolean,
+) {
+  const { collections, retiring, removed } = protection;
+  if (!retiring.size) return dataDiff(before, after, protection, modern);
+  const active = {
+    ...protection,
+    collections: new Set([...collections, ...retiring]),
+  };
+  try {
+    return dataDiff(before, after, active, modern);
+  } catch (error) {
+    if (
+      !(error instanceof DeclarationError) ||
+      error.message !== AMBIGUOUS_ROWS
+    )
+      throw error;
+    const stage = releaseStage(before, after, removed);
+    return [
+      ...dataDiff(before, stage, active, modern),
+      ...dataDiff(stage, after, protection, modern),
+    ];
+  }
 }
 
 function dataDiff(
@@ -1152,6 +1224,7 @@ export class Reconciler {
         `renderer lacks required capabilities: ${missing.sort().join(', ')}`,
       );
 
+    const locals = clone(declaration.locals);
     let previous = this.surfaces.get(surfaceId);
     const messages: A2UIMessage[] = [];
     let inputs = emptyInputs();
@@ -1192,7 +1265,11 @@ export class Reconciler {
           ? declaration.locals[key]
           : undefined;
         const path = `/$local/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
-        if (after && before && equal(before.resetKey, after.resetKey)) continue;
+        if (after && before && equal(before.resetKey, after.resetKey)) {
+          // Only an initializer actually delivered to the client supplies rows.
+          locals[key] = before;
+          continue;
+        }
         localUpdates.push(
           after ? wire.data(path, clone(after.initial)) : wire.data(path),
         );
@@ -1206,30 +1283,24 @@ export class Reconciler {
               scopes,
               declaration.data,
               resets,
-              declaration.locals,
+              locals,
             )
           : {
               parents: new Set<string>(),
               inputs,
               collections: inputs.collections,
-              releases: () => false,
+              removed: new Set<string>(),
+              retiring: new Set<string>(),
             };
       inputs = protection.inputs;
       const protectedParents = protection.parents;
-      const changes = dataDiff(
+      const changes = planChanges(
         previous.data,
         declaration.data,
         protection,
         this.version === '1.0',
       );
-      if (this.version === '1.0') {
-        changes.sort(
-          (a, b) =>
-            Number(protection.releases(b.path)) -
-            Number(protection.releases(a.path)),
-        );
-        finishInputs(inputs, changes, previous.data);
-      }
+      if (this.version === '1.0') finishInputs(inputs, changes, previous.data);
       for (const change of changes) {
         if (protectedParents.has(change.path))
           throw new DeclarationError('replacement would reset an input');
@@ -1244,7 +1315,7 @@ export class Reconciler {
       scopes,
       inputs,
       data: clone(declaration.data),
-      locals: clone(declaration.locals),
+      locals,
     });
     return messages;
   }

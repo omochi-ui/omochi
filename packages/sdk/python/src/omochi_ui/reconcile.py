@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
-from .row_order import order_rows, row_id
+from .row_order import AMBIGUOUS_ROWS, order_rows, row_id
 from .snapshot import _clone
 from .v1 import BASIC_V1, IndexScope, _is_array_index
 from .wire import (
@@ -69,6 +69,8 @@ class _InputHistory:
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
+    # May also have a record edit. Keep these for collision checks only.
+    mixed: set[str] = field(default_factory=set)
     # Map siblings can affect an edited row even with no editors of their own.
     map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
@@ -183,15 +185,7 @@ class _InputProtection:
     collections: set[str] = field(default_factory=set)
     removed: set[str] = field(default_factory=set)
 
-    def releases(self, before: dict[str, Any], path: str) -> bool:
-        # Keep each array's planned sequence together during parent removals.
-        return bool(self.removed) and (
-            path in self.removed
-            or any(
-                isinstance(_lookup(before, p), (list, tuple))
-                for p in _ancestors(path) & self.removed
-            )
-        )
+    retiring: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -220,10 +214,14 @@ def _json_equal(before: Any, after: Any) -> bool:
     return before == after
 
 
+def _decode_key(segment: str) -> str:
+    return segment.replace("~1", "/").replace("~0", "~")
+
+
 def _lookup(data: Any, path: str) -> Any:
     value: Any = data
     for segment in path.split("/")[1:]:
-        key = segment.replace("~1", "/").replace("~0", "~")
+        key = _decode_key(segment)
         if isinstance(value, dict) and key in value:
             value = value[key]
         elif (
@@ -253,7 +251,7 @@ def _indexed_below(path: str, parent: str) -> bool:
 
 def _local_value(locals_: dict[str, dict[str, Any]], path: str) -> Any:
     name, _, tail = path.removeprefix("/$local/").partition("/")
-    key = name.replace("~1", "/").replace("~0", "~")
+    key = _decode_key(name)
     if key not in locals_:
         return ...
     value = locals_[key]["initial"]
@@ -346,10 +344,9 @@ def _bindings(
             register(key, base, prefix, owners)
             edge = _Template(target, owners, key, base, not path.startswith("/"))
             if prefix == "/$local" or prefix.startswith("/$local/"):
-                # Keep actual map keys for resets, and a representative for
-                # arrays with client-created rows.
+                # A later row may own a nested relative collection.
                 rows = _local_value(locals_, prefix)
-                if not isinstance(rows, dict):
+                if not isinstance(rows, (list, tuple, dict)):
                     pending.append(edge.occurrence(prefix + "/0"))
                     continue
             else:
@@ -545,11 +542,13 @@ def _protect_inputs(
             return registration and template in components
         return all(_resolve(base, path) != collection for _, path in scope.templates)
 
-    prior = previous.inputs.collections.copy()
+    visible = inputs.collections.copy()
+
+    def collection_of(chain: tuple[_MapBinding, ...]) -> str:
+        return chain[-1][2]
 
     def register(sources: tuple[_MapBinding, ...]) -> None:
-        collection = sources[-1][2]
-        prior.add(collection)
+        visible.add(collection_of(sources))
         if any(rebinds(binding, registration=True) for binding in sources):
             return
         inputs.map_bindings.add(sources)
@@ -568,14 +567,13 @@ def _protect_inputs(
         inputs,
     )
     # Keep live registrations separate from maps belonging to prior edits.
-    sources = inputs.map_bindings
+    retiring = set(map(collection_of, inputs.map_bindings))
+    removed = inputs.retain_templates(previous.data, data)
     protection = _InputProtection(
-        inputs=inputs, removed=inputs.retain_templates(previous.data, data)
+        inputs=inputs,
+        removed=removed,
+        collections=set(map(collection_of, inputs.map_bindings)),
     )
-    for chain in sources:
-        path = chain[-1][2]
-        if chain in inputs.map_bindings or protection.releases(previous.data, path):
-            protection.collections.add(path)
     # Local updates follow server data and only affect the next screen.
     if resets:
         inputs.map_bindings = {
@@ -607,6 +605,8 @@ def _protect_inputs(
 
     # Absolute bindings can have different maps at their target and at their owners.
     # A standalone edit can outlive its registration, even on the first update.
+    prior = visible | previous.inputs.collections | previous.inputs.mixed
+
     def retain_maps(path: str) -> None:
         inputs.collections.update(_prefixes(path) & prior)
 
@@ -617,6 +617,17 @@ def _protect_inputs(
             for owner in chain:
                 retain_maps(owner.row)
                 inputs.collections.add(owner.row.rpartition("/")[0])
+    # Either screen may have supplied the draft. Ignore an ID only if
+    # every possible edit agrees that it was an independent map key.
+    for fields, maps in (
+        (previous.inputs.paths, previous.inputs.collections),
+        (paths, visible),
+    ):
+        for path in fields:
+            inputs.mixed.update((_ancestors(path) & inputs.collections) - maps)
+    protection.collections.update(inputs.collections)
+    protection.retiring = retiring - protection.collections
+    inputs.collections.difference_update(inputs.mixed)
     reads = active | submitted
     read_parents = {parent for field in reads for parent in _ancestors(field)}
     indices: dict[str, set[int]] = {}
@@ -821,7 +832,6 @@ def _protect_inputs(
             continue
         protect(path)
     protection.parents = parents
-    protection.collections.update(inputs.collections)
     return protection
 
 
@@ -852,7 +862,13 @@ def _finish_inputs(
     for sources in inputs.map_bindings:
         count += 3 * len(sources)
         size += sum(len(part.encode()) for binding in sources for part in binding)
-    for paths in (inputs.paths, inputs.rows, inputs.ranges, inputs.collections):
+    for paths in (
+        inputs.paths,
+        inputs.rows,
+        inputs.ranges,
+        inputs.collections,
+        inputs.mixed,
+    ):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
@@ -876,6 +892,59 @@ def _requires_replacement(before: dict[str, Any], after: dict[str, Any]) -> bool
     return not _json_equal(before.get("", ...), after.get("", ...)) or any(
         value is None and before.get(key, ...) is not None
         for key, value in after.items()
+    )
+
+
+def _release_stage(before: Any, after: Any, removed: set[str], path: str = "") -> Any:
+    # Project just the branches removing parent rows, even when another
+    # pending write is a sibling in the same protected array.
+    if path not in removed:
+        return before
+    if (
+        isinstance(before, (list, tuple))
+        and isinstance(after, (list, tuple))
+        and len(before) == len(after)
+    ):
+        return [
+            _release_stage(row, after[i], removed, f"{path}/{i}")
+            for i, row in enumerate(before)
+        ]
+    if (
+        not isinstance(before, dict)
+        or not isinstance(after, dict)
+        or _requires_replacement(before, after)
+    ):
+        return after
+    stage = before.copy()
+    for key, value in before.items():
+        child = path + "/" + key.replace("~", "~0").replace("/", "~1")
+        if child not in removed:
+            continue
+        if key not in after:
+            del stage[key]
+        else:
+            stage[key] = _release_stage(value, after[key], removed, child)
+    return stage
+
+
+def _plan_changes(
+    before: Any, after: Any, protection: _InputProtection, modern: bool
+) -> list[tuple[str, bool, Any]]:
+    if not protection.retiring:
+        return _data_diff(before, after, protection, modern)
+    active = _InputProtection(
+        protection.parents,
+        protection.inputs,
+        protection.collections | protection.retiring,
+    )
+    try:
+        return _data_diff(before, after, active, modern)
+    except DeclarationError as error:
+        if str(error) != AMBIGUOUS_ROWS:
+            raise
+    stage = _release_stage(before, after, protection.removed)
+    return _data_diff(before, stage, active, modern) + _data_diff(
+        stage, after, protection, modern
     )
 
 
@@ -980,6 +1049,7 @@ class Reconciler:
                 f"renderer lacks required capabilities: {', '.join(sorted(missing))}"
             )
 
+        locals_ = deepcopy(declaration.locals)
         previous = self._surfaces.get(surface_id)
         messages: list[dict[str, Any]] = []
         protection = _InputProtection()
@@ -1030,23 +1100,19 @@ class Reconciler:
                 elif after is None:
                     local_updates.append(wire.data(path, False, None))
                 else:
+                    # The client still has the previous initializer.
+                    locals_[key] = previous.locals[key]
                     continue
                 resets.add(path)
             if self._version == "1.0":
                 protection = _protect_inputs(
-                    previous, components, scopes, data, resets, declaration.locals
+                    previous, components, scopes, data, resets, locals_
                 )
             protected = protection.parents
-            changes = _data_diff(
+            changes = _plan_changes(
                 previous.data, data, protection, self._version == "1.0"
             )
             if self._version == "1.0":
-                if protection.removed:
-                    changes.sort(
-                        key=lambda patch: (
-                            not protection.releases(previous.data, patch[0])
-                        )
-                    )
                 _finish_inputs(protection.inputs, changes, previous.data)
             for path, has_value, value in changes:
                 if path in protected:
@@ -1060,7 +1126,7 @@ class Reconciler:
             scopes=scopes,
             inputs=protection.inputs,
             data=data,
-            locals=deepcopy(declaration.locals),
+            locals=locals_,
         )
         return messages
 
