@@ -723,7 +723,9 @@ panel.access = {label: mixed};
 const labelled = {path:'/title', label:'tea'};
 panel.binding = panel.path = {path:'/title'};
 panel.dynamic = fn;
-panel.call = {call:'now', args:{}};
+panel.call = {call:'now', args:{n:1}};
+// @ts-expect-error A function inside args is not a JSON value.
+panel.call = {call:'now', args:{n:()=>true}};
 // @ts-expect-error A declared extra field still prevents path conversion.
 panel.binding = labelled;
 // @ts-expect-error The same rule applies to a dynamic expression.
