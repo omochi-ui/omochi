@@ -1055,6 +1055,13 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":"root","component":"Column","children":["orders"]}));
+    let gap = json!([null]);
+    let refill = |clear| vec![clear, patch("/orders", anonymous.clone())];
+    let show = |children: Value| {
+        json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+            {"id":"root","component":"Column","children":children}
+        ]}})
+    };
     for (initial, changes, expected) in [
         (&original, vec![patch("/orders/0/id", json!("A"))], "draft"),
         (
@@ -1068,12 +1075,11 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
             vec![patch("/orders", json!([{"id":"B","labels":labels}]))],
             "initial",
         ),
+        (&anonymous, refill(patch("/orders", gap.clone())), "initial"),
+        (&gap, refill(patch("/orders", gap.clone())), "initial"),
         (
-            &anonymous,
-            vec![
-                patch("/orders", json!([null])),
-                patch("/orders", anonymous.clone()),
-            ],
+            &gap,
+            refill(patch("/orders/0/labels/ja", Value::Null)),
             "initial",
         ),
     ] {
@@ -1082,13 +1088,12 @@ fn a_hidden_template_belongs_to_its_confirmed_parent() {
         panel
             .apply(&json!({"version":"1.0","createSurface":surface}))
             .unwrap();
-        panel
-            .apply(
-                &json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
-                    {"id":"root","component":"Column","children":["field","save"]}
-                ]}}),
-            )
-            .unwrap();
+        if initial == &gap {
+            panel.apply(&show(json!(["field"]))).unwrap();
+            panel.edit("main", "field", json!("created")).unwrap();
+            panel.apply(&show(json!(["orders"]))).unwrap();
+        }
+        panel.apply(&show(json!(["field", "save"]))).unwrap();
         for change in &changes {
             panel.apply(change).unwrap();
         }

@@ -814,6 +814,9 @@ impl Drafts {
             })
         });
         if path.is_empty() {
+            if !self.edits.is_empty() {
+                next.prune_scopes(after, self, &mut reset, mounted)?;
+            }
             return Ok((
                 next,
                 Invalidation {
@@ -1012,6 +1015,12 @@ impl Drafts {
                 !lost_identity(&edit.ownership)
             });
             if self.edits.len() == previous {
+                // A rolled-back edit can be the only thing filling a gap.
+                // A hidden list still depends on that displayed parent.
+                self.retain_collections(|source| {
+                    !projected.pointer(&source.scope).is_some_and(Value::is_null)
+                        || !replaced(&source.scope)
+                });
                 // Unbound controls can outlive the last bound draft.
                 reset.extend(mounted.filter(|row| replaced(row)).map(str::to_owned));
                 break;
