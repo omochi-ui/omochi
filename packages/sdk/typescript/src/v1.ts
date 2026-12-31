@@ -663,6 +663,7 @@ export function properties(
       usesIndex: false,
       children: [],
       templates: [],
+      submitted: [],
       projectHints: (name) => !basicCallKind(name),
     };
     const values = record(context)
