@@ -10,7 +10,8 @@ import {
 } from '@a2ui/web_core';
 import {
   SessionFault,
-  canonicalRow,
+  ambiguousRows,
+  replacedRowValue,
   dataPath,
   isArrayIndex,
   jsonStringBytes,
@@ -550,32 +551,13 @@ function invalidatedBranches(
   for (const parent of collections)
     if (covers(path, parent)) arrays.add(parent);
   for (const parent of arrays) {
-    const previous = before.get<unknown>(parent);
-    const next = lookup(after, parent);
-    if (!Array.isArray(previous) || !Array.isArray(next) || next.length < 2)
-      continue;
-    const groups = new Map<
-      string,
-      { indices: number[]; changed: boolean; anonymous: boolean }
-    >();
-    next.forEach((row, index) => {
-      if (!row || typeof row !== 'object' || Array.isArray(row)) return;
-      const key = canonicalRow(row);
-      const group = groups.get(key) ?? {
-        indices: [],
-        changed: false,
-        anonymous: false,
-      };
-      group.indices.push(index);
-      group.changed ||= !equal(previous[index], row);
-      group.anonymous ||=
-        recordId(row.id) === undefined ||
-        dictionary(parent + '/' + index, collections);
-      groups.set(key, group);
-    });
-    for (const { indices, changed, anonymous } of groups.values())
-      if (indices.length > 1 && changed && anonymous)
-        for (const index of indices) rows.add(parent + '/' + index);
+    for (const row of ambiguousRows(
+      parent,
+      before.get(parent),
+      lookup(after, parent),
+      collections,
+    ))
+      rows.add(row);
   }
   return rows;
 }
@@ -1214,13 +1196,9 @@ class SurfaceDrafts {
           const previous = old.get<unknown>(record);
           const next = lookup(after, record);
           if (
-            Array.isArray(previous) !== Array.isArray(next) ||
-            (record === row &&
-              previous !== next &&
-              (previous == null ||
-                next == null ||
-                typeof previous !== 'object' ||
-                typeof next !== 'object'))
+            record === row
+              ? replacedRowValue(previous, next)
+              : Array.isArray(previous) !== Array.isArray(next)
           )
             return true;
         }
@@ -1345,18 +1323,23 @@ class SurfaceDrafts {
     this.writing = true;
     try {
       batchWrite(() => {
-        // A local write can be the only thing occupying a confirmed gap.
-        // Compare the two displayed projections, including on rollback.
-        const gaps = new Set<string>();
+        // A server update or a screen transition can roll back a local
+        // selection without writing to the collection that displayed it.
+        const displayed = new Map<string, unknown>();
         for (const { owners } of this.templateScopes.values())
           for (const { row } of owners)
-            if (this.model.get(row) == null) gaps.add(row);
+            if (!displayed.has(row)) displayed.set(row, this.model.get(row));
         apply();
         this.retireTemplates(
-          this.retiringTemplates(({ owners }) =>
-            owners.some(({ row }) =>
-              missingRow(this.model.get(row), gaps.has(row)),
-            ),
+          this.retiringTemplates(({ owners, mounts }) =>
+            owners.some(({ row }) => {
+              const previous = displayed.get(row);
+              const next = this.model.get(row);
+              return (
+                missingRow(next, previous == null) ||
+                (!mounts && replacedRowValue(previous, next))
+              );
+            }),
           ),
         );
         this.base = edits.size ? base : undefined;
