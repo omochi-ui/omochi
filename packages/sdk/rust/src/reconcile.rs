@@ -42,8 +42,8 @@ struct InputHistory {
     owners: BTreeMap<String, BTreeSet<Chain>>,
     // Direct keys, including "id", name independent inputs or template rows.
     collections: BTreeSet<String>,
-    // Subset of collections that may also have a record edit.
-    mixed: BTreeSet<String>,
+    // Input path -> map paths that could also own this edit as a record.
+    mixed: BTreeMap<String, BTreeSet<String>>,
     // Map siblings can affect an edited row even without editors of their own.
     map_bindings: BTreeSet<Vec<MapBinding>>,
 }
@@ -71,15 +71,20 @@ impl InputHistory {
     // A map edit survives an ID change. A possible record edit at the same
     // path forbids the change only while a reader needs that record.
     fn retire_mixed_records(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
-        let (live, retired) = std::mem::take(&mut self.mixed)
-            .into_iter()
-            .partition(|path| {
+        let mut retired = BTreeSet::new();
+        self.mixed.retain(|binding, records| {
+            let count = records.len();
+            records.retain(|path| {
                 optional_equal(
                     before.pointer(path).and_then(row_id),
                     after.pointer(path).and_then(row_id),
                 )
             });
-        self.mixed = live;
+            if count != records.len() {
+                retired.insert(binding.clone());
+            }
+            !records.is_empty()
+        });
         retired
     }
 
@@ -100,6 +105,7 @@ impl InputHistory {
             self.paths.contains(path)
         });
         // A standalone binding to the same endpoint cannot mount the gap rows.
+        self.mixed.retain(|field, _| self.paths.contains(field));
         self.ranges.retain(|collection, fields| {
             fields.retain(|suffix, ends| {
                 ends.retain(|index| {
@@ -449,6 +455,7 @@ impl Reconciler {
                     };
                 } else {
                     inputs.collections.extend(projected_maps);
+                    inputs.mixed.retain(|field, _| inputs.paths.contains(field));
                 }
             }
             surface.data = data;
@@ -783,6 +790,33 @@ fn protect_inputs(
     }
     inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);
+    // Record each screen's target and enclosing rows before merging owners.
+    // An absolute write still belongs to every row that supplied its editor.
+    for (owners, maps, other) in [
+        (
+            &previous.inputs.owners,
+            &previous.inputs.collections,
+            &visible,
+        ),
+        (&old.owners, &visible, &previous.inputs.collections),
+    ] {
+        for (binding, chains) in owners {
+            let targets = prefixes(binding).filter(|key| *key != binding);
+            let rows = chains
+                .iter()
+                .flatten()
+                .flat_map(|owner| prefixes(&owner.row));
+            for key in targets.chain(rows) {
+                if !maps.contains(key) && other.contains(key) {
+                    inputs
+                        .mixed
+                        .entry(binding.clone())
+                        .or_default()
+                        .insert(key.to_owned());
+                }
+            }
+        }
+    }
     for (path, owners) in old.owners {
         inputs.owners.entry(path).or_default().extend(owners);
     }
@@ -823,26 +857,6 @@ fn protect_inputs(
     inputs
         .collections
         .extend(owners.map(|owner| owner.collection().to_owned()));
-    // Preserve both possible roles across any number of screen changes.
-    inputs.mixed = previous
-        .inputs
-        .mixed
-        .intersection(&inputs.collections)
-        .cloned()
-        .collect();
-    for (fields, maps) in [
-        (&previous.inputs.paths, &previous.inputs.collections),
-        (&old.paths, &visible),
-    ] {
-        for path in fields {
-            for (end, _) in path.match_indices('/').skip(1) {
-                let key = &path[..end];
-                if inputs.collections.contains(key) && !maps.contains(key) {
-                    inputs.mixed.insert(key.to_owned());
-                }
-            }
-        }
-    }
     protection
         .collections
         .extend(inputs.collections.iter().cloned());
@@ -950,6 +964,7 @@ fn protect_inputs(
             ));
         }
     }
+    let replaced = inputs.retire_mixed_records(before, after);
     let rebound = |owner: &Owner| rebinds(&owner.template, &owner.base, owner.collection(), false);
     let same_owners = owner_matcher(before, after);
 
@@ -964,6 +979,9 @@ fn protect_inputs(
                           exposure: Exposure|
      -> Result<bool> {
         let hidden = matches!(exposure, Exposure::Hidden);
+        if !hidden && replaced.contains(path) && (source.is_some() || candidates.contains(path)) {
+            return Err(Error::Declaration("edited row identity changed".into()));
+        }
         let mut retained = false;
         for chain in inputs.owners.get(path).into_iter().flatten() {
             // The addressed gap replaces the endpoint row. Keep outer owners.
@@ -1033,13 +1051,6 @@ fn protect_inputs(
         };
     for path in &candidates {
         protect(&inputs, &mut parents, path)?;
-    }
-
-    if !inputs
-        .retire_mixed_records(before, after)
-        .is_disjoint(&parents)
-    {
-        return Err(Error::Declaration("edited row identity changed".into()));
     }
 
     // A confirmed outer row can contain its own sparse collection.
@@ -1207,7 +1218,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .iter()
         .chain(&inputs.rows)
         .chain(&inputs.collections)
-        .chain(&inputs.mixed)
+        .chain(inputs.mixed.values().flatten())
         .chain(
             inputs
                 .map_bindings

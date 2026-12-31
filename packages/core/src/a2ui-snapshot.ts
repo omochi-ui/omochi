@@ -214,7 +214,7 @@ export function basicArgumentRole(name: unknown, key: string) {
   if (key === booleanArgument(name)) return 'boolean';
   if (name === 'length' && key === 'value') return 'length';
   if (numberArgument(name, key))
-    return key === 'decimals' ? 'number' : 'numeric';
+    return key === 'decimals' ? 'number' : 'numberOrString';
   return 'value';
 }
 
@@ -259,7 +259,7 @@ type MergeBindings = {
 // are checked separately against the wire schema.
 const argumentTypes = {
   number: NUMBER,
-  numeric: NUMBER | STRING,
+  numberOrString: NUMBER | STRING,
   length: STRING | ARRAY,
   value: 0,
   boolean: 0,
@@ -798,7 +798,8 @@ export const basicCatalog =
 // Paths and extension calls have no statically known Basic return type.
 function basicExpression(
   v: unknown,
-  expected: 'string' | 'number' | 'numeric' | 'boolean' | 'array' | 'length',
+  expected:
+    'string' | 'number' | 'numberOrString' | 'boolean' | 'array' | 'length',
 ) {
   if (!expression(v) || !record(v)) return false;
   const name = v['@call'];
@@ -810,9 +811,10 @@ function basicExpression(
     (expected === 'boolean' && name !== 'omochiMergeObjects')
   )
     return true;
-  if (name === '@index') return expected === 'number' || expected === 'numeric';
+  if (name === '@index')
+    return expected === 'number' || expected === 'numberOrString';
   if (
-    (expected === 'length' || expected === 'numeric') &&
+    (expected === 'length' || expected === 'numberOrString') &&
     stringCalls.has(name)
   )
     return true;
@@ -834,7 +836,9 @@ const numberValue = (v: unknown, name?: string, key = 'value') =>
   (typeof v === 'number' && Number.isFinite(v)) ||
   basicExpression(
     v,
-    basicArgumentRole(name, key) === 'numeric' ? 'numeric' : 'number',
+    basicArgumentRole(name, key) === 'numberOrString'
+      ? 'numberOrString'
+      : 'number',
   );
 const booleanValue = (v: unknown) =>
   typeof v === 'boolean' || basicExpression(v, 'boolean');
@@ -1231,6 +1235,16 @@ function validateScopedCalls(
     }
     Object.values(value).forEach(visit);
   }
+  // All fields of a submitted input resolve together. A sibling read can
+  // force a duplicate key in a nested merge even without a top-level call.
+  if (
+    record(context) &&
+    context.input &&
+    (!record(context.input) ||
+      context.input['@call'] !== 'omochiMergeObjects') &&
+    !canMerge({ objects: [{ input: context.input }] }, false, scope)
+  )
+    throw new Error('invalid merge input');
   hintedChecks?.forEach(operand);
   if (node.component === 'CheckBox') operand(node.value);
   if (record(node['@accessibility'])) operand(node['@accessibility'].hidden);

@@ -41,14 +41,21 @@ void Function() watchDraftBinding(
   core.DataModel model,
   List<DraftOwner> owners,
   String path,
-  void Function(Set<String>) check,
-) => watchDraftVersion(
-  model,
-  owners,
-  path,
-  _bindings[model]?.collections ?? const {},
-  check,
-);
+  DraftBinding initial,
+  void Function(bool) check,
+) {
+  final watched = {canonicalPointer(path), ...?initial.rows?.keys};
+  return watchDraftVersion(
+    model,
+    owners,
+    path,
+    _bindings[model]?.collections ?? const {},
+    (invalidated) => check(
+      invalidated.isNotEmpty &&
+          watched.any((key) => invalidatesDraft(invalidated, key)),
+    ),
+  );
+}
 
 // A rollback can replace rows outside the directly changed subtree.
 // Check the final projection after dependent edits have also gone.

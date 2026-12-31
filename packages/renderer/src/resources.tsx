@@ -14,6 +14,7 @@ import {
   createContext,
   createElement,
   useContext,
+  useInsertionEffect,
   useLayoutEffect,
   useId,
   useMemo,
@@ -726,7 +727,9 @@ export function createV1Catalog(policy: ImagePolicy) {
           const path = properties.children?.path;
           const owners = useContext(DraftRows);
           const data = context.dataContext;
-          useLayoutEffect(
+          // Register every List before the layout effects attach editors to
+          // pending drafts, including editors in earlier siblings.
+          useInsertionEffect(
             () =>
               typeof path === 'string'
                 ? draftsFor(data.dataModel).bindTemplate(data, id, owners)

@@ -69,8 +69,8 @@ class _InputHistory:
     owners: dict[str, set[_Chain]] = field(default_factory=dict)
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
-    # Subset of collections that may also have a record edit.
-    mixed: set[str] = field(default_factory=set)
+    # Input path -> map paths that could also own this edit as a record.
+    mixed: dict[str, set[str]] = field(default_factory=dict)
     # Map siblings can affect an edited row even with no editors of their own.
     map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
@@ -102,14 +102,16 @@ class _InputHistory:
     def retire_mixed_records(
         self, before: dict[str, Any], after: dict[str, Any]
     ) -> set[str]:
-        retired = {
-            path
-            for path in self.mixed
-            if not _json_equal(
-                row_id(_lookup(before, path)), row_id(_lookup(after, path))
-            )
-        }
-        self.mixed -= retired
+        retired = set()
+        for binding, records in list(self.mixed.items()):
+            for path in records.copy():
+                if not _json_equal(
+                    row_id(_lookup(before, path)), row_id(_lookup(after, path))
+                ):
+                    records.remove(path)
+                    retired.add(binding)
+            if not records:
+                del self.mixed[binding]
         return retired
 
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
@@ -166,6 +168,10 @@ class _InputHistory:
         }
         return removed
 
+    def prune_roles(self) -> None:
+        for binding in self.mixed.keys() - self.paths:
+            del self.mixed[binding]
+
     def prune_owners(self, expired: Callable[[_Chain], bool] | None = None) -> None:
         # Each occurrence has its own chain, including standalone editors.
         for path, chains in list(self.owners.items()):
@@ -177,6 +183,7 @@ class _InputHistory:
                 del self.owners[path]
         # Only template occurrences at this endpoint mount the intervening
         # rows. A standalone binding to the same field cannot keep them alive.
+        self.prune_roles()
         for collection, fields in list(self.ranges.items()):
             for suffix, ends in list(fields.items()):
                 for index in ends.copy():
@@ -540,7 +547,7 @@ def _protect_inputs(
         raise DeclarationError("draft history limit exceeded")
     inputs = _InputHistory(
         ranges=deepcopy(previous.inputs.ranges),
-        owners={key: rows.copy() for key, rows in previous.inputs.owners.items()},
+        mixed=deepcopy(previous.inputs.mixed),
     )
     # Rebuild this index from surviving occurrences and the two screens.
     # An editor can still own a draft after its template is hidden.
@@ -597,6 +604,22 @@ def _protect_inputs(
                 for _, base, _ in chain
             )
         }
+    # Record each screen's target and enclosing rows before merging owners.
+    # An absolute write still belongs to every row that supplied its editor.
+    for owners_by_path, maps, other in (
+        (previous.inputs.owners, previous.inputs.collections, visible),
+        (inputs.owners, visible, previous.inputs.collections),
+    ):
+        candidates = other - maps
+        for binding, chains in owners_by_path.items():
+            records = _prefixes(binding) - {binding}
+            for chain in chains:
+                for owner in chain:
+                    records.update(_prefixes(owner.row))
+            if matches := records & candidates:
+                inputs.mixed.setdefault(binding, set()).update(matches)
+    for binding, chains in previous.inputs.owners.items():
+        inputs.owners.setdefault(binding, set()).update(chains)
     inputs.paths = previous.inputs.paths | paths
     inputs.rows = previous.inputs.rows | rows
     if resets:
@@ -629,14 +652,6 @@ def _protect_inputs(
             for owner in chain:
                 retain_maps(owner.row)
                 inputs.collections.add(owner.row.rpartition("/")[0])
-    # Preserve both possible roles across any number of screen changes.
-    inputs.mixed = previous.inputs.mixed & inputs.collections
-    for fields, maps in (
-        (previous.inputs.paths, previous.inputs.collections),
-        (paths, visible),
-    ):
-        for path in fields:
-            inputs.mixed.update((_ancestors(path) & inputs.collections) - maps)
     protection.collections.update(inputs.collections)
     protection.retiring = retiring - protection.collections
     reads = active | submitted
@@ -705,6 +720,8 @@ def _protect_inputs(
             "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
         )
 
+    replaced = inputs.retire_mixed_records(previous.data, data)
+
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
 
@@ -713,6 +730,12 @@ def _protect_inputs(
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
     ) -> bool:
+        if (
+            not hidden
+            and path in replaced
+            and (source is not None or path in protected)
+        ):
+            raise DeclarationError("edited row identity changed")
         retained = False
         for chain in inputs.owners.get(path, ()):
             outer = chain
@@ -757,9 +780,6 @@ def _protect_inputs(
 
     for path in protected:
         protect(path)
-
-    if inputs.retire_mixed_records(previous.data, data) & parents:
-        raise DeclarationError("edited row identity changed")
 
     def covered_by_range(path: str) -> bool:
         # A range represents only its own relative template fields.
@@ -881,7 +901,7 @@ def _finish_inputs(
         inputs.rows,
         inputs.ranges,
         inputs.collections,
-        inputs.mixed,
+        *inputs.mixed.values(),
     ):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
@@ -1220,6 +1240,7 @@ class Reconciler:
                                 if source.row != owner.row:
                                     project_maps(owner.row, map_depths(source.row))
                 history.collections.update(collections)
+                history.prune_roles()
                 # sync_data is infallible. Never publish a partial projection.
                 if history.overflow:
                     surface.inputs = _InputHistory(overflow=True)

@@ -54,8 +54,8 @@ interface InputHistory {
   owners: Map<string, Map<string, Owner[]>>;
   // Direct keys, including "id", name independent inputs or template rows.
   collections: Set<string>;
-  // Subset of collections that may also have a record edit.
-  mixed: Set<string>;
+  // Input path -> map paths that could also own this edit as a record.
+  mixed: Map<string, Set<string>>;
 }
 
 function emptyInputs(): InputHistory {
@@ -66,7 +66,7 @@ function emptyInputs(): InputHistory {
     owners: new Map(),
     mapBindings: [],
     collections: new Set(['/inputs', '/$local']),
-    mixed: new Set(),
+    mixed: new Map(),
   };
 }
 
@@ -576,11 +576,14 @@ function retireMixedRecords(
   after: JsonObject,
 ) {
   const retired = new Set<string>();
-  for (const path of inputs.mixed) {
-    if (equal(rowId(lookup(before, path)), rowId(lookup(after, path))))
-      continue;
-    inputs.mixed.delete(path);
-    retired.add(path);
+  for (const [field, records] of inputs.mixed) {
+    for (const path of records) {
+      if (equal(rowId(lookup(before, path)), rowId(lookup(after, path))))
+        continue;
+      records.delete(path);
+      retired.add(field);
+    }
+    if (!records.size) inputs.mixed.delete(field);
   }
   return retired;
 }
@@ -601,8 +604,7 @@ function protectInputs(
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
   // An editor can still own a draft after its template is hidden.
-  for (const [path, rows] of previous.inputs.owners)
-    inputs.owners.set(path, new Map(rows));
+  inputs.mixed = structuredClone(previous.inputs.mixed);
   function rebinds(
     [template, base, collection]: MapBinding,
     registration = false,
@@ -636,6 +638,34 @@ function protectInputs(
       register([...owners.map(source), [template, base, path]]),
     inputs,
   );
+  // Record each screen's target and enclosing rows before merging owners.
+  // An absolute write still belongs to every row that supplied its editor.
+  function rememberRecords(
+    owners: InputHistory['owners'],
+    maps: Set<string>,
+    other: Set<string>,
+  ) {
+    for (const [field, chains] of owners) {
+      function observe(path: string, row = false) {
+        for (const key of prefixes(path)) {
+          if ((!row && key === path) || maps.has(key) || !other.has(key))
+            continue;
+          const records = inputs.mixed.get(field) ?? new Set<string>();
+          inputs.mixed.set(field, records.add(key));
+        }
+      }
+      observe(field);
+      for (const chain of chains.values())
+        for (const { row } of chain) observe(row, true);
+    }
+  }
+  rememberRecords(previous.inputs.owners, previous.inputs.collections, visible);
+  rememberRecords(inputs.owners, visible, previous.inputs.collections);
+  for (const [path, rows] of previous.inputs.owners) {
+    const combined = inputs.owners.get(path) ?? new Map<string, Owner[]>();
+    for (const [key, chain] of rows) combined.set(key, chain);
+    inputs.owners.set(path, combined);
+  }
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
   inputs.rows = new Set([...previous.inputs.rows, ...old.created]);
   if (resets.size) retireWrites(inputs, resets);
@@ -680,17 +710,6 @@ function protectInputs(
         retainMaps(row);
         inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
       }
-  // Preserve both possible roles across any number of screen changes.
-  for (const path of previous.inputs.mixed)
-    if (inputs.collections.has(path)) inputs.mixed.add(path);
-  function noteRecords(paths: Set<string>, maps: Set<string>) {
-    for (const path of paths)
-      for (const key of ancestorsOf(path))
-        if (inputs.collections.has(key) && !maps.has(key))
-          inputs.mixed.add(key);
-  }
-  noteRecords(previous.inputs.paths, previous.inputs.collections);
-  noteRecords(old.paths, visible);
   for (const key of inputs.collections) collections.add(key);
   for (const key of collections) retiring.delete(key);
   const reads = new Set([...current.paths, ...current.submitted]);
@@ -707,6 +726,9 @@ function protectInputs(
       }
     }
   }
+  const replaced = retireMixedRecords(inputs, previous.data, data);
+  const isRead = (path: string) =>
+    readParents.has(path) || submitsPath(reads, path);
   const rebound = (owner: Owner) => rebinds(source(owner));
   const parents = new Set<string>();
   const { mapDepths, sameOwners } = ownerMatcher(inputs, previous.data, data);
@@ -717,6 +739,8 @@ function protectInputs(
     mode: 'visible' | 'hidden' = 'visible',
   ) {
     const hidden = mode === 'hidden';
+    if (!hidden && replaced.has(path) && (source !== undefined || isRead(path)))
+      throw new DeclarationError('edited row identity changed');
     let retained = false;
     for (const chain of inputs.owners.get(path)?.values() ?? []) {
       const endpoint =
@@ -809,16 +833,11 @@ function protectInputs(
       parents.add(parent);
     }
   }
-  for (const path of candidates)
-    if (readParents.has(path) || submitsPath(reads, path)) protect(path);
+  for (const path of candidates) if (isRead(path)) protect(path);
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
       protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
-
-  for (const path of retireMixedRecords(inputs, previous.data, data))
-    if (parents.has(path))
-      throw new DeclarationError('edited row identity changed');
 
   // Only provisional outer rows are represented by an enclosing range.
   // A confirmed row can contain an independent sparse collection.
@@ -943,6 +962,8 @@ function pruneOwners(
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
   }
+  for (const field of inputs.mixed.keys())
+    if (!inputs.paths.has(field)) inputs.mixed.delete(field);
   // A standalone binding to the same endpoint cannot mount the gap rows.
   for (const [collection, fields] of inputs.ranges) {
     for (const [suffix, ends] of fields) {
@@ -1030,9 +1051,10 @@ function finishInputs(
     inputs.rows,
     inputs.ranges,
     inputs.collections,
-    inputs.mixed,
   ])
     for (const path of paths.keys()) charge(path);
+  for (const records of inputs.mixed.values())
+    for (const record of records) charge(record);
   for (const chain of inputs.mapBindings)
     for (const binding of chain) for (const part of binding) charge(part);
   for (const chains of inputs.owners.values())
@@ -1404,6 +1426,8 @@ export class Reconciler {
           }
         }
         for (const path of collections) inputs.collections.add(path);
+        for (const field of inputs.mixed.keys())
+          if (!inputs.paths.has(field)) inputs.mixed.delete(field);
         // syncData is infallible. Never publish a partial projection.
         if (inputs.overflow)
           surface.inputs = { ...emptyInputs(), overflow: true };

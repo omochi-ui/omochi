@@ -392,14 +392,21 @@ function checkDraftBudget(
   if (total > draftLimit) throw new SessionFault('CapacityExceeded');
 }
 
-// A standalone draft can outlive a constraint contributed by a template row.
-function editorBytes(editor: Editor) {
-  let bytes = jsonStringBytes(editor.key);
-  for (const map of editor.maps) bytes += jsonStringBytes(map);
-  for (const id of editor.localIds) bytes += jsonStringBytes(id);
+function dependencyBytes({
+  maps,
+  localIds,
+}: Pick<Ownership, 'maps' | 'localIds'>) {
+  let bytes = 0;
+  for (const map of maps) bytes += jsonStringBytes(map);
+  for (const id of localIds) bytes += jsonStringBytes(id);
   return bytes;
 }
 
+function editorBytes(editor: Editor) {
+  return jsonStringBytes(editor.key) + dependencyBytes(editor);
+}
+
+// A standalone draft can outlive a constraint contributed by a template row.
 function reviseEditors(
   edits: Map<string, Draft>,
   revise: (editor: Editor) => Editor | undefined,
@@ -452,8 +459,7 @@ function remember(
       jsonStringBytes(template) +
       jsonStringBytes(binding) +
       jsonStringBytes(row);
-  for (const map of maps) bytes += jsonStringBytes(map);
-  for (const id of localIds) bytes += jsonStringBytes(id);
+  bytes += dependencyBytes({ maps, localIds });
   // Reuse every unchanged subtree of the detached baseline, including
   // siblings nested inside list selections. Do not retain old baselines.
   function retain(next: unknown, old: unknown): unknown {
