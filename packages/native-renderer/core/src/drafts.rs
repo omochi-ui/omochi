@@ -206,6 +206,7 @@ fn ambiguous_rows(
                 .keys()
                 .map(String::as_str)
                 .chain(edited_maps.iter().copied())
+                .filter(|collection| covers(path, collection))
                 .flat_map(prefixes)
                 .filter(|parent| covers(path, parent)),
         )
