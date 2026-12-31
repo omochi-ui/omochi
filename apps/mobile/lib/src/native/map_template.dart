@@ -59,14 +59,12 @@ ComponentProps guardFormBinding(
   final initial = capture();
   // A replacement can reuse both the row ID and the displayed value.
   // Observe each accepted patch until this binding is rendered again.
-  final watched = {canonicalPointer(path), ...?initial.rows?.keys};
   var stale = false;
   if (previous == null) node.addCleanup(() => _bindingWatches[node]?.call());
-  _bindingWatches[node] = watchDraftBinding(model, owners, path, (invalidated) {
-    if (invalidated.isNotEmpty &&
-        watched.any((key) => invalidatesDraft(invalidated, key))) {
-      stale = true;
-    }
+  _bindingWatches[node] = watchDraftBinding(model, owners, path, initial, (
+    invalidated,
+  ) {
+    if (invalidated) stale = true;
   });
   var version = draftVersion(model);
   var expected = binding.value;
