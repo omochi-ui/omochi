@@ -1080,26 +1080,28 @@ fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
 }
 
 #[test]
-fn filling_a_confirmed_slot_clears_fixed_edits_alongside_bound_drafts() {
-    let mut panel = Panel::default();
-    panel
+fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_drafts() {
+    for value in [json!("initial"), json!({"@path":"/selection"})] {
+        let mut panel = Panel::default();
+        panel
         .apply(&json!({"version":"1.0","createSurface":{
-            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"groups":[null]},
+            "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"groups":[null],"selection":"initial"},
             "components":[
                 {"id":"root","component":"List","children":{"componentId":"row","path":"/groups"}},
                 {"id":"row","component":"Column","children":["bound","fixed"]},
                 {"id":"bound","component":"TextField","label":"Bound","value":{"@path":"name"}},
-                {"id":"fixed","component":"TextField","label":"Fixed","value":"initial"}
+                {"id":"fixed","component":"TextField","label":"Other","value":value}
             ]
         }}))
         .unwrap();
-    panel.edit("main", "bound", json!("local name")).unwrap();
-    panel.edit("main", "fixed", json!("memo")).unwrap();
-    panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
-    let root = panel.tree("main").unwrap();
-    let fields = &root.children[0].children;
-    assert_eq!(fields[0].props["value"], "local name");
-    assert_eq!(fields[1].props["value"], "initial");
+        panel.edit("main", "bound", json!("local name")).unwrap();
+        panel.edit("main", "fixed", json!("memo")).unwrap();
+        panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+        let root = panel.tree("main").unwrap();
+        let fields = &root.children[0].children;
+        assert_eq!(fields[0].props["value"], "local name");
+        assert_eq!(fields[1].props["value"], "initial");
+    }
 }
 
 #[test]

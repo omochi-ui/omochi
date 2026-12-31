@@ -1503,7 +1503,12 @@ export class Reconciler {
       }
       if (
         inputs.mapBindings.length &&
-        needsOwnerReplay(protection.registered, changes, previous.data, declaration.data)
+        needsOwnerReplay(
+          protection.registered,
+          changes,
+          previous.data,
+          declaration.data,
+        )
       ) {
         // A collision in a patch still uses the maps active before it.
         // A later release cannot restore a template lost earlier in the batch.
@@ -1512,7 +1517,12 @@ export class Reconciler {
         for (const { path, value } of changes) {
           if (!replay.mapBindings.length) break;
           const next = planDataPatch(
-            applied, path, value !== undefined, value, true, 'literal',
+            applied,
+            path,
+            value !== undefined,
+            value,
+            true,
+            'literal',
           ).materialize() as JsonObject;
           retainTemplates(replay, applied, next, true);
           applied = next;

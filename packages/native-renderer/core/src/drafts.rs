@@ -926,11 +926,18 @@ impl Drafts {
                 }
             }
         }
+        let replaced_external_owner = |row: &str, target: &str| {
+            row != path
+                && before.pointer(row).is_some_and(Value::is_null)
+                && !covers(row, target)
+                && replaces_confirmed_row(row)
+        };
         for (key, edit) in &self.edits {
             let affected = edit.ownership.affected(&path, changed_record);
             if edit
                 .ownership
                 .invalidated(key, edit.scopes(), &path, affected, &reset)
+                || edit.scopes().any(|row| replaced_external_owner(row, key))
             {
                 continue;
             }
@@ -1001,6 +1008,9 @@ impl Drafts {
             let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
+                && !binding
+                    .scopes()
+                    .any(|row| replaced_external_owner(row, &binding.path))
             {
                 next.rules.insert(binding.clone(), rule.clone());
             }
