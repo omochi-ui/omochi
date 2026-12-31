@@ -72,8 +72,8 @@ fn expression_constraints_follow_properties_split_across_object_layers() {
     assert_eq!(ty(&opts, Language::Ts).unwrap(), expected);
     let mut sites = Sites::new();
     wire_sites(&opts, "opts", &mut sites).unwrap();
-    assert_eq!(sites["opts.source"], "expression");
-    assert_eq!(sites["opts.summary"], "expression");
+    assert_eq!(sites["opts.source"], "binding");
+    assert_eq!(sites["opts.summary"], "call");
 }
 
 #[test]
@@ -128,9 +128,9 @@ fn bundled_and_direct_refs_share_local_bases_under_symbolic_ids() {
 
 #[test]
 fn nullable_expression_constraints_follow_all_non_null_branches() {
-    for (name, wire, key) in [
-        ("DataBinding", "@path", "path"),
-        ("FunctionCall", "@call", "call"),
+    for (name, wire, key, role) in [
+        ("DataBinding", "@path", "path", "binding"),
+        ("FunctionCall", "@call", "call", "call"),
     ] {
         for keyword in ["oneOf", "anyOf"] {
             let constraint =
@@ -149,7 +149,7 @@ fn nullable_expression_constraints_follow_all_non_null_branches() {
                 assert!(!ty.contains(wire), "{ty}");
                 let mut sites = Sites::new();
                 wire_sites(&schema, "field", &mut sites).unwrap();
-                assert_eq!(sites["field"], "expression");
+                assert_eq!(sites["field"], role);
             }
         }
     }
@@ -242,7 +242,7 @@ fn constraints_follow_a_shared_field_across_alternative_containers() {
         let prop = Property::analyze("opts".to_owned(), schema, true, false).unwrap();
         let kind = prop.kind.render(Language::Ts);
         assert!(kind.contains(r#""path": "/name""#), "{kind}");
-        assert_eq!(prop.sites["opts.item"], "expression");
+        assert_eq!(prop.sites["opts.item"], "binding");
     }
 }
 
@@ -260,7 +260,7 @@ fn adjacent_unions_share_their_common_expression_role() {
             kind.contains(r#""path": "/a""#) && kind.contains(r#""path": "/b""#),
             "{kind}"
         );
-        assert_eq!(prop.sites["selection"], "expression");
+        assert_eq!(prop.sites["selection"], "binding");
     }
 }
 
@@ -272,7 +272,7 @@ fn required_dictionary_keys_use_the_entry_schema() {
         prop.kind.render(Language::Ts),
         r#"{ "chosen": ExpressionChoice<DataBinding>; [key: string]: ExpressionChoice<DataBinding> }"#
     );
-    assert_eq!(prop.sites["entry.~3"], "expression");
+    assert_eq!(prop.sites["entry.~3"], "binding");
 }
 
 #[test]

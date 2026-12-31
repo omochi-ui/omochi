@@ -12,6 +12,7 @@ from .v1 import (
     BASIC_V1,
     _argument_role,
     _boolean_argument,
+    _extension,
     _finite_number,
     _invalid_merge,
     _is_array_index,
@@ -181,7 +182,15 @@ def _valid_basic_arguments(name: str, args: dict[str, Any]) -> bool:
             url = args.get("url")
             if isinstance(url, str):
                 return keys == {"url"} and bool(_URI_LITERAL.fullmatch(url))
-            return keys == {"url"} and _basic_expression(url, "string")
+            return (
+                keys == {"url"}
+                and _basic_expression(url, "string")
+                and (
+                    not isinstance(url.get("@call"), str)
+                    or url["@call"] in _STRING_CALLS
+                    or _extension(url["@call"])
+                )
+            )
         case "omochiMergeObjects":
             return keys == {"objects"} and not _invalid_merge(args)
         case "and" | "or":
@@ -787,20 +796,29 @@ def _validate_scoped_calls(
                 "invalid check condition" if validation else "invalid merge input"
             )
 
-    def visit(value: Any) -> None:
+    def visit(value: Any, within_call: bool) -> None:
         if isinstance(value, dict):
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
+            if isinstance(name, str) and not within_call:
+                if _invalid_merge(
+                    {"objects": [{"expression": value}]},
+                    at_root=at_root,
+                    collections=collections or (),
+                    together=together,
+                ):
+                    raise ValueError("invalid function arguments")
+                within_call = True
             if _boolean_argument(name):
                 operand(value)
             if name == "omochiMergeObjects":
                 operand(value, validation=False)
             for item in value.values():
-                visit(item)
+                visit(item, within_call)
         elif isinstance(value, (list, tuple)):
             for item in value:
-                visit(item)
+                visit(item, within_call)
 
     operand(context, validation=False)
     for condition in hinted_checks or ():
@@ -812,7 +830,7 @@ def _validate_scoped_calls(
         operand(check["condition"])
     for name, value in node.items():
         if name != "@metadata":
-            visit(value)
+            visit(value, name == "action")
 
 
 def _validate_basic_tree(
