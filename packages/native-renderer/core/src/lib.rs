@@ -222,7 +222,7 @@ impl Panel {
                     .any(|wire| wire["id"].as_str() == Some(&edit.component))
             });
         }
-        let (mut drafts, mut reset, changed_identity) = match existing {
+        let (mut drafts, invalidation, mut changed_identity) = match existing {
             Some(s) if kind == "updateDataModel" => {
                 let empty = json!({});
                 let confirmed = s.snapshot.data_model(id).unwrap_or(&empty);
@@ -233,12 +233,13 @@ impl Panel {
                     s.mounted_rows(),
                 )?;
                 let path = expressions::absolute("", body["path"].as_str().unwrap_or("/"));
-                let changed = s.drafts.changes_identity(confirmed, &path, &body["value"]);
+                let changed = s.changes_identity(confirmed, &path, &body["value"]);
                 (candidate, reset, changed)
             }
-            Some(s) => (s.drafts.clone(), BTreeSet::new(), false),
-            None => (drafts::Drafts::default(), BTreeSet::new(), false),
+            Some(s) => (s.drafts.clone(), drafts::Invalidation::default(), false),
+            None => Default::default(),
         };
+        let mut reset = invalidation.paths;
         let rebound = body["components"]
             .as_array()
             .is_some_and(|batch| drafts.discard_rebound_templates(batch, &mut reset));
@@ -253,11 +254,19 @@ impl Panel {
             )?;
         }
         if let Some(old) = existing {
+            let previous = local.len();
             old.retain_local(
                 &mut local,
                 &drafts,
                 snapshot.data_model(id).unwrap_or(&json!({})),
                 &reset,
+                invalidation.record.as_deref(),
+            );
+            changed_identity |= previous != local.len();
+            reset.extend(
+                invalidation
+                    .record
+                    .filter(|record| old.drafts.record_id(record)),
             );
         }
         // A callback is bound to the displayed owner. Rolling back a
@@ -465,8 +474,8 @@ impl PanelHandle {
         if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            let revoke = s.revokes_row_callbacks(path, scope)
-                || drafts.changes_identity(confirmed, path, &value);
+            let revoke =
+                s.revokes_row_callbacks(path, scope) || s.changes_identity(confirmed, path, &value);
             // Editing the current scalar row replaces its other drafts
             // and callbacks only when the value actually changes.
             let replaces_rows = revoke || path == scope;
@@ -479,7 +488,7 @@ impl PanelHandle {
             drafts = drafts.edit(confirmed, path, scope, s.input_templates(key), &value)?;
             if replaces_rows {
                 drafts.prune_scopes(confirmed, &s.drafts, &mut reset, s.mounted_rows())?;
-                s.retain_local(&mut local, &drafts, confirmed, &reset);
+                s.retain_local(&mut local, &drafts, confirmed, &reset, None);
             }
         } else {
             local.insert(
@@ -487,7 +496,7 @@ impl PanelHandle {
                 tree::LocalEdit {
                     component: id.clone(),
                     value,
-                    local_ids: drafts.local_ids(confirmed, s.input_scopes(key)),
+                    ownership: drafts.ownership(confirmed, s.input_scopes(key)),
                 },
             );
         }

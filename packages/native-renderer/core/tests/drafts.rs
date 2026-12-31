@@ -997,31 +997,70 @@ fn hiding_a_map_cannot_break_a_chain_of_temporary_ids() {
     let root = |children: Value| json!({"id":"root","component":"Column","children":children});
     let fields = json!(["identity", "list", "name", "save"]);
     let mut panel = Panel::default();
-    panel.apply(&json!({"version":"1.0","createSurface":{
+    let create = json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"labels":{"id":"A","items":[{}]},"other":{"id":"X","name":"original"}},
         "components":[
             root(fields.clone()),
             {"id":"identity","component":"TextField","label":"ID","value":{"@path":"/labels/id"}},
             {"id":"map","component":"List","children":{"path":"/labels","componentId":"text"}},
-            {"id":"list","component":"List","children":{"path":"/labels/items","componentId":"otherId"}},
+            {"id":"list","component":"List","children":{"path":"/labels/items","componentId":"row"}},
+            {"id":"row","component":"Column","children":["otherId","note"]},
+            {"id":"note","component":"TextField","label":"Note","value":"initial"},
             {"id":"otherId","component":"TextField","label":"Other ID","value":{"@path":"/other/id"}},
             {"id":"name","component":"TextField","label":"Name","value":{"@path":"/other/name"}},
             {"id":"save","component":"Button","child":"text","action":{"event":{
                 "name":"save","context":{"input":{"@path":"/other"}}}}},
             {"id":"text","component":"Text","text":"Save"}
         ]
-    }})).unwrap();
+    }});
+    let toggle_map = |panel: &mut Panel| {
+        for children in [
+            json!(["map", "identity", "list", "name", "save"]),
+            fields.clone(),
+        ] {
+            panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[root(children)]}})).unwrap();
+        }
+    };
+    panel.apply(&create).unwrap();
     panel.edit("main", "identity", json!("B")).unwrap();
     panel.edit("main", "otherId", json!("Y")).unwrap();
     panel.edit("main", "name", json!("for Y")).unwrap();
-    for children in [json!(["map", "identity", "list", "name", "save"]), fields] {
-        panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[root(children)]}})).unwrap();
-    }
+    toggle_map(&mut panel);
     let saved = |p: &Panel| p.action("main", "save").unwrap()["action"]["context"]["input"].clone();
     assert_eq!(saved(&panel), json!({"id":"Y","name":"for Y"}));
     panel.edit("main", "identity", json!("A")).unwrap();
     assert_eq!(saved(&panel), json!({"id":"X","name":"original"}));
+
+    // Only the unbound field depends on the ID in these cases.
+    let note = |p: &Panel| {
+        p.tree("main").unwrap().children[1].children[0].children[1].props["value"].clone()
+    };
+    for temporary in [true, false] {
+        let mut panel = Panel::default();
+        panel.apply(&create).unwrap();
+        if temporary {
+            panel.edit("main", "identity", json!("B")).unwrap();
+        }
+        panel.edit("main", "note", json!("draft")).unwrap();
+        toggle_map(&mut panel);
+        assert_eq!(note(&panel), "draft");
+        if temporary {
+            panel.edit("main", "identity", json!("A")).unwrap();
+        } else {
+            panel.apply(&patch("/labels/id", json!("B"))).unwrap();
+        }
+        assert_eq!(note(&panel), "initial", "temporary={temporary}");
+        // Subsequent edits belong to the map, even with the list hidden.
+        panel.edit("main", "note", json!("map edit")).unwrap();
+        if !temporary {
+            panel.apply(&json!({"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+                {"id":"map","component":"List","children":{"path":"/other","componentId":"text"}}
+            ]}})).unwrap();
+        }
+        panel.apply(&patch("/labels/id", json!("C"))).unwrap();
+        assert_eq!(note(&panel), "map edit");
+    }
 }
 
 #[test]

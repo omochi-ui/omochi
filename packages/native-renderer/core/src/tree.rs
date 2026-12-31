@@ -1,6 +1,6 @@
 use super::{
     Item, Settings,
-    drafts::{Drafts, Template},
+    drafts::{Drafts, Ownership, Template},
 };
 use crate::expressions::{Context, absolute, boolean, resolve_url};
 use crate::text::dynamic_string;
@@ -190,7 +190,7 @@ struct Target {
 pub(super) struct LocalEdit {
     pub component: String,
     pub value: Value,
-    pub local_ids: BTreeSet<String>,
+    pub ownership: Ownership,
 }
 
 pub(super) struct Surface {
@@ -259,6 +259,7 @@ impl Surface {
                 &self.drafts,
                 self.snapshot.data_model(id).unwrap_or(&json!({})),
                 reset,
+                None,
             );
         }
         Ok(discarded || previous_local != self.local.len())
@@ -307,18 +308,29 @@ impl Surface {
             .chain(enclosing_templates(&self.templates, key).map(|t| t.scope.as_str()))
     }
 
+    pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
+        self.drafts.changes_identity(
+            confirmed,
+            path,
+            value,
+            self.local.values().map(|edit| &edit.ownership),
+        )
+    }
+
     pub fn retain_local(
         &self,
         local: &mut HashMap<String, LocalEdit>,
         next: &Drafts,
         confirmed: &Value,
         reset: &BTreeSet<String>,
+        changed_record: Option<&str>,
     ) {
         local.retain(|key, edit| {
-            !self
-                .input_scopes(key)
-                .any(|scope| crate::drafts::invalidated(reset, scope))
-                && next.preserves_ids(&self.drafts, confirmed, &edit.local_ids)
+            let record = edit.ownership.replaced_record(changed_record);
+            !self.input_scopes(key).any(|scope| {
+                crate::drafts::invalidated(reset, scope)
+                    || record.is_some_and(|path| crate::drafts::covers(path, scope))
+            }) && next.preserves_ids(&self.drafts, confirmed, &edit.ownership)
         });
     }
 

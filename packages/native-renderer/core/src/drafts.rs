@@ -104,7 +104,7 @@ struct Edit {
 }
 
 #[derive(Clone, Default, serde::Serialize)]
-struct Ownership {
+pub(super) struct Ownership {
     // An edit made before a temporary ID change still belongs to the
     // confirmed record. Only later edits depend on the temporary ID.
     local_ids: BTreeSet<String>,
@@ -112,13 +112,23 @@ struct Ownership {
     maps: BTreeSet<String>,
 }
 
+// A confirmed ID replacement is conditional on the edit-time map roles.
+// Mounted callbacks use the current roles, after local edits are filtered.
+#[derive(Default)]
+pub(super) struct Invalidation {
+    pub paths: BTreeSet<String>,
+    pub record: Option<String>,
+}
+
 impl Ownership {
+    pub fn replaced_record<'a>(&self, record: Option<&'a str>) -> Option<&'a str> {
+        record.filter(|path| !self.maps.contains(*path))
+    }
+
     // A former map and a new record can have simultaneous edits. Apply
     // the ID change to each edit and rule using its original collection.
     fn affected<'a>(&self, path: &'a str, changed_record: Option<&'a str>) -> &'a str {
-        changed_record
-            .filter(|record| !self.maps.contains(*record))
-            .unwrap_or(path)
+        self.replaced_record(changed_record).unwrap_or(path)
     }
 
     fn invalidated<'a>(
@@ -308,7 +318,7 @@ impl Drafts {
         !matches!(record, "/inputs" | "/$local")
     }
 
-    fn record_id(&self, record: &str) -> bool {
+    pub fn record_id(&self, record: &str) -> bool {
         Self::record_candidate(record) && !self.collections.contains_key(record)
     }
 
@@ -474,7 +484,13 @@ impl Drafts {
         !optional_equal(id(self.current(confirmed, path)), id(next))
     }
 
-    pub fn changes_identity(&self, confirmed: &Value, path: &str, value: &Value) -> bool {
+    pub fn changes_identity<'a>(
+        &'a self,
+        confirmed: &Value,
+        path: &str,
+        value: &Value,
+        local: impl Iterator<Item = &'a Ownership>,
+    ) -> bool {
         let Some(record) = path.strip_suffix("/id") else {
             return false;
         };
@@ -483,21 +499,9 @@ impl Drafts {
         self.id_changed(confirmed, path, Some(value))
             && (self.record_id(record)
                 || self
-                    .edits
-                    .values()
-                    .any(|edit| edit.ownership.local_ids.contains(path))
-                || self
-                    .rules
-                    .values()
-                    .any(|rule| rule.ownership.local_ids.contains(path)))
-    }
-
-    pub fn local_ids<'a>(
-        &self,
-        confirmed: &Value,
-        owners: impl Iterator<Item = &'a str>,
-    ) -> BTreeSet<String> {
-        self.ownership(confirmed, owners).local_ids
+                    .ownerships()
+                    .chain(local)
+                    .any(|owner| owner.local_ids.contains(path)))
     }
 
     fn field_ownership(
@@ -512,7 +516,11 @@ impl Drafts {
         ownership
     }
 
-    fn ownership<'a>(&self, confirmed: &Value, owners: impl Iterator<Item = &'a str>) -> Ownership {
+    pub fn ownership<'a>(
+        &self,
+        confirmed: &Value,
+        owners: impl Iterator<Item = &'a str>,
+    ) -> Ownership {
         let mut ownership = Ownership::default();
         for owner in owners {
             for (end, _) in owner.match_indices('/').chain([(owner.len(), "")]) {
@@ -533,8 +541,10 @@ impl Drafts {
         ownership
     }
 
-    pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, ids: &BTreeSet<String>) -> bool {
-        ids.iter()
+    pub fn preserves_ids(&self, prior: &Self, confirmed: &Value, owner: &Ownership) -> bool {
+        owner
+            .local_ids
+            .iter()
             .all(|path| !prior.id_changed(confirmed, path, self.current(confirmed, path)))
     }
 
@@ -755,21 +765,27 @@ impl Drafts {
         }
     }
 
-    /// Return the candidate and the scopes whose mounted callbacks expire.
+    /// Apply a confirmed write before deciding which local controls survive.
     pub fn server<'a>(
         &self,
         before: &Value,
         after: &Value,
         body: &Value,
         mounted: impl Iterator<Item = &'a str>,
-    ) -> Result<(Self, BTreeSet<String>), String> {
+    ) -> Result<(Self, Invalidation), String> {
         let path = absolute("", body["path"].as_str().unwrap_or("/"));
         let mut next = Self {
             collections: self.collections.clone(),
             ..Self::default()
         };
         if path.is_empty() {
-            return Ok((next, BTreeSet::from([path])));
+            return Ok((
+                next,
+                Invalidation {
+                    paths: BTreeSet::from([path]),
+                    record: None,
+                },
+            ));
         }
         let live = if self.edits.is_empty() {
             None
@@ -805,12 +821,12 @@ impl Drafts {
         {
             reset.insert(path.clone());
         }
-        // Mounted callbacks use the current collections. Edits and rules
-        // below must decide independently using their original ownership.
-        let mounted_record = changed_record.filter(|record| self.record_id(record));
+        let invalidation = |paths| Invalidation {
+            paths,
+            record: changed_record.map(str::to_owned),
+        };
         let Some(live) = live else {
-            reset.extend(mounted_record.map(str::to_owned));
-            return Ok((next, reset));
+            return Ok((next, invalidation(reset)));
         };
         // The snapshot has already validated this write on the confirmed
         // model. Only deletions need the old containers to detect collapse.
@@ -906,9 +922,8 @@ impl Drafts {
         if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
-        reset.extend(mounted_record.map(str::to_owned));
         next.check_size()?;
-        Ok((next, reset))
+        Ok((next, invalidation(reset)))
     }
 
     // A row-scoped write may itself create another list. Every iteration
@@ -997,7 +1012,7 @@ mod tests {
                 std::iter::empty(),
             )
             .unwrap();
-        assert!(reset.is_empty());
+        assert!(reset.paths.is_empty() && reset.record.is_none());
         assert_eq!(next.compose(after).unwrap()["note"], "draft");
         let rows = ambiguous_rows(
             &Drafts::default(),
@@ -1084,7 +1099,7 @@ mod tests {
                     ["/choices/0"].into_iter(),
                 )
                 .unwrap();
-            assert_eq!(reset.contains("/choices/0"), replaced);
+            assert_eq!(reset.paths.contains("/choices/0"), replaced);
             assert_eq!(next.is_empty(), replaced);
             let projected = next.compose(after).unwrap();
             assert_eq!(projected["choices"][0], slot);
