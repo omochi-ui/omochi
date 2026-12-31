@@ -1217,7 +1217,8 @@ fn invalid_merge(
                             && let Some(role) = strict_argument(name, key)
                         {
                             let allowed = match role {
-                                StrictArgument::Number => NUMBER,
+                                // Resolved numeric fields may be strings, unlike wire literals.
+                                StrictArgument::Number => NUMBER | STRING,
                                 StrictArgument::Length => STRING | ARRAY,
                             };
                             if !require_type(

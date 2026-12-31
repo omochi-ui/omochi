@@ -35,7 +35,7 @@ impl NestedArray {
         }
         let child = format!("{}/{}", self.path, self.index);
         let kept = protection.parents.contains(&child);
-        let maps = &protection.inputs.collections;
+        let maps = &protection.collections;
         let anonymous = maps.contains(&child) || row_id(row).is_none();
         rows.iter().enumerate().any(|(i, other)| {
             if i == self.index || row != other {
@@ -450,10 +450,7 @@ pub(super) fn order_rows(
         map_ids: HashSet::new(),
     };
     for (i, row) in rows.iter().enumerate() {
-        let mapped = protection
-            .inputs
-            .collections
-            .contains(&format!("{path}/{i}"));
+        let mapped = protection.collections.contains(&format!("{path}/{i}"));
         kinds.mapped.push(mapped);
         if mapped {
             for mut id in [row, &after[i]].into_iter().filter_map(row_id).cloned() {

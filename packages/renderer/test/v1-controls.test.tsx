@@ -569,34 +569,36 @@ test('a slider draft must fit its new range at submit time', async (t) => {
   await view.submit(40);
 });
 
-test('reselecting drops removed options before updating the draft', async (t) => {
-  const picker = {
-    component: 'ChoicePicker',
-    variant: 'multipleSelection',
-    options: choices('a', 'b'),
-  };
-  const view = fieldView([], picker);
-  t.after(view.dispose);
-  const select = async () => {
+for (const id of ['when', 'replacement'])
+  test(`reselecting drops removed options before updating the draft (${id})`, async (t) => {
+    const picker = {
+      component: 'ChoicePicker',
+      variant: 'multipleSelection',
+      options: choices('a', 'b'),
+    };
+    const view = fieldView([], picker);
+    t.after(view.dispose);
+    const select = async () => {
+      await view.settle();
+      flushSync(() => view.container.querySelectorAll('input')[1]!.click());
+      await view.settle();
+    };
+    await select();
+    await view.submit(['b']);
+    view.replace([
+      { id: 'root', component: 'Column', children: [id, 'save'] },
+      {
+        ...picker,
+        id,
+        options: choices('a', 'c'),
+        value: { '@path': '/$local/book' },
+      },
+    ]);
     await view.settle();
-    flushSync(() => view.container.querySelectorAll('input')[1]!.click());
-    await view.settle();
-  };
-  await select();
-  await view.submit(['b']);
-  view.replace([
-    {
-      ...picker,
-      id: 'when',
-      options: choices('a', 'c'),
-      value: { '@path': '/$local/book' },
-    },
-  ]);
-  await view.settle();
-  await view.submit(['b'], true);
-  await select();
-  await view.submit(['c']);
-});
+    await view.submit(['b'], true);
+    await select();
+    await view.submit(['c']);
+  });
 
 test('radio groups distinguish non-ASCII template keys', async (t) => {
   const view = render(
@@ -792,6 +794,7 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
       },
     );
     t.after(view.dispose);
+    if (!hideFirst) await view.type('record A');
     view.replace([
       {
         id: 'root',
@@ -805,6 +808,10 @@ for (const mode of ['visible', 'hidden', 'nested', 'removed'])
       { id: 'text', component: 'Text', text: { '@path': '.' } },
     ]);
     await view.settle();
+    if (!hideFirst) {
+      view.update('/$local/book/id', 'mapped');
+      await view.submit({ ja: '氏名', id: 'mapped' });
+    }
     const showEditor = () =>
       view.replace([
         { id: 'root', component: 'Column', children: ['when', 'save'] },
@@ -868,6 +875,9 @@ test('a picker constrains every pending child edit until rebound', async (t) => 
   ]);
   await view.type('x');
   await view.submit(['c', 'x'], true);
+  await view.type('c');
+  await view.submit(['c', 'c'], true);
+  await view.type('x');
   view.update('/$local/book/0', 'c');
   view.replace([{ ...root, children: ['save'] }]);
   await view.settle();

@@ -9,7 +9,7 @@ export function arrayItem(rows: JsonValue[], index: number): JsonValue {
 
 type Protection = {
   parents: ReadonlySet<string>;
-  inputs: { collections: ReadonlySet<string> };
+  collections: ReadonlySet<string>;
 };
 
 type Change = { path: string; value?: JsonValue };
@@ -43,10 +43,7 @@ function conflicts(
   other: string,
   value: JsonValue,
 ) {
-  const {
-    parents,
-    inputs: { collections },
-  } = protection;
+  const { parents, collections } = protection;
   return (
     (parents.has(path) || parents.has(other)) &&
     (rowId(value, collections.has(path)) === undefined ||
@@ -211,7 +208,7 @@ export function orderRows(
 ): Change[] {
   if (!changes.length || before.length < 2) return changes;
   const paths = before.map((_, i) => path + '/' + i);
-  const mapped = paths.map((key) => protection.inputs.collections.has(key));
+  const mapped = paths.map((key) => protection.collections.has(key));
   // A record can also collide with a map sibling carrying the same id key.
   const mapIds = new Set(
     mapped.flatMap((map, i) =>
