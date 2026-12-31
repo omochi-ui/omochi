@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 from .errors import CapabilityError, DeclarationError
 from .expression import MERGE_OBJECTS_CAPABILITY
 from .ir import Declaration, validate_declaration_surface_id
-from .row_order import AMBIGUOUS_ROWS, order_rows, row_id
+from .row_order import AMBIGUOUS_ROWS, ambiguous_rows, order_rows, row_id
 from .snapshot import _clone
 from .v1 import IndexScope, _is_array_index
 from .wire import (
@@ -203,14 +203,36 @@ class _InputHistory:
             *(chain[-1][2] for chain in self.map_bindings),
         }
 
+        ambiguous = set()
+        for parent in collections:
+            ambiguous.update(
+                ambiguous_rows(
+                    parent, _lookup(before, parent), _lookup(after, parent), collections
+                )
+            )
+
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
-            if _vacated(prior, current):
+            if prior is not ... and (
+                _vacated(prior, current)
+                or (
+                    not isinstance(prior, (dict, list, tuple))
+                    or not isinstance(current, (dict, list, tuple))
+                )
+                and not _json_equal(prior, current)
+            ):
                 removed.update(_prefixes(base))
                 return False
-            for path in _prefixes(base) - collections:
-                if not _json_equal(
-                    row_id(_lookup(before, path)), row_id(_lookup(after, path))
+            for path in sorted(_prefixes(base), key=len):
+                old, new = _lookup(before, path), _lookup(after, path)
+                if path in ambiguous or (
+                    old is not ...
+                    and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple))
+                ):
+                    removed.update(_prefixes(path))
+                    return False
+                if path not in collections and not _json_equal(
+                    row_id(old), row_id(new)
                 ):
                     removed.update(_prefixes(path + "/id"))
                     return False
@@ -1001,16 +1023,19 @@ def _release_stage(before: Any, after: Any, removed: set[str], path: str = "") -
     ):
         return after
     stage = before.copy()
+    selected = False
     # A newly supplied ID can release a registration just like a deletion.
     for key in before.keys() | after.keys():
         child = path + "/" + key.replace("~", "~0").replace("/", "~1")
         if child not in removed:
             continue
+        selected = True
         if key not in after:
             del stage[key]
         else:
             stage[key] = _release_stage(before.get(key), after[key], removed, child)
-    return stage
+    # A collision can retire the entire row, without a particular ID leaf.
+    return stage if selected else after
 
 
 def _plan_changes(
@@ -1028,18 +1053,12 @@ def _plan_changes(
     except DeclarationError as error:
         if str(error) != AMBIGUOUS_ROWS:
             raise
-    stage = _release_stage(before, after, protection.removed)
-    try:
-        prefix = _data_diff(before, stage, active)
-    except DeclarationError as error:
-        if str(error) != AMBIGUOUS_ROWS:
-            raise
-        # Include writes that could unblock a release. Both halves still
-        # have to pass the ordinary scheduler under their own map roles.
-        expanded = protection.removed.copy()
-        _data_diff(before, after, replace(active, prerequisites=expanded))
-        stage = _release_stage(before, after, expanded)
-        prefix = _data_diff(before, stage, active)
+    # Find a safe prefix ending at the last release. Verify both
+    # halves again under the collection roles in effect for each.
+    expanded = protection.removed.copy()
+    _data_diff(before, after, replace(active, prerequisites=expanded))
+    stage = _release_stage(before, after, expanded)
+    prefix = _data_diff(before, stage, active)
     return prefix + _data_diff(stage, after, protection)
 
 

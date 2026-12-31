@@ -1,4 +1,7 @@
-import { isArrayIndex } from '@omochi-ui/core/browser';
+import {
+  canonicalRow as canonical,
+  isArrayIndex,
+} from '@omochi-ui/core/browser';
 import { DeclarationError } from './errors.js';
 import type { JsonObject, JsonValue } from './types.js';
 
@@ -23,19 +26,6 @@ export function rowId(value: JsonValue | undefined, mapped = false) {
       ? value.id
       : undefined;
   return typeof id === 'string' || typeof id === 'number' ? id : undefined;
-}
-
-// JSON object member order is not part of a row's identity.
-function canonical(value: JsonValue): string {
-  return JSON.stringify(value, (_, v) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
 }
 
 // Equal siblings are ambiguous only if a draft is at risk and one
@@ -249,22 +239,7 @@ export function orderRows(
       fixed[index] = false;
     return { index, keys };
   });
-  if (protection.prerequisites) {
-    // Changes in distinct collision groups commute. Pull in the whole
-    // group containing a release, including writes on other rows.
-    const required = protection.prerequisites;
-    for (const group of collisionGroups(rows, after, ops, fixed)) {
-      if (!group.some((i) => required.has(changes[i]!.path))) continue;
-      for (const i of group) {
-        let key = changes[i]!.path;
-        while (key && !required.has(key)) {
-          required.add(key);
-          key = key.slice(0, key.lastIndexOf('/'));
-        }
-      }
-    }
-    return changes;
-  }
+  const required = protection.prerequisites;
   function remove(index: number) {
     const key = identity(rows[index]!);
     if (key === undefined) return;
@@ -283,7 +258,8 @@ export function orderRows(
 
   // A collision in the final state cannot be solved by reordering. Ignore
   // duplicates among untouched rows, which receive no new writes.
-  const changed = new Set(ops.map((op) => op.index));
+  // A release prefix need not reach the final model with the old map roles.
+  const changed = new Set(required ? [] : ops.map((op) => op.index));
   rows.forEach((row, i) => {
     if (!changed.has(i)) put(i, row);
   });
@@ -314,6 +290,16 @@ export function orderRows(
   const searchBudget = 100_000;
   let remaining = searchBudget;
   for (const active of collisionGroups(rows, after, ops, fixed)) {
+    // Prefer releases. Other writes may unblock them but can also
+    // require the new roles, so stop after reaching the last release.
+    let targets = active.length;
+    if (required) {
+      const goal = (i: number) => required.has(changes[i]!.path);
+      active.sort((a, b) => Number(goal(b)) - Number(goal(a)));
+      targets = active.filter(goal).length;
+      if (!targets) continue;
+    }
+    let pending = targets;
     const order: number[] = [];
     // Disjoint writes commute. Two prefixes with the same completed
     // writes have the same remaining choices, regardless of their order.
@@ -337,7 +323,7 @@ export function orderRows(
       cursor = Math.min(cursor, waiting.get(key) ?? cursor);
       waiting.delete(key);
     }
-    while (order.length !== active.length) {
+    while (pending) {
       if (cursor < active.length) {
         const pos = cursor++;
         if (done[pos]) continue;
@@ -364,6 +350,7 @@ export function orderRows(
         remove(index);
         put(index, next);
         order.push(pos);
+        if (pos < targets) pending--;
         wake(index);
         if (old !== undefined) wake(old);
         if (retry) {
@@ -386,6 +373,7 @@ export function orderRows(
       for (;;) {
         const pos = order.pop();
         if (pos === undefined) throw new DeclarationError(AMBIGUOUS_ROWS);
+        if (pos < targets) pending++;
         done[pos] = 0;
         const { index } = ops[active[pos]!]!;
         restore.add(index);
@@ -416,6 +404,16 @@ export function orderRows(
           put(index, next);
         }
       }
+    }
+    if (required) {
+      for (const pos of order) {
+        let key = changes[active[pos]!]!.path;
+        while (key && !required.has(key)) {
+          required.add(key);
+          key = key.slice(0, key.lastIndexOf('/'));
+        }
+      }
+      continue;
     }
     // A write waits only for earlier writes in its group. Stable sorting
     // by their greatest original index merges all available heads in order.

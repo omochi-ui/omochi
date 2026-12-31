@@ -645,13 +645,13 @@ test(
                 ...common('DynamicValue'),
                 type: 'object',
                 required: ['@path'],
-                properties: { '@path': {} },
+                properties: { '@path': {}, label: {} },
               },
               call: {
                 ...common('DynamicValue'),
                 type: 'object',
                 required: ['@call'],
-                properties: { args: {} },
+                properties: { args: {}, label: {} },
               },
               named: { ...common('FunctionCall'), oneOf: names },
               query: {
@@ -728,6 +728,10 @@ panel.call = {call:'now', args:{}};
 panel.binding = labelled;
 // @ts-expect-error The same rule applies to a dynamic expression.
 panel.dynamic = labelled;
+// @ts-expect-error An index signature cannot erase a declared extra path key.
+panel.path = labelled;
+// @ts-expect-error Calls with declared extra keys would also become literals.
+panel.call = {call:'now', args:{}, label:'tea'};
 // @ts-expect-error Empty property schemas cannot override the encoder's key types.
 panel.path = {path:42};
 // @ts-expect-error A function needs a map of arguments.

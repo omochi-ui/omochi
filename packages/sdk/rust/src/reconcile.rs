@@ -90,17 +90,43 @@ impl InputHistory {
                 .iter()
                 .filter_map(|chain| chain.last().map(|(_, _, path)| path.clone())),
         );
+        let ambiguous: BTreeSet<_> = collections
+            .iter()
+            .flat_map(|parent| {
+                crate::data_path::ambiguous_rows(
+                    parent,
+                    before.pointer(parent),
+                    after.pointer(parent),
+                    |path| collections.contains(path),
+                )
+            })
+            .collect();
         self.map_bindings.retain(|chain| {
             chain.iter().all(|(_, base, _)| {
                 if base.is_empty() {
                     return true;
                 }
-                if vacated(before.pointer(base), after.pointer(base)) {
+                let (prior, next) = (before.pointer(base), after.pointer(base));
+                let scalar = |v: &Value| !v.is_object() && !v.is_array();
+                if prior.is_some()
+                    && (next.is_none()
+                        || ((prior.is_some_and(scalar) || next.is_some_and(scalar))
+                            && !optional_equal(prior, next)))
+                {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
                 for key in prefixes(base) {
-                    if !same_identity(&collections, key, before.pointer(key), after.pointer(key)) {
+                    let (old, new) = (before.pointer(key), after.pointer(key));
+                    if ambiguous.contains(key)
+                        || old.is_some_and(|value| {
+                            value.is_array() != new.is_some_and(Value::is_array)
+                        })
+                    {
+                        removed.extend(prefixes(key).map(str::to_owned));
+                        return false;
+                    }
+                    if !same_identity(&collections, key, old, new) {
                         removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
                         return false;
                     }
@@ -1583,6 +1609,7 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
         ),
         (Value::Object(left), Value::Object(right)) if !requires_replacement(left, right) => {
             let mut stage = left.clone();
+            let mut selected = false;
             // A newly supplied ID can release a registration just like a deletion.
             for key in left
                 .keys()
@@ -1592,6 +1619,7 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
                 if !removed.contains(&child) {
                     continue;
                 }
+                selected = true;
                 if let Some(next) = right.get(key) {
                     stage.insert(
                         key.clone(),
@@ -1601,7 +1629,12 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
                     stage.remove(key);
                 }
             }
-            Value::Object(stage)
+            // A collision can retire the entire row without a particular ID leaf.
+            if selected {
+                Value::Object(stage)
+            } else {
+                after.clone()
+            }
         }
         _ => after.clone(),
     }
@@ -1619,19 +1652,13 @@ fn plan_changes(
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
-        let mut stage = release_stage(before, after, &protection.removed, "");
-        let mut changes = match data_diff(Some(before), &stage, "", protection) {
-            Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS => {
-                // Include writes that could unblock a release. Both halves
-                // must pass the ordinary scheduler under their own map roles.
-                protection.prerequisites = Some(protection.removed.clone());
-                data_diff(Some(before), after, "", protection)?;
-                let paths = protection.prerequisites.take().unwrap();
-                stage = release_stage(before, after, &paths, "");
-                data_diff(Some(before), &stage, "", protection)?
-            }
-            prefix => prefix?,
-        };
+        // Find a safe prefix ending at the last release. Verify both
+        // halves under the collection roles in effect for each.
+        protection.prerequisites = Some(protection.removed.clone());
+        data_diff(Some(before), after, "", protection)?;
+        let paths = protection.prerequisites.take().unwrap();
+        let stage = release_stage(before, after, &paths, "");
+        let mut changes = data_diff(Some(before), &stage, "", protection)?;
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));

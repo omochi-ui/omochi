@@ -102,6 +102,50 @@ pub fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
+// A new duplicate makes every matching anonymous row ambiguous. An "id"
+// field identifies a record only if none of the rows acts as a map.
+#[doc(hidden)]
+pub fn ambiguous_rows(
+    parent: &str,
+    previous: Option<&Value>,
+    next: Option<&Value>,
+    mapped: impl Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    let mut ambiguous = std::collections::BTreeSet::new();
+    let (Some(before), Some(rows)) = (
+        previous.and_then(Value::as_array),
+        next.and_then(Value::as_array),
+    ) else {
+        return ambiguous;
+    };
+    if rows.len() < 2 {
+        return ambiguous;
+    }
+    let mut groups: std::collections::HashMap<Value, Vec<usize>> = std::collections::HashMap::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
+        let mut key = row.clone();
+        normalize_json_numbers(&mut key);
+        groups.entry(key).or_default().push(i);
+    }
+    for (value, indices) in groups {
+        if indices.len() < 2
+            || (value
+                .get("id")
+                .is_some_and(|id| id.is_string() || id.is_number())
+                && !indices.iter().any(|i| mapped(&format!("{parent}/{i}"))))
+        {
+            continue;
+        }
+        if indices
+            .iter()
+            .any(|&i| !before.get(i).is_some_and(|old| json_equal(old, &value)))
+        {
+            ambiguous.extend(indices.into_iter().map(|i| format!("{parent}/{i}")));
+        }
+    }
+    ambiguous
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
