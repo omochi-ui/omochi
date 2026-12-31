@@ -592,6 +592,13 @@ test(
       required: ['@path'],
       properties: { '@path': { enum: ['/x'] } },
     };
+    const alternatives = {
+      oneOf: [common('DataBinding'), common('FunctionCall')],
+    };
+    const names = ['foo', 'bar'].map((name) => ({
+      required: ['@call'],
+      properties: { '@call': { enum: [name] } },
+    }));
     const fields = {
       type: 'object',
       properties: {
@@ -627,15 +634,35 @@ test(
                 ...common('Action'),
                 properties: { event: { properties: { context: fields } } },
               },
-              lookup: {
-                oneOf: [common('DataBinding'), common('FunctionCall')],
+              lookup: alternatives,
+              named: { ...common('FunctionCall'), oneOf: names },
+              dynamicFirst: {
+                allOf: [common('DynamicString'), common('FunctionCall')],
+                oneOf: names,
               },
-              named: {
-                ...common('FunctionCall'),
-                oneOf: ['foo', 'bar'].map((name) => ({
-                  required: ['@call'],
-                  properties: { '@call': { enum: [name] } },
-                })),
+              callFirst: {
+                allOf: [common('FunctionCall'), common('DynamicString')],
+                oneOf: names,
+              },
+              constrained: {
+                allOf: [
+                  alternatives,
+                  {
+                    oneOf: [
+                      binding,
+                      {
+                        required: ['args'],
+                        properties: {
+                          args: {
+                            type: 'object',
+                            required: ['q'],
+                            properties: { q: { type: 'string' } },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                ],
               },
               query: {
                 ...common('FunctionCall'),
@@ -706,6 +733,17 @@ panel.named = {call:'foo', args:{}, returnType:'string'};
 panel.named = {call:'bar', args:{}, returnType:'string'};
 // @ts-expect-error Only the call name is narrowed by these alternatives.
 panel.named = {call:'other', args:{}, returnType:'string'};
+for(const key of ['dynamicFirst','callFirst'] as const){
+  panel[key]={call:'foo',args:{},returnType:'string'};
+  // @ts-expect-error Both intersection orders must keep the call restriction.
+  panel[key]={call:'other',args:{},returnType:'string'};
+}
+panel.constrained = {path:'/x'};
+panel.constrained = {call:'lookup',args:{q:'x'},returnType:'string'};
+// @ts-expect-error The partial args constraint still requires q.
+panel.constrained = {call:'lookup',args:{},returnType:'string'};
+// @ts-expect-error The complete expression choice still forbids mixing.
+panel.constrained = {path:'/x', call:'lookup',args:{q:'x'},returnType:'string'};
 panel.target = {target:'entry'};
 // @ts-expect-error Object-only requirements still apply to objects.
 panel.target = {};
