@@ -66,6 +66,13 @@ function validateDraftUpdate(server) {
 }
 for (const { steps } of fixture('draft-state'))
   for (const { server } of steps) if (server) validateDraftUpdate(server);
+for (const { before, path = '/groups', after, expected } of fixture(
+  'template-owners',
+)) {
+  validateDraftUpdate({ path: '/groups', value: before });
+  validateDraftUpdate({ path, value: after });
+  assert(['initial', 'draft'].includes(expected));
+}
 const ownership = fixture('draft-ownership');
 validateBasicMessage({
   version: '1.0',
