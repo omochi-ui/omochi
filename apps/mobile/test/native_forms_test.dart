@@ -3282,6 +3282,7 @@ void _ownershipTests() {
     bool hidden = false,
     bool hideFirst = false,
     bool replaceParent = false,
+    bool reconnect = false,
     bool hideBoth = false,
     bool shared = false,
     String? rebind,
@@ -3289,7 +3290,8 @@ void _ownershipTests() {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
-        final nested = replaceParent || shared || rebind == "outer";
+        final nested =
+            reconnect || replaceParent || shared || rebind == "outer";
         data['orders'] = {'ja': '氏名', 'id': 'A'};
         if (outside) {
           // Indexing an unrelated editor must not freeze the set of maps
@@ -3360,6 +3362,14 @@ void _ownershipTests() {
         component('save')['action']['event']['context'] = {
           'input': {'@path': orders},
         };
+        if (reconnect) {
+          data['memo'] = '';
+          components.add({
+            ...component('field'),
+            'id': 'memo',
+            'value': {'@path': '/memo'},
+          });
+        }
         if (scenario == 'outside') {
           final root = component('root');
           final children = root['children'];
@@ -3382,14 +3392,24 @@ void _ownershipTests() {
         if (rebind != null) await edit(tester, value: 'first');
         if (!hideFirst) await edit(tester, value: '名前');
         if (hideBoth) {
-          replace({
-            ...component('root'),
-            'children': ['save'],
-          });
+          component('root')['children'] = [if (reconnect) 'memo', 'save'];
+          replace(component('root'));
           update('/progress', 1);
           await tester.pumpAndSettle();
         }
-        if (replaceParent) {
+        if (reconnect) {
+          await edit(tester, value: 'memo');
+          await tester.pumpWidget(const SizedBox());
+          client.onRetract(channelOf(counterId));
+          client.scope = TestScope('restore');
+          if (replaceParent) data['groups'][0]['id'] = 'Y';
+          client.onMessage(_create(components, data: data));
+          expect(hub.canRestore(counterId), isTrue);
+          hub.reviewInput(counterId, restore: true);
+          await _mount(tester, hub);
+          expect(displayed(tester), 'memo');
+          update('/memo', 'memo');
+        } else if (replaceParent) {
           update('/groups/0/id', 'Y');
           await tester.pumpAndSettle();
         }
@@ -3452,6 +3472,16 @@ void _ownershipTests() {
     hideBoth: true,
     replaceParent: true,
   );
+  for (final changed in [false, true]) {
+    checkMapOwnership(
+      'reconnect parent changed=$changed',
+      hidden: true,
+      hideFirst: true,
+      hideBoth: true,
+      reconnect: true,
+      replaceParent: changed,
+    );
+  }
   checkMapOwnership('rebind', hideFirst: true, rebind: 'inner');
   checkMapOwnership('rebind outer', hideFirst: true, rebind: 'outer');
 
