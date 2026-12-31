@@ -3418,6 +3418,7 @@ void _ownershipTests() {
     testWidgets(
       'an id key belongs to the retained map template until its last reference changes ($scenario)',
       (tester) async {
+        final selection = transition?['selection'] == true;
         final nested =
             transition != null || parent != null || shared || rebind == "outer";
         final relative = nested && transition == null;
@@ -3444,9 +3445,18 @@ void _ownershipTests() {
             },
             {
               'id': 'rating',
-              'component': 'Slider',
-              'max': 5,
-              'value': {'@path': 'rating'},
+              if (selection) ...{
+                'component': 'ChoicePicker',
+                'variant': 'mutuallyExclusive',
+                'value': {'@path': '/groups'},
+                'options': [
+                  for (final v in ['Red', 'Blue']) {'label': v, 'value': v},
+                ],
+              } else ...{
+                'component': 'Slider',
+                'max': 5,
+                'value': {'@path': 'rating'},
+              },
             },
           ]);
           component('root').addAll({
@@ -3536,6 +3546,13 @@ void _ownershipTests() {
         } else {
           await mount(tester);
         }
+        if (selection) {
+          await tester.tap(find.text('Blue'));
+          await tester.pumpAndSettle();
+          expect(hub.contextForSurface(counterId).dataModel.get('/groups'), [
+            'Blue',
+          ]);
+        }
         if (!outside) await edit(tester, index: 1, value: 'temporary');
         // An edit after redirection must use its new owner, even when
         // replacing a draft made while the map was still registered.
@@ -3562,6 +3579,11 @@ void _ownershipTests() {
         } else if (transition != null) {
           update(transition['path'] ?? '/groups', transition['after']);
           await tester.pumpAndSettle();
+          if (selection) {
+            expect(hub.contextForSurface(counterId).dataModel.get('/groups'), [
+              'Red',
+            ]);
+          }
         } else if (parent == _ParentUpdate.id) {
           update('/groups/0/id', 'Y');
           await tester.pumpAndSettle();
@@ -3622,6 +3644,19 @@ void _ownershipTests() {
       transition['name'],
       hide: _HideMap.withField,
       transition: transition,
+    );
+  }
+  for (final direct in [true, false]) {
+    checkMapOwnership(
+      'selection rollback direct=$direct',
+      hide: _HideMap.withField,
+      transition: {
+        'selection': true,
+        'before': ['Red'],
+        'expected': 'initial',
+        if (!direct) 'path': '/ratings/0/id',
+        'after': direct ? ['Red'] : 'B',
+      },
     );
   }
   checkMapOwnership('row', outside: false);

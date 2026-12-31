@@ -79,6 +79,14 @@ bool missingDraftRow(
   String row,
 ) => !next.hasPath(row) || next.get(row) == null && previous?.get(row) != null;
 
+// Container kind and scalar values identify the row in both the confirmed
+// data and the projection before a local edit is rolled back.
+bool replacedRowValue(Object? old, Object? next) {
+  bool scalar(Object? value) => value is! Map && value is! List;
+  return (old is List) != (next is List) ||
+      (scalar(old) || scalar(next)) && old != next;
+}
+
 bool sameValue(Object? a, Object? b) {
   if (identical(a, b)) return true;
   if (a is List && b is List) {
@@ -221,9 +229,10 @@ DraftInvalidation _invalidated(
       if (!_covers(path, record)) break;
       final old = before.get(record);
       final next = after.get(record);
-      bool scalar(Object? value) => value is! Map && value is! List;
-      if ((old is List) != (next is List) ||
-          record == row && (scalar(old) || scalar(next)) && old != next ||
+      final replaced = record == row
+          ? replacedRowValue(old, next)
+          : (old is List) != (next is List);
+      if (replaced ||
           isRecordPath(record, const [], collections) &&
               recordId(before.get('$record/id')) !=
                   recordId(after.get('$record/id'))) {
