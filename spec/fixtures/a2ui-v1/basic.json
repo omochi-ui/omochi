@@ -354,6 +354,7 @@
   "custom": {
     "invalidProps": [
       { "@checks": [{ "condition": { "call": "formatRow", "args": {}, "returnType": "array" } }] },
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"valid":{"path":"."}}]}}}]},
       { "action": { "event": { "name": "save", "context": {
         "input": { "call": "omochiMergeObjects", "args": { "objects": [1, { "count": 1 }] } }
       } } } },
@@ -498,6 +499,7 @@
               "component": "Badge",
               "props": {
                 "checks": [
+                  {"condition":{"call":"omochiMergeObjects","args":{"objects":[]}}},
                   {
                     "condition": {
                       "call": "@index",
@@ -551,6 +553,7 @@
       "component": "Badge",
       "id": "x61",
       "checks": [
+        {"condition":{"@call":"omochiMergeObjects","args":{"objects":[]}}},
         {
           "condition": {
             "@call": "@index",
@@ -594,6 +597,7 @@
     "invalidProps": [
       {"label":{"call":"@index","args":{"offset":"oops"}}},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[]},"returnType":"object"}}]},
+      {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"call":"validate","args":{},"returnType":"validationResult"},{"valid":true}]}}}]},
       {"@checks":[{"condition":{"call":"omochiMergeObjects","args":{"objects":[{"meta":{"valid":true}},{"call":"omochiMergeObjects","args":{"objects":[]}}]}}}]},
       {"label":{"call":"@index","args":{"other":1}}},
       {"label":{"call":"@index","args":{"offset":{"call":"omochiMergeObjects","args":{"objects":[]}}}}},

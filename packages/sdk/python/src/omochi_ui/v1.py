@@ -81,7 +81,7 @@ def expression(
             result["catalogId"] = value["catalogId"]
         if (
             scope is not None
-            and scope.project_hints
+            and scope.project_hints is not None
             and value["call"] == "omochiMergeObjects"
             and isinstance(value["args"].get("objects"), list)
         ):
@@ -90,7 +90,7 @@ def expression(
                 if (
                     isinstance(source, dict)
                     and _is_call(source)
-                    and _extension(source["call"])
+                    and scope.project_hints(source["call"])
                     and source.get("returnType") == "validationResult"
                 ):
                     result["args"]["objects"].append({"valid": True})
@@ -362,7 +362,7 @@ class IndexScope:
     submitted: list[str] = field(default_factory=list)
     rejects_root_check: bool = False
     hinted_checks: list[dict[str, Any]] = field(default_factory=list)
-    project_hints: bool = False
+    project_hints: Callable[[str], bool] | None = None
     providers: int = 0
     needs_merge: bool = False
     children: list[str] = field(default_factory=list)
@@ -527,7 +527,10 @@ def _validate_hints(
         if not isinstance(args.get("objects"), list):
             raise DeclarationError("invalid merge objects array")
         source_role: _Role = (
-            "source" if role in ("condition", "boolean", "source") else "object"
+            "source"
+            if role in ("condition", "source")
+            or (catalog == BASIC_V1 and role == "boolean")
+            else "object"
         )
         for source in args["objects"]:
             _validate_hints(source, catalog, scope, source_role)
@@ -566,10 +569,8 @@ def _validate_hints(
     ):
         raise DeclarationError("invalid function return type")
     if (
-        catalog == BASIC_V1
-        and role in ("source", "object")
-        and hint == "validationResult"
-    ):
+        role == "source" or (catalog == BASIC_V1 and role == "object")
+    ) and hint == "validationResult":
         scope.providers += 1
 
 
@@ -1166,14 +1167,23 @@ def properties(
                 role = "array"
             before = scope.providers
             _validate_hints(value, catalog, scope, role)
+            projected = None
             if before != scope.providers:
-                projected = expression(value, IndexScope(project_hints=True))
-                if role not in ("condition", "boolean"):
-                    projected = {
-                        "@call": "omochiMergeObjects",
-                        "args": {"objects": [{"valid": True, "expression": projected}]},
-                    }
-                scope.hinted_checks.append(projected)
+                predicate = (
+                    _extension
+                    if catalog == BASIC_V1
+                    else lambda name: name != "omochiMergeObjects"
+                )
+                projected = expression(value, IndexScope(project_hints=predicate))
+                if catalog == BASIC_V1:
+                    if role not in ("condition", "boolean"):
+                        projected = {
+                            "@call": "omochiMergeObjects",
+                            "args": {
+                                "objects": [{"valid": True, "expression": projected}]
+                            },
+                        }
+                    scope.hinted_checks.append(projected)
             on_press = (
                 (catalog == BASIC_V1 and site == "Button.action.event.context.*")
                 or action
@@ -1183,11 +1193,10 @@ def properties(
             if path == "value" and isinstance(encoded, dict) and "@path" in encoded:
                 scope.binding = encoded["@path"]
             if check:
-                _validate_check_call(encoded, catalog)
-                if (
-                    catalog == BASIC_V1
-                    and isinstance(encoded, dict)
-                    and _non_condition_call(encoded, at_root=True)
+                condition = projected if projected is not None else encoded
+                _validate_check_call(condition, catalog)
+                if isinstance(condition, dict) and _non_condition_call(
+                    condition, at_root=True, basic=catalog == BASIC_V1
                 ):
                     scope.rejects_root_check = True
             _validate_calls(encoded, catalog, scope)

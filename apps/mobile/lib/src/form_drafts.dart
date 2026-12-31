@@ -13,7 +13,7 @@ typedef _Editor = ({String component, String base, TemplateScope? scope});
 
 typedef FormUpdate = ({
   Json data,
-  Set<String> invalidated,
+  DraftInvalidation invalidated,
   void Function() commit,
 });
 typedef DraftRow = ({bool snapshot, String identity});
@@ -32,7 +32,7 @@ final _bindings = Expando<_Bindings>();
 
 // A rollback can replace rows outside the directly changed subtree.
 // Check the final projection after dependent edits have also gone.
-Set<String> _invalidatedRows(
+DraftInvalidation _invalidatedRows(
   core.DataModel live,
   DraftState previous,
   DraftPlan plan,
@@ -43,7 +43,7 @@ Set<String> _invalidatedRows(
       .where((key) => !plan.state.changes.containsKey(key))
       .toSet();
   if (removed.isEmpty) return plan.invalidated;
-  final invalidated = {...plan.invalidated};
+  final invalidated = {...plan.invalidated.paths};
   final next = core.DataModel(plan.data);
   try {
     for (final row in bindings.rows) {
@@ -57,7 +57,7 @@ Set<String> _invalidatedRows(
         }
       }
     }
-    return invalidated;
+    return DraftInvalidation.patch(invalidated, plan.invalidated.record);
   } finally {
     next.dispose();
   }
@@ -79,7 +79,7 @@ String? _editorPath(String type, String base, Map props) =>
 class _Bindings {
   final editors = <String, Set<_Editor>>{};
   final templates = <TemplateScope>{};
-  final _identities = <_Editor, Map<String, Object?>>{};
+  final _identities = <_Editor, DraftOwnership>{};
   // Freeze the ownership index only after merging visible and retained
   // bindings. An unrelated editor must not observe a partial set of maps.
   final collections = <String>{};
@@ -106,20 +106,21 @@ class _Bindings {
     core.SurfaceModel surface,
     DraftState? state, {
     String? edited,
-    Set<String> invalidated = const {},
+    DraftInvalidation invalidated = const DraftInvalidation(),
   }) {
     final model = surface.dataModel;
     final previous = _bindings[model];
     final pending = state?.changes.keys.toSet() ?? <String>{};
     if (previous != null) {
-      bool live(String base) =>
+      final current = invalidated.forMaps(const {});
+      bool live(String base, Set<String> reset) =>
           base == '/' ||
           model.hasPath(base) &&
-              !invalidatesDraft(invalidated, canonicalPointer(base));
+              !invalidatesDraft(reset, canonicalPointer(base));
 
-      bool retained(TemplateScope? scope, {bool pendingRule = false}) {
+      bool retained(TemplateScope? scope, {Set<String>? ruleReset}) {
         for (var owner = scope; owner != null; owner = owner.parent) {
-          if (!live(owner.base)) return false;
+          if (!live(owner.base, ruleReset ?? current)) return false;
           final children = surface.componentsModel
               .get(owner.id)
               ?.properties['children'];
@@ -129,7 +130,7 @@ class _Bindings {
               owner.base,
             );
             if (canonicalPointer(path) != owner.collection) return false;
-          } else if (!pendingRule) {
+          } else if (ruleReset == null) {
             // Static children end the collection registration. A hidden
             // field still constrains its edit until a row or binding changes.
             return false;
@@ -153,34 +154,27 @@ class _Bindings {
         for (final editor in entry.value) {
           // A visible editor can outlive a temporary ID change. An existing
           // constraint keeps its edit-time owner until the edit is replaced.
-          final ids = previous._identities[editor];
-          if (ids != null &&
-              ids.entries.any(
+          final ownership = previous._identities[editor];
+          final reset = invalidated.forMaps(ownership?.maps ?? const {});
+          if (ownership != null &&
+              ownership.localIds.entries.any(
                 (id) => recordId(model.get(id.key)) != id.value,
               )) {
             continue;
           }
           final field = surface.componentsModel.get(editor.component);
           if (field != null &&
-              live(editor.base) &&
-              retained(editor.scope, pendingRule: true) &&
+              live(editor.base, reset) &&
+              retained(editor.scope, ruleReset: reset) &&
               _editorPath(field.type, editor.base, field.properties) ==
                   entry.key) {
             (editors[entry.key] ??= {}).add(editor);
-            // An empty map pins a confirmed editor through a temporary ID.
-            _identities[editor] = ids ?? const {};
+            if (ownership != null) _identities[editor] = ownership;
           }
         }
       }
       // A visible occurrence under another parent cannot replace a hidden one.
       templates.addAll(previous.templates.where(retained));
-    }
-    // A hidden constraint keeps its own map even when static children
-    // replace the template. Retiring the rule releases that registration.
-    for (final editor in _identities.keys) {
-      for (var scope = editor.scope; scope != null; scope = scope.parent) {
-        collections.add(scope.collection);
-      }
     }
     for (final scope in templates) {
       collections.add(scope.collection);
@@ -188,21 +182,16 @@ class _Bindings {
         rows.add(owner.row);
       }
     }
-    for (final group in editors.values) {
-      for (final editor in group) {
+    for (final entry in editors.entries) {
+      for (final editor in entry.value) {
         final owners = _owners(editor.base, editor.scope);
         rows.addAll(owners.map((owner) => owner.row));
-        if (state == null ||
-            state.changes.isEmpty ||
-            owners.isEmpty ||
-            _identities.containsKey(editor)) {
-          continue;
+        if (state != null && state.changes.isNotEmpty) {
+          _identities.putIfAbsent(
+            editor,
+            () => state.ownership(model, owners, collections, entry.key),
+          );
         }
-        final ids = {
-          for (final id in state.localRecordIds(model, owners, collections))
-            id: recordId(model.get(id)),
-        };
-        if (ids.isNotEmpty) _identities[editor] = ids;
       }
     }
     _bindings[model] = this;
@@ -342,7 +331,7 @@ class FormDrafts {
     core.SurfaceModel? surface, {
     List? components,
     Object? data,
-    Set<String> invalidated = const {},
+    DraftInvalidation invalidated = const DraftInvalidation(),
   }) {
     final bindings = _index(surface, components: components, data: data);
     return (accepted) => bindings.install(
@@ -357,7 +346,7 @@ class FormDrafts {
   void pruneDetached(
     String id,
     core.SurfaceModel surface,
-    Set<String> invalidated,
+    DraftInvalidation invalidated,
   ) {
     _Bindings().install(surface, _active[id]?.state, invalidated: invalidated);
   }
@@ -515,7 +504,7 @@ class FormDrafts {
     if (active == null && !hasDraftWatchers(model)) {
       return (
         data: patchedModel(model.get('/'), body),
-        invalidated: const <String>{},
+        invalidated: const DraftInvalidation(),
         commit: () {},
       );
     }
@@ -525,6 +514,9 @@ class FormDrafts {
       model,
       body,
       collections: _bindings[model]?.collections ?? const {},
+      ruleMaps:
+          _bindings[model]?._identities.values.expand((owner) => owner.maps) ??
+          const [],
     );
     return (
       data: plan.data,
@@ -563,7 +555,7 @@ class FormDrafts {
         source.base,
         path,
         owners: entry.value.owners,
-        collections: _bindings[surface.dataModel]?.collections,
+        collections: entry.value.maps,
         snapshots: snapshots,
       );
       final original = state.confirmed.get(path);
