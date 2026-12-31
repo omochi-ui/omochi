@@ -38,10 +38,16 @@ impl NestedArray {
         let maps = &protection.inputs.collections;
         let anonymous = maps.contains(&child) || row_id(row).is_none();
         rows.iter().enumerate().any(|(i, other)| {
-            i != self.index
-                && row == other
-                && (kept || protection.parents.contains(&format!("{}/{i}", self.path)))
-                && (anonymous || maps.contains(&format!("{}/{i}", self.path)))
+            if i == self.index || row != other {
+                return false;
+            }
+            let sibling = format!("{}/{i}", self.path);
+            let mut group = Occupants::default();
+            group.add(
+                protection.parents.contains(&sibling),
+                maps.contains(&sibling),
+            );
+            group.conflicts(anonymous, kept)
         })
     }
 }
@@ -113,6 +119,25 @@ struct Occupants {
     protected_maps: usize,
 }
 
+impl Occupants {
+    fn add(&mut self, protected: bool, mapped: bool) {
+        self.total += 1;
+        self.protected += usize::from(protected);
+        if mapped {
+            self.maps += 1;
+            self.protected_maps += usize::from(protected);
+        }
+    }
+    fn conflicts(&self, anonymous: bool, protected: bool) -> bool {
+        match (anonymous, protected) {
+            (true, true) => self.total > 0,
+            (true, false) => self.protected > 0,
+            (false, true) => self.maps > 0,
+            (false, false) => self.protected_maps > 0,
+        }
+    }
+}
+
 struct Plan<'a> {
     rows: Vec<Value>,
     protected: Vec<bool>,
@@ -148,12 +173,7 @@ impl Plan<'_> {
         let row = &self.rows[index];
         if row.is_object() && !self.kinds.stable(row) {
             let group = self.occupied.entry(row.clone()).or_default();
-            group.total += 1;
-            group.protected += usize::from(self.protected[index]);
-            if self.kinds.mapped[index] {
-                group.maps += 1;
-                group.protected_maps += usize::from(self.protected[index]);
-            }
+            group.add(self.protected[index], self.kinds.mapped[index]);
         }
     }
     fn replace(&mut self, index: usize, row: Value) -> Value {
@@ -176,12 +196,7 @@ impl Plan<'_> {
         let anonymous = self.kinds.mapped[index] || row_id(value).is_none();
         self.occupied
             .get(value)
-            .is_some_and(|group| match (anonymous, self.protected[index]) {
-                (true, true) => true,
-                (true, false) => group.protected > 0,
-                (false, true) => group.maps > 0,
-                (false, false) => group.protected_maps > 0,
-            })
+            .is_some_and(|group| group.conflicts(anonymous, self.protected[index]))
     }
     fn schedule(&mut self, active: &[usize], before: &[Value]) -> Result<Vec<usize>> {
         let mut waiting = Waiting::default();

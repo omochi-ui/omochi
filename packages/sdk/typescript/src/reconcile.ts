@@ -36,7 +36,11 @@ type Template = {
   relative: boolean;
 };
 
+type MapBinding = [template: string, base: string, collection: string];
+
 interface InputHistory {
+  // A map sibling can affect an edited row even if it has no editor of its own.
+  mapBindings: MapBinding[];
   overflow?: boolean;
   paths: Set<string>;
   rows: Set<string>;
@@ -54,6 +58,7 @@ function emptyInputs(): InputHistory {
     rows: new Set(),
     ranges: new Map(),
     owners: new Map(),
+    mapBindings: [],
     collections: new Set(['/inputs', '/$local']),
   };
 }
@@ -234,7 +239,7 @@ function inputPaths(
   scopes: Map<string, IndexScope>,
   data: JsonObject,
   inherited: Set<string>,
-  collections: Set<string>,
+  register: (...binding: MapBinding) => void,
   history?: InputHistory,
 ) {
   const paths = new Set<string>();
@@ -326,7 +331,7 @@ function inputPaths(
     for (const child of scope.children) pending.push([child, base, owners]);
     for (const [target, path] of scope.templates) {
       const prefix = resolve(base, path);
-      collections.add(prefix);
+      register(id, base, prefix);
       const edge = {
         target,
         owners,
@@ -553,27 +558,29 @@ function protectInputs(
   inputs.ranges = structuredClone(previous.inputs.ranges);
   // Rebuild this index from surviving occurrences and the two screens.
   // An editor can still own a draft after its template is hidden.
-  // Absolute bindings can have different maps at their target and at their owners.
-  const retainMaps = (path: string) => {
-    for (const prefix of prefixes(path))
-      if (previous.inputs.collections.has(prefix))
-        inputs.collections.add(prefix);
-  };
-  for (const path of previous.inputs.paths) retainMaps(path);
-  for (const [path, rows] of previous.inputs.owners) {
+  for (const [path, rows] of previous.inputs.owners)
     inputs.owners.set(path, new Map(rows));
-    for (const chain of rows.values())
-      for (const { row } of chain) {
-        retainMaps(row);
-        inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
-      }
+  function rebinds(template: string, base: string, collection: string) {
+    const edges = scopes.get(template)?.templates;
+    return (
+      !!edges?.length &&
+      !edges.some(([, path]) => resolve(base, path) === collection)
+    );
   }
+  const maps = new Map<string, MapBinding>();
+  function register(...binding: MapBinding) {
+    const [template, base, collection] = binding;
+    if (rebinds(template, base, collection)) return;
+    inputs.collections.add(collection);
+    if (arrayRow(collection)) maps.set(JSON.stringify(binding), binding);
+  }
+  for (const binding of previous.inputs.mapBindings) register(...binding);
   const old = inputPaths(
     previous.components,
     previous.scopes,
     previous.data,
     previous.inputs.rows,
-    inputs.collections,
+    register,
     inputs,
   );
   inputs.paths = new Set([...previous.inputs.paths, ...old.paths]);
@@ -588,8 +595,28 @@ function protectInputs(
     scopes,
     data,
     inherited,
-    inputs.collections,
+    (_, __, collection) => inputs.collections.add(collection),
   );
+  // Absolute bindings can have different maps at their target and at their owners.
+  // Keep sibling registrations only for arrays containing possible writes.
+  const arrays = new Set<string>();
+  function retainMaps(path: string) {
+    for (const key of prefixes(path)) {
+      if (previous.inputs.collections.has(key)) inputs.collections.add(key);
+      const row = arrayRow(key);
+      if (row) arrays.add(row.collection);
+    }
+  }
+  for (const path of inputs.paths) retainMaps(path);
+  for (const chains of inputs.owners.values())
+    for (const chain of chains.values())
+      for (const { row } of chain) {
+        retainMaps(row);
+        inputs.collections.add(row.slice(0, row.lastIndexOf('/')));
+      }
+  for (const binding of maps.values())
+    if (arrays.has(arrayRow(binding[2])!.collection))
+      inputs.mapBindings.push(binding);
   const reads = new Set([...current.paths, ...current.submitted]);
   const readParents = new Set<string>();
   const indices = new Map<string, Set<number>>();
@@ -604,14 +631,8 @@ function protectInputs(
       }
     }
   }
-  const rebound = ({ template, base, row }: Owner) => {
-    const edges = scopes.get(template)?.templates;
-    const collection = row.slice(0, row.lastIndexOf('/'));
-    return (
-      !!edges?.length &&
-      !edges.some(([, path]) => resolve(base, path) === collection)
-    );
-  };
+  const rebound = ({ template, base, row }: Owner) =>
+    rebinds(template, base, row.slice(0, row.lastIndexOf('/')));
   const parents = new Set<string>();
   const { mapDepths, sameOwners } = ownerMatcher(inputs, previous.data, data);
 
@@ -908,6 +929,8 @@ function finishInputs(
     inputs.collections,
   ])
     for (const path of paths.keys()) charge(path);
+  for (const binding of inputs.mapBindings)
+    for (const part of binding) charge(part);
   for (const chains of inputs.owners.values())
     for (const chain of chains.values())
       for (const { row, template, base } of chain) {
