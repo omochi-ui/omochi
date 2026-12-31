@@ -6,6 +6,28 @@ import {
 } from './catalog.js';
 
 type Options = PanelProps['options'];
+const named = { call: 'foo', args: {}, returnType: 'string' } as const;
+const lookup = {
+  call: 'lookup',
+  args: { q: 'x' },
+  returnType: 'string',
+} as const;
+const partial: Partial<Options> = {};
+for (const key of ['dynamicFirst', 'callFirst'] as const) {
+  partial[key] = named;
+  // @ts-expect-error Both intersection orders must keep the call restriction.
+  partial[key] = { ...named, call: 'other' };
+}
+for (const key of ['constrained', 'dynamicConstraint'] as const) {
+  partial[key] = { path: '/x' };
+  partial[key] = lookup;
+}
+// @ts-expect-error The partial args constraint still requires q.
+partial.constrained = { ...lookup, args: {} };
+// @ts-expect-error A path cannot be combined with a call.
+partial.constrained = { path: '/x', ...lookup };
+// @ts-expect-error DynamicString also requires a single expression.
+partial.dynamicConstraint = { path: '/x', ...lookup };
 const dynamic: Options['dynamic'] = { path: '/name' };
 // @ts-expect-error DynamicString still enforces the narrowed binding path.
 const otherDynamic: Options['dynamic'] = { path: '/bad' };
@@ -87,6 +109,10 @@ ui.component('Panel', {
     choice: { mode: 'a', items: [binding] },
     narrowed: binding,
     expression: validCall,
+    dynamicFirst: named,
+    callFirst: named,
+    constrained: lookup,
+    dynamicConstraint: lookup,
     dictionary: { chosen: binding },
     either: { path: '/a' },
     'pick.*~': [{ path: '/nested' }],
