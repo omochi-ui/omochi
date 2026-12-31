@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import { test } from '@omochi-ui/core/testing';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
@@ -72,6 +72,7 @@ function render(
       );
     },
     model: renderer.processor.model.getSurface('main')!.dataModel,
+    components: renderer.processor.model.getSurface('main')!.componentsModel,
     dispose() {
       flushSync(() => root.unmount());
       renderer.close();
@@ -886,6 +887,36 @@ for (const mode of ['record', 'map', 'late map'])
     view.update('/items/0/id', 'C');
     await view.submit(['b', 'b'], map);
   });
+
+test('a shared edit resolves the nested lists once per write', async (t) => {
+  async function lookups(count: number) {
+    const items = Array.from({ length: count }, () => ({ choices: [{}] }));
+    const view = editableRows({ items, selection: '1' }, { inner: 'choices' });
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'field',
+        component: 'TextField',
+        variant: 'number',
+        label: 'Qty',
+        value: { '@path': '/selection' },
+      },
+    ]);
+    await view.settle();
+    expect(view.inputs()).toHaveLength(count);
+    const get = spyOn(view.components, 'get');
+    try {
+      await view.edit(0, '2');
+      expect(view.model.get('/selection')).toBe('2');
+      return get.mock.calls.filter(([id]) => id === 'inner').length;
+    } finally {
+      get.mockRestore();
+    }
+  }
+  const small = await lookups(8);
+  expect(small).toBeGreaterThan(0);
+  expect(await lookups(16)).toBeLessThanOrEqual(2 * small);
+});
 
 test('a picker constrains every pending child edit until rebound', async (t) => {
   const picker = {
