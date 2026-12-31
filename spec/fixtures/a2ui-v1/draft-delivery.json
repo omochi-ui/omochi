@@ -12,18 +12,22 @@
     },
     {
       "source":"ownMap", "loading":1,
-      "before":{"profile":{"rows":[{"id":"A","name":"init"}]},"form":{"name":"Tea"}},
-      "viaRoot":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
-        {"key":"outer","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[
-          {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"/form/name"}}}
-        ]}]},
-        {"key":"map","component":"Text","props":{"text":"Done"}}
-      ]}]},
-      "unsafeRoot":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/form/name"}}},
-      "unsafe":{"profile":{"rows":[{"id":"B","name":"init"}]},"form":{"name":"Tea"}},
+      "before":{"profile":{"rows":[{"id":"A","name":"init"}]},"inputs":{}},
+      "viaRoot":"outerNameInput",
+      "unsafeRoot":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}},
+      "unsafe":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{}},
       "error":"edited row identity changed",
-      "retry":{"profile":{"rows":[{"id":"B","name":"init"}]},"form":{"name":"Tea"}},
+      "retry":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{}},
       "patches":[["/profile/rows/0/id","B"]]
+    },
+    {
+      "source":"ownMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":"A","name":"init"}]},"inputs":{"name":"Tea"}},
+      "viaRoot":"outerNameInput",
+      "unsafe":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{"name":"Tea"}},
+      "error":"edited row identity changed",
+      "retry":{"profile":{"rows":[{"id":"A","name":"init"}]},"inputs":{"name":"Coffee"}},
+      "patches":[["/inputs/name","Coffee"]]
     },
     {
       "source":"siblingMap", "loading":1,
