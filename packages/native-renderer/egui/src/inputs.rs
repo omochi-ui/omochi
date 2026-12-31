@@ -36,17 +36,16 @@ impl View<'_> {
                 } else {
                     egui::Slider::new(&mut number, min..=max)
                 }
+                // Preserve the unedited value for change detection, even
+                // when the range shrinks and the user selects its endpoint.
+                .clamping(egui::SliderClamping::Edits)
                 .text(label);
                 if let Some(steps) = node.props["steps"].as_f64() {
-                    // The model may supply a value between ticks. Only a
-                    // user edit should snap it to the current grid.
-                    slider = slider
-                        .clamping(egui::SliderClamping::Edits)
-                        .step_by(if wide {
-                            1. / steps
-                        } else {
-                            (max - min) / steps
-                        });
+                    slider = slider.step_by(if wide {
+                        1. / steps
+                    } else {
+                        (max - min) / steps
+                    });
                 }
                 let r = ui.add(slider);
                 if r.changed() {

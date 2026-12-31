@@ -304,8 +304,12 @@ impl Drafts {
         self.ownerships().any(|owner| owner.maps.contains(path))
     }
 
+    fn record_candidate(record: &str) -> bool {
+        !matches!(record, "/inputs" | "/$local")
+    }
+
     fn record_id(&self, record: &str) -> bool {
-        !matches!(record, "/inputs" | "/$local") && !self.collections.contains_key(record)
+        Self::record_candidate(record) && !self.collections.contains_key(record)
     }
 
     pub fn touches(&self, path: &str) -> bool {
@@ -701,15 +705,6 @@ impl Drafts {
         });
         let visible = overlay_model(self.compose(confirmed.clone())?, [(path.as_str(), value)])
             .map_err(|e| e.to_string())?;
-        // Replacing one child does not supersede pending edits to its siblings.
-        // Keep their shared checks before adding rules from the current view.
-        self.rules = std::mem::take(&mut self.rules)
-            .into_iter()
-            .filter(|(binding, rule)| {
-                self.touches(&binding.path)
-                    && !(changed && rule.ownership.local_ids.contains(&path))
-            })
-            .collect();
         let ownership = self.field_ownership(confirmed, scope, &templates, &path);
         let edit = Edit {
             value: value.clone(),
@@ -719,6 +714,16 @@ impl Drafts {
         };
         self.remember(confirmed, path.clone(), edit);
         self.drop_redundant_branch(confirmed, &visible, &path);
+        // Evaluate the final edit set. A child re-edit still touches its
+        // enclosing picker, but replacing the entire binding retires its rule.
+        self.rules = std::mem::take(&mut self.rules)
+            .into_iter()
+            .filter(|(binding, rule)| {
+                !covers(&path, &binding.path)
+                    && self.touches(&binding.path)
+                    && !(changed && rule.ownership.local_ids.contains(&path))
+            })
+            .collect();
         self.check_size()?;
         Ok(self)
     }
@@ -760,13 +765,13 @@ impl Drafts {
         let mut reset = ambiguous_rows(self, before, after, &path);
         let mut changed_record = None;
         if let Some(record) = path.strip_suffix("/id")
-            && self.record_id(record)
+            && Self::record_candidate(record)
         {
             // A confirmed anonymous record survives cancellation of its
             // temporary ID. A record created entirely by local edits does not.
             if !optional_equal(id(after.pointer(&path)), id(before.pointer(&path)))
                 || (!before.pointer(record).is_some_and(Value::is_object)
-                    && self.changes_identity(before, &path, &body["value"]))
+                    && !optional_equal(id(self.current(before, &path)), id(after.pointer(&path))))
             {
                 changed_record = Some(record);
             }
@@ -786,8 +791,11 @@ impl Drafts {
         {
             reset.insert(path.clone());
         }
+        // Mounted callbacks use the current collections. Edits and rules
+        // below must decide independently using their original ownership.
+        let mounted_record = changed_record.filter(|record| self.record_id(record));
         let Some(live) = live else {
-            reset.extend(changed_record.map(str::to_owned));
+            reset.extend(mounted_record.map(str::to_owned));
             return Ok((next, reset));
         };
         // The snapshot has already validated this write on the confirmed
@@ -884,7 +892,7 @@ impl Drafts {
         if next.edits.len() < self.edits.len() {
             next.prune_scopes(after, self, &mut reset, mounted)?;
         }
-        reset.extend(changed_record.map(str::to_owned));
+        reset.extend(mounted_record.map(str::to_owned));
         next.check_size()?;
         Ok((next, reset))
     }

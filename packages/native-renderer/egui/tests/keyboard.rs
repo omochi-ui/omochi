@@ -78,6 +78,21 @@ fn off_grid_slider_keeps_the_bound_value_until_edited() {
     assert_eq!(amount(&panel), 30.);
     frame(&ctx, &panel, Some(Key::ArrowRight));
     assert_eq!(amount(&panel), 60.);
+
+    // Switching to a continuous range must leave the old draft visible
+    // until the user explicitly selects the new upper bound.
+    let mut continuous = slider(5);
+    continuous.as_object_mut().unwrap().remove("steps");
+    continuous["max"] = json!(50);
+    panel
+        .apply(&json!({"version":"1.0","updateComponents":{
+            "surfaceId":"main","components":[continuous]
+        }}))
+        .unwrap();
+    frame(&ctx, &panel, None);
+    assert!(!panel.can_activate("main", "send"));
+    frame(&ctx, &panel, Some(Key::ArrowRight));
+    assert_eq!(amount(&panel), 50.);
 }
 
 #[test]

@@ -66,10 +66,14 @@ fn a_hidden_picker_still_checks_pending_edits_to_other_elements() {
         .unwrap();
     panel.edit("main", "second", json!("a")).unwrap();
     assert!(!panel.can_activate("main", "save"));
-    panel.edit("main", "first", json!("x")).unwrap();
+    panel.edit("main", "second", json!("c")).unwrap();
+    assert!(panel.can_activate("main", "save"));
     panel
         .apply(&show(json!(["first", "second", "save"])))
         .unwrap();
+    panel.edit("main", "second", json!("a")).unwrap();
+    assert!(!panel.can_activate("main", "save"));
+    panel.edit("main", "first", json!("x")).unwrap();
     assert!(!panel.can_activate("main", "save"));
     panel.edit("main", "second", json!("c")).unwrap();
     assert!(!panel.can_activate("main", "save"));
@@ -891,11 +895,17 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
         ),
     ] {
         let mut panel = Panel::default();
+        let visible = json!(["list", "field", "save", "second"]);
+        let children = if hide_first {
+            visible.clone()
+        } else {
+            json!(["field", "save"])
+        };
         panel.apply(&json!({"version":"1.0","createSurface":{
         "surfaceId":"main","catalogId":BASIC_CATALOG,
         "dataModel":{"groups":[{}],"other":[],"labels":{"id":"A","ja":"氏名","es":"Nombre"}},
         "components":[
-            {"id":"root","component":"Column","children":["list","field","save","second"]},
+            {"id":"root","component":"Column","children":children},
             list("list","/labels"), list("nested","/labels"),
             {"id":"second","component":"List","children":{"path":"/groups","componentId":"nested"}},
             {"id":"text","component":"Text","text":{"@path":"."}},
@@ -907,6 +917,17 @@ fn external_edits_keep_the_map_shape_when_a_display_list_is_hidden() {
         ]
     }})).unwrap();
         if !hide_first {
+            panel.edit("main", "field", json!("draft A")).unwrap();
+            panel
+                .apply(&update(json!([
+                    {"id":"root","component":"Column","children":visible}
+                ])))
+                .unwrap();
+            panel.apply(&patch("/labels/id", json!("new"))).unwrap();
+            assert_eq!(
+                panel.action("main", "save").unwrap()["action"]["context"]["input"]["ja"],
+                "氏名"
+            );
             panel.edit("main", "field", json!("名前")).unwrap();
             panel.apply(&patch("/labels/id", json!("B"))).unwrap();
             assert_eq!(
