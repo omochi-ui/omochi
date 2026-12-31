@@ -1072,6 +1072,59 @@ fn site_segment(key: &str) -> String {
 
 type Sites = BTreeMap<String, &'static str>;
 
+// Strict expression sites share the same wire conversion. Their role only
+// controls which SDK inputs may reach that conversion.
+fn is_expression_site(role: &str) -> bool {
+    matches!(
+        role,
+        "expression"
+            | "binding"
+            | "nullable-binding"
+            | "binding-value"
+            | "call"
+            | "nullable-call"
+            | "call-value"
+            | "expression-object"
+            | "nullable-expression-object"
+            | "expression-value"
+    )
+}
+
+fn union_site(left: &'static str, right: &'static str) -> &'static str {
+    if left == right {
+        return left;
+    }
+    if left == "expression" || right == "expression" {
+        return "expression";
+    }
+    let literal = left.ends_with("-value") || right.ends_with("-value");
+    let nullable = left.starts_with("nullable-") || right.starts_with("nullable-");
+    let shape = |role: &str| {
+        if role.contains("binding") {
+            1
+        } else if role.contains("call") {
+            2
+        } else {
+            3
+        }
+    };
+    expression_site(shape(left) | shape(right), literal, nullable)
+}
+
+fn expression_site(shape: u8, literal: bool, nullable: bool) -> &'static str {
+    match (shape, literal, nullable) {
+        (1, true, _) => "binding-value",
+        (1, false, true) => "nullable-binding",
+        (1, false, false) => "binding",
+        (2, true, _) => "call-value",
+        (2, false, true) => "nullable-call",
+        (2, false, false) => "call",
+        (_, true, _) => "expression-value",
+        (_, false, true) => "nullable-expression-object",
+        (_, false, false) => "expression-object",
+    }
+}
+
 fn add_site(out: &mut Sites, path: String, role: &'static str) -> Result<()> {
     let previous = out.entry(path.clone()).or_insert(role);
     if *previous == "literal" {
@@ -1134,7 +1187,9 @@ fn expression_fields(schema: &Value, sites: &Sites, path: &str) -> bool {
         && properties.len() == sites.len()
         && properties.keys().all(|key| {
             !key.starts_with('@')
-                && sites.get(&format!("{path}.{}", site_segment(key))) == Some(&"expression")
+                && sites
+                    .get(&format!("{path}.{}", site_segment(key)))
+                    .is_some_and(|role| is_expression_site(role))
         })
 }
 
@@ -1189,7 +1244,14 @@ fn select_conversions<'a>(
     for (kind, candidate, sites) in candidates {
         let array = split_by_container && kind == analysis::ARRAY;
         if let Some(common) = selected.get(&array) {
-            if common != &sites {
+            let common: &Sites = common;
+            if common.len() != sites.len()
+                || common.iter().any(|(key, role)| {
+                    sites.get(key).is_none_or(|next| {
+                        next != role && !(is_expression_site(next) && is_expression_site(role))
+                    })
+                })
+            {
                 bail!("{path}: ambiguous {keyword} wire roles");
             }
             continue;
@@ -1288,8 +1350,14 @@ fn layer_sites(
         add_site(out, wildcard.clone(), "literal")?;
         path_sites(&extras, &wildcard, out)?;
     }
+    let scope = Constraints::new(layers);
     for key in properties {
-        let field = format!("{path}.{}", site_segment(key));
+        let name = if key.starts_with('@') {
+            scope.sdk_property(key)?
+        } else {
+            key.to_owned()
+        };
+        let field = format!("{path}.{}", site_segment(&name));
         let constraints = child_constraints(layers, analysis::Position::Property(key));
         if !extras.is_empty() {
             add_site(out, field.clone(), "literal")?;
@@ -1739,7 +1807,7 @@ mod tests {
         for lang in [Language::Ts, Language::Py, Language::Rs] {
             let code = render(&m, lang).unwrap();
             assert!(code.contains(r#""target", "child""#), "{code}");
-            assert!(code.contains(r#""mode", "expression""#), "{code}");
+            assert!(code.contains(r#""mode", "binding-value""#), "{code}");
             assert!(code.contains(r#""caption", "binding""#), "{code}");
             assert!(!code.contains(r#""plain", "child""#), "{code}");
             assert!(!code.contains(r#""absolute", "child""#), "{code}");
@@ -1899,15 +1967,22 @@ mod tests {
     fn binding_unions_can_share_conversion_only_with_expression_records() {
         let value = common_ref("DynamicString");
         let binding = common_ref("DataBinding");
-        let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":value},"additionalProperties":false});
-        for pair in [
-            json!([binding, record]),
-            json!([record, binding]),
-            json!([record, {"allOf":[binding]}]),
-        ] {
-            let mut sites = Sites::new();
-            wire_sites(&json!({"oneOf":pair}), "name", &mut sites).unwrap();
-            assert_eq!(sites, Sites::from([("name".into(), "expression")]));
+        for (child, role) in [(&value, "expression-value"), (&binding, "binding")] {
+            let record = json!({"type":"object","required":["svgPath"],"properties":{"svgPath":child},"additionalProperties":false});
+            for pair in [
+                json!([binding, record]),
+                json!([record, binding]),
+                json!([record, {"allOf":[binding]}]),
+            ] {
+                for keyword in ["oneOf", "anyOf"] {
+                    let mut sites = Sites::new();
+                    wire_sites(&json!({keyword:pair}), "name", &mut sites).unwrap();
+                    assert_eq!(
+                        sites,
+                        Sites::from([("name".into(), "expression"), ("name.svgPath".into(), role)])
+                    );
+                }
+            }
         }
         for ambiguous in [
             json!({"type":"object","required":["path"],"properties":{"path":value},"additionalProperties":false}),
@@ -2177,7 +2252,7 @@ mod tests {
             let code = render(&catalog, lang).unwrap();
             for (name, role) in [
                 ("target", "child"),
-                ("caption", "expression"),
+                ("caption", "expression-value"),
                 ("metadata", "literal"),
                 ("catalogId", "literal"),
             ] {
@@ -2255,7 +2330,7 @@ mod tests {
             for pair in [json!([string, binding]), json!([binding, string])] {
                 let mut sites = Sites::new();
                 wire_sites(&json!({keyword:pair}), "label", &mut sites).unwrap();
-                assert_eq!(sites["label"], "expression");
+                assert_eq!(sites["label"], "binding-value");
             }
             for pair in [
                 json!([string, map]),
@@ -2313,7 +2388,7 @@ mod tests {
             ] {
                 assert!(code.contains(&format!(r#""{field}", "literal""#)), "{code}");
             }
-            assert!(code.contains(r#""value", "expression""#));
+            assert!(code.contains(r#""value", "binding-value""#));
         }
     }
 
