@@ -100,6 +100,14 @@ pub fn optional_equal(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
+// An array position, a map key and a scalar identify different owners.
+#[doc(hidden)]
+pub fn replaced_row_value(old: Option<&Value>, new: Option<&Value>) -> bool {
+    let scalar = |v: &Value| !v.is_object() && !v.is_array();
+    old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
+        || ((old.is_some_and(scalar) || new.is_some_and(scalar)) && !optional_equal(old, new))
+}
+
 // A new duplicate makes every matching anonymous row ambiguous. An "id"
 // field identifies a record only if none of the rows acts as a map.
 #[doc(hidden)]

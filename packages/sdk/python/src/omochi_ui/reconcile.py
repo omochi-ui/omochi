@@ -160,7 +160,14 @@ class _InputHistory:
         self, path: str, before: dict[str, Any], after: dict[str, Any]
     ) -> bool:
         for key in _ancestors(path):
-            if not _vacated(_lookup(before, key), _lookup(after, key)):
+            old, new = _lookup(before, key), _lookup(after, key)
+            if (
+                old not in (..., None)
+                and new not in (..., None)
+                and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple))
+            ):
+                return True
+            if not _vacated(old, new):
                 continue
             parent = key.rpartition("/")[0]
             if parent in self.collections or isinstance(_lookup(before, parent), list):
@@ -213,14 +220,7 @@ class _InputHistory:
 
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
-            if prior is not ... and (
-                _vacated(prior, current)
-                or (
-                    not isinstance(prior, (dict, list, tuple))
-                    or not isinstance(current, (dict, list, tuple))
-                )
-                and not _json_equal(prior, current)
-            ):
+            if prior is not ... and _replaced_row_value(prior, current):
                 removed.update(_prefixes(base))
                 return False
             for path in sorted(_prefixes(base), key=len):
@@ -313,6 +313,12 @@ def _json_equal(before: Any, after: Any) -> bool:
 
 def _decode_key(segment: str) -> str:
     return segment.replace("~1", "/").replace("~0", "~")
+
+
+def _replaced_row_value(old: Any, new: Any) -> bool:
+    if isinstance(old, (dict, list, tuple)) and isinstance(new, (dict, list, tuple)):
+        return isinstance(old, dict) != isinstance(new, dict)
+    return not _json_equal(old, new)
 
 
 def _vacated(prior: Any, current: Any) -> bool:
@@ -555,6 +561,14 @@ def _owner_matcher(
     # collection share a sorted prefix of surviving sparse positions.
     cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
 
+    # A changed scalar replaces an owner, but not a field of the same row.
+    # Pre-existing gaps can still contain local edits.
+    def same_owner(row: str, maps: tuple[int, ...]) -> bool:
+        old = _lookup(before, row)
+        return (
+            old in (..., None) or not _replaced_row_value(old, _lookup(after, row))
+        ) and inputs.same_record(row, before, after, maps)
+
     def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
             parent, start, end, length = positions
@@ -564,7 +578,7 @@ def _owner_matcher(
             cursor, rows = cache.get(key, (start, []))
             if cursor <= stop:
                 for index in range(cursor, stop + 1):
-                    if inputs.same_record(f"{parent}/{index}", before, after, maps):
+                    if same_owner(f"{parent}/{index}", maps):
                         rows.append(index)
                 cache[key] = (stop + 1, rows)
             for index in rows:
@@ -572,7 +586,7 @@ def _owner_matcher(
                     break
                 yield row if index == length else f"{parent}/{index}"
             return
-        if inputs.same_record(row, before, after, maps):
+        if same_owner(row, maps):
             yield row
 
     projected = 0
@@ -582,8 +596,7 @@ def _owner_matcher(
     ) -> bool:
         nonlocal projected
         if confirmed is None and all(
-            inputs.same_record(o.row, before, after, depths.owners[i])
-            for i, o in enumerate(chain)
+            same_owner(o.row, depths.owners[i]) for i, o in enumerate(chain)
         ):
             return True
         prefixes: list[_Chain] = [()]

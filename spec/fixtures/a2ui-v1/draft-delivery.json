@@ -652,6 +652,20 @@
     },
     {
       "source":"owned","loading":1,
+      "before":{"rows":["X"],"profile":{"selection":"a"}},
+      "via":{"rows":["Y"],"profile":{"selection":"a"}},
+      "retry":{"rows":["Y"],"profile":{"selection":"a","extra":null}},
+      "patches":[["/profile",{"selection":"a","extra":null}]]
+    },
+    {
+      "source":"owned","loading":1,
+      "before":{"rows":[{"id":"X"}],"profile":{"selection":"a"}},
+      "via":{"rows":{"0":{"id":"X"}},"profile":{"selection":"a"}},
+      "retry":{"rows":{"0":{"id":"X"}},"profile":{"selection":"a","extra":null}},
+      "patches":[["/profile",{"selection":"a","extra":null}]]
+    },
+    {
+      "source":"owned","loading":1,
       "before":{"rows":[{}],"profile":{"selection":"a"}},
       "steps":[{"root":"loadingText","data":{"rows":[null],"profile":{"selection":"a"}},"patches":[["/rows",[null]]]}],
       "retry":{"rows":[null],"profile":{"selection":"a","extra":null}},

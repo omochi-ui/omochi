@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{Declaration, Error, JsonObject, LocalDeclaration, Result};
 
-use crate::data_path::{json_equal, optional_equal};
+use crate::data_path::{json_equal, optional_equal, replaced_row_value};
 use crate::wire::{SurfaceWire, WireVersion, flatten};
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -107,12 +107,7 @@ impl InputHistory {
                     return true;
                 }
                 let (prior, next) = (before.pointer(base), after.pointer(base));
-                let scalar = |v: &Value| !v.is_object() && !v.is_array();
-                if prior.is_some()
-                    && (next.is_none()
-                        || ((prior.is_some_and(scalar) || next.is_some_and(scalar))
-                            && !optional_equal(prior, next)))
-                {
+                if prior.is_some() && (next.is_none() || replaced_row_value(prior, next)) {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
@@ -698,10 +693,18 @@ fn owner_matcher<'a>(
 ) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
     move |collections, chain, depths, mut confirmed| {
+        // A changed scalar replaces an owner, but not a field of the same row.
+        // Pre-existing gaps can still contain local edits.
+        let same_owner = |row: &str, maps: &[usize]| {
+            let prior = before.pointer(row);
+            (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
+                && same_record_with_maps(collections, row, before, after, maps)
+        };
         if confirmed.is_none()
-            && chain.iter().zip(&depths.owners).all(|(owner, maps)| {
-                same_record_with_maps(collections, &owner.row, before, after, maps)
-            })
+            && chain
+                .iter()
+                .zip(&depths.owners)
+                .all(|(owner, maps)| same_owner(&owner.row, maps))
         {
             return true;
         }
@@ -741,13 +744,7 @@ fn owner_matcher<'a>(
                         .entry((parent.to_owned(), maps.clone()))
                         .or_insert_with(|| (start, Vec::new()));
                     while *cursor <= stop {
-                        if same_record_with_maps(
-                            collections,
-                            &format!("{parent}/{cursor}"),
-                            before,
-                            after,
-                            maps,
-                        ) {
+                        if same_owner(&format!("{parent}/{cursor}"), maps) {
                             survivors.push(*cursor);
                         }
                         *cursor += 1;
@@ -764,7 +761,7 @@ fn owner_matcher<'a>(
                             return false;
                         }
                     }
-                } else if same_record_with_maps(collections, &row, before, after, maps) {
+                } else if same_owner(&row, maps) {
                     if last {
                         return true;
                     }
@@ -1546,7 +1543,14 @@ fn removed_row(collections: &BTreeSet<String>, path: &str, before: &Value, after
         .skip(1)
         .map(|(i, _)| &path[..i])
         .any(|key| {
-            vacated(before.pointer(key), after.pointer(key))
+            let (old, new) = (before.pointer(key), after.pointer(key));
+            if old
+                .zip(new)
+                .is_some_and(|(a, b)| !a.is_null() && !b.is_null() && a.is_array() != b.is_array())
+            {
+                return true;
+            }
+            vacated(old, new)
                 && key.rsplit_once('/').is_some_and(|(parent, _)| {
                     collections.contains(parent)
                         || before.pointer(parent).is_some_and(Value::is_array)
