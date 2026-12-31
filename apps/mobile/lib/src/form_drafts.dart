@@ -36,6 +36,20 @@ class _LiveForm {
 // single item of a constrained collection.
 final _bindings = Expando<_Bindings>();
 
+// Freeze the binding's map roles at the start of the interaction.
+void Function() watchDraftBinding(
+  core.DataModel model,
+  List<DraftOwner> owners,
+  String path,
+  void Function(Set<String>) check,
+) => watchDraftVersion(
+  model,
+  owners,
+  path,
+  _bindings[model]?.collections ?? const {},
+  check,
+);
+
 // A rollback can replace rows outside the directly changed subtree.
 // Check the final projection after dependent edits have also gone.
 DraftInvalidation _invalidatedRows(
