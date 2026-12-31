@@ -683,15 +683,32 @@ def _boolean_operands(name: Any, args: Any) -> Collection[Any]:
     return value if key == "values" and isinstance(value, list) else (value,)
 
 
+_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
+
+
+def _is_array_index(value: str) -> bool:
+    return bool(_ARRAY_INDEX.fullmatch(value))
+
+
+# Only strict consumers narrow a binding. DynamicString and DynamicBoolean
+# also accept coercible values, unlike a validation result's valid field.
+_OBJECT, _ARRAY, _STRING, _NUMBER, _BOOLEAN = 1, 2, 4, 8, 16
+_ARGUMENT_TYPES = {"number": _NUMBER, "length": _STRING | _ARRAY}
+
+
 @dataclass
 class _MergeBindings:
     reads: set[_Path] = field(default_factory=set)
-    objects: set[_Path] = field(default_factory=set)
-    numbers: set[_Path] = field(default_factory=set)
+    types: dict[_Path, int] = field(default_factory=dict)
     forbidden: set[_Path] = field(default_factory=set)
     excluded_by: dict[_Path, set[_Path]] = field(default_factory=dict)
     required: list[set[_Path]] = field(default_factory=list)
     exclusive: list[set[_Path]] = field(default_factory=list)
+
+    def require(self, path: _Path, allowed: int) -> bool:
+        current = self.types.get(path, _OBJECT if path == ("/",) else allowed)
+        self.types[path] = current & allowed
+        return bool(self.types[path])
 
     def incompatible(self, together: _MountTest | None) -> bool:
         # When a check has one choice left, exclude its peers in every merge.
@@ -946,11 +963,13 @@ def _invalid_merge(
                 ):
                     valid = _merge_path(path, at_root)
                 keys.add(key)
-    if valid == ("/",):
-        return True
     # Every operand is resolved recursively, including call arguments.
-    bindings = shared or _MergeBindings(objects=set(paths))
-    reads, objects, numbers = bindings.reads, bindings.objects, bindings.numbers
+    bindings = shared or _MergeBindings()
+    reads = bindings.reads
+    if any(not bindings.require(path, _OBJECT) for path in paths):
+        return True
+    if valid is not None and not bindings.require(valid, _BOOLEAN):
+        return True
     nested: list[tuple[Any, bool]] = []
     checks: set[int] = set()
     if shared is None:
@@ -967,30 +986,22 @@ def _invalid_merge(
             ):
                 for key, arg in args.items():
                     if (
-                        _argument_role(name, key) == "number"
-                        and isinstance(arg, dict)
+                        isinstance(arg, dict)
                         and isinstance(path := arg.get("@path"), str)
+                        and (allowed := _ARGUMENT_TYPES.get(_argument_role(name, key)))
+                        and not bindings.require(_merge_path(path, at_root), allowed)
                     ):
-                        numbers.add(_merge_path(path, at_root))
+                        return True
             if validation and basic:
                 checks.update(map(id, _boolean_operands(item.get("@call"), args)))
-            if item.get("@call") == "omochiMergeObjects":
-                if validation:
-                    nested.append((args, id(item) in checks))
-                if isinstance(args, dict) and isinstance(args.get("objects"), list):
-                    for part in args["objects"]:
-                        if isinstance(part, dict) and isinstance(
-                            path := part.get("@path"), str
-                        ):
-                            objects.add(_merge_path(path, at_root))
+            if name == "omochiMergeObjects":
+                nested.append((args, id(item) in checks))
             if isinstance(path := item.get("@path"), str):
                 reads.add(_merge_path(path, at_root))
             else:
                 pending.extend(item.values())
         elif isinstance(item, (list, tuple)):
             pending.extend(item)
-    if valid in objects or valid in numbers:
-        return True
     for child, check in nested:
         if _invalid_merge(
             child,
@@ -1010,22 +1021,18 @@ def _invalid_merge(
     for source in (*reads, *collections):
         # Mounting a template requires a nonempty collection.
         collection = source in collections
-        if source in numbers and (collection or source in objects or source == ("/",)):
-            return True
-        if collection and (source == valid or paths[source] > 1):
-            return True
-        if (
-            valid is not None
-            and len(source) > len(valid)
-            and source[: len(valid)] == valid
+        if collection and (
+            paths[source] > 1 or not bindings.require(source, _OBJECT | _ARRAY)
         ):
             return True
         for i in range(1, len(source)):
-            if numbers and source[:i] in numbers:
-                return True
+            parent = source[:i]
+            if shared is None and parent in bindings.types:
+                allowed = _OBJECT | _ARRAY if _is_array_index(source[i]) else _OBJECT
+                if not bindings.require(parent, allowed):
+                    return True
             if i not in lengths:
                 continue
-            parent = source[:i]
             if parent not in paths:
                 continue
             key = source[i]
@@ -1034,12 +1041,7 @@ def _invalid_merge(
                 or (
                     validation
                     and key == "valid"
-                    and (
-                        collection
-                        or source in objects
-                        or source in numbers
-                        or len(source) > i + 1
-                    )
+                    and (len(source) > i + 1 or not bindings.require(source, _BOOLEAN))
                 )
                 or key in keys
                 or forced.get(key, parent) != parent

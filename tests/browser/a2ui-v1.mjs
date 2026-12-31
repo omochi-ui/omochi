@@ -408,6 +408,54 @@ try {
     ]);
   }
 
+  function orderForm(controls, children, dataModel, path) {
+    create({
+      dataModel,
+      components: [
+        ...controls,
+        { id: 'root', component: 'Column', children: [...children, 'save'] },
+        {
+          id: 'save',
+          component: 'Button',
+          child: 'label',
+          action: {
+            event: { name: 'save', context: { input: { '@path': path } } },
+          },
+        },
+        { id: 'label', component: 'Text', text: 'Save all' },
+      ],
+    });
+  }
+
+  // The selection lives outside the row. A transient duplicate still
+  // invalidates its owner, even though no patch writes the selection.
+  const selection = delivery.transitions.find(
+    (c) => c.source === 'sparseMapSelection' && c.loading === 0,
+  );
+  {
+    const rec = new Reconciler([], '1.0');
+    const root = delivery.views[selection.source].root;
+    const show = (data) => rec.render({ ...declaration, root, data });
+    const initial = show(selection.before).find((m) => m.updateComponents);
+    const controls = initial.updateComponents.components;
+    const children = controls.find((n) => n.id === 'root').children;
+    orderForm(
+      controls.filter((n) => n.id !== 'root'),
+      children,
+      selection.before,
+      '/form/selection',
+    );
+    await waitFor(valueAt(1) + " === 'initial'");
+    await enter(1, 'DRAFT');
+    await waitFor(valueAt(2) + " === 'DRAFT'");
+    const updates = show(selection.retry);
+    assert.equal(updates.length, selection.patches.length);
+    for (const [step, message] of updates.entries()) {
+      send(message);
+      assert.equal((await clickSave('Selection ' + step)).input, 'DRAFT');
+    }
+  }
+
   // Read the live projection after *each* SDK update. A transient
   // duplicate would otherwise be invisible in the final server model.
   for (const [index, c] of delivery.rows
@@ -421,22 +469,7 @@ try {
       .components;
     const list = controls.find((n) => n.id === 'root');
     list.id = 'editors';
-    create({
-      dataModel: { rows: c.before },
-      components: [
-        ...controls,
-        { id: 'root', component: 'Column', children: ['editors', 'save'] },
-        {
-          id: 'save',
-          component: 'Button',
-          child: 'label',
-          action: {
-            event: { name: 'save', context: { input: { '@path': '/rows' } } },
-          },
-        },
-        { id: 'label', component: 'Text', text: 'Save all' },
-      ],
-    });
+    orderForm(controls, ['editors'], { rows: c.before }, '/rows');
     await waitFor(
       `document.querySelector('button')?.innerText === 'Save all' && document.querySelectorAll('input').length === ${c.before.length}`,
     );

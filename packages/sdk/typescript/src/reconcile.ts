@@ -155,7 +155,8 @@ function sameIdentity(
   before: JsonValue | undefined,
   after: JsonValue | undefined,
 ) {
-  return inputs.collections.has(path) || equal(rowId(before), rowId(after));
+  const mapped = inputs.collections.has(path);
+  return equal(rowId(before, mapped), rowId(after, mapped));
 }
 
 function removedRow(
@@ -956,7 +957,7 @@ function dataDiff(
       left,
       right,
       path,
-      protectedParents,
+      protection,
       left.flatMap((item, index) => {
         const next = right[index]!;
         if (index > 10000) {

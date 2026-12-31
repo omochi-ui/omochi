@@ -217,10 +217,11 @@ fn argument_role(name: &str, key: &str) -> Role {
     if crate::snapshot::boolean_argument(name) == Some(key) {
         return Role::Boolean;
     }
-    match (name, key) {
-        ("length", "value") => Role::Length,
-        _ if crate::snapshot::number_argument(name, key) => Role::Number,
-        _ => Role::Input,
+    use crate::snapshot::StrictArgument;
+    match crate::snapshot::strict_argument(name, key) {
+        Some(StrictArgument::Length) => Role::Length,
+        Some(StrictArgument::Number) => Role::Number,
+        None => Role::Input,
     }
 }
 

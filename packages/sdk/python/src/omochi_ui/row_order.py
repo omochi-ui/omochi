@@ -1,9 +1,14 @@
 """Plan anonymous row updates without transient collisions."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from .errors import DeclarationError
-from .snapshot import _is_array_index
+from .v1 import _is_array_index
+
+if TYPE_CHECKING:
+    from .reconcile import _InputProtection
 
 _Change = tuple[str, bool, Any]
 
@@ -19,7 +24,9 @@ def _key(value: Any) -> Any:
     return value
 
 
-def row_id(row: Any) -> Any:
+def row_id(row: Any, mapped: bool = False) -> Any:
+    if mapped:
+        return ...
     identity = row.get("id") if isinstance(row, dict) else None
     return (
         identity
@@ -28,12 +35,13 @@ def row_id(row: Any) -> Any:
     )
 
 
-def _identity(row: Any) -> Any:
-    return _key(row) if isinstance(row, dict) and row_id(row) is ... else None
-
-
 def _apply(
-    row: Any, keys: list[str], at: int, change: _Change, path: str, protected: set[str]
+    row: Any,
+    keys: list[str],
+    at: int,
+    change: _Change,
+    path: str,
+    protection: _InputProtection,
 ) -> Any:
     """Copy the changed branch only. A numeric key must wait for its parent."""
     if at == len(keys):
@@ -45,30 +53,31 @@ def _apply(
     if isinstance(row, (list, tuple)):
         updated = list(row)
         index = int(key)
-        value = _apply(row[index], keys, at + 1, change, child, protected)
+        value = _apply(row[index], keys, at + 1, change, child, protection)
         if value is ...:
             return ...
         # An outer conflict can require a different order inside the row.
         # Recheck the changed child against its siblings at each array level.
-        identity = _identity(value)
-        if (
-            identity is not None
-            and identity != _identity(row[index])
-            and any(
+        protected = protection.parents
+        maps = protection.inputs.collections
+        if isinstance(value, dict):
+            identity = _key(value)
+            anonymous = row_id(value, child in maps) is ...
+            if identity != _key(row[index]) and any(
                 i != index
                 and (child in protected or f"{path}/{i}" in protected)
-                and identity == _identity(sibling)
+                and (anonymous or f"{path}/{i}" in maps)
+                and identity == _key(sibling)
                 for i, sibling in enumerate(row)
-            )
-        ):
-            return ...
+            ):
+                return ...
         updated[index] = value
         return updated
     fields = dict(row or {})
     if at + 1 == len(keys) and not change[1]:
         fields.pop(key, None)
     else:
-        next_value = _apply(fields.get(key), keys, at + 1, change, child, protected)
+        next_value = _apply(fields.get(key), keys, at + 1, change, child, protection)
         if next_value is ...:
             return ...
         fields[key] = next_value
@@ -165,12 +174,27 @@ def order_rows(
     before: list[Any] | tuple[Any, ...],
     after: list[Any] | tuple[Any, ...],
     path: str,
-    protected: set[str],
+    protection: _InputProtection,
     changes: list[_Change],
 ) -> list[_Change]:
     if not changes or len(before) < 2:
         return changes
-    protected_rows = {i for i in range(len(before)) if f"{path}/{i}" in protected}
+    protected_rows = {
+        i for i in range(len(before)) if f"{path}/{i}" in protection.parents
+    }
+    mapped = {
+        i for i in range(len(before)) if f"{path}/{i}" in protection.inputs.collections
+    }
+    # A record can also collide with a map sibling carrying the same id key.
+    map_ids = {row_id(items[i]) for i in mapped for items in (before, after)}
+
+    def stable(row: Any) -> bool:
+        identity = row_id(row)
+        return identity is not ... and identity not in map_ids
+
+    def _identity(row: Any) -> Any:
+        return _key(row) if isinstance(row, dict) and not stable(row) else None
+
     occupied: dict[Any, set[int]] = {}
     rows = list(before)
 
@@ -189,7 +213,7 @@ def order_rows(
 
     # A stable identified row cannot collide at this level. Preserve its
     # already-validated inner order without charging it to the search budget.
-    fixed = {i for i, row in enumerate(rows) if row_id(row) is not ...}
+    fixed = {i for i, row in enumerate(rows) if stable(row)}
     ops: list[tuple[int, list[str]]] = []
     for pointer, _, _ in changes:
         parts = pointer[len(path) + 1 :].split("/")
@@ -199,12 +223,15 @@ def order_rows(
             fixed.discard(index)
         ops.append((index, keys))
 
-    def collides(index: int, target: Any) -> bool:
+    def collides(index: int, target: Any, row: Any) -> bool:
         group = occupied.get(target)
-        return bool(
-            group
-            and index not in group
-            and (index in protected_rows or not protected_rows.isdisjoint(group))
+        if not group or index in group:
+            return False
+        anonymous = row_id(row, index in mapped) is ...
+        return any(
+            (index in protected_rows or i in protected_rows)
+            and (anonymous or i in mapped)
+            for i in group
         )
 
     # Reordering cannot solve a collision in the final state. Duplicates
@@ -214,7 +241,7 @@ def order_rows(
         if index not in changed:
             put(index, row)
     for index in changed:
-        if collides(index, _identity(after[index])):
+        if collides(index, _identity(after[index]), after[index]):
             raise DeclarationError("ambiguous intermediate array rows")
         put(index, after[index])
     for index in changed:
@@ -223,7 +250,7 @@ def order_rows(
 
     def candidate(i: int) -> Any:
         index, keys = ops[i]
-        return _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protected)
+        return _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protection)
 
     def replace(index: int, row: Any) -> None:
         remove(index)
@@ -259,7 +286,7 @@ def order_rows(
                 index = ops[i][0]
                 updated = candidate(i)
                 target = _identity(updated)
-                if updated is ... or collides(index, target):
+                if updated is ... or collides(index, target, updated):
                     waiting[index] = min(pos, waiting.get(index, pos))
                     if target is not None:
                         waiting[target] = min(pos, waiting.get(target, pos))
