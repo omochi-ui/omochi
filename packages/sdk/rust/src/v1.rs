@@ -170,6 +170,7 @@ enum Role {
     Valid,
     Length,
     Number,
+    Numeric,
     Array,
 }
 
@@ -181,6 +182,7 @@ fn argument_role(name: &str, key: &str) -> Role {
     match crate::snapshot::strict_argument(name, key) {
         Some(StrictArgument::Length) => Role::Length,
         Some(StrictArgument::Number) => Role::Number,
+        Some(StrictArgument::Numeric) => Role::Numeric,
         None => Role::Input,
     }
 }
@@ -273,16 +275,20 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     };
     if matches!(
         (&role, hint),
-        (
-            Number,
-            Some("boolean" | "object" | "validationResult" | "array")
-        ) | (
-            Array,
-            Some("boolean" | "object" | "validationResult" | "number" | "string")
-        ) | (
-            Condition | Source | Object | Valid,
-            Some("string" | "number" | "array")
-        ) | (Source | Object, Some("boolean"))
+        (Number, Some("string"))
+            | (
+                Number | Numeric,
+                Some("boolean" | "object" | "validationResult" | "array")
+            )
+            | (
+                Array,
+                Some("boolean" | "object" | "validationResult" | "number" | "string")
+            )
+            | (
+                Condition | Source | Object | Valid,
+                Some("string" | "number" | "array")
+            )
+            | (Source | Object, Some("boolean"))
             | (Valid, Some("object" | "validationResult"))
             | (
                 Length,

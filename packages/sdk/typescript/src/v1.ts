@@ -238,6 +238,7 @@ type Role =
   | 'valid'
   | 'length'
   | 'number'
+  | 'numeric'
   | 'array';
 
 // Distinguish arbitrary object sources from validation result sources.
@@ -303,7 +304,8 @@ function validateHints(
   const hint = name === '@index' ? 'number' : returnType;
   const source = role === 'source' || role === 'object';
   if (
-    (role === 'number' &&
+    (role === 'number' && hint === 'string') ||
+    ((role === 'number' || role === 'numeric') &&
       (hint === 'boolean' ||
         hint === 'object' ||
         hint === 'validationResult' ||

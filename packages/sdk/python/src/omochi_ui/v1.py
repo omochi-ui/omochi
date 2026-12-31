@@ -457,6 +457,7 @@ _Role = Literal[
     "valid",
     "length",
     "number",
+    "numeric",
     "array",
 ]
 
@@ -527,7 +528,8 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        role == "number"
+        (role == "number" and hint == "string")
+        or role in ("number", "numeric")
         and hint in ("boolean", "object", "validationResult", "array")
         or role == "array"
         and hint in ("string", "number", "boolean", "object", "validationResult")
@@ -554,12 +556,13 @@ def _argument_role(name: str, key: str) -> _Role:
         return "boolean"
     if name == "length" and key == "value":
         return "length"
-    if (
-        (name == "@index" and key == "offset")
-        or (name in ("formatNumber", "formatCurrency") and key in ("decimals", "value"))
-        or (name in ("numeric", "pluralize") and key == "value")
-    ):
+    if name in ("formatNumber", "formatCurrency") and key == "decimals":
         return "number"
+    if (name == "@index" and key == "offset") or (
+        name in ("numeric", "pluralize", "formatNumber", "formatCurrency")
+        and key == "value"
+    ):
+        return "numeric"
     return "value"
 
 
@@ -676,7 +679,11 @@ def _is_array_index(value: str) -> bool:
 # also accept coercible values, unlike a validation result's valid field.
 _OBJECT, _ARRAY, _STRING, _NUMBER, _BOOLEAN = 1, 2, 4, 8, 16
 # Resolved numeric text fields may supply strings, unlike wire literals.
-_ARGUMENT_TYPES = {"number": _NUMBER | _STRING, "length": _STRING | _ARRAY}
+_ARGUMENT_TYPES = {
+    "number": _NUMBER,
+    "numeric": _NUMBER | _STRING,
+    "length": _STRING | _ARRAY,
+}
 
 
 @dataclass

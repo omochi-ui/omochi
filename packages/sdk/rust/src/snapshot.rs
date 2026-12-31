@@ -259,9 +259,9 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
                 expected == "boolean" && !non_condition_call(value, false, true)
             }
             _ if expected == "boolean" => true,
-            Some("@index") => expected == "number",
+            Some("@index") => matches!(expected, "number" | "numeric"),
             Some("omochiNull") => false,
-            Some(name) if expected == "length" && string_call(name) => true,
+            Some(name) if matches!(expected, "length" | "numeric") && string_call(name) => true,
             Some(name)
                 if string_call(name)
                     || validation_call(name)
@@ -276,8 +276,13 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
 fn string_value(value: &Value) -> bool {
     value.is_string() || basic_expression(value, "string")
 }
-fn number_value(value: &Value) -> bool {
-    value.is_number() || basic_expression(value, "number")
+fn number_value(value: &Value, role: Option<StrictArgument>) -> bool {
+    let expected = if matches!(role, Some(StrictArgument::Numeric)) {
+        "numeric"
+    } else {
+        "number"
+    };
+    value.is_number() || basic_expression(value, expected)
 }
 fn boolean_value(value: &Value) -> bool {
     value.is_boolean() || basic_expression(value, "boolean")
@@ -285,12 +290,13 @@ fn boolean_value(value: &Value) -> bool {
 
 fn valid_basic_arguments(args: &Value, name: &str) -> bool {
     let value = &args["value"];
+    let number = |key: &str| number_value(&args[key], strict_argument(name, key));
     let only = |keys: &[&str]| {
         args.as_object()
             .is_some_and(|args| args.keys().all(|k| keys.contains(&k.as_str())))
     };
     match name {
-        "@index" => args.get("offset").is_none_or(number_value),
+        "@index" => args.get("offset").is_none() || number("offset"),
         "required" => only(&["value"]) && args.get("value").is_some(),
         "regex" => {
             only(&["value", "pattern"])
@@ -311,7 +317,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         "numeric" => {
             only(&["value", "min", "max"])
                 && (args.get("min").is_some() || args.get("max").is_some())
-                && number_value(value)
+                && number("value")
                 && ["min", "max"]
                     .iter()
                     .all(|key| args.get(*key).is_none_or(Value::is_number))
@@ -319,13 +325,13 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         "email" | "formatString" => only(&["value"]) && string_value(value),
         "formatNumber" | "formatCurrency" => {
             only(&["value", "currency", "decimals", "grouping"])
-                && number_value(value)
+                && number("value")
                 && (if name == "formatCurrency" {
                     string_value(&args["currency"])
                 } else {
                     args.get("currency").is_none()
                 })
-                && args.get("decimals").is_none_or(number_value)
+                && (args.get("decimals").is_none() || number("decimals"))
                 && args.get("grouping").is_none_or(boolean_value)
         }
         "formatDate" => {
@@ -333,7 +339,7 @@ fn valid_basic_arguments(args: &Value, name: &str) -> bool {
         }
         "pluralize" => {
             only(&["value", "zero", "one", "two", "few", "many", "other"])
-                && number_value(value)
+                && number("value")
                 && string_value(&args["other"])
                 && ["zero", "one", "two", "few", "many"]
                     .iter()
@@ -506,7 +512,7 @@ fn valid_basic_properties(kind: &str, node: &Value) -> bool {
         }
         "CheckBox" => boolean_value(value),
         "Slider" => {
-            number_value(value)
+            number_value(value, None)
                 && node["max"].is_number()
                 && node.get("min").is_none_or(Value::is_number)
                 && node.get("steps").is_none_or(|v| {
@@ -1050,15 +1056,18 @@ fn require_type(types: &mut HashMap<Vec<String>, u8>, path: &[String], allowed: 
 
 pub(crate) enum StrictArgument {
     Number,
+    Numeric,
     Length,
 }
 
 pub(crate) fn strict_argument(name: &str, key: &str) -> Option<StrictArgument> {
     match (name, key) {
         ("length", "value") => Some(StrictArgument::Length),
+        ("formatNumber" | "formatCurrency", "decimals") => Some(StrictArgument::Number),
         ("@index", "offset")
-        | ("formatNumber" | "formatCurrency", "decimals" | "value")
-        | ("numeric" | "pluralize", "value") => Some(StrictArgument::Number),
+        | ("formatNumber" | "formatCurrency" | "numeric" | "pluralize", "value") => {
+            Some(StrictArgument::Numeric)
+        }
         _ => None,
     }
 }
@@ -1191,7 +1200,8 @@ fn invalid_merge(
                         {
                             let allowed = match role {
                                 // Resolved numeric fields may be strings, unlike wire literals.
-                                StrictArgument::Number => NUMBER | STRING,
+                                StrictArgument::Number => NUMBER,
+                                StrictArgument::Numeric => NUMBER | STRING,
                                 StrictArgument::Length => STRING | ARRAY,
                             };
                             if !require_type(
@@ -1440,6 +1450,11 @@ fn validate_scoped_calls(
             Value::Object(o) => {
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
+                }
+                if value["@call"] == "omochiMergeObjects"
+                    && invalid_merge(&value["args"], false, scope, None)
+                {
+                    return Err("invalid merge input");
                 }
                 if value["@call"].as_str().and_then(boolean_argument).is_some() && invalid(value) {
                     return Err("invalid check condition");
