@@ -2,9 +2,7 @@ import 'package:a2ui_core/a2ui_core.dart' as core;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../draft_state.dart';
 import '../form_drafts.dart';
-import '../surface_update.dart';
 import '../wall_clock.dart';
 import 'map_template.dart';
 
@@ -119,12 +117,10 @@ class _WallTimeInputState extends State<WallTimeInput> {
 
     // A row can disappear and return while a dialog is open. Once the
     // owner changes, the result stays stale even if the original returns.
-    final watched = {canonicalPointer(path), ...?initial.rows?.keys};
-    final stopWatching = watchDraftBinding(model, owners, path, (invalidated) {
-      stale =
-          initial.rows == null ||
-          watched.any((key) => invalidatesDraft(invalidated, key)) ||
-          !stillCurrent();
+    final stopWatching = watchDraftBinding(model, owners, path, initial, (
+      invalidated,
+    ) {
+      stale = initial.rows == null || invalidated || !stillCurrent();
     });
     return (current: stillCurrent, stop: stopWatching);
   }

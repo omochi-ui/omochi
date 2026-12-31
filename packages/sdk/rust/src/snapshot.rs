@@ -261,9 +261,13 @@ fn basic_expression(value: &Value, expected: &str) -> bool {
                 expected == "boolean" && !non_condition_call(value, false, true)
             }
             _ if expected == "boolean" => true,
-            Some("@index") => matches!(expected, "number" | "numeric"),
+            Some("@index") => matches!(expected, "number" | "number_or_string"),
             Some("omochiNull") => false,
-            Some(name) if matches!(expected, "length" | "numeric") && string_call(name) => true,
+            Some(name)
+                if matches!(expected, "length" | "number_or_string") && string_call(name) =>
+            {
+                true
+            }
             Some(name)
                 if string_call(name)
                     || validation_call(name)
@@ -279,8 +283,8 @@ fn string_value(value: &Value) -> bool {
     value.is_string() || basic_expression(value, "string")
 }
 fn number_value(value: &Value, role: Option<StrictArgument>) -> bool {
-    let expected = if matches!(role, Some(StrictArgument::Numeric)) {
-        "numeric"
+    let expected = if matches!(role, Some(StrictArgument::NumberOrString)) {
+        "number_or_string"
     } else {
         "number"
     };
@@ -1058,7 +1062,7 @@ fn require_type(types: &mut HashMap<Vec<String>, u8>, path: &[String], allowed: 
 
 pub(crate) enum StrictArgument {
     Number,
-    Numeric,
+    NumberOrString,
     Length,
 }
 
@@ -1068,7 +1072,7 @@ pub(crate) fn strict_argument(name: &str, key: &str) -> Option<StrictArgument> {
         ("formatNumber" | "formatCurrency", "decimals") => Some(StrictArgument::Number),
         ("@index", "offset")
         | ("formatNumber" | "formatCurrency" | "numeric" | "pluralize", "value") => {
-            Some(StrictArgument::Numeric)
+            Some(StrictArgument::NumberOrString)
         }
         _ => None,
     }
@@ -1203,7 +1207,7 @@ fn invalid_merge(
                             let allowed = match role {
                                 // Resolved numeric fields may be strings, unlike wire literals.
                                 StrictArgument::Number => NUMBER,
-                                StrictArgument::Numeric => NUMBER | STRING,
+                                StrictArgument::NumberOrString => NUMBER | STRING,
                                 StrictArgument::Length => STRING | ARRAY,
                             };
                             if !require_type(
