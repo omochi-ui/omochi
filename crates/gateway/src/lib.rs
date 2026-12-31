@@ -133,29 +133,21 @@ impl Gateway {
             .context("service disconnected or replaced")
     }
     pub async fn subscribe(&self, id: &str, generation: u64) -> Result<Subscription> {
-        Ok(self.subscribe_with_generation(id, generation).await?.0)
-    }
-    async fn subscribe_with_generation(
-        &self,
-        id: &str,
-        generation: u64,
-    ) -> Result<(Subscription, u64)> {
         let service = self.running(id, generation).await?;
         let state = service.state.lock().await;
         // Capture the frozen replay, cursor and generation under one lock.
-        let watermark = state.snapshot.generation_watermark();
-        Ok((
-            Subscription {
-                snapshot: state.snapshot.messages(),
-                events: state.events.subscribe(),
-                gateway: self.clone(),
-                service: id.to_owned(),
-                generation,
-                watermark,
-            },
-            watermark,
-        ))
+        Ok(Subscription {
+            snapshot: state.snapshot.messages(),
+            events: state.events.subscribe(),
+            gateway: self.clone(),
+            service: id.to_owned(),
+            generation,
+            watermark: state.snapshot.generation_watermark(),
+        })
     }
+
+    /// Submit an action against the service's current state. Call
+    /// [`Subscription::action`] for actions from a subscription's snapshot.
     pub async fn action(&self, id: &str, generation: u64, message: Value) -> Result<()> {
         self.action_from(id, generation, message, CommandOrigin::Local, u64::MAX)
             .await
@@ -976,7 +968,7 @@ mod tests {
             .action(click("sibling", "alive direct"))
             .await
             .unwrap();
-        let (Command::Action(message, _, Some(1)), _) = receiver.recv().await.unwrap().into_parts()
+        let (Command::Action(message, _, Some(1)), _) = receiver.try_recv().unwrap().into_parts()
         else {
             panic!("only the snapshot's sibling should receive a direct action");
         };
@@ -986,7 +978,7 @@ mod tests {
             .action(click("main", "fresh direct"))
             .await
             .unwrap();
-        let (Command::Action(message, _, Some(3)), _) = receiver.recv().await.unwrap().into_parts()
+        let (Command::Action(message, _, Some(3)), _) = receiver.try_recv().unwrap().into_parts()
         else {
             panic!("a fresh snapshot should be bound to the new surface");
         };
@@ -1245,13 +1237,13 @@ mod tests {
                         assert_eq!(subscription.snapshot[0]["createSurface"]["surfaceId"], "main");
                         let second = gateway.subscribe("app", service.generation).await.unwrap();
                         assert_eq!(second.snapshot, subscription.snapshot);
-                        gateway.action("app", service.generation, json!({"version":"v0.9","action":{"surfaceId":"main","name":"click"}})).await.unwrap();
+                        subscription.action(json!({"version":"v0.9","action":{"surfaceId":"main","name":"click"}})).await.unwrap();
                         let result = gateway.resource("app", service.generation, json!({"op":"stat","resource":"a".repeat(32)})).await.unwrap();
                         assert_eq!(result["size"], 3);
                         finish_tx.send(()).unwrap(); sdk.await.unwrap();
                         gateway.shutdown(); task.await.unwrap().unwrap();
                         assert!(gateway.list().await.is_empty());
-                        assert!(gateway.action("app", service.generation, json!({"version":"v0.9","action":{"surfaceId":"main"}})).await.is_err());
+                        assert!(subscription.action(json!({"version":"v0.9","action":{"surfaceId":"main"}})).await.is_err());
                         break
                     }
                 }

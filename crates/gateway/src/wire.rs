@@ -163,8 +163,7 @@ impl Gateway {
                 service,
                 generation,
             } => {
-                let (subscription, watermark) =
-                    self.subscribe_with_generation(&service, generation).await?;
+                let subscription = self.subscribe(&service, generation).await?;
                 send(&mut writer, &ServiceFrame::SnapshotStart).await?;
                 for message in subscription.snapshot {
                     send(&mut writer, &ServiceFrame::Message { message }).await?;
@@ -173,7 +172,7 @@ impl Gateway {
                 // The snapshot cursor and fanout receiver are captured under
                 // the same lock. Lag closes this stream, so each successful
                 // create write advances the delivered generation exactly once.
-                let delivered = AtomicU64::new(watermark);
+                let delivered = AtomicU64::new(subscription.watermark);
                 let mut events = subscription.events;
                 // v4 actions have no generation echo. A write can finish while
                 // the peer still displays the old surface. Never reuse an ID
