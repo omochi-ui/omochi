@@ -3330,6 +3330,9 @@ void _ownershipTests() {
         };
         await mount(tester);
         if (!outside) await edit(tester, index: 1, value: 'temporary');
+        // An edit after redirection must use its new owner, even when
+        // replacing a draft made while the map was still registered.
+        if (rebind != null) await edit(tester, value: 'first');
         if (!hideFirst) await edit(tester, value: '名前');
         if (hideBoth) {
           replace({
