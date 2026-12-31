@@ -736,14 +736,18 @@ def _validate_scoped_calls(
     together: _MountTest | None = None,
 ) -> None:
     # Revisit merges and boolean consumers once the enclosing template paths are known.
-    context = node.get("action", {}).get("event", {}).get("context")
+    event = node.get("action", {}).get("event", {})
+    context = event.get("context")
 
     def operand(value: Any, *, validation: bool = True) -> None:
         if not isinstance(value, dict):
             return
         if value is context:
-            # Context keys are data. Only their values are expressions.
-            args = {"objects": [{"values": list(value.values())}]}
+            # Only the values and user message resolve on the same click.
+            values = list(value.values())
+            if "userMessage" in event:
+                values.append(event["userMessage"])
+            args = {"objects": [{"values": values}]}
         elif isinstance(value.get("@call"), str):
             args = _operand_args(value)
         else:

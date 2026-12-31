@@ -23,6 +23,14 @@ for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
 }
 const catalog = schemas.get('catalog.json');
 const common = schemas.get('common_types.json');
+// Only these argument sites coerce resolved text to a number. Leave the
+// wire schemas unchanged so string literals still fail validation.
+const numericTextSites = new Set([
+  ...['numeric', 'formatNumber', 'formatCurrency', 'pluralize'].map(
+    (name) => catalog.functions[name].properties.args.properties.value,
+  ),
+  common.$defs.IndexSystemFunction.properties.args.properties.offset,
+]);
 ajv.addSchema(common, new URL('common_types.json', catalog.$id).href);
 const outbound = ajv.getSchema(schemas.get('agent_to_renderer.json').$id);
 const inbound = ajv.getSchema(schemas.get('renderer_to_agent.json').$id);
@@ -92,14 +100,6 @@ for (const { patches, loadingPatches } of [...transitions, ...delivery.rows])
   for (const [path, value] of [...(loadingPatches ?? []), ...(patches ?? [])])
     validateDraftUpdate({ path, value });
 const basic = fixture('basic');
-// Only these argument sites coerce resolved text to a number. Leave the
-// wire schemas unchanged so string literals still fail validation.
-const numericTextSites = new Set([
-  ...['numeric', 'formatNumber', 'formatCurrency', 'pluralize'].map(
-    (name) => catalog.functions[name].properties.args.properties.value,
-  ),
-  common.$defs.IndexSystemFunction.properties.args.properties.offset,
-]);
 const snapshot = fixture('snapshot');
 for (const message of [
   ...fixture('catalog').map(({ expected }) => ({

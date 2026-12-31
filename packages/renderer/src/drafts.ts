@@ -573,11 +573,13 @@ class SurfaceDrafts {
   private templates = new Set<DataContext>();
   private templateScopes = new Map<string, { id: string; owners: Owners }>();
   private surface?: DataContext['surface'];
+  private resolvedCollections?: ReadonlySet<string>;
 
   bindTemplate(context: DataContext, id: string, owners: Owners) {
     this.surface = context.surface;
     this.templates.add(context);
     this.templateScopes.set(JSON.stringify([id, owners]), { id, owners });
+    this.resolvedCollections = undefined;
     return () => {
       this.templates.delete(context);
     };
@@ -585,7 +587,10 @@ class SurfaceDrafts {
 
   // A confirmation screen can hide every field. Resolve retained templates
   // against their current declarations so a rebind also retires the old map.
-  private collections() {
+  private collections(): ReadonlySet<string> {
+    // Template registration precedes editor layout effects. Every editor
+    // attached in the same render can reuse this immutable index.
+    if (this.resolvedCollections) return this.resolvedCollections;
     const paths = new Set<string>();
     for (const { id, owners } of this.templateScopes.values()) {
       const binding =
@@ -596,6 +601,7 @@ class SurfaceDrafts {
         pointer(new DataContext(this.model, base).resolvePath(binding)),
       );
     }
+    this.resolvedCollections = paths;
     return paths;
   }
 
@@ -824,6 +830,7 @@ class SurfaceDrafts {
     reset: Set<Field>;
     retired: string[];
   }) {
+    this.resolvedCollections = undefined;
     if (plan) for (const key of plan.retired) this.templateScopes.delete(key);
     if (plan?.root === undefined) {
       if (plan) {
@@ -1101,7 +1108,7 @@ class SurfaceDrafts {
     if (confirmed.byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
     const old = this.base ?? this.model;
-    const collections = this.collections();
+    const liveCollections = this.collections();
     const affected = update.endsWith('/id')
       ? affectedIdPath(update, old, this.model, value)
       : update;
@@ -1109,7 +1116,8 @@ class SurfaceDrafts {
       [update, { value: value ?? undefined }],
     ]);
     // Old map roles still matter when two confirmed rows become identical.
-    const liveTarget = collections.has(affected) ? update : affected;
+    const liveTarget = liveCollections.has(affected) ? update : affected;
+    const collections = new Set(liveCollections);
     for (const draft of this.edits.values()) {
       for (const map of draft.maps) collections.add(map);
       for (const editor of draft.editors)
@@ -1118,7 +1126,7 @@ class SurfaceDrafts {
     for (const field of this.fields)
       if (field.incomplete) for (const map of field.maps) collections.add(map);
     const invalidated =
-      update && (this.base || this.fields.size)
+      update && (this.base || this.fields.size || this.templateScopes.size)
         ? invalidatedBranches(
             old,
             update,
@@ -1128,6 +1136,24 @@ class SurfaceDrafts {
             collections,
           )
         : new Set<string>();
+    // A retained List belongs to its confirmed parents, even before the
+    // first edit. Check their IDs before apply mutates the live model.
+    function replacedOwner({ row }: DraftOwner) {
+      for (let record = row; ; record = parentPath(record)) {
+        if (invalidated.has(record)) return true;
+        const id = record + '/id';
+        if (
+          covers(update, id) &&
+          !dictionary(record, liveCollections) &&
+          recordId(old.get(id)) !== recordId(lookup(after, id))
+        )
+          return true;
+        if (!record) return false;
+      }
+    }
+    const retired: string[] = [];
+    for (const [key, { owners }] of this.templateScopes)
+      if (owners.some(replacedOwner)) retired.push(key);
     const remount = invalidated.size > 0 || liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
       return affected !== update && maps.has(affected) ? update : affected;
@@ -1208,6 +1234,7 @@ class SurfaceDrafts {
             Array.isArray(value),
         };
         apply(root);
+        for (const key of retired) this.templateScopes.delete(key);
         this.liveBytes = projected.byteSize;
         this.resetFields(fields);
       });
@@ -1234,6 +1261,7 @@ class SurfaceDrafts {
     try {
       batchWrite(() => {
         apply();
+        this.resolvedCollections = undefined;
         // Retain hidden scopes only while their enclosing rows still exist.
         for (const [key, { owners }] of this.templateScopes)
           if (owners.some(({ row }) => this.model.get(row) === undefined))

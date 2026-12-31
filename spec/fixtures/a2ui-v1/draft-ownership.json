@@ -57,7 +57,7 @@
       {
         "id": "label",
         "component": "Text",
-        "text": "Save"
+        "text": { "@call": "formatString", "args": { "value": "Save" } }
       }
     ],
     "dataModel": {

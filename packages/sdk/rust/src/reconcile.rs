@@ -990,13 +990,11 @@ fn protect_inputs(
         let hidden = matches!(exposure, Exposure::Hidden);
         let mut retained = false;
         for site in inputs.owners.get(path).into_iter().flatten() {
-            if site.replaced(path, &changed) {
-                if hidden {
-                    continue;
-                }
-                if source.is_some() || candidates.contains(path) {
-                    return Err(Error::Declaration("edited row identity changed".into()));
-                }
+            if !hidden
+                && (source.is_some() || candidates.contains(path))
+                && site.replaced(path, &changed)
+            {
+                return Err(Error::Declaration("edited row identity changed".into()));
             }
             let chain = &site.chain;
             // The addressed gap replaces the endpoint row. Keep outer owners.
@@ -1187,8 +1185,10 @@ fn protect_inputs(
             }
         }
     }
+    // An endpoint represents every gap up to it. Check the target separately
+    // and let same_owners find a survivor even if the endpoint changed.
     inputs.prune_owners(|path, site, collections| {
-        site.replaced(path, &changed)
+        !same_record_with_maps(collections, path, before, after, &site.maps.target)
             || site.chain.iter().any(rebound)
             || !same_owners(collections, &site.chain, &site.maps, None)
     });
@@ -1577,13 +1577,23 @@ fn release_stage(before: &Value, after: &Value, removed: &BTreeSet<String>, path
                 .collect(),
         ),
         (Value::Object(left), Value::Object(right)) if !requires_replacement(left, right) => {
-            let mut stage = JsonObject::new();
-            for (key, value) in left {
+            let mut stage = left.clone();
+            // A newly supplied ID can release a registration just like a deletion.
+            for key in left
+                .keys()
+                .chain(right.keys().filter(|k| !left.contains_key(*k)))
+            {
                 let child = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
                 if !removed.contains(&child) {
-                    stage.insert(key.clone(), value.clone());
-                } else if let Some(next) = right.get(key) {
-                    stage.insert(key.clone(), release_stage(value, next, removed, &child));
+                    continue;
+                }
+                if let Some(next) = right.get(key) {
+                    stage.insert(
+                        key.clone(),
+                        release_stage(&before[key], next, removed, &child),
+                    );
+                } else {
+                    stage.remove(key);
                 }
             }
             Value::Object(stage)

@@ -765,11 +765,12 @@ def _protect_inputs(
     ) -> bool:
         retained = False
         for occurrence in inputs.owners.get(path, ()):
-            if occurrence.replaced(path, changed):
-                if hidden:
-                    continue
-                if source is not None or path in protected:
-                    raise DeclarationError("edited row identity changed")
+            if (
+                not hidden
+                and (source is not None or path in protected)
+                and occurrence.replaced(path, changed)
+            ):
+                raise DeclarationError("edited row identity changed")
             chain = occurrence.chain
             outer = chain
             if source is not None:
@@ -887,9 +888,11 @@ def _protect_inputs(
                     parents.add(collection)
                     parents.update(_ancestors(collection))
 
+    # An endpoint represents every gap up to it. Check the target separately
+    # and let same_owners find any surviving position, even if the endpoint changed.
     inputs.prune_owners(
         lambda path, site: (
-            site.replaced(path, changed)
+            not inputs.same_record(path, previous.data, data, site.maps.target)
             or any(map(rebound, site.chain))
             or not same_owners(site.chain, site.maps, None)
         )
@@ -989,14 +992,15 @@ def _release_stage(before: Any, after: Any, removed: set[str], path: str = "") -
     ):
         return after
     stage = before.copy()
-    for key, value in before.items():
+    # A newly supplied ID can release a registration just like a deletion.
+    for key in before.keys() | after.keys():
         child = path + "/" + key.replace("~", "~0").replace("/", "~1")
         if child not in removed:
             continue
         if key not in after:
             del stage[key]
         else:
-            stage[key] = _release_stage(value, after[key], removed, child)
+            stage[key] = _release_stage(before.get(key), after[key], removed, child)
     return stage
 
 

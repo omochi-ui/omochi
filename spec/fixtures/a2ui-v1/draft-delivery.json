@@ -199,6 +199,13 @@
       "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
     },
     {
+      "source":"sameArrayMap","loading":1,"viaRoot":"firstRowName",
+      "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}]}]}},
+      "steps":[{"root":"loadingText","patches":[]}],
+      "retry":{"profile":{"rows":[{"id":"A","fr":"b","name":"init"},{"id":"A","fr":"b","name":"init"},{"groups":[{}],"id":"X"}]}},
+      "patches":[["/profile/rows/2/id","X"],["/profile/rows/0/fr","b"]]
+    },
+    {
       "source":"sameArrayMap",
       "loading":1,
       "before":{"profile":{"rows":[{"id":"A","fr":"a","name":"init"},{"id":"A","fr":"b","name":"init"},{"id":"G","groups":[{}]}]}},
@@ -295,6 +302,15 @@
       "via": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "form": {"selection": "initial"} },
       "retry": { "profile": { "rows": [{"id":"A"}, {"id":"B"}, {"id":"T","sku":"T"}] }, "form": {"selection": "initial"} },
       "patches": []
+    },
+    {
+      "source":"sparseSelection","loading":1,"viaRoot":"mapAtEndpoint",
+      "before":{"profile":{"rows":[]},"form":{"selection":"initial"}},
+      "steps":[{"root":"loadingText","patches":[]}],
+      "unsafeRoot":"loadingText","error":"replacement would reset an input",
+      "unsafe":{"profile":{"rows":[{"id":"A"},null,{"id":"T","sku":"T","name":"Tom"}]},"form":{"selection":"initial"}},
+      "retry":{"profile":{"rows":[]},"form":{"selection":"confirmed"}},
+      "patches":[["/form/selection","confirmed"]]
     },
     {
       "source":"sparseSelection","loading":1,"viaRoot":"mapWithName",

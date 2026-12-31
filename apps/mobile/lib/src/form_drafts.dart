@@ -12,7 +12,7 @@ typedef _Draft = ({
   String? form,
   Map<String, _Edit> edits,
   bool omitted,
-  Set<TemplateScope> templates,
+  Map<TemplateScope, DraftBinding> templates,
 });
 
 typedef _Editor = ({String component, String base, TemplateScope? scope});
@@ -146,7 +146,7 @@ class _Bindings {
 
   // Convert the expansion chain to the same row owners used by draft edits.
   // An absolute inner collection can still belong to an outer row.
-  List<DraftOwner> _owners(String base, TemplateScope? scope) {
+  static List<DraftOwner> _owners(String base, TemplateScope? scope) {
     final owners = <DraftOwner>[];
     for (var template = scope; template != null; template = template.parent) {
       owners.add((
@@ -292,6 +292,18 @@ class _ReconnectRows {
   _ReconnectRows(this.model);
   final core.DataModel model;
   final _snapshots = <String, DraftRow>{};
+
+  DraftBinding template(TemplateScope scope, Set<String> collections) {
+    final owners = _Bindings._owners(scope.base, scope.parent);
+    return draftBinding(
+      model,
+      scope.base,
+      scope.base,
+      owners: owners,
+      collections: draftMaps(scope.base, owners, collections),
+      snapshots: _snapshots,
+    );
+  }
 
   DraftBinding capture(String path, DraftChange change) => draftBinding(
     model,
@@ -679,12 +691,17 @@ class FormDrafts {
         binding: binding,
       );
     }
+    final bindings = _bindings[surface.dataModel];
     if (_pending.length >= 16) _pending.remove(_pending.keys.first);
     _pending[id] = (
       form: draft.form,
       edits: edits,
       omitted: state.changes.length > edits.length,
-      templates: _bindings[surface.dataModel]?.templates ?? const {},
+      templates: {
+        if (bindings != null)
+          for (final scope in bindings.templates)
+            scope: rows.template(scope, bindings.collections),
+      },
     );
   }
 
@@ -877,15 +894,21 @@ class FormDrafts {
       final (:fields, :bindings) = _restorable(id, surface);
       if (fields.isEmpty) throw StateError('Form changed');
       final model = surface.dataModel;
+      // Compare confirmed rows before replaying any unrelated restored edits.
+      final rows = _ReconnectRows(model);
+      final restored = [
+        for (final entry in _pending[id]!.templates.entries)
+          if (sameDraftRows(
+            entry.value.rows,
+            rows.template(entry.key, entry.value.maps).rows,
+          ))
+            entry.key,
+      ];
       final plan = DraftState(model.get('/')).restore(fields);
       core.batch(() {
         model.set('/', plan.data);
         _active[id] = _LiveForm(_pending[id]!.form, plan.state);
-        bindings.install(
-          surface,
-          plan.state,
-          restored: _pending[id]!.templates,
-        );
+        bindings.install(surface, plan.state, restored: restored);
         advanceDraftVersion(model);
       });
     }
