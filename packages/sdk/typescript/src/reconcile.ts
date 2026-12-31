@@ -735,7 +735,11 @@ function protectInputs(
     mode: 'visible' | 'hidden' = 'visible',
   ) {
     const hidden = mode === 'hidden';
-    if (!hidden && replaced.has(path) && (source !== undefined || isRead(path)))
+    if (
+      !hidden &&
+      replaced.has(path) &&
+      (source !== undefined || candidates.has(path))
+    )
       throw new DeclarationError('edited row identity changed');
     let retained = false;
     for (const chain of inputs.owners.get(path)?.values() ?? []) {
@@ -759,12 +763,9 @@ function protectInputs(
     }
     return retained;
   }
-  const candidates = new Set(inputs.paths);
+  const candidates = new Set([...inputs.paths].filter(isRead));
   function include(row: string, field: string) {
-    if (
-      (readParents.has(field) || submitsPath(reads, field)) &&
-      lookup(data, field) === undefined
-    ) {
+    if (isRead(field) && lookup(data, field) === undefined) {
       candidates.add(field);
       parents.add(row);
       return true;
@@ -829,11 +830,13 @@ function protectInputs(
       parents.add(parent);
     }
   }
-  for (const path of candidates) if (isRead(path)) protect(path);
   // Builder inputs can also be consumed directly by action contexts.
   if (object(previous.data.inputs))
     for (const key of Object.keys(previous.data.inputs))
-      protect('/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+      candidates.add(
+        '/inputs/' + key.replaceAll('~', '~0').replaceAll('/', '~1'),
+      );
+  for (const path of candidates) protect(path);
 
   // Only provisional outer rows are represented by an enclosing range.
   // A confirmed row can contain an independent sparse collection.
@@ -934,16 +937,17 @@ function protectInputs(
   // The range calculation covers provisional sparse positions. Reuse the
   // visible field's owner and ancestor checks for every other live input.
   for (const path of inputs.paths) {
-    if (
-      readParents.has(path) ||
-      submitsPath(reads, path) ||
-      !sameRecord(inputs, path, previous.data, data)
-    )
+    if (candidates.has(path) || !sameRecord(inputs, path, previous.data, data))
       continue;
     if (coveredByRange(path)) continue;
     protect(path);
   }
   return { parents, inputs, collections, retiring, removed };
+}
+
+function pruneRoles(inputs: InputHistory) {
+  for (const field of inputs.mixed.keys())
+    if (!inputs.paths.has(field)) inputs.mixed.delete(field);
 }
 
 // Each occurrence has its own chain. Losing any enclosing row retires
@@ -958,8 +962,7 @@ function pruneOwners(
     if (!chains.size) inputs.paths.delete(path);
     if (!inputs.paths.has(path)) inputs.owners.delete(path);
   }
-  for (const field of inputs.mixed.keys())
-    if (!inputs.paths.has(field)) inputs.mixed.delete(field);
+  pruneRoles(inputs);
   // A standalone binding to the same endpoint cannot mount the gap rows.
   for (const [collection, fields] of inputs.ranges) {
     for (const [suffix, ends] of fields) {
@@ -1451,8 +1454,7 @@ export class Reconciler {
           }
         }
         for (const path of collections) inputs.collections.add(path);
-        for (const field of inputs.mixed.keys())
-          if (!inputs.paths.has(field)) inputs.mixed.delete(field);
+        pruneRoles(inputs);
         // syncData is infallible. Never publish a partial projection.
         if (inputs.overflow)
           surface.inputs = { ...emptyInputs(), overflow: true };

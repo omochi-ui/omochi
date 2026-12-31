@@ -1,4 +1,10 @@
 {
+  "outerNameInput": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
+        {"key":"outer","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[
+          {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}}
+        ]}]},
+        {"key":"map","component":"Text","props":{"text":"Done"}}
+      ]}]},
   "mapWithName": {"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
         {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/profile/rows/0/name"}}},
         {"key":"map","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]}
