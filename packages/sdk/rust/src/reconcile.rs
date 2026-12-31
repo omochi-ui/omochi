@@ -47,17 +47,24 @@ struct InputHistory {
 }
 
 impl InputHistory {
-    // Each nested template is bound in the row of its enclosing template.
-    fn retain_templates(&mut self, live: impl Fn(&str, &BTreeSet<String>) -> bool) {
+    // Parent replacement can preserve rows. A row absent on both sides
+    // may exist only in the client's projection.
+    fn retain_templates(
+        &mut self,
+        before: &Value,
+        after: &Value,
+        resets: Option<&BTreeSet<String>>,
+    ) {
         self.map_bindings.retain(|chain| {
-            chain
-                .iter()
-                .all(|(_, base, _)| base.is_empty() || live(base, &self.collections))
+            chain.iter().all(|(_, base, _)| {
+                base.is_empty()
+                    || (!resets.is_some_and(|paths| submits_path(paths, base))
+                        && (after.pointer(base).is_some() || before.pointer(base).is_none()))
+            })
         });
     }
 
     fn retire_writes(&mut self, writes: &BTreeSet<String>) {
-        self.retain_templates(|row, _| !submits_path(writes, row));
         self.paths.retain(|p| !submits_path(writes, p));
         self.rows.retain(|p| !submits_path(writes, p));
         self.ranges.retain(|p, _| !submits_path(writes, p));
@@ -317,7 +324,7 @@ impl Reconciler {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
-                inputs.retain_templates(|row, maps| same_record(maps, row, &surface.data, &data));
+                inputs.retain_templates(&surface.data, &data, None);
                 let collections = &inputs.collections;
                 let same = |path: &str, maps: &[usize]| {
                     same_record_with_maps(collections, path, &surface.data, &data, maps)
@@ -726,6 +733,7 @@ fn protect_inputs(
             register(chain);
         },
     )?;
+    inputs.retain_templates(before, after, Some(resets));
     inputs.paths.extend(old.paths);
     inputs.rows.extend(old.created);
     for (path, owners) in old.owners {

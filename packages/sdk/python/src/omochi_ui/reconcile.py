@@ -127,8 +127,19 @@ class _InputHistory:
             for key in _prefixes(path)
         )
 
-    def retain_templates(self, live: Callable[[str], bool]) -> None:
-        # Each nested template is bound in the row of its enclosing template.
+    def retain_templates(
+        self,
+        before: dict[str, Any],
+        after: dict[str, Any],
+        resets: set[str] | None = None,
+    ) -> None:
+        # Parent replacement can preserve rows. A row absent on both sides
+        # may exist only in the client's projection.
+        def live(base: str) -> bool:
+            if resets and _submits_path(resets, base):
+                return False
+            return _lookup(after, base) is not ... or _lookup(before, base) is ...
+
         self.map_bindings = {
             chain
             for chain in self.map_bindings
@@ -527,6 +538,7 @@ def _protect_inputs(
         ),
         inputs,
     )
+    inputs.retain_templates(previous.data, data, resets)
     inputs.paths = previous.inputs.paths | paths
     inputs.rows = previous.inputs.rows | rows
     if resets:
@@ -763,7 +775,6 @@ def _protect_inputs(
 
 
 def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
-    inputs.retain_templates(lambda row: not _submits_path(writes, row))
     for paths in (inputs.paths, inputs.rows, inputs.ranges):
         for path in list(paths):
             if _submits_path(writes, path):
@@ -1005,9 +1016,7 @@ class Reconciler:
                 # A sync confirms only changed values. Other hidden inputs
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
-                history.retain_templates(
-                    lambda row: history.same_record(row, surface.data, data)
-                )
+                history.retain_templates(surface.data, data)
 
                 def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
                     return history.same_record(
