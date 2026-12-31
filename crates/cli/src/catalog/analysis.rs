@@ -625,12 +625,10 @@ impl Type {
         let normalized = normalize_conjunction(schema.clone(), None);
         let value = Self::parse(&normalized, scope)?;
         // A partial layer may omit call or args. Apply the exclusion to the
-        // complete intersection, including a single role with no union.
-        if matches!(value, Self::Intersection(_))
-            && matches!(
-                scope.expression(OBJECT),
-                Some(Expression::Binding | Expression::Call)
-            )
+        // complete intersection for every expression role. Ignored conditionals
+        // can leave a single unmodified reference, which needs no intersection.
+        if matches!(&value, Self::Intersection(layers) if layers.len() > 1)
+            && scope.expression(OBJECT).is_some()
         {
             return Ok(Self::ExpressionChoice {
                 expressions: vec![value],

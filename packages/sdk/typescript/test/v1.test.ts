@@ -36,10 +36,11 @@ function fixture(name: string) {
       name === 'data-model'
         ? value
         : [...value.transitions, ...Object.values(value.views)];
-    for (const sample of cases)
-      for (const key of ['root', 'afterRoot', 'viaRoot', 'unsafeRoot'])
-        if (typeof sample[key] === 'string')
-          sample[key] = structuredClone(views[sample[key]]);
+    for (const item of cases)
+      for (const sample of [item, ...(item.steps ?? [])])
+        for (const key of ['root', 'afterRoot', 'viaRoot', 'unsafeRoot'])
+          if (typeof sample[key] === 'string')
+            sample[key] = structuredClone(views[sample[key]]);
   }
   return value;
 }
@@ -1212,6 +1213,14 @@ test('drafts survive loading screens and each intermediate row update', () => {
       previous = loading;
       const middle = patches(r.render(previous));
       if (c.loadingPatches) assert.deepEqual(middle, c.loadingPatches);
+    }
+    for (const step of c.steps ?? []) {
+      previous = {
+        ...previous,
+        root: step.root,
+        data: step.data ?? previous.data,
+      };
+      assert.deepEqual(patches(r.render(previous)), step.patches);
     }
     for (const data of c.syncs ?? []) {
       r.syncData('main', data);

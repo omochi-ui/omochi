@@ -1,12 +1,38 @@
 {
   "transitions": [
     {
-      "source":"confirmMapName","loading":1,
+      "source":"recordName","loading":1,
+      "before":{"profile":{"rows":[{"id":"A","name":"init"},{"id":"C"}]}},
+      "viaRoot":{"key":"root","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows/0","nodes":[{"key":"entry","component":"Text","props":{"text":{"path":"."}}}]}]},
+      "retry":{"profile":{"rows":[{"id":"B","name":"init"}]}},
+      "patches":[["/profile/rows",[{"id":"B","name":"init"}]]]
+    },
+    {
+      "source":"ownMap","loading":1,
       "before":{"profile":{"rows":[{"id":"A","fr":"old","name":"init"}]}},
+      "viaRoot":"recordFrench",
+      "steps":[{"root":"loadingText","data":{"profile":{"rows":[{"id":"B","fr":"old","name":"new"}]}},"patches":[["/profile/rows",[{"id":"B","fr":"old","name":"new"}]]]}],
+      "retry":{"profile":{"rows":[{"id":"B","fr":"old","name":"new","extra":null}]}},
+      "patches":[["/profile/rows",[{"id":"B","fr":"old","name":"new","extra":null}]]]
+    },
+    {
+      "source":"detachedName","loading":1,
+      "before":{"profile":{"rows":[{"id":"A","name":"init"}]},"inputs":{},"other":[]},
       "viaRoot":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[
-        {"key":"fr","component":"TextField","props":{"label":"French","value":{"path":"/profile/rows/0/fr"}}},
+        {"key":"outer","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/profile/rows","nodes":[
+          {"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}}
+        ]}]},
+        {"key":"name","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}},
         {"key":"map","component":"Text","props":{"text":"Done"}}
       ]}]},
+      "steps":[{"root":{"key":"root","component":"Column","props":{},"slots":[{"kind":"list","path":"/children","nodes":[{"key":"outer","component":"List","props":{},"slots":[{"kind":"template","path":"/children","dataPath":"/other","nodes":[{"key":"editor","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}}]}]}]}]},"patches":[]}],
+      "retry":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{},"other":[]},
+      "patches":[["/profile/rows/0/id","B"]]
+    },
+    {
+      "source":"confirmMapName","loading":1,
+      "before":{"profile":{"rows":[{"id":"A","fr":"old","name":"init"}]}},
+      "viaRoot":"recordFrench",
       "retry":{"profile":{"rows":[{"id":"B","fr":"new","name":"init"}]}},
       "patches":[["/profile/rows/0/fr","new"],["/profile/rows/0/id","B"]]
     },
@@ -14,7 +40,7 @@
       "source":"ownMap", "loading":1,
       "before":{"profile":{"rows":[{"id":"A","name":"init"}]},"inputs":{}},
       "viaRoot":"outerNameInput",
-      "unsafeRoot":{"key":"root","component":"TextField","props":{"label":"Name","value":{"path":"/inputs/name"}}},
+      "unsafeRoot":"standaloneName",
       "unsafe":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{}},
       "error":"edited row identity changed",
       "retry":{"profile":{"rows":[{"id":"B","name":"init"}]},"inputs":{}},
@@ -1797,6 +1823,8 @@
       ]}]},
       "afterRoot":"firstRowName"
     },
+    "recordName":{"root":"firstRowName","afterRoot":"loadingText"},
+    "detachedName":{"root":"mapWithName","afterRoot":"standaloneName"},
     "confirmMapName": {"root":"mapWithName","afterRoot":"firstRowName"},
     "ownMap": {
       "root":"mapWithName",

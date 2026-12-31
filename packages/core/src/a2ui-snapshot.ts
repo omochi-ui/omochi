@@ -1235,14 +1235,11 @@ function validateScopedCalls(
     }
     Object.values(value).forEach(visit);
   }
-  // All fields of a submitted input resolve together. A sibling read can
-  // force a duplicate key in a nested merge even without a top-level call.
+  // Context keys are data, even @call and @path. The values all resolve
+  // for one event, so a read in one field can force a duplicate in another.
   if (
     record(context) &&
-    context.input &&
-    (!record(context.input) ||
-      context.input['@call'] !== 'omochiMergeObjects') &&
-    !canMerge({ objects: [{ input: context.input }] }, false, scope)
+    !canMerge({ objects: [{ values: Object.values(context) }] }, false, scope)
   )
     throw new Error('invalid merge input');
   hintedChecks?.forEach(operand);

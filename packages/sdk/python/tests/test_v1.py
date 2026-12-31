@@ -1022,6 +1022,13 @@ class WireTests(unittest.TestCase):
                     middle = patches(r.render(previous))
                     if "loadingPatches" in c:
                         self.assertEqual(middle, c["loadingPatches"])
+                for step in c.get("steps", ()):
+                    previous = replace(
+                        previous,
+                        root=node(step["root"]),
+                        data=step.get("data", previous.data),
+                    )
+                    self.assertEqual(patches(r.render(previous)), step["patches"])
                 for data in c.get("syncs", ()):
                     r.sync_data("main", data)
                     previous = replace(previous, data=data)

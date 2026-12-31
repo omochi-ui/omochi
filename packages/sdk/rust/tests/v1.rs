@@ -829,6 +829,16 @@ fn draft_delivery() {
                 assert_eq!(json!(middle), *expected);
             }
         }
+        for step in c["steps"].as_array().into_iter().flatten() {
+            previous.root = draft_view(&step["root"]);
+            if let Some(data) = step["data"].as_object() {
+                previous.data = data.clone();
+            }
+            assert_eq!(
+                json!(patches(r.render(previous.clone()).unwrap())),
+                step["patches"]
+            );
+        }
         for sync in c["syncs"].as_array().into_iter().flatten() {
             let data = sync.as_object().unwrap();
             r.sync_data("main", data.clone());

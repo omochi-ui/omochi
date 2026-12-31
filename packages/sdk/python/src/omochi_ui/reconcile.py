@@ -41,6 +41,35 @@ def _source(owner: _Owner) -> _MapBinding:
     return owner.template, owner.base, owner.row.rpartition("/")[0]
 
 
+# Depths survive projection to another sparse row. The first entry describes
+# the binding and each subsequent entry describes one enclosing owner.
+_Depths = tuple[tuple[int, ...], ...]
+
+
+def _sites(binding: str, chain: _Chain) -> tuple[str, ...]:
+    return (binding, *(o.row for o in chain))
+
+
+class _Occurrence(NamedTuple):
+    chain: _Chain
+    maps: _Depths = ()
+
+    def mapped_paths(self, binding: str) -> Iterator[str]:
+        for path, depths in zip(_sites(binding, self.chain), self.maps, strict=True):
+            for key in _prefixes(path):
+                if key.count("/") in depths:
+                    yield key
+
+    def replaced(self, binding: str, changed: set[str]) -> bool:
+        if not changed:
+            return False
+        for i, path in enumerate(_sites(binding, self.chain)):
+            for key in _prefixes(path) & changed:
+                if (i or key != path) and key.count("/") not in self.maps[i]:
+                    return True
+        return False
+
+
 class _Template(NamedTuple):
     target: str
     owners: _Chain
@@ -66,16 +95,16 @@ class _InputHistory:
     # Distinct screens can mount different owners at different endpoints.
     ranges: dict[str, dict[str, set[int]]] = field(default_factory=dict)
     # Absolute bindings can outlive the template rows that supplied them.
-    owners: dict[str, set[_Chain]] = field(default_factory=dict)
+    owners: dict[str, set[_Occurrence]] = field(default_factory=dict)
     # Direct keys, including "id", name independent inputs or template rows.
     collections: set[str] = field(default_factory=set)
-    # Input path -> map paths that could also own this edit as a record.
-    mixed: dict[str, set[str]] = field(default_factory=dict)
     # Map siblings can affect an edited row even with no editors of their own.
     map_bindings: set[tuple[_MapBinding, ...]] = field(default_factory=set)
 
-    def register(self, data: dict[str, Any], binding: str, chain: _Chain) -> None:
-        self.owners.setdefault(binding, set()).add(chain)
+    def register(
+        self, data: dict[str, Any], binding: str, chain: _Chain, maps: _Depths = ()
+    ) -> None:
+        self.owners.setdefault(binding, set()).add(_Occurrence(chain, maps))
         # Relative descendants mount in every enclosing gap, up to
         # the first absolutely bound collection.
         if chain and chain[-1].relative_field:
@@ -97,22 +126,21 @@ class _InputHistory:
                 if not owner.relative:
                     break
 
-    # A map edit survives an ID change. A possible record edit at the same
-    # path forbids the change only while a reader needs that record.
-    def retire_mixed_records(
-        self, before: dict[str, Any], after: dict[str, Any]
-    ) -> set[str]:
-        retired = set()
-        for binding, records in list(self.mixed.items()):
-            for path in records.copy():
-                if not _json_equal(
-                    row_id(_lookup(before, path)), row_id(_lookup(after, path))
-                ):
-                    records.remove(path)
-                    retired.add(binding)
-            if not records:
-                del self.mixed[binding]
-        return retired
+    def index_maps(self) -> None:
+        self.collections = {"/inputs", "/$local"}
+        for binding, occurrences in self.owners.items():
+            for occurrence in occurrences:
+                self.collections.update(occurrence.mapped_paths(binding))
+
+    def changed_maps(self, before: dict[str, Any], after: dict[str, Any]) -> set[str]:
+        # An id key can identify a record for another occurrence.
+        return {
+            path
+            for path in self.collections
+            if not _json_equal(
+                row_id(_lookup(before, path)), row_id(_lookup(after, path))
+            )
+        }
 
     def same_identity(self, path: str, before: Any, after: Any) -> bool:
         mapped = path in self.collections
@@ -168,29 +196,26 @@ class _InputHistory:
         }
         return removed
 
-    def prune_roles(self) -> None:
-        for binding in self.mixed.keys() - self.paths:
-            del self.mixed[binding]
-
-    def prune_owners(self, expired: Callable[[_Chain], bool] | None = None) -> None:
+    def prune_owners(
+        self, expired: Callable[[str, _Occurrence], bool] | None = None
+    ) -> None:
         # Each occurrence has its own chain, including standalone editors.
         for path, chains in list(self.owners.items()):
             if expired is not None:
-                chains.difference_update({c for c in chains if expired(c)})
+                chains.difference_update({c for c in chains if expired(path, c)})
             if not chains:
                 self.paths.discard(path)
             if path not in self.paths:
                 del self.owners[path]
         # Only template occurrences at this endpoint mount the intervening
         # rows. A standalone binding to the same field cannot keep them alive.
-        self.prune_roles()
         for collection, fields in list(self.ranges.items()):
             for suffix, ends in list(fields.items()):
                 for index in ends.copy():
                     row = f"{collection}/{index}"
                     if not any(
                         owner.row == row
-                        for chain in self.owners.get(row + suffix, ())
+                        for chain, _ in self.owners.get(row + suffix, ())
                         for owner in chain
                     ):
                         ends.remove(index)
@@ -547,7 +572,6 @@ def _protect_inputs(
         raise DeclarationError("draft history limit exceeded")
     inputs = _InputHistory(
         ranges=deepcopy(previous.inputs.ranges),
-        mixed=deepcopy(previous.inputs.mixed),
     )
     # Rebuild this index from surviving occurrences and the two screens.
     # An editor can still own a draft after its template is hidden.
@@ -604,20 +628,18 @@ def _protect_inputs(
                 for _, base, _ in chain
             )
         }
-    # Record each screen's target and enclosing rows before merging owners.
-    # An absolute write still belongs to every row that supplied its editor.
-    for owners_by_path, maps, other in (
-        (previous.inputs.owners, previous.inputs.collections, visible),
-        (inputs.owners, visible, previous.inputs.collections),
-    ):
-        candidates = other - maps
-        for binding, chains in owners_by_path.items():
-            records = _prefixes(binding) - {binding}
-            for chain in chains:
-                for owner in chain:
-                    records.update(_prefixes(owner.row))
-            if matches := records & candidates:
-                inputs.mixed.setdefault(binding, set()).update(matches)
+    # Capture only this screen's roles, after visiting all sibling templates.
+    for binding, occurrences in inputs.owners.items():
+        inputs.owners[binding] = {
+            _Occurrence(
+                chain,
+                tuple(
+                    tuple(sorted(p.count("/") for p in _prefixes(path) & visible))
+                    for path in _sites(binding, chain)
+                ),
+            )
+            for chain, _ in occurrences
+        }
     for binding, chains in previous.inputs.owners.items():
         inputs.owners.setdefault(binding, set()).update(chains)
     inputs.paths = previous.inputs.paths | paths
@@ -638,20 +660,7 @@ def _protect_inputs(
         lambda _id, _base, path, _owners: protection.collections.add(path),
     )
 
-    # Absolute bindings can have different maps at their target and at their owners.
-    # A standalone edit can outlive its registration, even on the first update.
-    prior = visible | previous.inputs.collections
-
-    def retain_maps(path: str) -> None:
-        inputs.collections.update(_prefixes(path) & prior)
-
-    for path in inputs.paths:
-        retain_maps(path)
-    for chains in inputs.owners.values():
-        for chain in chains:
-            for owner in chain:
-                retain_maps(owner.row)
-                inputs.collections.add(owner.row.rpartition("/")[0])
+    inputs.index_maps()
     protection.collections.update(inputs.collections)
     protection.retiring = retiring - protection.collections
     reads = active | submitted
@@ -720,7 +729,7 @@ def _protect_inputs(
             "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
         )
 
-    replaced = inputs.retire_mixed_records(previous.data, data)
+    changed = inputs.changed_maps(previous.data, data)
 
     def rebound(owner: _Owner) -> bool:
         return rebinds(_source(owner))
@@ -730,14 +739,14 @@ def _protect_inputs(
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
     ) -> bool:
-        if (
-            not hidden
-            and path in replaced
-            and (source is not None or path in protected)
-        ):
-            raise DeclarationError("edited row identity changed")
         retained = False
-        for chain in inputs.owners.get(path, ()):
+        for occurrence in inputs.owners.get(path, ()):
+            if occurrence.replaced(path, changed):
+                if hidden:
+                    continue
+                if source is not None or path in protected:
+                    raise DeclarationError("edited row identity changed")
+            chain = occurrence.chain
             outer = chain
             if source is not None:
                 endpoint = next(
@@ -793,7 +802,7 @@ def _protect_inputs(
                 index in inputs.ranges[collection].get(path[len(row) :], ())
                 and all(
                     any(o.row == row for o in chain)
-                    for chain in inputs.owners.get(path, ())
+                    for chain, _ in inputs.owners.get(path, ())
                 )
             ):
                 return True
@@ -855,7 +864,11 @@ def _protect_inputs(
                     parents.update(_ancestors(collection))
 
     inputs.prune_owners(
-        lambda chain: any(map(rebound, chain)) or not same_owners(chain, None)
+        lambda path, site: (
+            site.replaced(path, changed)
+            or any(map(rebound, site.chain))
+            or not same_owners(site.chain, None)
+        )
     )
     # Unconfirmed sparse positions are covered by the range calculation.
     # On a confirmed row, hiding the field does not release its ancestors.
@@ -877,7 +890,9 @@ def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
                     del paths[path]
                 else:
                     paths.remove(path)
-    inputs.prune_owners(lambda chain: any(_submits_path(writes, o.row) for o in chain))
+    inputs.prune_owners(
+        lambda _, site: any(_submits_path(writes, o.row) for o in site.chain)
+    )
 
 
 def _finish_inputs(
@@ -901,12 +916,12 @@ def _finish_inputs(
         inputs.rows,
         inputs.ranges,
         inputs.collections,
-        *inputs.mixed.values(),
     ):
         count += len(paths)
         size += sum(len(path.encode()) for path in paths)
     for chains in inputs.owners.values():
-        for chain in chains:
+        for chain, maps in chains:
+            count += sum(map(len, maps))
             for owner in chain:
                 count += 3
                 size += sum(
@@ -1174,7 +1189,7 @@ class Reconciler:
                 # may still be needed by a later confirmation screen.
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
-                history.retire_mixed_records(surface.data, data)
+                changed = history.changed_maps(surface.data, data)
 
                 def unchanged(path: str, maps: tuple[int, ...] = ()) -> bool:
                     return history.same_record(
@@ -1182,14 +1197,17 @@ class Reconciler:
                     ) and _json_equal(_lookup(surface.data, path), _lookup(data, path))
 
                 history.rows = {p for p in history.rows if unchanged(p)}
-                map_depths, same_owners = _owner_matcher(history, surface.data, data)
+                _, same_owners = _owner_matcher(history, surface.data, data)
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
                 selected: dict[
-                    tuple[str, _Chain, bool, tuple[int, ...]], tuple[int, _Chain]
+                    tuple[str, _Chain, bool, _Depths], tuple[int, _Chain]
                 ] = {}
                 for path, chains in history.owners.items():
-                    for chain in chains:
+                    for occurrence in chains:
+                        if occurrence.replaced(path, changed):
+                            continue
+                        chain, maps = occurrence
                         binding = (
                             path[len(chain[-1].row) :]
                             if chain and chain[-1].relative_field
@@ -1203,7 +1221,7 @@ class Reconciler:
                         ):
                             parent, _, end, _ = positions
                             pattern = (*chain[:-1], chain[-1]._replace(row=parent))
-                        key = binding, pattern, end >= 0, map_depths(path)
+                        key = binding, pattern, end >= 0, maps
                         if key not in selected or selected[key][0] < end:
                             selected[key] = end, chain
 
@@ -1214,12 +1232,6 @@ class Reconciler:
                 }
                 history.owners.clear()
                 history.ranges.clear()
-                collections: set[str] = set()
-
-                def project_maps(target: str, depths: tuple[int, ...]) -> None:
-                    collections.update(
-                        p for p in _prefixes(target) if p.count("/") in depths
-                    )
 
                 for (binding, _, _, maps), (_, chain) in selected.items():
                     if history.overflow:
@@ -1232,15 +1244,10 @@ class Reconciler:
                             if current and current[-1].relative_field
                             else binding
                         )
-                        if unchanged(target, maps):
+                        if unchanged(target, maps[0]):
                             history.paths.add(target)
-                            history.register(data, target, current)
-                            project_maps(target, maps)
-                            for source, owner in zip(chain, current, strict=True):
-                                if source.row != owner.row:
-                                    project_maps(owner.row, map_depths(source.row))
-                history.collections.update(collections)
-                history.prune_roles()
+                            history.register(data, target, current, maps)
+                history.index_maps()
                 # sync_data is infallible. Never publish a partial projection.
                 if history.overflow:
                     surface.inputs = _InputHistory(overflow=True)

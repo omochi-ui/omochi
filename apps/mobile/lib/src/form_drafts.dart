@@ -23,7 +23,11 @@ typedef FormUpdate = ({
   void Function() commit,
 });
 typedef DraftRow = ({bool snapshot, String identity});
-typedef DraftBinding = ({Map<String, DraftRow>? rows, bool present});
+typedef DraftBinding = ({
+  Map<String, DraftRow>? rows,
+  bool present,
+  Set<String> maps,
+});
 
 class _LiveForm {
   _LiveForm(this.form, this.state);
@@ -39,7 +43,6 @@ final _bindings = Expando<_Bindings>();
 // Freeze the binding's map roles at the start of the interaction.
 void Function() watchDraftBinding(
   core.DataModel model,
-  List<DraftOwner> owners,
   String path,
   DraftBinding initial,
   void Function(bool) check,
@@ -47,9 +50,7 @@ void Function() watchDraftBinding(
   final watched = {canonicalPointer(path), ...?initial.rows?.keys};
   return watchDraftVersion(
     model,
-    owners,
-    path,
-    _bindings[model]?.collections ?? const {},
+    initial.maps,
     (invalidated) => check(
       invalidated.isNotEmpty &&
           watched.any((key) => invalidatesDraft(invalidated, key)),
@@ -312,7 +313,11 @@ DraftBinding draftBinding(
   Map<String, DraftRow>? snapshots,
   Set<String>? collections,
 }) {
-  collections ??= _bindings[model]?.collections ?? const {};
+  collections ??= draftMaps(
+    path,
+    owners,
+    _bindings[model]?.collections ?? const {},
+  );
   final rows = <String, DraftRow>{};
   final present = model.hasPath(path);
   // A missing optional field is stable only inside an existing object.
@@ -321,7 +326,7 @@ DraftBinding draftBinding(
       snapshots != null &&
       (path.isEmpty ||
           model.get(path.substring(0, path.lastIndexOf('/'))) is! Map)) {
-    return (rows: null, present: false);
+    return (rows: null, present: false, maps: collections);
   }
   var size = 0;
   final id = recordId(model.get('/id'));
@@ -346,7 +351,7 @@ DraftBinding draftBinding(
           : null;
       final template = owned.contains(prefix);
       if (template && !model.hasPath(prefix)) {
-        return (rows: null, present: present);
+        return (rows: null, present: present, maps: collections);
       }
       if (!collection && !template && key == null) {
         continue;
@@ -370,7 +375,11 @@ DraftBinding draftBinding(
       rows[prefix] = captured;
     }
   }
-  return (rows: size > 32768 ? null : rows, present: present);
+  return (
+    rows: size > 32768 ? null : rows,
+    present: present,
+    maps: collections,
+  );
 }
 
 /// Belongs to one Hub session. Keys include the authenticated Gateway ID,
@@ -590,7 +599,10 @@ class FormDrafts {
 
   FormUpdate planUpdate(String id, core.DataModel model, Json body) {
     final active = _active[id];
-    if (active == null && !hasDraftWatchers(model)) {
+    // A hidden template still belongs to its parent row before any edit.
+    if (active == null &&
+        !hasDraftWatchers(model) &&
+        (_bindings[model]?.templates.isEmpty ?? true)) {
       return (
         data: patchedModel(model.get('/'), body),
         invalidated: const DraftInvalidation(),

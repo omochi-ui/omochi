@@ -21,6 +21,33 @@ struct Owner {
 const HISTORY_LIMIT: usize = 100_000;
 
 type Chain = Vec<Owner>;
+// Depths survive projection to another sparse row. The first entry describes
+// the binding and each subsequent entry describes one enclosing owner.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+struct Occurrence {
+    chain: Chain,
+    maps: Vec<Vec<usize>>,
+}
+
+impl Occurrence {
+    fn sites<'a>(&'a self, binding: &'a str) -> impl Iterator<Item = &'a str> {
+        std::iter::once(binding).chain(self.chain.iter().map(|owner| owner.row.as_str()))
+    }
+
+    fn replaced(&self, binding: &str, changed: &BTreeSet<String>) -> bool {
+        !changed.is_empty()
+            && self
+                .sites(binding)
+                .zip(&self.maps)
+                .enumerate()
+                .any(|(i, (path, maps))| {
+                    prefixes(path).enumerate().any(|(depth, key)| {
+                        (i > 0 || key != path) && changed.contains(key) && !maps.contains(&depth)
+                    })
+                })
+    }
+}
+
 type MapBinding = (String, String, String);
 impl Owner {
     fn collection(&self) -> &str {
@@ -39,11 +66,9 @@ struct InputHistory {
     // A sparse write to n mounts [length, n) with the same relative fields.
     ranges: SparseRanges,
     // Absolute bindings can outlive the template rows that supplied them.
-    owners: BTreeMap<String, BTreeSet<Chain>>,
+    owners: BTreeMap<String, BTreeSet<Occurrence>>,
     // Direct keys, including "id", name independent inputs or template rows.
     collections: BTreeSet<String>,
-    // Input path -> map paths that could also own this edit as a record.
-    mixed: BTreeMap<String, BTreeSet<String>>,
     // Map siblings can affect an edited row even without editors of their own.
     map_bindings: BTreeSet<Vec<MapBinding>>,
 }
@@ -68,44 +93,57 @@ impl InputHistory {
         removed
     }
 
-    // A map edit survives an ID change. A possible record edit at the same
-    // path forbids the change only while a reader needs that record.
-    fn retire_mixed_records(&mut self, before: &Value, after: &Value) -> BTreeSet<String> {
-        let mut retired = BTreeSet::new();
-        self.mixed.retain(|binding, records| {
-            let count = records.len();
-            records.retain(|path| {
-                optional_equal(
+    fn index_maps(&mut self) {
+        self.collections = BTreeSet::from(["/inputs".into(), "/$local".into()]);
+        for (binding, occurrences) in &self.owners {
+            for site in occurrences {
+                for (path, depths) in site.sites(binding).zip(&site.maps) {
+                    self.collections.extend(
+                        prefixes(path)
+                            .enumerate()
+                            .filter(|(depth, _)| depths.contains(depth))
+                            .map(|(_, key)| key.to_owned()),
+                    );
+                }
+            }
+        }
+    }
+
+    // An id key can identify a record for another occurrence.
+    fn changed_maps(&self, before: &Value, after: &Value) -> BTreeSet<String> {
+        self.collections
+            .iter()
+            .filter(|path| {
+                !optional_equal(
                     before.pointer(path).and_then(row_id),
                     after.pointer(path).and_then(row_id),
                 )
-            });
-            if count != records.len() {
-                retired.insert(binding.clone());
-            }
-            !records.is_empty()
-        });
-        retired
+            })
+            .cloned()
+            .collect()
     }
 
     fn retire_writes(&mut self, writes: &BTreeSet<String>) {
         self.paths.retain(|p| !submits_path(writes, p));
         self.rows.retain(|p| !submits_path(writes, p));
         self.ranges.retain(|p, _| !submits_path(writes, p));
-        self.prune_owners(|chain, _| chain.iter().any(|owner| submits_path(writes, &owner.row)));
+        self.prune_owners(|_, site, _| {
+            site.chain
+                .iter()
+                .any(|owner| submits_path(writes, &owner.row))
+        });
     }
 
     // A path can still be written by another row or a standalone editor.
-    fn prune_owners(&mut self, expired: impl Fn(&[Owner], &BTreeSet<String>) -> bool) {
+    fn prune_owners(&mut self, expired: impl Fn(&str, &Occurrence, &BTreeSet<String>) -> bool) {
         self.owners.retain(|path, chains| {
-            chains.retain(|chain| !expired(chain, &self.collections));
+            chains.retain(|site| !expired(path, site, &self.collections));
             if chains.is_empty() {
                 self.paths.remove(path);
             }
             self.paths.contains(path)
         });
         // A standalone binding to the same endpoint cannot mount the gap rows.
-        self.mixed.retain(|field, _| self.paths.contains(field));
         self.ranges.retain(|collection, fields| {
             fields.retain(|suffix, ends| {
                 ends.retain(|index| {
@@ -114,7 +152,7 @@ impl InputHistory {
                         .get(&format!("{row}{suffix}"))
                         .into_iter()
                         .flatten()
-                        .flatten()
+                        .flat_map(|site| &site.chain)
                         .any(|owner| owner.row == row)
                 });
                 !ends.is_empty()
@@ -361,7 +399,7 @@ impl Reconciler {
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
                 inputs.retain_templates(&surface.data, &data);
-                inputs.retire_mixed_records(&surface.data, &data);
+                let changed = inputs.changed_maps(&surface.data, &data);
                 let collections = &inputs.collections;
                 let same = |path: &str, maps: &[usize]| {
                     same_record_with_maps(collections, path, &surface.data, &data, maps)
@@ -377,7 +415,11 @@ impl Reconciler {
                 // Project each shared binding only once, at its furthest endpoint.
                 let mut selected = BTreeMap::new();
                 for (path, chains) in owners {
-                    for chain in chains {
+                    for site in chains {
+                        if site.replaced(&path, &changed) {
+                            continue;
+                        }
+                        let Occurrence { chain, maps } = site;
                         let mut pattern = chain.clone();
                         let binding = match chain.last() {
                             Some(owner) if owner.relative_field => {
@@ -393,12 +435,7 @@ impl Reconciler {
                             last.row = parent.to_owned();
                             end = Some(index);
                         }
-                        let key = (
-                            binding,
-                            pattern,
-                            end.is_some(),
-                            map_depths(collections, &path),
-                        );
+                        let key = (binding, pattern, end.is_some(), maps);
                         if selected.get(&key).is_none_or(|(prior, _)| *prior < end) {
                             selected.insert(key, (end, chain));
                         }
@@ -408,14 +445,6 @@ impl Reconciler {
                 // Rebuild relative ranges at every surviving parent. Keep the
                 // original collection layout immutable until projection finishes.
                 inputs.ranges.clear();
-                let mut projected_maps = BTreeSet::new();
-                let mut project_maps = |path: &str, depths: &[usize]| {
-                    for (depth, prefix) in prefixes(path).enumerate() {
-                        if depths.contains(&depth) {
-                            projected_maps.insert(prefix.to_owned());
-                        }
-                    }
-                };
                 for ((binding, _, _, maps), (_, chain)) in selected {
                     same_owners(collections, &chain, Some(&mut projection));
                     if projection.count > HISTORY_LIMIT {
@@ -430,19 +459,16 @@ impl Reconciler {
                             }
                             _ => binding.clone(),
                         };
-                        if same(&target, &maps) {
-                            project_maps(&target, &maps);
-                            for (source, owner) in chain.iter().zip(&current) {
-                                if source.row != owner.row {
-                                    project_maps(&owner.row, &map_depths(collections, &source.row));
-                                }
-                            }
+                        if same(&target, &maps[0]) {
                             register_binding(
                                 &mut inputs.owners,
                                 &mut inputs.ranges,
                                 &data,
                                 &target,
-                                current,
+                                Occurrence {
+                                    chain: current,
+                                    maps: maps.clone(),
+                                },
                             );
                             inputs.paths.insert(target);
                         }
@@ -454,8 +480,7 @@ impl Reconciler {
                         ..Default::default()
                     };
                 } else {
-                    inputs.collections.extend(projected_maps);
-                    inputs.mixed.retain(|field, _| inputs.paths.contains(field));
+                    inputs.index_maps();
                 }
             }
             surface.data = data;
@@ -489,7 +514,7 @@ struct Bindings {
     paths: BTreeSet<String>,
     submitted: BTreeSet<String>,
     created: BTreeSet<String>,
-    owners: BTreeMap<String, BTreeSet<Chain>>,
+    owners: BTreeMap<String, BTreeSet<Occurrence>>,
 }
 
 fn indexed_below(path: &str, parent: &str) -> bool {
@@ -501,7 +526,7 @@ fn indexed_below(path: &str, parent: &str) -> bool {
     )
 }
 
-type Occurrence<'a> = (&'a str, String, Chain);
+type TemplateRow<'a> = (&'a str, String, Chain);
 
 struct Template<'a> {
     template: &'a str,
@@ -512,7 +537,7 @@ struct Template<'a> {
 }
 
 impl<'a> Template<'a> {
-    fn occurrence(&self, row: String) -> Occurrence<'a> {
+    fn occurrence(&self, row: String) -> TemplateRow<'a> {
         let mut nested = self.owners.clone();
         nested.push(Owner {
             template: self.template.to_owned(),
@@ -523,7 +548,7 @@ impl<'a> Template<'a> {
         });
         (self.target, row, nested)
     }
-    fn visit_row(&self, bindings: &mut Bindings, pending: &mut Vec<Occurrence<'a>>, row: &str) {
+    fn visit_row(&self, bindings: &mut Bindings, pending: &mut Vec<TemplateRow<'a>>, row: &str) {
         bindings.paths.insert(row.to_owned());
         bindings.created.insert(row.to_owned());
         pending.push(self.occurrence(row.to_owned()));
@@ -790,35 +815,16 @@ fn protect_inputs(
     }
     inputs.paths.extend(old.paths.iter().cloned());
     inputs.rows.extend(old.created);
-    // Record each screen's target and enclosing rows before merging owners.
-    // An absolute write still belongs to every row that supplied its editor.
-    for (owners, maps, other) in [
-        (
-            &previous.inputs.owners,
-            &previous.inputs.collections,
-            &visible,
-        ),
-        (&old.owners, &visible, &previous.inputs.collections),
-    ] {
-        for (binding, chains) in owners {
-            let targets = prefixes(binding).filter(|key| *key != binding);
-            let rows = chains
-                .iter()
-                .flatten()
-                .flat_map(|owner| prefixes(&owner.row));
-            for key in targets.chain(rows) {
-                if !maps.contains(key) && other.contains(key) {
-                    inputs
-                        .mixed
-                        .entry(binding.clone())
-                        .or_default()
-                        .insert(key.to_owned());
-                }
-            }
-        }
-    }
+    // Capture only this screen's roles, after visiting all sibling templates.
     for (path, owners) in old.owners {
-        inputs.owners.entry(path).or_default().extend(owners);
+        let occurrences = inputs.owners.entry(path.clone()).or_default();
+        for mut site in owners {
+            site.maps = site
+                .sites(&path)
+                .map(|target| map_depths(&visible, target))
+                .collect();
+            occurrences.insert(site);
+        }
     }
     if !resets.is_empty() {
         inputs.retire_writes(resets);
@@ -840,23 +846,7 @@ fn protect_inputs(
             protection.collections.insert(path.to_owned());
         },
     )?;
-    // Absolute bindings can have different maps at their target and at their owners.
-    // A standalone edit can outlive its registration, even on the first update.
-    let owners = inputs.owners.values().flatten().flatten();
-    for path in inputs
-        .paths
-        .iter()
-        .chain(owners.clone().map(|owner| &owner.row))
-    {
-        inputs.collections.extend(
-            prefixes(path)
-                .filter(|key| visible.contains(*key) || previous.inputs.collections.contains(*key))
-                .map(str::to_owned),
-        );
-    }
-    inputs
-        .collections
-        .extend(owners.map(|owner| owner.collection().to_owned()));
+    inputs.index_maps();
     protection
         .collections
         .extend(inputs.collections.iter().cloned());
@@ -964,7 +954,7 @@ fn protect_inputs(
             ));
         }
     }
-    let replaced = inputs.retire_mixed_records(before, after);
+    let changed = inputs.changed_maps(before, after);
     let rebound = |owner: &Owner| rebinds(&owner.template, &owner.base, owner.collection(), false);
     let same_owners = owner_matcher(before, after);
 
@@ -979,11 +969,17 @@ fn protect_inputs(
                           exposure: Exposure|
      -> Result<bool> {
         let hidden = matches!(exposure, Exposure::Hidden);
-        if !hidden && replaced.contains(path) && (source.is_some() || candidates.contains(path)) {
-            return Err(Error::Declaration("edited row identity changed".into()));
-        }
         let mut retained = false;
-        for chain in inputs.owners.get(path).into_iter().flatten() {
+        for site in inputs.owners.get(path).into_iter().flatten() {
+            if site.replaced(path, &changed) {
+                if hidden {
+                    continue;
+                }
+                if source.is_some() || candidates.contains(path) {
+                    return Err(Error::Declaration("edited row identity changed".into()));
+                }
+            }
+            let chain = &site.chain;
             // The addressed gap replaces the endpoint row. Keep outer owners.
             let owners = if let Some(row) = source {
                 let Some(endpoint) = chain.iter().position(|owner| owner.row == row) else {
@@ -1077,7 +1073,7 @@ fn protect_inputs(
                     .is_some_and(|ends| ends.contains(&index))
                     && chains
                         .iter()
-                        .all(|chain| chain.iter().any(|owner| owner.row == row))
+                        .all(|site| site.chain.iter().any(|owner| owner.row == row))
             })
     };
     // A local edit can fill a sparse slot. Reading a sibling never
@@ -1172,8 +1168,10 @@ fn protect_inputs(
             }
         }
     }
-    inputs.prune_owners(|chain, collections| {
-        chain.iter().any(rebound) || !same_owners(collections, chain, None)
+    inputs.prune_owners(|path, site, collections| {
+        site.replaced(path, &changed)
+            || site.chain.iter().any(rebound)
+            || !same_owners(collections, &site.chain, None)
     });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
@@ -1212,13 +1210,19 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         }
     }
     inputs.retire_writes(&writes);
+    let map_count: usize = inputs
+        .owners
+        .values()
+        .flatten()
+        .flat_map(|site| &site.maps)
+        .map(Vec::len)
+        .sum();
     let mut size = 0;
     for (i, key) in inputs
         .paths
         .iter()
         .chain(&inputs.rows)
         .chain(&inputs.collections)
-        .chain(inputs.mixed.values().flatten())
         .chain(
             inputs
                 .map_bindings
@@ -1232,7 +1236,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
                 .owners
                 .values()
                 .flatten()
-                .flatten()
+                .flat_map(|site| &site.chain)
                 .flat_map(|owner| [&owner.row, &owner.template, &owner.base]),
         )
         .chain(
@@ -1245,7 +1249,7 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
         .enumerate()
     {
         size += key.len();
-        if i >= HISTORY_LIMIT || size > 4 * 1024 * 1024 {
+        if i + map_count >= HISTORY_LIMIT || size > 4 * 1024 * 1024 {
             return Err(Error::Declaration("draft history limit exceeded".into()));
         }
     }
@@ -1253,12 +1257,13 @@ fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) 
 }
 
 fn register_binding(
-    owners: &mut BTreeMap<String, BTreeSet<Chain>>,
+    owners: &mut BTreeMap<String, BTreeSet<Occurrence>>,
     ranges: &mut SparseRanges,
     data: &Value,
     binding: &str,
-    chain: Chain,
+    site: Occurrence,
 ) {
+    let chain = &site.chain;
     if chain.last().is_some_and(|o| o.relative_field) {
         // Relative descendants mount in every enclosing gap, up to
         // the first absolutely bound collection.
@@ -1284,7 +1289,7 @@ fn register_binding(
         }
     }
 
-    owners.entry(binding.to_owned()).or_default().insert(chain);
+    owners.entry(binding.to_owned()).or_default().insert(site);
 }
 
 fn local_value<'a>(
@@ -1351,7 +1356,16 @@ fn input_paths(
             if let Some(last) = chain.last_mut() {
                 last.relative_field = !path.starts_with('/');
             }
-            register_binding(&mut bindings.owners, ranges, data, &binding, chain);
+            register_binding(
+                &mut bindings.owners,
+                ranges,
+                data,
+                &binding,
+                Occurrence {
+                    chain,
+                    maps: Vec::new(),
+                },
+            );
             let mut mark_row = |collection: &str, row: &str| {
                 bindings.created.insert(row.to_owned());
                 if new_rows

@@ -18,7 +18,9 @@ for (const key of ['dynamicFirst', 'callFirst'] as const) {
   // @ts-expect-error Both intersection orders must keep the call restriction.
   partial[key] = { ...named, call: 'other' };
 }
-const mixed = { path: '/x', ...named } as const;
+const mixed = { path: '/name', ...named } as const;
+// @ts-expect-error A permitted path cannot also contain a call.
+partial.dynamic = mixed;
 // @ts-expect-error A narrowed call must still encode as a call.
 partial.dynamicFirst = mixed;
 // @ts-expect-error The order of the references cannot change exclusivity.
