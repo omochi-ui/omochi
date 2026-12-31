@@ -3422,38 +3422,45 @@ void _ownershipTests() {
     });
   }
 
-  testWidgets(
-    'a standalone edit needs an unchanged confirmed map row on reconnect',
-    (tester) async {
-      control('', {
-        'value': {'@path': '/orders/a/note'},
-      });
-      data['orders'] = {
-        'a': {'id': 7, 'name': 'A', 'note': ''},
-      };
-      component('root')['children'] = ['inner', 'field', 'save'];
-      component('inner')['children'] = {
-        'path': '/orders',
-        'componentId': 'label',
-      };
-      await mount(tester);
-      await edit(tester);
-      await tester.pumpWidget(const SizedBox());
-      client.onRetract(channelOf(counterId));
-      client.scope = TestScope('second');
-      data['orders']['a']['name'] = 'B';
-      client.onMessage(_create(components, data: data));
-      expect(hub.canRestore(counterId), isFalse);
-      expect(hub.skippedDrafts(counterId), ['/orders/a/note']);
-      update('/orders/a/name', 'A');
-      expect(hub.canRestore(counterId), isTrue);
-      hub.reviewInput(counterId, restore: true);
-      expect(
-        hub.contextForSurface(counterId).dataModel.get('/orders/a/note'),
-        'for A',
-      );
-    },
-  );
+  for (final hide in [false, true]) {
+    testWidgets(
+      'a standalone edit needs an unchanged confirmed map row on reconnect (hidden: $hide)',
+      (tester) async {
+        control('', {
+          'value': {'@path': '/orders/a/note'},
+        });
+        data['orders'] = {
+          'a': {'id': 7, 'name': 'A', 'note': ''},
+        };
+        component('root')['children'] = ['inner', 'field', 'save'];
+        component('inner')['children'] = {
+          'path': '/orders',
+          'componentId': 'label',
+        };
+        await mount(tester);
+        if (hide) {
+          component('root')['children'] = ['field', 'save'];
+          replace(component('root'));
+          await tester.pumpAndSettle();
+        }
+        await edit(tester);
+        await tester.pumpWidget(const SizedBox());
+        client.onRetract(channelOf(counterId));
+        client.scope = TestScope('second');
+        data['orders']['a']['name'] = 'B';
+        client.onMessage(_create(components, data: data));
+        expect(hub.canRestore(counterId), isFalse);
+        expect(hub.skippedDrafts(counterId), ['/orders/a/note']);
+        update('/orders/a/name', 'A');
+        expect(hub.canRestore(counterId), isTrue);
+        hub.reviewInput(counterId, restore: true);
+        expect(
+          hub.contextForSurface(counterId).dataModel.get('/orders/a/note'),
+          'for A',
+        );
+      },
+    );
+  }
 
   for (final example in (fixture['cases'] as List).cast<Json>()) {
     testWidgets('nested ${example['name']}', (tester) async {

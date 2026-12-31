@@ -214,6 +214,23 @@ bool sameDraftRows(Map<String, DraftRow>? a, Map<String, DraftRow>? b) {
   });
 }
 
+// Use the edit's original collection layout on both sides of a reconnect.
+// Hidden templates may no longer be registered on the new surface.
+class _ReconnectRows {
+  _ReconnectRows(this.model);
+  final core.DataModel model;
+  final _snapshots = <String, DraftRow>{};
+
+  DraftBinding capture(String path, DraftChange change) => draftBinding(
+    model,
+    change.source.base,
+    path,
+    owners: change.owners,
+    collections: change.maps,
+    snapshots: _snapshots,
+  );
+}
+
 // During live updates the server invalidates replaced or ambiguous
 // records. A reconnect also needs their complete contents.
 DraftBinding draftBinding(
@@ -546,18 +563,11 @@ class FormDrafts {
     if (!allowRestore || draft == null || pending(id)) return;
     final state = draft.state;
     final edits = <String, _Edit>{};
-    final snapshots = <String, DraftRow>{};
+    final rows = _ReconnectRows(state.confirmed);
     for (final entry in state.changes.entries.take(32)) {
       final path = entry.key;
       final source = entry.value.source;
-      final binding = draftBinding(
-        state.confirmed,
-        source.base,
-        path,
-        owners: entry.value.owners,
-        collections: entry.value.maps,
-        snapshots: snapshots,
-      );
+      final binding = rows.capture(path, entry.value);
       final original = state.confirmed.get(path);
       final value = entry.value.value;
       if (source.options != null && value is List) {
@@ -605,20 +615,14 @@ class FormDrafts {
     }
     final result = <String, DraftChange>{};
     var bindings = _Bindings();
-    final snapshots = <String, DraftRow>{};
+    final rows = _ReconnectRows(surface.dataModel);
     for (final entry in draft.edits.entries) {
       final edit = entry.value;
       final change = edit.change;
       if (change == null) continue;
       final component = surface.componentsModel.get(change.source.component);
       final binding = component?.properties['value'];
-      final current = draftBinding(
-        surface.dataModel,
-        change.source.base,
-        entry.key,
-        owners: change.owners,
-        snapshots: snapshots,
-      );
+      final current = rows.capture(entry.key, change);
       if (component == null ||
           _target(binding, change.source.base) != entry.key ||
           current.present != edit.binding.present ||
