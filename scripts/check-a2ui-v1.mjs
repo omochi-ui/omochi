@@ -10,12 +10,19 @@ const checkout = process.argv[2];
 assert(checkout, 'pass the pinned upstream checkout as an argument');
 const ajv = new Ajv({ strict: false, allErrors: true });
 addFormats(ajv);
-const upstreamDateTime = addFormats.get('date-time');
-ajv.addFormat('date-time', {
-  ...upstreamDateTime,
-  validate: (value) =>
-    /(?:z|[+-]\d{2}:\d{2})$/i.test(value) && upstreamDateTime.validate(value),
-});
+// The renderer accepts clock hours 00–23 and offsets with minutes.
+for (const [format, clock] of [
+  ['time', (value) => value],
+  ['date-time', (value) => value.split(/[Tt ]/)[1] ?? ''],
+]) {
+  const upstream = addFormats.get(format);
+  ajv.addFormat(format, {
+    ...upstream,
+    validate: (value) =>
+      /^(?:[01]\d|2[0-3]):.*(?:z|[+-]\d{2}:\d{2})$/i.test(clock(value)) &&
+      upstream.validate(value),
+  });
+}
 const schemas = new Map();
 for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
   .trim()
@@ -142,9 +149,18 @@ const input = {
   max: '2026-12-31T23:59:59Z',
 };
 assert(dateInput(input), ajv.errorsText(dateInput.errors));
-assert(!dateInput({ ...input, min: 'yesterday' }));
-assert(!dateInput({ ...input, min: '2026-01-01T13:00:00+09' }));
-assert(dateInput({ ...input, min: '2026-01-01T13:00:00+09:00' }));
+for (const [min, valid] of [
+  ['yesterday', false],
+  ['13:00:00+09', false],
+  ['13:00:00+0900', false],
+  ['13:00:00+09:00', true],
+  ['24:59:00+01:00', false],
+  ['2026-01-01T13:00:00+09', false],
+  ['2026-01-01T13:00:00+09:00', true],
+  ['2026-01-01T24:59:00+01:00', false],
+  ['2026-01-01T23:59:00+01:00', true],
+])
+  assert.equal(dateInput({ ...input, min }), valid, min);
 const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);
