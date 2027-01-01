@@ -1037,8 +1037,48 @@ class WireTests(unittest.TestCase):
         }
         self.assertEqual(patches, {"/rows/0/n": 2, "/" + "x" * 1024: 1})
 
+    def test_draft_delivery_rechecks_only_possible_row_collisions(self) -> None:
+        from unittest.mock import patch
+        from omochi_ui.reconcile import _InputHistory
+
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [
+            {"n": 0, "items": [{"name": str(i)}], **({"id": i} if i >= 2 else {})}
+            for i in range(400)
+        ]
+        declaration = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(declaration)
+        for row in rows[1:-1]:
+            row["n"] = 1
+        checkpoints = []
+        retain_templates = _InputHistory.retain_templates
+
+        def track(history, before, after, *, before_patch=False):
+            if before_patch:
+                checkpoints.append(True)
+            return retain_templates(history, before, after, before_patch=before_patch)
+
+        with patch.object(_InputHistory, "retain_templates", track):
+            messages = reconciler.render(declaration)
+        self.assertEqual(len(messages), 398)
+        self.assertEqual(len(checkpoints), 1)
+
     def test_draft_delivery(self) -> None:
         cases = fixture("draft-delivery")
+        for case in cases["rowIds"]:
+            d = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                Node("root", "Text", {"text": "Hello"}),
+                {"rows": [{"id": case["value"]}]},
+            )
+            r = Reconciler(version="1.0")
+            if case["valid"]:
+                r.render(d)
+            else:
+                with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+                    r.render(d)
         sources = {c.get("name"): c for c in fixture("data-model")}
 
         def reject(r: Reconciler, declaration: Declaration, reason: str) -> None:

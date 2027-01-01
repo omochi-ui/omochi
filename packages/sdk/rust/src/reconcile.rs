@@ -289,6 +289,18 @@ impl Reconciler {
         sites: &crate::CatalogSites,
     ) -> Result<Vec<Value>> {
         crate::ir::validate_declaration_surface_id(&declaration.surface_id)?;
+        if self.version == WireVersion::V1
+            && has_unsafe_row_id(
+                declaration
+                    .data
+                    .values()
+                    .chain(declaration.locals.values().map(|local| &local.initial)),
+            )
+        {
+            return Err(Error::Declaration(
+                "use a string for an integer row ID outside the safe range".into(),
+            ));
+        }
         let surface_id = declaration.surface_id.clone();
         let wire = SurfaceWire(&surface_id, self.version);
         let mut scopes = if self.version == WireVersion::V1 {
@@ -415,16 +427,20 @@ impl Reconciler {
                 messages.push(wire.data(&change.path, change.value.clone())?);
             }
             if self.version == WireVersion::V1 {
-                if !protection.inputs.map_bindings.is_empty()
-                    && needs_owner_replay(&protection.registered, &changes, before, &after)
-                {
+                let checkpoints = if protection.inputs.map_bindings.is_empty() {
+                    Vec::new()
+                } else {
+                    owner_replay_indices(&protection.registered, &changes, before, &after)
+                };
+                if let Some(&last) = checkpoints.last() {
+                    let mut selected = checkpoints.into_iter().peekable();
                     // Collisions use the map roles active before each wire patch.
                     let mut replay = InputHistory {
                         map_bindings: std::mem::take(&mut protection.registered),
                         ..Default::default()
                     };
                     let mut applied = std::borrow::Cow::Borrowed(before);
-                    for change in &changes {
+                    for (index, change) in changes[..=last].iter().enumerate() {
                         if replay.map_bindings.is_empty() {
                             break;
                         }
@@ -435,7 +451,9 @@ impl Reconciler {
                             true,
                         )?
                         .expect("a model root cannot be deleted");
-                        replay.retain_templates(&applied, &candidate, true);
+                        if selected.next_if_eq(&index).is_some() {
+                            replay.retain_templates(&applied, &candidate, true);
+                        }
                         applied = std::borrow::Cow::Owned(candidate);
                     }
                     protection
@@ -505,6 +523,9 @@ impl Reconciler {
     }
 
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
+        if self.version == WireVersion::V1 && has_unsafe_row_id(data.values()) {
+            return;
+        }
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
             let data = Value::Object(data);
             if !json_equal(&surface.data, &data) {
@@ -1351,14 +1372,14 @@ fn protect_inputs(
 // Only actual overwrites retire hidden fields. Check the candidate budget
 // before replacing any live history.
 // Ordinary field writes to identified rows cannot expire a template owner.
-fn needs_owner_replay(
+fn owner_replay_indices(
     registered: &BTreeSet<Vec<MapBinding>>,
     changes: &[Change],
     before: &Value,
     after: &Value,
-) -> bool {
+) -> Vec<usize> {
     if changes.is_empty() {
-        return false;
+        return Vec::new();
     }
     let owners: BTreeSet<_> = registered
         .iter()
@@ -1398,21 +1419,26 @@ fn needs_owner_replay(
             }
         }
     }
-    changes.iter().any(|change| {
-        let path = change.path.as_str();
-        owners.contains(path)
-            || path.strip_suffix("/id").is_some_and(|row| {
-                owners.contains(row)
-                    || row
-                        .rsplit_once('/')
-                        .is_some_and(|(array, _)| arrays.contains(array))
-            })
-            || prefixes(path).any(|parent| {
-                collisions.contains(parent)
-                    || (owners.contains(parent)
-                        && replaced_row_value(before.pointer(parent), after.pointer(parent)))
-            })
-    })
+    changes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, change)| {
+            let path = change.path.as_str();
+            (owners.contains(path)
+                || path.strip_suffix("/id").is_some_and(|row| {
+                    owners.contains(row)
+                        || row
+                            .rsplit_once('/')
+                            .is_some_and(|(array, _)| arrays.contains(array))
+                })
+                || prefixes(path).any(|parent| {
+                    collisions.contains(parent)
+                        || (owners.contains(parent)
+                            && replaced_row_value(before.pointer(parent), after.pointer(parent)))
+                }))
+            .then_some(index)
+        })
+        .collect()
 }
 
 #[test]
@@ -1436,7 +1462,10 @@ fn replay_checks_intermediate_collisions_with_equivalent_numeric_ids() {
             value: Some(json!(2)),
         },
     ];
-    assert!(needs_owner_replay(&registered, &changes, &before, &after));
+    assert_eq!(
+        owner_replay_indices(&registered, &changes, &before, &after),
+        [0, 1]
+    );
 }
 
 fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) -> Result<()> {
@@ -1711,6 +1740,27 @@ fn array_row(path: &str) -> Option<(&str, usize)> {
     }
     let index = key.parse::<usize>().ok()?;
     (index <= 10000).then_some((collection, index))
+}
+
+fn has_unsafe_row_id<'a>(values: impl Iterator<Item = &'a Value>) -> bool {
+    let mut pending: Vec<_> = values.collect();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(rows) => {
+                if rows.iter().any(|row| {
+                    row_id(row)
+                        .and_then(Value::as_f64)
+                        .is_some_and(|id| id.fract() == 0.0 && id.abs() > 9_007_199_254_740_991.0)
+                }) {
+                    return true;
+                }
+                pending.extend(rows);
+            }
+            Value::Object(fields) => pending.extend(fields.values()),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn row_id(row: &Value) -> Option<&Value> {

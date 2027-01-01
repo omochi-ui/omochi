@@ -1203,6 +1203,13 @@ test('generated Action calls protect arguments after the editor closes', () => {
 
 test('drafts survive loading screens and each intermediate row update', () => {
   const cases = fixture('draft-delivery');
+  for (const { value, valid } of cases.rowIds) {
+    const declaration = fixture('basic').declaration;
+    declaration.data = { rows: [{ id: value }] };
+    const render = () => new Reconciler([], '1.0').render(declaration);
+    if (valid) render();
+    else assert.throws(render, /integer row ID/);
+  }
   const rejects = (reason: string) => (error: unknown) =>
     error instanceof DeclarationError && error.message === reason;
   const data = fixture('data-model');

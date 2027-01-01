@@ -1027,14 +1027,14 @@ def _retire_writes(inputs: _InputHistory, writes: set[str]) -> None:
     )
 
 
-def _needs_owner_replay(
+def _owner_replay_indices(
     registered: set[tuple[_MapBinding, ...]],
     changes: list[tuple[str, bool, Any]],
     before: dict[str, Any],
     after: dict[str, Any],
-) -> bool:
+) -> list[int]:
     if not changes:
-        return False
+        return []
     owners = {
         path
         for chain in registered
@@ -1060,8 +1060,10 @@ def _needs_owner_replay(
                     identity is ... or not maps.isdisjoint(siblings)
                 ):
                     collisions.update(siblings)
-    return any(
-        path in owners
+    return [
+        i
+        for i, (path, _, _) in enumerate(changes)
+        if path in owners
         or path.endswith("/id")
         and (path[:-3] in owners or path[:-3].rsplit("/", 1)[0] in arrays)
         or any(
@@ -1070,8 +1072,7 @@ def _needs_owner_replay(
             and _replaced_row_value(_lookup(before, parent), _lookup(after, parent))
             for parent in _ancestors(path) | {path}
         )
-        for path, _, _ in changes
-    )
+    ]
 
 
 def _finish_inputs(
@@ -1252,6 +1253,25 @@ def _data_diff(
     return [(path or "/", True, deepcopy(after))]
 
 
+def _has_unsafe_row_id(root: Any) -> bool:
+    pending = [root]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, (list, tuple)):
+            for row in value:
+                identity = row_id(row)
+                if (
+                    isinstance(identity, (int, float))
+                    and abs(identity) > 2**53 - 1
+                    and (isinstance(identity, int) or identity.is_integer())
+                ):
+                    return True
+                pending.append(row)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+    return False
+
+
 class Reconciler:
     def __init__(
         self, capabilities: set[str] | None = None, *, version: WireVersion = "v0.9"
@@ -1277,6 +1297,13 @@ class Reconciler:
             if self._version == "1.0":
                 for local in declaration.locals.values():
                     _clone(local["initial"], 5, finite=True)
+                if _has_unsafe_row_id(data) or any(
+                    _has_unsafe_row_id(local["initial"])
+                    for local in declaration.locals.values()
+                ):
+                    raise ValueError(
+                        "use a string for an integer row ID outside the safe range"
+                    )
         except ValueError as exc:
             raise DeclarationError(str(exc)) from exc
         wire = SurfaceWire(surface_id, self._version)
@@ -1361,19 +1388,31 @@ class Reconciler:
                     raise DeclarationError("replacement would reset an input")
                 messages.append(wire.data(path, has_value, value))
             if self._version == "1.0":
-                if protection.inputs.map_bindings and _needs_owner_replay(
-                    protection.registered, changes, previous.data, data
-                ):
-                    # Collisions use the map roles active before each wire patch.
+                checkpoints = (
+                    _owner_replay_indices(
+                        protection.registered, changes, previous.data, data
+                    )
+                    if protection.inputs.map_bindings
+                    else []
+                )
+                if checkpoints:
+                    # Apply the actual wire prefix, checking ownership only
+                    # where a patch can affect an owner or a collision group.
                     replay = _InputHistory(map_bindings=protection.registered)
                     applied = previous.data
-                    for path, present, value in changes:
+                    selected = set(checkpoints)
+                    for index, (path, present, value) in enumerate(
+                        changes[: checkpoints[-1] + 1]
+                    ):
                         if not replay.map_bindings:
                             break
                         candidate = _update_at_pointer(
                             applied, path, present, value, True
                         )
-                        replay.retain_templates(applied, candidate, before_patch=True)
+                        if index in selected:
+                            replay.retain_templates(
+                                applied, candidate, before_patch=True
+                            )
                         applied = candidate
                     protection.inputs.map_bindings.intersection_update(
                         replay.map_bindings
@@ -1416,6 +1455,8 @@ class Reconciler:
         return [SurfaceWire(surface_id, self._version).delete()]
 
     def sync_data(self, surface_id: str, data: dict[str, Any]) -> None:
+        if self._version == "1.0" and _has_unsafe_row_id(data):
+            return
         surface = self._surfaces.get(surface_id)
         if surface is not None:
             if not _json_equal(surface.data, data):
