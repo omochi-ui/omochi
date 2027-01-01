@@ -358,13 +358,13 @@ impl<'a> Constraints<'a> {
             self.branch_call_names(kinds, false)
                 .filter(|names| !names.is_empty())
         };
+        let layers = self.conversions(path, Vec::new(), kinds)?;
         if let Some(role @ ("call" | "nullable-call" | "call-value")) = expression
             && let Some(names) = selected_calls
         {
             add_site(out, path.to_owned(), role)?;
             return self.selected_call_sites(path, out, kinds, names);
         }
-        let layers = self.conversions(path, Vec::new(), kinds)?;
         let named = selected_calls.is_some() || self.has_named_calls(kinds);
         if named {
             // The root conversion and any conjunctive sites are shared.
