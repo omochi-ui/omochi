@@ -11,6 +11,7 @@ import {
   mergeObjects,
   MERGE_OBJECTS_CAPABILITY,
 } from '../src/index.js';
+import type { DataBinding, FunctionCall } from '../src/catalog.js';
 import { Reconciler } from '../src/reconcile.js';
 import { componentId, expression } from '../src/v1.js';
 import type { Declaration, JsonObject, JsonValue } from '../src/types.js';
@@ -414,16 +415,22 @@ test('check call arguments encode local references recursively', () => {
   const ui = new UI('main', BASIC_CATALOG);
   const name = ui.local('name', 'Tea');
   const ok = ui.local('ok', true);
+  const path: DataBinding = { path: '/$local/name' };
+  const format: FunctionCall = {
+    call: 'formatString',
+    args: { value: name.bind().path },
+    returnType: 'string',
+  };
   ui.textField('name', {
     label: 'Name',
     checks: [
-      {
+      ...[name.value(), name.bind(), path, format].map((value) => ({
         condition: {
           call: 'required',
-          args: { value: name.value() },
-          returnType: 'validationResult',
+          args: { value },
+          returnType: 'validationResult' as const,
         },
-      },
+      })),
       {
         condition: {
           call: 'omochiMergeObjects',
@@ -438,12 +445,12 @@ test('check call arguments encode local references recursively', () => {
   );
   const update = messages[1]!.updateComponents as { components: JsonObject[] };
   assert.deepEqual(update.components[0]!['@checks'], [
-    {
-      condition: {
-        '@call': 'required',
-        args: { value: { '@path': '/$local/name' } },
-      },
-    },
+    ...[
+      { '@path': '/$local/name' },
+      { '@path': '/$local/name' },
+      { '@path': '/$local/name' },
+      { '@call': 'formatString', args: { value: '/$local/name' } },
+    ].map((value) => ({ condition: { '@call': 'required', args: { value } } })),
     {
       condition: {
         '@call': 'omochiMergeObjects',
