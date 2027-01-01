@@ -1512,31 +1512,43 @@ export function orderTemplateComponents<T extends Record<string, unknown>>(
   } catch (cause) {
     candidate.clear();
     for (const [id, node] of nodes) candidate.set(id, node);
-    const remaining = updates.slice();
-    const ordered: T[] = [];
-    // Definitions have distinct IDs. A blocked expansion can wait for any
-    // later definition that releases capacity or shortens a mounted path.
-    let retries = 10_000;
+    // Prefer parent-first order when flattening order fails. A valid next
+    // definition can still leave no safe continuation, so undo that choice
+    // and try the next independent definition within a bounded search.
+    const remaining = [...updates].reverse();
+    const accepted: { node: T; previous?: T; position: number }[] = [];
+    const restore = (node: T, previous?: T) => {
+      if (previous) put(previous);
+      else candidate.delete(node.id as string);
+    };
+    let position = 0;
+    let probes = updates.length + 10_000;
     while (remaining.length) {
-      const index = remaining.findIndex((node) => {
-        const id = node.id as string;
-        const previous = candidate.get(id);
-        put(node);
-        try {
-          if (!previous || !sameTraversal(previous, node))
-            validateTemplatePaths(candidate, data);
-          return true;
-        } catch {
-          if (previous) put(previous);
-          else candidate.delete(id);
-          if (--retries === 0) throw cause;
-          return false;
-        }
-      });
-      if (index < 0) throw cause;
-      ordered.push(remaining.splice(index, 1)[0]!);
+      if (position === remaining.length) {
+        const last = accepted.pop();
+        if (!last) throw cause;
+        restore(last.node, last.previous);
+        remaining.splice(last.position, 0, last.node);
+        position = last.position + 1;
+        continue;
+      }
+      if (--probes < 0) throw cause;
+      const node = remaining[position]!;
+      const previous = candidate.get(node.id as string);
+      put(node);
+      try {
+        if (!previous || !sameTraversal(previous, node))
+          validateTemplatePaths(candidate, data);
+      } catch {
+        restore(node, previous);
+        position++;
+        continue;
+      }
+      accepted.push({ node, previous, position });
+      remaining.splice(position, 1);
+      position = 0;
     }
-    return ordered;
+    return accepted.map(({ node }) => node);
   }
 }
 

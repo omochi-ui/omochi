@@ -1036,33 +1036,46 @@ def _order_template_components(
         return updates
     except ValueError as cause:
         candidate = nodes.copy()
-        remaining = updates.copy()
-        ordered: list[dict[str, Any]] = []
-        # A blocked definition can wait for another distinct ID to release
-        # capacity or shorten a mounted path.
-        retries = 10_000
-        while remaining:
-            for index, node in enumerate(remaining):
-                key = node["id"]
-                previous = candidate.get(key)
-                candidate[key] = node
-                try:
-                    if previous is None or not same_traversal(previous, node):
-                        _validate_template_paths(candidate, data)
-                except ValueError:
-                    if previous is None:
-                        del candidate[key]
-                    else:
-                        candidate[key] = previous
-                    retries -= 1
-                    if not retries:
-                        raise cause from None
-                    continue
-                ordered.append(remaining.pop(index))
-                break
+        # A legal next definition can still leave no safe continuation.
+        # Prefer parents first, but revisit a choice if the remaining
+        # independent definitions cannot be applied within the limit.
+        remaining = updates[::-1]
+        accepted: list[tuple[dict[str, Any], dict[str, Any] | None, int]] = []
+
+        def restore(node: dict[str, Any], previous: dict[str, Any] | None) -> None:
+            if previous is None:
+                del candidate[node["id"]]
             else:
+                candidate[node["id"]] = previous
+
+        position = 0
+        probes = len(updates) + 10_000
+        while remaining:
+            if position == len(remaining):
+                if not accepted:
+                    raise cause from None
+                node, previous, position = accepted.pop()
+                restore(node, previous)
+                remaining.insert(position, node)
+                position += 1
+                continue
+            if not probes:
                 raise cause from None
-        return ordered
+            probes -= 1
+            node = remaining[position]
+            key = node["id"]
+            previous = candidate.get(key)
+            candidate[key] = node
+            try:
+                if previous is None or not same_traversal(previous, node):
+                    _validate_template_paths(candidate, data)
+            except ValueError:
+                restore(node, previous)
+                position += 1
+                continue
+            accepted.append((remaining.pop(position), previous, position))
+            position = 0
+        return [node for node, _, _ in accepted]
 
 
 def _validate_basic_tree(
