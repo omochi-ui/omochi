@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from graphlib import TopologicalSorter
-from typing import Any
+from typing import Any, Callable
 
 from ._xid import IDENTIFIER
 from .v1 import (
@@ -751,6 +751,15 @@ def _common(node: dict[str, Any], catalog: str) -> None:
             _calls(node.get(key), catalog)
 
 
+def _check_binding_path(path: str) -> None:
+    if any(
+        part.replace("~1", "/").replace("~0", "~")
+        in ("__proto__", "constructor", "prototype")
+        for part in path.split("/")
+    ):
+        raise ValueError("invalid data binding path")
+
+
 def _validate_scoped_calls(
     node: dict[str, Any],
     hinted_checks: list[dict[str, Any]] | None,
@@ -759,6 +768,20 @@ def _validate_scoped_calls(
     collections: set[_Path] | None = None,
     together: _MountTest | None = None,
 ) -> None:
+    template = node.get("children")
+    if isinstance(template, dict):
+        _check_binding_path(template["path"])
+    value = node.get("value")
+    if node["component"] in (
+        "TextField",
+        "CheckBox",
+        "ChoicePicker",
+        "Slider",
+        "DateTimeInput",
+    ) and isinstance(value, dict):
+        path = value.get("@path")
+        if isinstance(path, str) and _merge_path(path, at_root) == ("/",):
+            raise ValueError("input cannot replace the model root")
     # Revisit merges and boolean consumers once the enclosing template paths are known.
     action = node.get("action", {})
     event = action.get("event", {})
@@ -798,6 +821,9 @@ def _validate_scoped_calls(
 
     def visit(value: Any, within_call: bool) -> None:
         if isinstance(value, dict):
+            path = value.get("@path") if value is not context else None
+            if isinstance(path, str):
+                _check_binding_path(path)
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")
@@ -856,20 +882,24 @@ def _validate_basic_tree(
     owners: dict[str, set[tuple[str, ...]]] = {"root": set()}
     parents: dict[str, list[tuple[str, tuple[str, ...] | None]]] = {}
 
-    def together(groups: list[set[tuple[str, ...]]]) -> bool:
-        # Memoize by component and unsatisfied groups, not every mount chain.
-        pending = [(key, tuple(range(len(groups))))]
+    def together(
+        relevant: set[tuple[str, ...]],
+        matches: Callable[[set[tuple[str, ...]]], bool],
+    ) -> bool:
+        pending: list[tuple[str, frozenset[tuple[str, ...]]]] = [(key, frozenset())]
         seen = set()
+        evaluated = set()
         while pending:
-            child, remaining = pending.pop()
-            if (child, remaining) in seen:
+            child, paths = pending.pop()
+            if (child, paths) in seen:
                 continue
-            seen.add((child, remaining))
-            for parent, path in parents.get(child, ()):
-                rest = tuple(i for i in remaining if path not in groups[i])
-                if not rest:
+            seen.add((child, paths))
+            if paths and paths not in evaluated:
+                if matches(set(paths)):
                     return True
-                pending.append((parent, rest))
+                evaluated.add(paths)
+            for parent, path in parents.get(child, ()):
+                pending.append((parent, paths | {path} if path in relevant else paths))
         return False
 
     for key in reversed(list(graph.static_order())):

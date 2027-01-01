@@ -564,7 +564,11 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        (role == "url" and hint not in (None, "string", "any"))
+        (
+            role == "url"
+            and ("returnType" in value or name == "@index")
+            and hint not in ("string", "any")
+        )
         or (role == "number" and hint == "string")
         or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
@@ -656,7 +660,13 @@ def _merge_path(path: str, at_root: bool) -> tuple[str, ...]:
 
 
 _Path = tuple[str, ...]
-_MountTest = Callable[[list[set[_Path]]], bool]
+_MountTest = Callable[[set[_Path], Callable[[set[_Path]], bool]], bool]
+
+
+def _mounts_together(some_mount: _MountTest | None, groups: list[set[_Path]]) -> bool:
+    return some_mount is not None and some_mount(
+        set().union(*groups), lambda paths: all(paths & group for group in groups)
+    )
 
 
 def _operand_args(value: dict[str, Any]) -> Any:
@@ -741,6 +751,47 @@ class _MergeBindings:
         return bool(self.types[path])
 
     def incompatible(self, together: _MountTest | None) -> bool:
+        if together is not None and self.excluded_by:
+            groups = self.required + self.exclusive
+            uses: dict[_Path, list[int]] = {}
+            for index, group in enumerate(groups):
+                for path in group:
+                    uses.setdefault(path, []).append(index)
+            seen: set[int] = set()
+            for first in range(len(self.required)):
+                required: list[set[_Path]] = []
+                exclusive: list[set[_Path]] = []
+                paths: set[_Path] = set()
+                indices = [first]
+                while indices:
+                    index = indices.pop()
+                    if index in seen:
+                        continue
+                    seen.add(index)
+                    group = groups[index]
+                    (required if index < len(self.required) else exclusive).append(
+                        group
+                    )
+                    for path in group.difference(paths):
+                        paths.add(path)
+                        indices.extend(uses[path])
+                exclusions: dict[_Path, set[_Path]] = {}
+                for provider in paths:
+                    for mount in self.excluded_by.get(provider, ()):
+                        exclusions.setdefault(mount, set()).add(provider)
+
+                def fails_with(mounts: set[_Path]) -> bool:
+                    return _MergeBindings(
+                        forbidden=self.forbidden.union(
+                            *(exclusions[m] for m in mounts)
+                        ),
+                        required=[set(group) for group in required],
+                        exclusive=[set(group) for group in exclusive],
+                    ).incompatible(None)
+
+                if exclusions and together(set(exclusions), fails_with):
+                    return True
+
         # When a check has one choice left, exclude its peers in every merge.
         uses: dict[_Path, list[int]] = {}
         groups = self.required + self.exclusive
@@ -766,8 +817,9 @@ class _MergeBindings:
         for candidates in self.required:
             if not candidates or (
                 candidates <= self.excluded_by.keys()
-                and together is not None
-                and together([self.excluded_by[p] for p in candidates])
+                and _mounts_together(
+                    together, [self.excluded_by[p] for p in candidates]
+                )
             ):
                 return True
         return False
@@ -1083,9 +1135,7 @@ def _invalid_merge(
             # Independent mounts of a shared child need not have both keys.
             providers = conditional.setdefault(key, {})
             if any(
-                other != parent
-                and together is not None
-                and together([{source}, {prior}])
+                other != parent and _mounts_together(together, [{source}, {prior}])
                 for prior, other in providers.items()
             ):
                 return True
@@ -1141,7 +1191,9 @@ def properties(
         return extra if extra in custom and exact not in custom else exact
 
     binding_sites = {
-        path for path, kind in custom.items() if kind in _STRICT_EXPRESSION_SITES
+        path
+        for path, kind in custom.items()
+        if kind in _STRICT_EXPRESSION_SITES or kind == "check-condition"
     }
 
     def check_bindings(path: str, value: Any) -> None:
@@ -1151,6 +1203,9 @@ def properties(
             and value.keys() == {"path"}
             and isinstance(value["path"], str)
         )
+        call = isinstance(value, dict) and _is_call(value)
+        if call and custom.get(path + ".~5") == "check-condition":
+            _validate_check_call(value, catalog)
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (
@@ -1158,11 +1213,7 @@ def properties(
                 ):
                     raise DeclarationError("invalid expression value")
             else:
-                if (
-                    "call" in kind
-                    if binding
-                    else "binding" in kind or not _is_call(value)
-                ):
+                if "call" in kind if binding else "binding" in kind or not call:
                     raise DeclarationError("invalid binding or function call")
         if binding and (kind == "expression" or kind in _STRICT_EXPRESSION_SITES):
             return
@@ -1171,6 +1222,11 @@ def properties(
                 for item in value:
                     check_bindings(path + ".*", item)
             elif isinstance(value, dict):
+                record_path = path + ".~4"
+                if not call and any(
+                    site.startswith(record_path + ".") for site in binding_sites
+                ):
+                    path = record_path
                 for key, item in value.items():
                     check_bindings(field_path(path, key), item)
 

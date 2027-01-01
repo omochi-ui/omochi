@@ -5,7 +5,7 @@ import {
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { isArrayIndex, updateAtPointer } from './data-model.js';
-import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH } from './data-path.js';
+import { MAX_REPLAY_DEPTH, REPLAY_BODY_DEPTH, PROHIBITED_KEYS } from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -199,8 +199,22 @@ type CheckScope = {
   basic?: boolean;
   atRoot?: boolean;
   collections?: ReadonlySet<string>;
-  together?: (groups: Set<string>[]) => boolean;
+  someMount?: (
+    relevant: ReadonlySet<string>,
+    matches: (paths: ReadonlySet<string>) => boolean,
+  ) => boolean;
 };
+
+function mountsTogether(
+  someMount: CheckScope['someMount'],
+  groups: Set<string>[],
+) {
+  return (
+    someMount?.(new Set(groups.flatMap((group) => [...group])), (paths) =>
+      groups.every((group) => [...group].some((path) => paths.has(path))),
+    ) ?? false
+  );
+}
 
 export function numberArgument(name: unknown, key: string) {
   return (
@@ -279,7 +293,7 @@ function canMerge(
   scope: CheckScope = {},
   shared?: MergeBindings,
 ): boolean {
-  const { basic = true, atRoot = false, collections, together } = scope;
+  const { basic = true, atRoot = false, collections, someMount } = scope;
   if (!record(args) || !Array.isArray(args.objects)) return false;
   const pending: unknown[] = [...args.objects];
   const keys = new Set<string>();
@@ -428,7 +442,7 @@ function canMerge(
         for (const [prior, other] of providers)
           if (
             parent !== other &&
-            together?.([new Set([source]), new Set([prior])])
+            mountsTogether(someMount, [new Set([source]), new Set([prior])])
           )
             return false;
         providers.set(source, parent);
@@ -458,15 +472,81 @@ function canMerge(
   )
     required.push(candidates);
   else if (candidates.size > 1) bindings.exclusive.push(candidates);
-  return !!shared || compatibleProviders(bindings, together);
+  return !!shared || compatibleProviders(bindings, someMount);
 }
 
 // Every merge can have at most one provider. When a check has only one
 // choice left, exclude its peers everywhere before testing mount chains.
 function compatibleProviders(
   { required, exclusive, forbidden, excludedBy }: MergeBindings,
-  together: CheckScope['together'],
+  someMount: CheckScope['someMount'],
 ) {
+  if (someMount && excludedBy.size) {
+    // Independent merges have independent satisfiability. Avoid
+    // enumerating combinations of their paths through shared components.
+    const groups = [...required, ...exclusive];
+    const uses = new Map<string, number[]>();
+    for (const [index, group] of groups.entries()) {
+      for (const path of group) {
+        const siblings = uses.get(path) ?? [];
+        siblings.push(index);
+        uses.set(path, siblings);
+      }
+    }
+    const seen = new Set<number>();
+    for (const first of required.keys()) {
+      const partition = {
+        required: [] as Set<string>[],
+        exclusive: [] as Set<string>[],
+      };
+      const paths = new Set<string>();
+      const pending = [first];
+      while (pending.length) {
+        const index = pending.pop()!;
+        if (seen.has(index)) continue;
+        seen.add(index);
+        const group = groups[index]!;
+        (index < required.length
+          ? partition.required
+          : partition.exclusive
+        ).push(group);
+        for (const path of group) {
+          if (paths.has(path)) continue;
+          paths.add(path);
+          for (const neighbor of uses.get(path)!) pending.push(neighbor);
+        }
+      }
+      const exclusions = new Map<string, Set<string>>();
+      for (const provider of paths) {
+        for (const mount of excludedBy.get(provider) ?? []) {
+          const providers = exclusions.get(mount) ?? new Set();
+          providers.add(provider);
+          exclusions.set(mount, providers);
+        }
+      }
+      if (
+        exclusions.size &&
+        someMount(new Set(exclusions.keys()), (mounts) => {
+          const blocked = new Set(forbidden);
+          for (const mount of mounts)
+            for (const provider of exclusions.get(mount)!)
+              blocked.add(provider);
+          return !compatibleProviders(
+            {
+              reads: new Set(),
+              types: new Map(),
+              forbidden: blocked,
+              excludedBy: new Map(),
+              required: partition.required.map((group) => new Set(group)),
+              exclusive: partition.exclusive.map((group) => new Set(group)),
+            },
+            undefined,
+          );
+        })
+      )
+        return false;
+    }
+  }
   const uses = new Map<string, Set<string>[]>();
   const checks = new Set(required);
   const pending: string[] = [];
@@ -505,7 +585,7 @@ function compatibleProviders(
       if (!exclusions) return true;
       groups.push(exclusions);
     }
-    return groups.length > 0 && !together?.(groups);
+    return groups.length > 0 && !mountsTogether(someMount, groups);
   });
 }
 
@@ -1246,11 +1326,37 @@ function basicChildren(
 
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
+function checkBindingPath(path: string) {
+  if (
+    path
+      .split('/')
+      .some((part) =>
+        PROHIBITED_KEYS.has(part.replaceAll('~1', '/').replaceAll('~0', '~')),
+      )
+  )
+    throw new Error('invalid data binding path');
+}
+
 function validateScopedCalls(
   node: Record<string, unknown>,
   scope: CheckScope,
   hintedChecks?: readonly unknown[],
 ) {
+  if (
+    [
+      'TextField',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ].includes(String(node.component)) &&
+    record(node.value) &&
+    typeof node.value['@path'] === 'string' &&
+    mergePath(node.value['@path'], scope.atRoot ?? false) === ''
+  )
+    throw new Error('input cannot replace the model root');
+  if (record(node.children) && typeof node.children.path === 'string')
+    checkBindingPath(node.children.path);
   const event =
     record(node.action) && record(node.action.event)
       ? node.action.event
@@ -1272,6 +1378,8 @@ function validateScopedCalls(
   function visit(value: unknown, withinCall: boolean) {
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
+      const path = value['@path'];
+      if (typeof path === 'string') checkBindingPath(path);
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
@@ -1347,32 +1455,39 @@ export function validateBasicTree(
     }
     owners.delete(id);
     const atRoot = ordinary.has(id);
-    // Memoize by component and unsatisfied groups, not every mount chain.
-    function together(groups: Set<string>[]) {
-      const pending: [string, number[]][] = [[id, groups.map((_, i) => i)]];
+    // Follow real mount chains and cache equivalent relevant paths.
+    const someMount: NonNullable<CheckScope['someMount']> = (
+      relevant,
+      matches,
+    ) => {
+      const pending: [string, string[]][] = [[id, []]];
       const seen = new Map<string, Set<string>>();
+      const evaluated = new Set<string>();
       while (pending.length) {
-        const [child, remaining] = pending.pop()!;
+        const [child, paths] = pending.pop()!;
+        const key = JSON.stringify(paths);
         const states = seen.get(child) ?? new Set<string>();
-        const key = remaining.join(',');
         if (states.has(key)) continue;
         states.add(key);
         seen.set(child, states);
+        if (paths.length && !evaluated.has(key)) {
+          if (matches(new Set(paths))) return true;
+          evaluated.add(key);
+        }
         for (const [parent, path] of parents.get(child) ?? []) {
           const next =
-            path === undefined
-              ? remaining
-              : remaining.filter((i) => !groups[i]!.has(path));
-          if (!next.length) return true;
+            path !== undefined && relevant.has(path) && !paths.includes(path)
+              ? [...paths, path].sort()
+              : paths;
           pending.push([parent, next]);
         }
       }
       return false;
-    }
+    };
     const hints = hintedChecks?.(id);
     if (atRoot) validateScopedCalls(node, { atRoot: true }, hints);
     if (!atRoot || collections.size)
-      validateScopedCalls(node, { collections, together }, hints);
+      validateScopedCalls(node, { collections, someMount }, hints);
     basicChildren(node, (child, path) => {
       const paths = owners.get(child) ?? new Set<string>();
       for (const parent of collections) paths.add(parent);

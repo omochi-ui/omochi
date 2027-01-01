@@ -10,6 +10,12 @@ const checkout = process.argv[2];
 assert(checkout, 'pass the pinned upstream checkout as an argument');
 const ajv = new Ajv({ strict: false, allErrors: true });
 addFormats(ajv);
+const upstreamDateTime = addFormats.get('date-time');
+ajv.addFormat('date-time', {
+  ...upstreamDateTime,
+  validate: (value) =>
+    /(?:z|[+-]\d{2}:\d{2})$/i.test(value) && upstreamDateTime.validate(value),
+});
 const schemas = new Map();
 for (const entry of readFileSync('spec/a2ui-v1.sha256', 'utf8')
   .trim()
@@ -175,6 +181,8 @@ for (const { mode, valid, ...model } of fixture('datetime-limits')) {
   assert.equal(typeof model.value, 'string');
   validateDraftUpdate({ path: '/', value: model });
 }
+assert(!dateInput({ ...input, min: '2026-01-01T13:00:00+09' }));
+assert(dateInput({ ...input, min: '2026-01-01T13:00:00+09:00' }));
 const ids = fixture('component-ids').map((test) => test.id);
 assert.equal(new Set(ids).size, ids.length);
 for (const id of ids) assert.match(id, /^[a-z][a-z0-9]*$/);

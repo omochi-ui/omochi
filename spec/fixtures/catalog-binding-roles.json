@@ -124,18 +124,27 @@
             {
               "type": "object",
               "properties": {
-                "path": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                "args": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
                 "svgPath": {
                   "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
                 }
               },
               "required": [
-                "svgPath", "path"
+                "svgPath", "args"
               ],
               "additionalProperties": false
             },
             {
               "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+            },
+            {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall",
+              "properties": {
+                "args": {
+                  "type": "object",
+                  "properties": { "icon": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" } }
+                }
+              }
             }
           ]
         },
