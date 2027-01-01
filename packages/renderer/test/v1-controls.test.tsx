@@ -1394,34 +1394,49 @@ test('a temporary ID from another row hides and restores confirmed-owner drafts'
   expect(view.model.get('/selection')).toBe('for A');
 });
 
-test('revoking a remote owner rechecks siblings outside the written subtree', async (t) => {
-  const view = fieldView(
-    'original',
-    { ...rawInput('/$local/book'), id: 'when' },
-    {
-      groups: [{ name: 'A' }, { name: 'B' }],
-      flags: [{ id: 'X' }],
-    },
-  );
-  t.after(view.dispose);
-  view.replace([
-    { id: 'root', component: 'Column', children: ['flags', 'groups', 'save'] },
-    template('flags', 'first', '/flags'),
-    template('groups', 'when', '/groups'),
-    { ...rawInput('/groups/0/name'), id: 'first' },
-  ]);
-  await view.type('C');
-  flushSync(() => view.model.set('/groups/1/name', 'A'));
-  await view.settle();
-  flushSync(() => {
-    const second = [...view.container.querySelectorAll('input')].at(-1)!;
-    second.value = 'draft';
-    second.dispatchEvent(new Event('input', { bubbles: true }));
+for (const local of [false, true]) {
+  test(`revoking a row owner rechecks siblings outside the written subtree (local=${local})`, async (t) => {
+    const view = fieldView(
+      'original',
+      { ...rawInput('/$local/book'), id: 'when' },
+      {
+        groups: [{ name: 'A' }, { name: 'B' }],
+        flags: [{ id: 'X' }],
+        boxes: [{}],
+      },
+    );
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'root',
+        component: 'Column',
+        children: ['flags', 'groups', 'boxes', 'save'],
+      },
+      template('flags', 'first', '/flags'),
+      template('boxes', 'identity', '/boxes'),
+      { ...rawInput('/flags/0/id'), id: 'identity' },
+      template('groups', 'when', '/groups'),
+      { ...rawInput('/groups/0/name'), id: 'first' },
+    ]);
+    await view.type('C');
+    flushSync(() => view.model.set('/groups/1/name', 'A'));
+    await view.settle();
+    flushSync(() => {
+      const second = view.container.querySelectorAll('input')[2]!;
+      second.value = 'draft';
+      second.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.submit('draft');
+    if (local) {
+      flushSync(() => {
+        const identity = view.container.querySelectorAll('input')[3]!;
+        identity.value = 'Y';
+        identity.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    } else view.update('/flags/0/id', 'Y');
+    await view.submit('original');
   });
-  await view.submit('draft');
-  view.update('/flags/0/id', 'Y');
-  await view.submit('original');
-});
+}
 
 test('an unrelated patch preserves a hidden map registered from a local-only row', async (t) => {
   const view = fieldView(
