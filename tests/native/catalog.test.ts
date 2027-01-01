@@ -370,7 +370,6 @@ test(
     });
     const symbols = [
       ['AccessibilityAttributes', 'Accessibility'],
-      ['CheckRule', 'V1CheckRule'],
       ['DataBinding', 'DataBinding'],
       ['DynamicBoolean', 'DynamicBoolean'],
       ['DynamicNumber', 'DynamicNumber'],
@@ -378,6 +377,7 @@ test(
       ['DynamicStringList', 'DynamicStringList'],
       ['DynamicValue', 'DynamicValue'],
       ['FunctionCall', 'FunctionCall'],
+      ['CheckRule', 'V1CheckRule'],
       ['Action', 'WireAction'],
     ] as const;
     const literalNames = symbols.map(([, symbol]) => symbol);

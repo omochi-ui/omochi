@@ -376,7 +376,13 @@ fn strict_expression_site(role: &str) -> bool {
     )
 }
 
-fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &str) -> Result<()> {
+fn check_bindings(
+    path: &str,
+    value: &Value,
+    roles: &[(&str, &str)],
+    catalog: &str,
+    scope: &mut IndexScope,
+) -> Result<()> {
     let binding = value
         .as_object()
         .is_some_and(|obj| obj.len() == 1 && value["path"].is_string());
@@ -386,7 +392,19 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
             .iter()
             .any(|(site, role)| *role == "check-condition" && *site == format!("{path}.~5"))
     {
-        validate_hints(value, catalog, &mut IndexScope::default(), Role::Condition)?;
+        let mut check = IndexScope::default();
+        validate_hints(value, catalog, &mut check, Role::Condition)?;
+        if check.providers > 0 {
+            check.project_hints = Some(if catalog == BASIC_V1 {
+                extension
+            } else {
+                |name| name != "omochiMergeObjects"
+            });
+        }
+        let condition = expression(value, &mut check, false);
+        validate_check_call(&condition, catalog)?;
+        scope.rejects_root_check |=
+            crate::snapshot::non_condition_call(&condition, true, catalog == BASIC_V1);
     }
     if let Some((_, role)) = roles
         .iter()
@@ -428,7 +446,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
     }
     if let Some(items) = value.as_array() {
         for item in items {
-            check_bindings(&format!("{prefix}*"), item, roles, catalog)?;
+            check_bindings(&format!("{prefix}*"), item, roles, catalog, scope)?;
         }
     } else if let Some(fields) = value.as_object() {
         let record_prefix = format!("{prefix}~4.");
@@ -445,7 +463,7 @@ fn check_bindings(path: &str, value: &Value, roles: &[(&str, &str)], catalog: &s
             } else {
                 &exact
             };
-            check_bindings(field, item, roles, catalog)?;
+            check_bindings(field, item, roles, catalog, scope)?;
         }
     }
     Ok(())
@@ -465,7 +483,7 @@ fn encode(
         .map(|(_, kind)| *kind);
     if kind == Some("fields") {
         if !scope.capabilities_only {
-            check_bindings(path, value, roles, catalog)?;
+            check_bindings(path, value, roles, catalog, scope)?;
         }
         if let Some(fields) = value.as_object_mut() {
             for argument in fields.values_mut() {
@@ -600,7 +618,7 @@ fn encode(
             scope.rejects_root_check |=
                 crate::snapshot::non_condition_call(condition, true, catalog == BASIC_V1);
         }
-        check_bindings(path, value, roles, catalog)?;
+        check_bindings(path, value, roles, catalog, scope)?;
         *value = encoded;
         return validate_calls(value, catalog, scope);
     }

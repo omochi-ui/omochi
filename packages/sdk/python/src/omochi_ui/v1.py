@@ -1211,7 +1211,18 @@ def properties(
         )
         call = isinstance(value, dict) and _is_call(value)
         if call and custom.get(path + ".~5") == "check-condition":
-            _validate_hints(value, catalog, IndexScope(), "condition")
+            check = IndexScope()
+            _validate_hints(value, catalog, check, "condition")
+            if check.providers:
+                check.project_hints = (
+                    _extension
+                    if catalog == BASIC_V1
+                    else lambda name: name != "omochiMergeObjects"
+                )
+            condition = expression(value, check)
+            _validate_check_call(condition, catalog)
+            if _non_condition_call(condition, at_root=True, basic=catalog == BASIC_V1):
+                scope.rejects_root_check = True
         if kind in _STRICT_EXPRESSION_SITES:
             if not isinstance(value, dict):
                 if not kind.endswith("-value") and not (

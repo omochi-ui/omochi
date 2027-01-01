@@ -477,8 +477,21 @@ export function properties(
       keys[0] === 'path' &&
       typeof value.path === 'string';
     const call = object && isCall(value, keys);
-    if (call && custom.get(path + '.~5') === 'check-condition')
-      validateHints(value, catalog, { ...scope }, 'condition');
+    if (call && custom.get(path + '.~5') === 'check-condition') {
+      const check: IndexScope = {
+        usesIndex: false,
+        children: [],
+        templates: [],
+        submitted: [],
+      };
+      validateHints(value, catalog, check, 'condition');
+      if (check.providers)
+        check.projectHints = (name) =>
+          catalog === BASIC_V1
+            ? !basicCallKind(name)
+            : name !== 'omochiMergeObjects';
+      validateCheckCall(expression(value, check), catalog, scope);
+    }
     if (kind && strictExpressionSites.has(kind)) {
       if (!object) {
         if (
