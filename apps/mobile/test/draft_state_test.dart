@@ -111,6 +111,18 @@ void main() {
     });
   }
 
+  test('retiring a watcher does not interrupt the remaining callbacks', () {
+    final live = core.DataModel({});
+    addTearDown(live.dispose);
+    var calls = 0;
+    late final void Function() stop;
+    stop = watchDraftVersion(live, {}, {}, (_, _) => stop());
+    addTearDown(watchDraftVersion(live, {}, {}, (_, _) => calls++));
+    advanceDraftVersion(live);
+    advanceDraftVersion(live);
+    expect(calls, 2);
+  });
+
   test('watchers without vacancies share the common invalidation paths', () {
     final live = core.DataModel({});
     addTearDown(live.dispose);

@@ -1059,9 +1059,10 @@ void advanceDraftVersion(
   final version = _version(model);
   version.number.value = version.number.peek() + 1;
   // Check each accepted change, even when two patches land before a frame.
-  for (final entry in version.watchers.entries) {
-    final site = entry.value;
-    entry.key(
+  for (final watcher in version.watchers.keys.toList(growable: false)) {
+    final site = version.watchers[watcher];
+    if (site == null) continue;
+    watcher(
       invalidated.forSite(site.maps, site.vacantRows),
       invalidated.keepsNamedRow(site.maps) ? invalidated.firstNamedId : null,
     );
