@@ -48,4 +48,14 @@ ui.component(
     targets=target,
 )
 messages = Reconciler(version="1.0").render(ui.build(), BINDINGROLES.wire_sites)
+second = BindingRolesUI("other", BINDINGROLES, lambda *args: "unused")
+second.component(
+    "Panel",
+    key="first",
+    caption=caption,
+    label=label,
+    targets=False,
+    name={"call": "getText", "args": {"icon": "Tea"}, "returnType": "string"},
+)
+Reconciler(version="1.0").render(second.build(), BINDINGROLES.wire_sites)
 print(json.dumps(messages[1]["updateComponents"]))

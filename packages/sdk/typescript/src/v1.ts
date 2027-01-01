@@ -291,9 +291,20 @@ export function properties(
       path = recordPath;
     if (Array.isArray(value))
       for (const item of value) checkBindings(path + '.*', item);
-    else if (value && typeof value === 'object')
-      for (const [key, item] of definedEntries(value))
+    else if (value && typeof value === 'object') {
+      const name =
+        call && typeof value.call === 'string'
+          ? path + '.~6.' + segment(value.call)
+          : undefined;
+      const selected =
+        name && bindingSites.some((site) => site.startsWith(name + '.'))
+          ? name
+          : undefined;
+      for (const [key, item] of definedEntries(value)) {
         checkBindings(fieldPath(path, key), item);
+        if (selected) checkBindings(fieldPath(selected, key), item);
+      }
+    }
   }
   function encode(path: string, value: JsonValue): JsonValue {
     const kind = custom.get(path);
