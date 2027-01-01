@@ -52,7 +52,8 @@ pub(super) enum WireType {
 impl WireType {
     pub(super) fn of(schema: &Value) -> Option<Self> {
         use WireType::*;
-        Some(match common_name(schema["$ref"].as_str()?)? {
+        let reference = schema["$ref"].as_str()?;
+        Some(match common_name(reference)? {
             "ComponentId" | "Child" => Child,
             "ChildList" => Children,
             "DataBinding" => Binding,
@@ -69,7 +70,8 @@ impl WireType {
                     Record(&[("userMessage", Dynamic(STRING)), ("context", Fields)]),
                 ),
             ]),
-            "CheckRule" => Record(&[("condition", Dynamic(0))]),
+            "CheckRule" if reference.starts_with(COMMON_1) => Record(&[("condition", Dynamic(0))]),
+            "CheckRule" => Record(&[("condition", Dynamic(BOOLEAN))]),
             "AccessibilityAttributes" => Record(&[
                 ("label", Dynamic(STRING)),
                 ("description", Dynamic(STRING)),
@@ -790,6 +792,13 @@ impl Type {
             return Ok(Self::UNKNOWN);
         }
         if let Some(reference) = schema["$ref"].as_str() {
+            if reference.starts_with(COMMON_1) && common_name(reference) == Some("CheckRule") {
+                return Ok(Self::Named([
+                    "ExpressionFields<Omit<CheckRule, \"condition\"> & { condition: DataBinding | FunctionCall }>",
+                    "dict[str, Any]",
+                    "Value",
+                ]));
+            }
             return Ok(Self::Named(
                 common_name(reference)
                     .and_then(common_type)

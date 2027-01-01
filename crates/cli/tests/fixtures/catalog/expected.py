@@ -6,7 +6,7 @@ from omochi_ui.catalog import Accessibility, CheckRule, DataBinding, DynamicBool
 
 BadgeProps = TypedDict("BadgeProps", {
     "accessibility": Accessibility,
-    "@checks": list[CheckRule],
+    "@checks": list[dict[str, Any]],
     "weight": float,
     "label": Required[str],
     "tone": Literal["info", "warning"],

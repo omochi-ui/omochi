@@ -27,6 +27,7 @@ import { validateExpansion } from './expansion.js';
 
 const modelLimit = 16 * 1024 * 1024;
 const draftLimit = 4 * 1024 * 1024;
+const blockedEditorLimit = 64 * 1024;
 const fieldLimit = 10000;
 
 export function pointer(path: string) {
@@ -110,7 +111,7 @@ function sameRows(a: Owners, b: Owners) {
 function foreignInput(
   context: DataContext,
   reads: (string | null)[],
-  templateParents: ReadonlySet<DataContext>,
+  templateParents: ReadonlyMap<DataContext, TemplateScope>,
   edits: Map<string, Draft>,
 ) {
   if (!edits.size || !reads.length) return false;
@@ -597,9 +598,12 @@ class SurfaceDrafts {
   private installEdits(edits: Map<string, Draft>) {
     this.edits = edits;
     this.draftBytes = undefined;
-    for (const [key, editor] of this.blockedEditors)
-      if (![...edits.keys()].some((path) => overlaps(path, editor.path)))
-        this.blockedEditors.delete(key);
+    if (this.blockedEditors.size) {
+      const paths = [...edits.keys()];
+      for (const [key, editor] of this.blockedEditors)
+        if (!paths.some((path) => overlaps(path, editor.path)))
+          this.clearBlockedEditor(key);
+    }
   }
   private fields = new Set<Field>();
   private liveBytes?: number;
@@ -609,20 +613,44 @@ class SurfaceDrafts {
   private source: Owners = [];
   private constraints = new Set<Binding>();
   private blockedEditors = new Map<string, Editor>();
-  private templates = new Set<DataContext>();
+  private blockedEditorBytes = 0;
+
+  private clearBlockedEditor(key: string) {
+    const editor = this.blockedEditors.get(key);
+    if (!editor) return;
+    this.blockedEditorBytes -= editorBytes(editor);
+    this.blockedEditors.delete(key);
+  }
+  private templates = new Map<DataContext, TemplateScope>();
   private templateScopes = new Map<string, TemplateScope>();
   private mountedTemplates = new Set<TemplateScope>();
-  private tabs = new Map<string, Set<() => number>>();
+  private tabs = new Map<string, Map<DataContext, () => number>>();
 
   bindTabs(context: DataContext, id: string, selected: () => number) {
     const key = JSON.stringify([id, pointer(context.path)]);
-    const views = this.tabs.get(key) ?? new Set();
+    const views = this.tabs.get(key) ?? new Map();
     this.tabs.set(key, views);
-    views.add(selected);
+    views.set(context, selected);
     return () => {
-      views.delete(selected);
+      views.delete(context);
       if (!views.size) this.tabs.delete(key);
     };
+  }
+
+  private templateOwners(context: DataContext): Owners {
+    for (let child = context; child.parent; child = child.parent) {
+      const parent = this.templates.get(child.parent);
+      if (parent)
+        return [
+          ...parent.owners,
+          {
+            template: parent.id,
+            binding: parent.path || '/',
+            row: child.path,
+          },
+        ];
+    }
+    return [];
   }
   private surface?: DataContext['surface'];
   private resolvedCollections?: ReadonlySet<string>;
@@ -634,7 +662,6 @@ class SurfaceDrafts {
     binding: string,
   ) {
     this.surface = context.surface;
-    this.templates.add(context);
     const key = JSON.stringify([id, owners]);
     const path = pointer(context.resolvePath(binding));
     const previous = this.templateScopes.get(key);
@@ -642,6 +669,7 @@ class SurfaceDrafts {
       previous?.path === path ? previous : { id, owners, path, mounts: 0 };
     scope.mounts++;
     this.mountedTemplates.add(scope);
+    this.templates.set(context, scope);
     this.templateScopes.set(key, scope);
     this.resolvedCollections = undefined;
     return () => {
@@ -730,12 +758,17 @@ class SurfaceDrafts {
         if (total > draftLimit) {
           // Retain one editor identity across the affected drafts, even
           // after its view unmounts. Rebinding can then release the block.
-          if (
-            this.blockedEditors.size < fieldLimit ||
-            this.blockedEditors.has(editor.key)
-          )
+          const previous = this.blockedEditors.get(editor.key);
+          const needed =
+            this.blockedEditorBytes +
+            bytes -
+            (previous ? editorBytes(previous) : 0);
+          if (needed <= blockedEditorLimit) {
             this.blockedEditors.set(editor.key, retained);
-          else for (const draft of targets) draft.capacityBlocked = true;
+            this.blockedEditorBytes = needed;
+          } else {
+            for (const draft of targets) draft.capacityBlocked = true;
+          }
           const fault = new SessionFault('CapacityExceeded');
           void context.surface?.dispatchError({
             code: 'CAPACITY_EXCEEDED',
@@ -830,11 +863,16 @@ class SurfaceDrafts {
           undefined,
           (template, chain, path) =>
             instances.add(JSON.stringify([template, chain, path])),
-          (id, path, count) => {
+          (id, path, owners, count) => {
             const views = this.tabs.get(JSON.stringify([id, pointer(path)]));
+            const ownerKey = JSON.stringify(owners);
+            const matches = [...(views ?? [])].filter(
+              ([context]) =>
+                JSON.stringify(this.templateOwners(context)) === ownerKey,
+            );
             return new Set(
-              views
-                ? [...views].map((read) => {
+              matches.length
+                ? matches.map(([, read]) => {
                     const index = read();
                     return index < count ? index : 0;
                   })
@@ -990,7 +1028,7 @@ class SurfaceDrafts {
     cleared: string[];
   }) {
     this.retireTemplates(plan?.retired ?? []);
-    for (const key of plan?.cleared ?? []) this.blockedEditors.delete(key);
+    for (const key of plan?.cleared ?? []) this.clearBlockedEditor(key);
     if (plan?.root === undefined) {
       if (plan) {
         this.installEdits(plan.edits);
@@ -1250,7 +1288,7 @@ class SurfaceDrafts {
       );
       for (const [key, editor] of this.blockedEditors)
         if (covers(target, editor.path) || editor.owners.some(replaced))
-          this.blockedEditors.delete(key);
+          this.clearBlockedEditor(key);
       this.liveBytes = restore ? undefined : bytes;
       this.resetFields(fields);
     });
@@ -1363,6 +1401,24 @@ class SurfaceDrafts {
     }
     const lostRow = (owners: Owners, target: string) =>
       owners.some(({ row }) => invalidates(row, target));
+    const vacant = new Map<string, boolean>();
+    const wasVacant = (row: string) => {
+      if (old.get(row) !== undefined) return old.get(row) === null;
+      let result = vacant.get(row);
+      if (result === undefined) {
+        // Edits from another scope can create an actual row. A row created
+        // by its own relative edit can still have started as an array gap.
+        result = ![...this.edits].some(
+          ([key, draft]) =>
+            !draft.owners.some((owner) => owner.row === row) &&
+            ((covers(row, key) && draft.value != null) ||
+              (covers(key, row) &&
+                lookup(draft.value, row.slice(key.length)) != null)),
+        );
+        vacant.set(row, result);
+      }
+      return result;
+    };
     const expired = (path: string, edit: Ownership) => {
       const target = affectedFor(edit);
       return (
@@ -1370,12 +1426,10 @@ class SurfaceDrafts {
         lostRow(edit.owners, target) ||
         edit.owners.some(
           ({ row }) =>
-            (old.get(row) === null ||
-              (old.get(row) === undefined &&
-                !equal(this.model.get(update), lookup(after, update)))) &&
-            Array.isArray(this.model.get(parentPath(row))) &&
             !covers(row, path) &&
-            replacedConfirmedRow(row),
+            replacedConfirmedRow(row) &&
+            Array.isArray(this.model.get(parentPath(row))) &&
+            wasVacant(row),
         ) ||
         edit.localIds.has(update)
       );
@@ -1441,7 +1495,7 @@ class SurfaceDrafts {
         apply(root);
         this.retireTemplates(retired);
         for (const [key, editor] of this.blockedEditors)
-          if (expired(editor.path, editor)) this.blockedEditors.delete(key);
+          if (expired(editor.path, editor)) this.clearBlockedEditor(key);
         this.liveBytes = projected.byteSize;
         this.resetFields(fields);
       });

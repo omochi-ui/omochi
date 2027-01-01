@@ -43,42 +43,53 @@ void main() {
     });
   }
 
-  test('a child write filling a null row discards only its owned draft', () {
-    final live = core.DataModel({
-      'groups': [null],
-      'selection': 'original',
-      'memo': 'initial',
-    });
-    addTearDown(live.dispose);
-    final unrelated = DraftState(live.get('/'))
-        .edit(live, '/memo', 'pending', source);
-    live.set('/', unrelated.data);
-    final owned = unrelated.state.edit(
-      live,
-      '/selection',
-      'for null row',
-      source,
-      owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
+  for (final sparse in [false, true]) {
+    test(
+      'a child write filling a null row discards only its owned draft ($sparse)',
+      () {
+        final live = core.DataModel({
+          'groups': sparse ? [] : [null],
+          'selection': 'original',
+          'memo': 'initial',
+        });
+        addTearDown(live.dispose);
+        var state = DraftState(live.get('/'));
+        if (sparse) {
+          final later = state.edit(live, '/groups/1/name', 'later', source);
+          live.set('/', later.data);
+          state = later.state;
+        }
+        final unrelated = state.edit(live, '/memo', 'pending', source);
+        live.set('/', unrelated.data);
+        final owned = unrelated.state.edit(
+          live,
+          '/selection',
+          'for null row',
+          source,
+          owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
+        );
+        live.set('/', owned.data);
+        final relative = owned.state.edit(
+          live,
+          '/groups/0/note',
+          'local note',
+          source,
+          owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
+        );
+        live.set('/', relative.data);
+        final plan = relative.state.server(live, {
+          'path': '/groups/0/n',
+          'value': 1,
+        });
+        expect(plan.data['selection'], 'original');
+        expect(plan.data['memo'], 'pending');
+        expect(plan.data['groups'], [
+          {'note': 'local note', 'n': 1},
+          if (sparse) {'name': 'later'},
+        ]);
+      },
     );
-    live.set('/', owned.data);
-    final relative = owned.state.edit(
-      live,
-      '/groups/0/note',
-      'local note',
-      source,
-      owners: [(template: 'rows', collection: '/groups', row: '/groups/0')],
-    );
-    live.set('/', relative.data);
-    final plan = relative.state.server(live, {
-      'path': '/groups/0/n',
-      'value': 1,
-    });
-    expect(plan.data['selection'], 'original');
-    expect(plan.data['memo'], 'pending');
-    expect(plan.data['groups'], [
-      {'note': 'local note', 'n': 1},
-    ]);
-  });
+  }
 
   for (final local in [true, false]) {
     test(

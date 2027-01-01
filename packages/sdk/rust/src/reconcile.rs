@@ -1369,8 +1369,12 @@ fn needs_owner_replay(
             arrays.insert(*path);
             let mut groups: HashMap<_, Vec<_>> = HashMap::new();
             for (index, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
+                let id = row_id(row).cloned().map(|mut id| {
+                    crate::data_path::normalize_json_numbers(&mut id);
+                    id
+                });
                 groups
-                    .entry(row_id(row))
+                    .entry(id)
                     .or_default()
                     .push(format!("{path}/{index}"));
             }

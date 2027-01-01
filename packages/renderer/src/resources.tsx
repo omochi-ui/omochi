@@ -88,41 +88,16 @@ function displayElement(
   const Base = api.element as new () => HTMLElement & {
     controller?: { props: Record<string, unknown> };
     context?: ComponentContext;
-    activeIndex?: number;
     disconnectedCallback(): void;
     addController(c: { hostUpdate(): void }): void;
   };
   class DisplayElement extends Base {
-    private tabsContext?: ComponentContext;
-    private unbindTabs?: () => void;
-
-    disconnectedCallback() {
-      this.unbindTabs?.();
-      this.unbindTabs = undefined;
-      this.tabsContext = undefined;
-      super.disconnectedCallback();
-    }
-
     constructor() {
       super();
       this.addController({
         hostUpdate: () => {
           const props = this.controller?.props;
           if (!props) return;
-          if (
-            api === v1.A2uiTabs &&
-            this.context &&
-            this.context !== this.tabsContext
-          ) {
-            this.unbindTabs?.();
-            this.tabsContext = this.context;
-            const { dataContext, componentModel } = this.context;
-            this.unbindTabs = draftsFor(dataContext.dataModel).bindTabs(
-              dataContext,
-              componentModel.id,
-              () => this.activeIndex ?? 0,
-            );
-          }
           for (const key of ['label', 'description', 'placeholder'])
             if (key in props) props[key] = displayText(props[key]);
           if (api === v1.A2uiTextField && 'value' in props)
@@ -137,6 +112,39 @@ function displayElement(
       });
     }
   }
+  if (api === v1.A2uiTabs) {
+    class BoundTabs extends DisplayElement {
+      declare activeIndex: number;
+      private binding?: ComponentContext;
+      private unbind?: () => void;
+
+      constructor() {
+        super();
+        this.addController({
+          hostUpdate: () => {
+            if (!this.context || this.context === this.binding) return;
+            this.unbind?.();
+            this.binding = this.context;
+            const { dataContext, componentModel } = this.binding;
+            this.unbind = draftsFor(dataContext.dataModel).bindTabs(
+              dataContext,
+              componentModel.id,
+              () => this.activeIndex,
+            );
+          },
+        });
+      }
+
+      disconnectedCallback() {
+        this.unbind?.();
+        this.unbind = undefined;
+        this.binding = undefined;
+        super.disconnectedCallback();
+      }
+    }
+    return { ...api, tagName: 'omochi-' + api.tagName, element: BoundTabs };
+  }
+
   return { ...api, tagName: 'omochi-' + api.tagName, element: DisplayElement };
 }
 
@@ -462,6 +470,28 @@ function DraftEditor({
   return <BasicView implementation={implementation} context={context} />;
 }
 
+function writeTextInput(
+  context: ComponentContext,
+  field: HTMLInputElement | HTMLTextAreaElement,
+  setValue: (next: string) => void,
+) {
+  try {
+    setValue(field.value);
+  } catch (error) {
+    if (!(error instanceof SessionFault) || error.code !== 'CapacityExceeded')
+      throw error;
+    const data = context.dataContext;
+    const path = inputPath(data, context.componentModel.properties.value);
+    if (path !== undefined) field.value = displayText(data.dataModel.get(path));
+    if (data.surface)
+      void data.surface.dispatchError({
+        code: 'CAPACITY_EXCEEDED',
+        surfaceId: data.surface.id,
+        message: error.message,
+      });
+  }
+}
+
 function TextInput({
   context,
   setValue,
@@ -482,22 +512,7 @@ function TextInput({
     )
       return;
     event.stopPropagation();
-    try {
-      setValue(field.value);
-    } catch (error) {
-      if (!(error instanceof SessionFault) || error.code !== 'CapacityExceeded')
-        throw error;
-      const data = context.dataContext;
-      const path = inputPath(data, context.componentModel.properties.value);
-      if (path !== undefined)
-        field.value = displayText(data.dataModel.get(path));
-      if (data.surface)
-        void data.surface.dispatchError({
-          code: 'CAPACITY_EXCEEDED',
-          surfaceId: data.surface.id,
-          message: error.message,
-        });
-    }
+    writeTextInput(context, field, setValue);
   }
   return (
     <BasicView
@@ -525,14 +540,18 @@ function NumberInput({
     const incomplete = input.validity.badInput;
     const pending = fieldState.isIncomplete;
     fieldState.incomplete(incomplete, event.type !== 'blur');
-    if (incomplete && event.type === 'input') event.stopPropagation();
+    if (event.type === 'input' && (incomplete || setValue)) {
+      event.stopPropagation();
+      if (!incomplete && setValue) writeTextInput(context, input, setValue);
+    }
     if (
       pending &&
       !incomplete &&
       event.type === 'blur' &&
-      input.value !== value
+      input.value !== value &&
+      setValue
     )
-      setValue?.(input.value);
+      writeTextInput(context, input, setValue);
   }
   return (
     <BasicView

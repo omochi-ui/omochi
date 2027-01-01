@@ -26,6 +26,9 @@ const wrongCall: PanelProps['summary'] = { ...summary, call: 'other' };
 const missingArgs: PanelProps['lookup'] = { call: 'now' };
 // @ts-expect-error A call cannot use the path branch to omit its args.
 const mixed: PanelProps['lookup'] = { call: 'now', path: '/name' };
+// @ts-expect-error A 1.0 CheckRule condition must be a binding or call.
+const literalRule: PanelProps['rule'] = { condition: true, message: 'Check' };
+void literalRule;
 const pathAndCall = { path: '/name', call: 'now', args: {} };
 // @ts-expect-error Both expression branches are exclusive even in nested alternatives.
 const nestedMixed: PanelProps['details'] = pathAndCall;
