@@ -1083,12 +1083,23 @@ fn child_updates_distinguish_a_deleted_missing_key_from_a_populated_slot() {
 
 #[test]
 fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_drafts() {
-    for (rows, value, before_edit) in [
-        (json!([null]), json!("initial"), false),
-        (json!([null]), json!({"@path":"/selection"}), false),
-        (json!([]), json!({"@path":"/selection"}), false),
-        (json!([]), json!({"@path":"/selection"}), true),
-        (json!({"A":null}), json!({"@path":"/selection"}), false),
+    for (rows, value, before_edit, relative) in [
+        (json!([null]), json!("initial"), false, true),
+        (json!([null]), json!({"@path":"/selection"}), false, true),
+        (json!([]), json!({"@path":"/selection"}), false, true),
+        (json!([]), json!({"@path":"/selection"}), true, true),
+        (
+            json!({"A":null}),
+            json!({"@path":"/selection"}),
+            false,
+            true,
+        ),
+        (
+            json!({"A":null}),
+            json!({"@path":"/selection"}),
+            false,
+            false,
+        ),
     ] {
         let mut panel = Panel::default();
         panel
@@ -1116,9 +1127,11 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         }
         let before = panel.tree("main").unwrap();
         let row = &before.children[0].children[0];
-        panel
-            .edit_instance("main", &row.children[0].key, json!("local name"))
-            .unwrap();
+        if relative {
+            panel
+                .edit_instance("main", &row.children[0].key, json!("local name"))
+                .unwrap();
+        }
         let tree = panel.tree("main").unwrap();
         panel
             .edit_instance(
@@ -1140,7 +1153,9 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         if array {
             assert!(panel.activate_instance("main", &save_key).is_err());
         }
-        assert_eq!(fields[0].props["value"], "local name");
+        if relative {
+            assert_eq!(fields[0].props["value"], "local name");
+        }
         assert_eq!(
             fields[1].props["value"],
             if array && !before_edit {
@@ -1203,6 +1218,22 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
             "{case}"
         );
     }
+    let mut panel = Panel::default();
+    let mut surface = create(&json!({"A":null}));
+    let nodes = surface["createSurface"]["components"]
+        .as_array_mut()
+        .unwrap();
+    nodes[1]["children"]["componentId"] = json!("maprow");
+    nodes.push(json!({"id":"maprow","component":"Column","children":["mapnote","inner"]}));
+    nodes.push(
+        json!({"id":"mapnote","component":"TextField","label":"Note","value":{"@path":"name"}}),
+    );
+    panel.apply(&surface).unwrap();
+    panel.edit("main", "mapnote", json!("note")).unwrap();
+    panel.apply(&show(json!([]))).unwrap();
+    panel.apply(&patch("/groups/A/n", json!(1))).unwrap();
+    assert_eq!(saved(panel), json!({"id":"B","ja":"draft"}));
+
     let mut panel = Panel::default();
     let mut surface = create(&json!([{"id":"X"}]));
     surface["createSurface"]["components"][0]["children"] = json!(["picker"]);

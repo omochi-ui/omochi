@@ -228,7 +228,10 @@ follow a row to another position, even when multiple rows have the same
 ID. For anonymous rows preserve siblings across leaf patches. If an
 update makes two anonymous records identical, invalidate edits on both. Always
 use the full confirmed row to check a reconnect. A map key identifies its
-row. Keep edits across component-only transitions and reset only explicitly
+row. A child write that populates a null map value preserves that key's
+owner, including a hidden template registered from the row. A child write
+that fills a vacant array position retires the prior row's external
+drafts and asynchronous callbacks. Keep edits across component-only transitions and reset only explicitly
 updated local keys. A delayed write to the same path is authoritative
 because the protocol has no per-edit acknowledgement.
 

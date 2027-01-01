@@ -854,6 +854,21 @@ impl Drafts {
         if !path.is_empty() {
             next.vacant_rows = self.vacant_rows.clone();
         }
+        let fills_named_row = |row: &str| {
+            row != path
+                && covers(row, &path)
+                && before.pointer(row).is_some_and(Value::is_null)
+                && after.pointer(row).is_some_and(|value| !value.is_null())
+                && row
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
+        };
+        let replaces_confirmed_row = |row: &str| {
+            covers(row, &path)
+                && (filled_vacancies.contains(row)
+                    || (!fills_named_row(row)
+                        && replaced_row_value(before.pointer(row), after.pointer(row))))
+        };
         // A hidden list can outlive every editor. Keep its original map role
         // only while the confirmed IDs of its enclosing rows still match.
         next.retain_collections(|source| {
@@ -876,11 +891,16 @@ impl Drafts {
                 if covers(&path, record) || covers(record, &path) {
                     let old = before.pointer(record);
                     let new = after.pointer(record);
-                    let replaced = if record == source.scope {
-                        replaced_row_value(old, new)
-                    } else {
-                        old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
-                    };
+                    let replaced = !fills_named_row(record)
+                        && if record == source.scope {
+                            if covers(record, &path) {
+                                replaces_confirmed_row(record)
+                            } else {
+                                replaced_row_value(old, new)
+                            }
+                        } else {
+                            old.is_some_and(Value::is_array) != new.is_some_and(Value::is_array)
+                        };
                     if replaced {
                         return false;
                     }
@@ -908,26 +928,6 @@ impl Drafts {
             None
         } else {
             Some(self.compose(before.clone())?)
-        };
-        let replaces_confirmed_row = |row: &str| {
-            if !covers(row, &path) {
-                return false;
-            }
-            if filled_vacancies.contains(row) {
-                return true;
-            }
-            let old = before.pointer(row);
-            let new = after.pointer(row);
-            // A map row keeps its key when a child write fills a null value.
-            if row != path
-                && old.is_some_and(Value::is_null)
-                && row
-                    .rsplit_once('/')
-                    .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
-            {
-                return false;
-            }
-            replaced_row_value(old, new)
         };
         let local_rows = mounted
             .clone()
