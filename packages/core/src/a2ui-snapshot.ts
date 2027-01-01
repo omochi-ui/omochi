@@ -1326,7 +1326,7 @@ function basicChildren(
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
 function checkBindingPath(path: string) {
-  const parts = v1PointerParts(path.startsWith('/') ? path : '/' + path);
+  const parts = v1PointerParts(path, true);
   if (parts.some((part) => PROHIBITED_KEYS.has(part)))
     throw new Error('invalid data binding path');
 }

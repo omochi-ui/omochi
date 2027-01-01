@@ -1130,8 +1130,12 @@ fn conjuncts<'a>(schema: &'a Value, layers: &mut Vec<&'a Value>) {
 // A literal marker only changes conversion when it prevents a typed
 // dictionary fallback from matching this field or one of its descendants.
 fn conversion_sites(layers: &[&Value], path: &str) -> Result<Sites> {
+    conversion_sites_for(layers, path, false)
+}
+
+fn conversion_sites_for(layers: &[&Value], path: &str, conjunctive: bool) -> Result<Sites> {
     let mut sites = Sites::new();
-    layer_sites(layers, path, &mut sites, analysis::ALL, None)?;
+    layer_sites(layers, path, &mut sites, analysis::ALL, None, conjunctive)?;
     let mut typed_defaults = BTreeSet::new();
     for (site, role) in &sites {
         if *role != "literal" {
@@ -1183,10 +1187,14 @@ fn select_conversions<'a>(
     layers: &[&'a Value],
     kind: analysis::Kinds,
 ) -> Result<Option<Vec<&'a Value>>> {
-    let named_calls = Constraints::named_call_branches(alternatives, kind).is_some();
-    let alternatives = alternatives
+    let alternatives_in_kind = alternatives
         .iter()
         .filter(|(_, scope)| scope.kinds() & kind != 0);
+    let named_calls = Constraints::named_call_branches(alternatives, kind).is_some()
+        || alternatives_in_kind
+            .clone()
+            .any(|(_, scope)| scope.has_named_calls(kind));
+    let alternatives = alternatives_in_kind;
     let binding = alternatives
         .clone()
         .any(|(_, scope)| scope.admits_binding(kind));
@@ -1239,7 +1247,7 @@ fn select_conversions<'a>(
             let argument = format!("{args}.");
             sites.retain(|site, role| {
                 !(site == &args && *role == "fields"
-                    || site.starts_with(&argument) && is_expression_site(role))
+                    || site.starts_with(&argument) && (named_calls || is_expression_site(role)))
             });
         }
         // Scalar siblings do not change which container a nested site consumes.
@@ -1263,7 +1271,7 @@ fn select_conversions<'a>(
         && candidates
             .iter()
             .any(|(kind, _, _)| *kind == analysis::OBJECT);
-    let inherited = conversion_sites(layers, path)?;
+    let inherited = conversion_sites_for(layers, path, named_calls)?;
     let mut selected = BTreeMap::new();
     let mut combined = layers.to_vec();
     for (kind, candidate, sites) in candidates {
@@ -1347,6 +1355,7 @@ fn layer_sites(
     out: &mut Sites,
     kinds: analysis::Kinds,
     inherited: Option<analysis::WireType>,
+    conjunctive: bool,
 ) -> Result<()> {
     let mut properties = BTreeSet::new();
     let mut items = Vec::new();
@@ -1368,6 +1377,9 @@ fn layer_sites(
     }
     let mut scope = Constraints::new(layers);
     scope.inherited = inherited;
+    if conjunctive {
+        scope.conjunctive_layers();
+    }
     if kinds & analysis::ARRAY != 0 && !items.is_empty() {
         scope
             .child(analysis::Position::Item)

@@ -662,6 +662,28 @@ test('invalid Basic calls preserve sibling data for a corrected retry', () => {
   });
 });
 
+test('snapshot measures binding paths before normalizing relative paths', () => {
+  const { messages, bindingPathLengths } = fixture('snapshot');
+  for (const { absolute, bytes, accepted } of bindingPathLengths) {
+    const snapshot = new A2uiSnapshot();
+    snapshot.apply(messages[0]);
+    const prefix = (absolute ? '/' : '') + ('x'.repeat(1024) + '/').repeat(7);
+    const path = prefix + 'x'.repeat(bytes - prefix.length);
+    const apply = () =>
+      snapshot.apply({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'main',
+          components: [
+            { id: 'root', component: 'Text', text: { '@path': path } },
+          ],
+        },
+      });
+    if (accepted) assert.doesNotThrow(apply);
+    else assert.throws(apply);
+  }
+});
+
 test('1.0 snapshot replay, atomic rejection and generation reuse', () => {
   const { messages, expectedData, contextMap, mergedChecks } =
     fixture('snapshot');

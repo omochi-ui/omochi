@@ -1028,6 +1028,72 @@ async fn catalog_v1_bindings_convert_only_the_declared_expressions_and_child_ids
     assert_eq!(&components[..3], expected.as_slice());
 }
 
+#[tokio::test]
+async fn catalog_named_call_roles_survive_equivalent_unions() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let name = schema.pointer(name_path).unwrap();
+    let alternatives = name["oneOf"].as_array().unwrap();
+    let nested = alternatives[2]["oneOf"].as_array().unwrap();
+    let binding = &nested[0];
+    let calls = nested[1]["oneOf"].as_array().unwrap();
+    let mut dictionary_call = calls[0].clone();
+    dictionary_call["properties"]["args"]["properties"]["literalNote"] = json!({"type": "string"});
+    dictionary_call["properties"]["args"]["additionalProperties"] = binding.clone();
+    let shared = json!({"properties": {"args": {"properties": {"shared": binding}}}});
+    let variants = [
+        (
+            json!({"oneOf": [&alternatives[0], &alternatives[1], binding, &calls[0], &calls[1]]}),
+            vec![("name.~4.args", "binding")],
+        ),
+        (
+            json!({"oneOf": [binding, {"oneOf": calls}], "properties": shared["properties"]}),
+            vec![("name.args.shared", "binding")],
+        ),
+        (
+            json!({"oneOf": [binding, {"oneOf": [&dictionary_call, &calls[1]]}]}),
+            vec![
+                ("name.~6.getIcon.args.~3", "binding"),
+                ("name.~6.getIcon.args.literalNote", "literal"),
+            ],
+        ),
+    ];
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.rs");
+    for (variant, additional_roles) in variants {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--rust")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let code = std::fs::read_to_string(&generated).unwrap();
+        assert!(!code.contains("\"name.args.icon\""), "{code}");
+        for (site, role) in additional_roles
+            .into_iter()
+            .chain([("name.~6.getIcon.args.icon", "binding")])
+        {
+            assert!(code.contains(&format!("{site:?}, {role:?}")), "{code}");
+        }
+    }
+}
+
 #[allow(dead_code, unused_imports)]
 #[path = "fixtures/catalog-scoped-values/expected.rs"]
 #[rustfmt::skip]
