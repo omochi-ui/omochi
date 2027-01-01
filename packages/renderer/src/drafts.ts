@@ -136,6 +136,38 @@ function dictionary(parent: string, collections?: ReadonlySet<string>) {
   );
 }
 
+type ModelRead = (path: string) => unknown;
+
+function changedCollection(row: string, before: ModelRead, after: ModelRead) {
+  const parent = parentPath(row);
+  return Array.isArray(before(parent)) !== Array.isArray(after(parent));
+}
+
+function replacedOwnerRow(
+  row: string,
+  before: ModelRead,
+  after: ModelRead,
+  maps: ReadonlySet<string>,
+  write?: string,
+) {
+  if (changedCollection(row, before, after)) return true;
+  const previous = before(row);
+  const next = after(row);
+  if (next === undefined) return true;
+  const parent = parentPath(row);
+  if (
+    write !== undefined &&
+    maps.has(parent) &&
+    fillsMapRow(row, write, previous, next, before(parent))
+  )
+    return false;
+  return (
+    replacedRowValue(previous, next) ||
+    (!dictionary(row, maps) &&
+      recordId(before(row + '/id')) !== recordId(after(row + '/id')))
+  );
+}
+
 function affectedIdPath(
   update: string,
   before: DataModel,
@@ -327,6 +359,34 @@ type Binding = {
   key: string;
 };
 type Editor = Binding & Ownership;
+type OverflowOwner = {
+  path: string;
+  templates: readonly string[];
+  collections: readonly string[];
+  baseOverride?: string;
+  bytes: number;
+  members: Uint8Array;
+  used: number;
+};
+
+function* overflowMembers({ members, used }: OverflowOwner) {
+  for (let start = 0; start < used;) {
+    const end = members.indexOf(10, start) + 1;
+    const keys = JSON.parse(
+      ownerDecoder.decode(members.subarray(start, end - 1)),
+    ) as string[];
+    yield { start, end, keys };
+    start = end;
+  }
+}
+
+function overflowRows(owner: OverflowOwner, keys: readonly string[]) {
+  return owner.collections.map(
+    (collection, index) =>
+      (collection === '/' ? '' : collection) + '/' + keys[index],
+  );
+}
+
 type Draft = Ownership & {
   value: unknown;
   bytes: number;
@@ -707,69 +767,43 @@ class SurfaceDrafts {
   private blockedEditorBytes = 0;
   private overflow?: {
     bits: Uint32Array;
-    owners: Map<
-      string,
-      {
-        path: string;
-        collections: readonly string[];
-        bytes: number;
-        members: Uint8Array;
-        used: number;
-      }
-    >;
+    owners: Map<string, OverflowOwner>;
     ownerBytes: number;
   };
 
-  private releaseOverflowOwners(
+  private retainOverflowOwners(
     edits: Map<string, Draft>,
-    previous: ReadonlyMap<string, unknown>,
+    retain: (owner: OverflowOwner, rows: readonly string[]) => boolean,
+    overflow = this.overflow,
   ) {
-    const overflow = this.overflow;
     if (!overflow) return;
+    const owners = new Map<string, OverflowOwner>();
     const guarded = new Set<string>();
-    const collections = new Map<string, unknown>();
+    let ownerBytes = 0;
     for (const [key, owner] of overflow.owners) {
-      const { path, members } = owner;
-      const rows = owner.collections.map((collection) => {
-        if (!collections.has(collection))
-          collections.set(collection, this.model.get(collection));
-        const current = collections.get(collection);
-        const prior = previous.get(collection);
-        return current &&
-          typeof current === 'object' &&
-          (prior == null || Array.isArray(prior) === Array.isArray(current))
-          ? current
-          : undefined;
-      });
+      if (edits.get(owner.path)?.capacityBlocked !== 'tracked') continue;
+      let copy: Uint8Array | undefined;
       let used = 0;
-      if (edits.get(path)?.capacityBlocked && rows.every(Boolean)) {
-        // Keep only the original chains that are still live. A removed
-        // member stays retired if its name reappears in a later update.
-        for (let start = 0; start < owner.used;) {
-          const end = members.indexOf(10, start) + 1;
-          const chain = JSON.parse(
-            ownerDecoder.decode(members.subarray(start, end - 1)),
-          ) as string[];
-          if (
-            chain.every((member, index) => Object.hasOwn(rows[index]!, member))
-          ) {
-            members.copyWithin(used, start, end);
-            used += end - start;
-          }
-          start = end;
+      for (const member of overflowMembers(owner)) {
+        if (!retain(owner, overflowRows(owner, member.keys))) {
+          // The old buffer belongs to the admitted state until this update
+          // commits. Allocate at most its existing capacity for the plan.
+          if (!copy) copy = owner.members.slice();
+          continue;
         }
+        copy?.set(owner.members.subarray(member.start, member.end), used);
+        used += member.end - member.start;
       }
-      if (used) {
-        owner.used = used;
-        guarded.add(path);
-      } else {
-        overflow.owners.delete(key);
-        overflow.ownerBytes -= owner.bytes + members.length;
-      }
+      if (!used) continue;
+      guarded.add(owner.path);
+      const members = copy?.slice(0, used) ?? owner.members;
+      owners.set(key, copy ? { ...owner, members, used } : owner);
+      ownerBytes += owner.bytes + members.length;
     }
     for (const [path, draft] of edits)
       if (draft.capacityBlocked === 'tracked' && !guarded.has(path))
         edits.set(path, { ...draft, capacityBlocked: undefined });
+    return { ...overflow, owners, ownerBytes };
   }
 
   private clearBlockedEditor(key: string) {
@@ -991,19 +1025,19 @@ class SurfaceDrafts {
               owners: new Map(),
               ownerBytes: 0,
             });
+            const templates = editor.owners.map(({ template }) => template);
             const collections = editor.owners.map(({ binding }) => binding);
+            const base = pointer(editor.base);
+            const baseOverride =
+              base === (editor.owners.at(-1)?.row ?? '') ? undefined : base;
             const members = ownerEncoder.encode(
               JSON.stringify(
                 editor.owners.map(({ row }) =>
-                  row
-                    .slice(row.lastIndexOf('/') + 1)
-                    .replaceAll('~1', '/')
-                    .replaceAll('~0', '~'),
+                  row.slice(row.lastIndexOf('/') + 1),
                 ),
               ) + '\n',
             );
             for (const [target, draft] of targets) {
-              const base = pointer(editor.base);
               // A relative binding can only overlap from a prefix of the
               // draft or from inside it. Deeper bases can share one marker.
               const scope = covers(target, base)
@@ -1017,7 +1051,12 @@ class SurfaceDrafts {
                     overflow.bits[bit >>> 5]! | (1 << (bit & 31));
               draft.capacityBlocked ??= 'tracked';
               if (draft.capacityBlocked !== 'unknown') {
-                const key = JSON.stringify([target, collections]);
+                const key = JSON.stringify([
+                  target,
+                  templates,
+                  collections,
+                  baseOverride,
+                ]);
                 const prior = overflow.owners.get(key);
                 if (
                   prior &&
@@ -1036,7 +1075,9 @@ class SurfaceDrafts {
                 } else {
                   const owner = prior ?? {
                     path: target,
+                    templates,
                     collections,
+                    baseOverride,
                     bytes,
                     members: new Uint8Array(0),
                     used: 0,
@@ -1115,6 +1156,8 @@ class SurfaceDrafts {
     for (;;) {
       const projection = overlay(base, edits);
       const before = edits.size;
+      const readBefore = (path: string) => live.get(path);
+      const readAfter = (path: string) => lookup(projection, path);
       function expired({ owners, localIds }: Ownership) {
         for (const id of localIds)
           if (recordId(live.get(id)) !== recordId(lookup(projection, id)))
@@ -1122,7 +1165,11 @@ class SurfaceDrafts {
         return owners.some(({ row }) => {
           const next = lookup(projection, row);
           // A child edit can materialize an entire row in a vacant slot.
-          if (missingRow(next, live.get(row) == null)) return true;
+          if (
+            missingRow(next, live.get(row) == null) ||
+            changedCollection(row, readBefore, readAfter)
+          )
+            return true;
           for (let parent = row; ; parent = parentPath(parent)) {
             if (previous.has(parent) && !edits.has(parent))
               return !equal(live.get(row), next);
@@ -1229,17 +1276,28 @@ class SurfaceDrafts {
         return retireStatic;
       return pointer(base.resolvePath(next.path)) !== path;
     }
+    const ownerReassigned = (
+      template: string,
+      binding: string,
+      parent: string | undefined,
+      retireStatic: boolean,
+    ) =>
+      changes.has(template) &&
+      moved(
+        template,
+        new DataContext(this.model, parent ?? '/'),
+        pointer(binding),
+        retireStatic,
+      );
     const reassigned = ({ owners }: { owners: Owners }, retireStatic = false) =>
-      owners.some(({ template, binding }, index) => {
-        if (!changes.has(template)) return false;
-        const base = new DataContext(this.model, owners[index - 1]?.row ?? '/');
-        return moved(
+      owners.some(({ template, binding }, index) =>
+        ownerReassigned(
           template,
-          base,
-          pointer(base.resolvePath(binding)),
+          binding,
+          owners[index - 1]?.row,
           retireStatic,
-        );
-      });
+        ),
+      );
     const retired = this.retiringTemplates(
       (scope) =>
         reassigned(scope, true) ||
@@ -1288,61 +1346,94 @@ class SurfaceDrafts {
           reassigned(editor) || rebound(this.model, editor, editor.path),
       )
       .map((editor) => editor.key);
-    let released = false;
-    const overflow = this.overflow?.bits;
+    const bits = this.overflow?.bits;
     const models = this.surface?.componentsModel;
-    if (overflow && models) {
+    const mayGuard = (id: string, path: string, scope: string) =>
+      overflowBits(id, path, scope).every(
+        (bit) => bits![bit >>> 5]! & (1 << (bit & 31)),
+      );
+    const guardBindings = new Map<string, { id: string; value: unknown }[]>();
+    const bindingsFor = (path: string) => {
+      let bindings = guardBindings.get(path);
+      if (!bindings) {
+        bindings = [];
+        if (bits && models)
+          for (const [id, component] of models.entries) {
+            if (!mayGuard(id, path, 'any')) continue;
+            const props = changes.get(id) ?? component.properties;
+            // Hidden declarations keep their last input's restriction.
+            bindings.push({
+              id,
+              value: 'value' in props ? props.value : undefined,
+            });
+          }
+        guardBindings.set(path, bindings);
+      }
+      return bindings;
+    };
+
+    const overflow = this.retainOverflowOwners(edits, (owner, rows) => {
+      if (
+        owner.templates.some((template, index) =>
+          ownerReassigned(
+            template,
+            owner.collections[index]!,
+            rows[index - 1],
+            false,
+          ),
+        )
+      )
+        return false;
+      if (!models) return true;
+      const base = owner.baseOverride ?? rows.at(-1) ?? '';
+      const scope = covers(owner.path, base)
+        ? 'descendant'
+        : covers(base, owner.path)
+          ? base
+          : 'disjoint';
+      const context = new DataContext(this.model, base || '/');
+      return bindingsFor(owner.path).some(({ id, value }) => {
+        if (!mayGuard(id, owner.path, scope)) return false;
+        if (value === undefined) return true;
+        const resolved = inputPath(context, value);
+        return resolved !== undefined && overlaps(owner.path, resolved);
+      });
+    });
+    // If the exact summaries filled their budget, keep the conservative
+    // fallback until the definitions rule out every possible guard.
+    if (bits && models)
       for (const [path, draft] of edits) {
-        if (!draft.capacityBlocked) continue;
+        if (draft.capacityBlocked !== 'unknown') continue;
         const ancestors: string[] = [];
         for (let base = path; base;) {
           base = parentPath(base);
           ancestors.push(base);
         }
-        const mayGuard = (id: string, scope: string) =>
-          overflowBits(id, path, scope).every(
-            (bit) => overflow[bit >>> 5]! & (1 << (bit & 31)),
-          );
-        let possible = false;
-        for (const [id, component] of models.entries) {
-          if (!mayGuard(id, 'any')) continue;
-          const props = changes.get(id) ?? component.properties;
-          if (!('value' in props)) {
-            // A hidden declaration without its old input still owns it.
-            possible = true;
-            break;
-          }
-          const binding = props.value;
-          if (!binding || typeof binding !== 'object' || !('@path' in binding))
-            continue;
-          const next = binding['@path'];
+        const possible = bindingsFor(path).some(({ id, value }) => {
+          if (value === undefined) return true;
           if (
-            typeof next !== 'string' ||
-            (next.startsWith('/')
-              ? overlaps(path, pointer(next))
-              : mayGuard(id, 'descendant') ||
-                ancestors.some(
-                  (base) =>
-                    mayGuard(id, base) &&
-                    overlaps(
-                      path,
-                      inputPath(
-                        new DataContext(this.model, base || '/'),
-                        binding,
-                      )!,
-                    ),
-                ))
-          ) {
-            possible = true;
-            break;
-          }
-        }
-        if (!possible) {
+            !value ||
+            typeof value !== 'object' ||
+            !('@path' in value) ||
+            typeof value['@path'] !== 'string'
+          )
+            return false;
+          if (value['@path'].startsWith('/'))
+            return overlaps(path, pointer(value['@path']));
+          return (
+            mayGuard(id, path, 'descendant') ||
+            ancestors.some((base) => {
+              if (!mayGuard(id, path, base)) return false;
+              return overlaps(
+                path,
+                inputPath(new DataContext(this.model, base || '/'), value)!,
+              );
+            })
+          );
+        });
+        if (!possible)
           edits.set(path, { ...draft, capacityBlocked: undefined });
-          released = true;
-        }
       }
-    }
     const reset = new Set<Field>();
     for (const field of this.fields) {
       if (!field.incomplete) continue;
@@ -1353,11 +1444,11 @@ class SurfaceDrafts {
     }
     if (edits.size === this.edits.size)
       return rulesChanged ||
-        released ||
+        overflow ||
         reset.size ||
         retired.length ||
         cleared.length
-        ? { edits, reset, retired, cleared }
+        ? { edits, reset, retired, cleared, overflow }
         : undefined;
     const projection = this.projectRemaining(this.confirmed, edits, reset);
     if (measureJson(projection, 'literal').byteSize > modelLimit)
@@ -1368,6 +1459,7 @@ class SurfaceDrafts {
       reset,
       retired,
       cleared,
+      overflow,
     };
   }
 
@@ -1377,11 +1469,13 @@ class SurfaceDrafts {
     reset: Set<Field>;
     retired: string[];
     cleared: string[];
+    overflow?: SurfaceDrafts['overflow'];
   }) {
     this.retireTemplates(plan?.retired ?? []);
     for (const key of plan?.cleared ?? []) this.clearBlockedEditor(key);
     if (plan?.root === undefined) {
       if (plan) {
+        this.overflow = plan.overflow;
         this.installEdits(plan.edits);
         this.resetFields(plan.reset);
       }
@@ -1389,13 +1483,20 @@ class SurfaceDrafts {
       this.version++;
       return;
     }
-    this.publish(this.base, plan.edits, () => {
-      this.installingRoot = { target: '', remount: false };
-      this.model.set('/', plan.root);
-      this.resetFields(plan.reset);
-      this.liveBytes = undefined;
-      this.restoreMountedTemplates();
-    });
+    this.publish(
+      this.base,
+      plan.edits,
+      () => {
+        this.installingRoot = { target: '', remount: false };
+        this.model.set('/', plan.root);
+        this.resetFields(plan.reset);
+        this.liveBytes = undefined;
+        this.restoreMountedTemplates();
+      },
+      (path) => lookup(plan.root, path),
+      undefined,
+      plan.overflow,
+    );
   }
 
   // A whole-value write supersedes the old field's hidden rules. Editing
@@ -1571,15 +1672,15 @@ class SurfaceDrafts {
     let discarded = false;
     const projected = (path: string) =>
       present ? lookup(value, path.slice(target.length)) : undefined;
+    const readBefore = (path: string) => this.model.get(path);
+    const readReplacement = (path: string) =>
+      covers(target, path) ? projected(path) : readBefore(path);
     const expires = (path: string, owner: Ownership) =>
       owner.owners.some(({ row }) => {
         if (covers(target, row)) {
-          const collection = parentPath(row);
           return (
-            (covers(target, collection) &&
-              Array.isArray(this.model.get(collection)) !==
-                Array.isArray(projected(collection))) ||
-            !equal(this.model.get(row), projected(row))
+            changedCollection(row, readBefore, readReplacement) ||
+            !equal(readBefore(row), projected(row))
           );
         }
         return (
@@ -1644,6 +1745,16 @@ class SurfaceDrafts {
       ([, editor]) =>
         covers(target, editor.path) || expires(editor.path, editor),
     );
+    let next: unknown;
+    const readAfter = (path: string) =>
+      lookup(
+        (next ??= restore
+          ? projection
+          : overlay(this.model.get('/'), [
+              [target, { value: present ? value : undefined }],
+            ])),
+        path,
+      );
     this.publish(
       base,
       edits,
@@ -1666,6 +1777,7 @@ class SurfaceDrafts {
         this.liveBytes = restore ? undefined : bytes;
         this.resetFields(fields);
       },
+      readAfter,
       target,
     );
     return this.model;
@@ -1773,12 +1885,17 @@ class SurfaceDrafts {
         )
           return true;
         if (covers(update, record)) {
-          const previous = old.get<unknown>(record);
-          const next = lookup(after, record);
           if (
             record === row
-              ? replacedRowValue(previous, next)
-              : Array.isArray(previous) !== Array.isArray(next)
+              ? replacedOwnerRow(
+                  row,
+                  (path) => old.get(path),
+                  (path) => lookup(after, path),
+                  liveCollections,
+                  update,
+                )
+              : Array.isArray(old.get(record)) !==
+                Array.isArray(lookup(after, record))
           )
             return true;
         }
@@ -1914,6 +2031,7 @@ class SurfaceDrafts {
           this.liveBytes = projected.byteSize;
           this.resetFields(fields);
         },
+        (path) => lookup(root, path),
         update,
       );
     } finally {
@@ -1934,7 +2052,9 @@ class SurfaceDrafts {
     base: DataModel | undefined,
     edits: Map<string, Draft>,
     apply: () => void,
+    readAfter: ModelRead,
     write?: string,
+    overflow = this.overflow,
   ) {
     // The candidate is rebuilt in delivery order. Account for every saved
     // constraint once before publishing it, even after rebasing many drafts.
@@ -1942,54 +2062,33 @@ class SurfaceDrafts {
     this.writing = true;
     try {
       batchWrite(() => {
-        // A server update or a screen transition can roll back a local
-        // selection without writing to the collection that displayed it.
-        const displayed = new Map<string, { value: unknown; map: unknown }>();
-        const protectedCollections = new Map<string, unknown>();
-        if (write !== undefined && this.overflow)
-          for (const { collections } of this.overflow.owners.values())
-            for (const collection of collections)
-              if (
-                covers(write, collection) &&
-                !protectedCollections.has(collection)
-              )
-                protectedCollections.set(
-                  collection,
-                  this.model.get(collection),
-                );
         const collections = this.collections();
-        for (const { owners } of this.templateScopes.values())
-          for (const { row } of owners)
-            if (!displayed.has(row)) {
-              const parent = parentPath(row);
-              displayed.set(row, {
-                value: this.model.get(row),
-                map: collections.has(parent)
-                  ? this.model.get(parent)
-                  : undefined,
-              });
-            }
+        const readBefore = (path: string) => lookup(this.model.get('/'), path);
+        const replaced = (row: string) =>
+          replacedOwnerRow(row, readBefore, readAfter, collections, write);
+        const retired = this.retiringTemplates((scope) =>
+          scope.owners.some(({ row }) => replaced(row)),
+        );
+        const remainingOverflow = this.retainOverflowOwners(
+          edits,
+          (owner, rows) => {
+            const captured = new Set(owner.collections.map(pointer));
+            return rows.every(
+              (row) =>
+                !replacedOwnerRow(row, readBefore, readAfter, captured, write),
+            );
+          },
+          overflow,
+        );
         apply();
         const visible = this.templateVisibility();
         this.retireTemplates(
-          this.retiringTemplates((scope) =>
-            scope.owners.some(({ row }) => {
-              const previous = displayed.get(row)!;
-              const next = this.model.get(row);
-              const keptKey =
-                write !== undefined &&
-                fillsMapRow(row, write, previous.value, next, previous.map);
-              return (
-                // A mounted null slot still renders its child templates.
-                next === undefined ||
-                (replacedRowValue(previous.value, next) &&
-                  !keptKey &&
-                  !visible(scope))
-              );
-            }),
-          ),
+          retired.filter((key) => {
+            const scope = this.templateScopes.get(key);
+            return scope !== undefined && !visible(scope);
+          }),
         );
-        this.releaseOverflowOwners(edits, protectedCollections);
+        this.overflow = remainingOverflow;
         this.base = edits.size ? base : undefined;
         this.installEdits(edits);
         this.draftBytes = bytes;

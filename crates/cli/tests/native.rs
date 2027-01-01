@@ -1152,7 +1152,11 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
             schema.pointer(name_path).unwrap()
         );
         let code = std::fs::read_to_string(&generated).unwrap();
-        assert!(!code.contains("\"name.args.icon\""), "{code}");
+        assert!(
+            !code.contains("\"name.args.icon\""),
+            "{}\n{code}",
+            schema.pointer(name_path).unwrap()
+        );
         if additional_roles
             .iter()
             .any(|(site, _)| site.ends_with(".args.shared") && site.contains(".~6."))
@@ -1166,6 +1170,105 @@ async fn catalog_named_call_roles_survive_equivalent_unions() {
         {
             assert!(code.contains(&format!("{site:?}, {role:?}")), "{code}");
         }
+    }
+}
+
+#[tokio::test]
+async fn catalog_named_calls_intersect_the_applicable_argument_constraints() {
+    use serde_json::{Value, json};
+
+    let mut schema: Value = serde_json::from_str(include_str!(
+        "../../../spec/fixtures/catalog-binding-roles.json"
+    ))
+    .unwrap();
+    let name_path = "/components/Panel/properties/name";
+    let name = schema.pointer(name_path).unwrap();
+    let calls = name["oneOf"][2]["oneOf"][1]["oneOf"].as_array().unwrap();
+    let icon = &calls[0];
+    let text = &calls[1];
+    let binding = &icon["properties"]["args"]["properties"]["icon"];
+    let nullable = json!({"anyOf": [binding, {"type": "null"}]});
+    let constrain = |value| json!({"properties": {"args": {"properties": {"icon": value}}}});
+    let mut nullable_icon = icon.clone();
+    nullable_icon["properties"]["args"]["properties"]["icon"] = nullable.clone();
+    let group = |value| json!({"allOf": [constrain(value), {"oneOf": [nullable_icon, text]}]});
+    let mut wrapped_name = icon.clone();
+    wrapped_name["properties"]["@call"] = json!({"allOf": [{"enum": ["getIcon"]}]});
+    let mut third = text.clone();
+    third["properties"]["@call"] = json!({"enum": ["getThird"]});
+    let mut unconstrained_icon = text.clone();
+    unconstrained_icon["properties"]["@call"] = json!({"enum": ["getIcon"]});
+    let mut inherited_icon = unconstrained_icon.clone();
+    inherited_icon.as_object_mut().unwrap().remove("$ref");
+    inherited_icon["properties"]["args"] = icon["properties"]["args"].clone();
+    let mut inherited_text = text.clone();
+    inherited_text.as_object_mut().unwrap().remove("$ref");
+    let variants = [
+        // Group and selected arm apply together, regardless of which allows null.
+        (group(binding), Some("binding")),
+        (
+            json!({"allOf": [constrain(&nullable), {"oneOf": [icon, text]}]}),
+            Some("binding"),
+        ),
+        (
+            json!({"allOf": [
+                {"oneOf": [binding, icon, text]},
+                {"oneOf": [binding, nullable_icon, text]}
+            ]}),
+            Some("binding"),
+        ),
+        (group(&nullable), Some("nullable-binding")),
+        (json!({"oneOf": [wrapped_name, text]}), Some("binding")),
+        // The selected call's shape comes from the neighboring union.
+        (
+            json!({"allOf": [
+                {"oneOf": [unconstrained_icon, text]},
+                {"oneOf": [inherited_icon, inherited_text]}
+            ]}),
+            Some("binding"),
+        ),
+        // The inner getIcon arm is eliminated before its arguments reach the
+        // unconstrained getIcon arm in the enclosing alternative.
+        (
+            json!({"$ref": icon["$ref"], "oneOf": [
+                {"allOf": [
+                    {"oneOf": [icon, text]},
+                    {"oneOf": [text, third]}
+                ]},
+                unconstrained_icon
+            ]}),
+            None,
+        ),
+    ];
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("catalog.json");
+    let generated = root.path().join("catalog.py");
+    for (variant, expected) in variants {
+        *schema.pointer_mut(name_path).unwrap() = variant;
+        std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
+        let output = command(root.path())
+            .args(["generate", "catalog", "--catalog"])
+            .arg(&input)
+            .arg("--python")
+            .arg(&generated)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            schema.pointer(name_path).unwrap()
+        );
+        let code = std::fs::read_to_string(&generated).unwrap();
+        assert!(!code.contains(r#""name.args.icon""#), "{code}");
+        let icon_site = r#""name.~6.getIcon.args.icon""#;
+        let matches = match expected {
+            Some(role) => code.contains(&format!("{icon_site}, {role:?}")),
+            None => !code.contains(icon_site),
+        };
+        assert!(matches, "{}\n{code}", schema.pointer(name_path).unwrap());
     }
 }
 
@@ -1189,10 +1292,19 @@ async fn catalog_call_arguments_cannot_shadow_child_conversion() {
     let reference = icon.as_object_mut().unwrap().remove("$ref").unwrap();
     text.as_object_mut().unwrap().remove("$ref");
     let shared = json!({"$ref":reference,"oneOf":[icon,text]});
+    let mut ordinary_icon = calls[0].clone();
+    ordinary_icon["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("args");
+    let factored = json!({"allOf":[
+        {"oneOf": [ordinary_icon, calls[1]]},
+        {"oneOf": [icon, text]}
+    ]});
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("catalog.json");
     let generated = root.path().join("catalog.py");
-    for variant in [single, direct, shared] {
+    for variant in [single, direct, shared, factored] {
         *schema.pointer_mut(name_path).unwrap() = variant;
         std::fs::write(&input, serde_json::to_vec(&schema).unwrap()).unwrap();
         let output = command(root.path())

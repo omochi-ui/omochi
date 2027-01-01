@@ -11,11 +11,11 @@ import {
   type A2uiMessage as LegacyMessage,
   type V1Message,
   validateCatalog,
-  parseSurfaceMessage,
   basicCatalog,
   validateBasicTree,
   validateTemplatePaths,
   type ClientMessage,
+  type ParsedSurfaceMessage,
   type CreateSurfaceMessage,
 } from '@omochi-ui/core/browser';
 import {
@@ -141,23 +141,10 @@ export class BoundedSnapshot {
   version(id: string) {
     return this.surfaces.get(id)?.create.version;
   }
-  apply(message: A2uiMessage): void {
+  apply(message: ParsedSurfaceMessage): void {
     this.assertLive();
     // Inputs were schema-validated at the stream boundary. Inspect without copying.
     measureJson(message);
-    if (message.version === '1.0') {
-      try {
-        parseSurfaceMessage(message);
-        if ('updateComponents' in message) {
-          const old = this.surfaces.get(message.updateComponents.surfaceId);
-          if (old)
-            for (const node of message.updateComponents.components)
-              validateCatalog(node, old.create.createSurface.catalogId);
-        }
-      } catch {
-        throw new SessionFault('ProtocolError');
-      }
-    }
     let id: string;
     let candidateBytes: number;
     let build: () => Surface | null;
@@ -217,6 +204,16 @@ export class BoundedSnapshot {
       if (!old || old.create.version !== message.version)
         throw new SessionFault('ProtocolError');
       if ('updateComponents' in message) {
+        // The stream validates the message shape. These nodes can only be
+        // checked against their catalog once the target surface is known.
+        if (message.version === '1.0') {
+          try {
+            for (const node of message.updateComponents.components)
+              validateCatalog(node, old.create.createSurface.catalogId);
+          } catch {
+            throw new SessionFault('ProtocolError');
+          }
+        }
         // Only this bounded input overlay is allocated before admission, not the merged map/list.
         const overlay = new Map<string, Record<string, unknown>>();
         const inherited = new Map<string, string>();
