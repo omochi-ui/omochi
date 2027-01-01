@@ -279,8 +279,8 @@ client reuses the common Hub with its own capacity policy.
 
 Hub-facing service routes are `<nodeId>~<serviceId>`, and Surface IDs are
 `<nodeId>~<serviceId>/<surfaceId>`. Action routing restores the SDK's Surface ID
-and narrows client model metadata to the destination service. Epoch/generation
-checks prevent a retired session from acting on or removing a successor's state.
+for the destination service. Clients submit the values needed by each action
+in `action.context`. Epoch/generation checks prevent a retired session from acting on or removing a successor's state.
 If local IPC and iroh both reach the same Gateway identity, one control session
 owns subscriptions while other live sessions remain standby. Ownership transfers
 only after old streams finish and their Surfaces are retracted.

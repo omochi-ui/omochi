@@ -94,6 +94,23 @@ try {
   await waitFor(
     `document.querySelector('h2[aria-live="polite"]')?.textContent==='Temperature' && document.body.innerText.includes('Sibling surface') && !!document.querySelector('button') && !!document.querySelector('input[type=range]')`,
   );
+  const slider = components.find(({ component }) => component === 'Slider');
+  const updateMax = (max) =>
+    socket.send(
+      JSON.stringify({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: form[1].updateComponents.surfaceId,
+          components: [{ ...slider, max }],
+        },
+      }),
+    );
+  const sliderValue = 'document.querySelector("input[type=range]").value';
+  await waitFor(`${sliderValue} === '50'`);
+  updateMax(30);
+  await waitFor(`${sliderValue} === '30'`);
+  updateMax(slider.max);
+  await waitFor(`${sliderValue} === '50'`);
   await tab.evaluate(`(()=>{
     const slider=document.querySelector('input[type=range]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'75');

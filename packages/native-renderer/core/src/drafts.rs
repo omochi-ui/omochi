@@ -12,6 +12,8 @@ type CollectionSources = BTreeSet<Vec<Template>>;
 #[derive(Clone, Default)]
 pub(super) struct Drafts {
     edits: BTreeMap<String, Edit>,
+    // A mounted array hole can acquire local data without changing its owner.
+    vacant_rows: Arc<BTreeSet<String>>,
     // A collection's "id" is a row until the last template reading it
     // redirects, even while both the list and its external editor are hidden.
     collections: Arc<BTreeMap<String, CollectionSources>>,
@@ -110,6 +112,7 @@ pub(super) struct Ownership {
     local_ids: BTreeSet<String>,
     // A standalone editor can also write inside a template collection.
     maps: BTreeSet<String>,
+    vacant_rows: BTreeSet<String>,
 }
 
 // A confirmed ID replacement is conditional on the edit-time map roles.
@@ -300,6 +303,38 @@ impl Drafts {
                     .entry(template.path.clone())
                     .or_default()
                     .insert(chain);
+            }
+        }
+    }
+
+    pub fn capture_vacant_rows<'a>(
+        &mut self,
+        confirmed: &Value,
+        displayed: Option<&Value>,
+        mounted: impl Iterator<Item = &'a str>,
+    ) {
+        let Some(displayed) = displayed else { return };
+        let rows = Arc::make_mut(&mut self.vacant_rows);
+        rows.retain(|row| {
+            confirmed.pointer(row).is_none_or(Value::is_null)
+                && (displayed.pointer(row).is_some()
+                    || self
+                        .collections
+                        .values()
+                        .flatten()
+                        .flatten()
+                        .any(|source| covers(row, &source.scope)))
+        });
+        for row in mounted {
+            if row
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| displayed.pointer(parent).is_some_and(Value::is_array))
+                && match confirmed.pointer(row) {
+                    Some(value) => value.is_null(),
+                    None => displayed.pointer(row).is_none_or(Value::is_null),
+                }
+            {
+                rows.insert(row.to_owned());
             }
         }
     }
@@ -524,6 +559,9 @@ impl Drafts {
         let mut ownership = Ownership::default();
         for owner in owners {
             for record in prefixes(owner) {
+                if self.vacant_rows.contains(record) {
+                    ownership.vacant_rows.insert(record.to_owned());
+                }
                 if self.collections.contains_key(record) {
                     ownership.maps.insert(record.to_owned());
                 } else if self.record_id(record) {
@@ -791,6 +829,20 @@ impl Drafts {
             .map(String::as_str)
             .collect();
         let mut reset = ambiguous_rows(self, before, after, &path, &edited_maps);
+        let filled_vacancies: BTreeSet<_> = self
+            .vacant_rows
+            .iter()
+            .filter(|row| {
+                row.as_str() != path
+                    && covers(row, &path)
+                    && before.pointer(row).is_none_or(Value::is_null)
+                    && after.pointer(row).is_some_and(|value| !value.is_null())
+            })
+            .map(String::as_str)
+            .collect();
+        if !path.is_empty() {
+            next.vacant_rows = self.vacant_rows.clone();
+        }
         // A hidden list can outlive every editor. Keep its original map role
         // only while the confirmed IDs of its enclosing rows still match.
         next.retain_collections(|source| {
@@ -807,7 +859,7 @@ impl Drafts {
                 return false;
             }
             prefixes(&source.scope).all(|record| {
-                if reset.contains(record) {
+                if reset.contains(record) || filled_vacancies.contains(record) {
                     return false;
                 }
                 if covers(&path, record) || covers(record, &path) {
@@ -846,35 +898,25 @@ impl Drafts {
         } else {
             Some(self.compose(before.clone())?)
         };
-        // A write to a later slot can expose a missing confirmed row.
-        // A draft from another scope may instead have created an actual row.
-        let vacant = live.as_ref().map_or_else(BTreeSet::new, |live| {
-            prefixes(&path)
-                .filter(|row| {
-                    before.pointer(row).is_none()
-                        && row.rsplit_once('/').is_some_and(|(parent, _)| {
-                            live.pointer(parent).is_some_and(Value::is_array)
-                        })
-                        && !self.edits.iter().any(|(key, edit)| {
-                            !edit.scopes().any(|owner| owner == *row)
-                                && ((covers(row, key) && !edit.value.is_null())
-                                    || (covers(key, row)
-                                        && edit
-                                            .value
-                                            .pointer(&row[key.len()..])
-                                            .is_some_and(|value| !value.is_null())))
-                        })
-                })
-                .collect()
-        });
-        // Bound relative edits can keep contributing to the displayed row.
-        // The confirmed vacancy still retires external edits and callbacks.
         let replaces_confirmed_row = |row: &str| {
+            if !covers(row, &path) {
+                return false;
+            }
+            if filled_vacancies.contains(row) {
+                return true;
+            }
+            let old = before.pointer(row);
             let new = after.pointer(row);
-            let old = before
-                .pointer(row)
-                .or_else(|| (new.is_some() && vacant.contains(row)).then_some(&Value::Null));
-            covers(row, &path) && replaced_row_value(old, new)
+            // A map row keeps its key when a child write fills a null value.
+            if row != path
+                && old.is_some_and(Value::is_null)
+                && row
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| before.pointer(parent).is_some_and(Value::is_object))
+            {
+                return false;
+            }
+            replaced_row_value(old, new)
         };
         let local_rows = mounted
             .clone()
@@ -951,18 +993,18 @@ impl Drafts {
                 }
             }
         }
-        let replaced_external_owner = |row: &str, target: &str| {
-            row != path
-                && (before.pointer(row).is_some_and(Value::is_null) || vacant.contains(row))
-                && !covers(row, target)
-                && replaces_confirmed_row(row)
+        let replaced_external_owner = |ownership: &Ownership, target: &str| {
+            ownership
+                .vacant_rows
+                .iter()
+                .any(|row| filled_vacancies.contains(row.as_str()) && !covers(row, target))
         };
         for (key, edit) in &self.edits {
             let affected = edit.ownership.affected(&path, changed_record);
             if edit
                 .ownership
                 .invalidated(key, edit.scopes(), &path, affected, &reset)
-                || edit.scopes().any(|row| replaced_external_owner(row, key))
+                || replaced_external_owner(&edit.ownership, key)
             {
                 continue;
             }
@@ -1033,9 +1075,7 @@ impl Drafts {
             let affected = ownership.affected(&path, changed_record);
             if next.touches(&binding.path)
                 && !ownership.invalidated(&binding.path, binding.scopes(), &path, affected, &reset)
-                && !binding
-                    .scopes()
-                    .any(|row| replaced_external_owner(row, &binding.path))
+                && !replaced_external_owner(ownership, &binding.path)
             {
                 next.rules.insert(binding.clone(), rule.clone());
             }

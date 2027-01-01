@@ -499,6 +499,11 @@ impl Surface {
         let confirmed = snapshot
             .data_model(body["surfaceId"].as_str().unwrap_or_default())
             .unwrap_or(&Value::Null);
+        drafts.capture_vacant_rows(
+            confirmed,
+            model.as_ref(),
+            mounts.rows.values().map(String::as_str),
+        );
         drafts.revalidate_hidden(
             bindings,
             confirmed,

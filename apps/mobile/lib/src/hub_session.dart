@@ -480,7 +480,8 @@ class HubSession extends ChangeNotifier {
     _emit();
   }
 
-  /// Scope model metadata to the target service, like the native Hub boundary.
+  /// Restore the routed Surface ID before sending to the native Hub.
+  /// Actions carry their input values in `context`.
   Json actionEnvelope(Json action) {
     if (_native?.usesScopedSurfaces == true) {
       final scope = _renderScopes[action['surfaceId']];

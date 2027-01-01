@@ -1087,15 +1087,17 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
         (json!([null]), json!("initial")),
         (json!([null]), json!({"@path":"/selection"})),
         (json!([]), json!({"@path":"/selection"})),
+        (json!({"A":null}), json!({"@path":"/selection"})),
     ] {
         let mut panel = Panel::default();
         panel
         .apply(&json!({"version":"1.0","createSurface":{
             "surfaceId":"main","catalogId":BASIC_CATALOG,"dataModel":{"groups":rows,"selection":"initial"},
             "components":[
-                {"id":"root","component":"Column","children":["list","later"]},
+                {"id":"root","component":"Column","children":["list","later","note"]},
                 {"id":"list","component":"List","children":{"componentId":"row","path":"/groups"}},
                 {"id":"later","component":"TextField","label":"Later","value":{"@path":"/groups/1/name"}},
+                {"id":"note","component":"TextField","label":"Note","value":{"@path":"/groups/0/note"}},
                 {"id":"row","component":"Column","children":["bound","fixed","save"]},
                 {"id":"save","component":"Button","child":"label","action":{"event":{
                     "name":"save","context":{"input":{"@path":"/selection"}}}}},
@@ -1121,14 +1123,24 @@ fn filling_a_confirmed_slot_clears_fixed_and_external_edits_alongside_bound_draf
                 json!("memo"),
             )
             .unwrap();
+        if rows == json!([]) {
+            panel.edit("main", "note", json!("local note")).unwrap();
+        }
         let tree = panel.tree("main").unwrap();
         let save_key = tree.children[0].children[0].children[2].key.clone();
-        panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
+        let array = rows.is_array();
+        let path = if array { "/groups/0/n" } else { "/groups/A/n" };
+        panel.apply(&patch(path, json!(1))).unwrap();
         let root = panel.tree("main").unwrap();
         let fields = &root.children[0].children[0].children;
-        assert!(panel.activate_instance("main", &save_key).is_err());
+        if array {
+            assert!(panel.activate_instance("main", &save_key).is_err());
+        }
         assert_eq!(fields[0].props["value"], "local name");
-        assert_eq!(fields[1].props["value"], "initial");
+        assert_eq!(
+            fields[1].props["value"],
+            if array { "initial" } else { "memo" }
+        );
     }
 }
 
@@ -1198,6 +1210,35 @@ fn hidden_absolute_lists_follow_their_displayed_parent() {
     panel.apply(&show(json!([]))).unwrap();
     panel.apply(&patch("/groups/0/n", json!(1))).unwrap();
     assert_eq!(saved(panel), json!({"id":"B","ja":"initial"}));
+
+    let mut panel = Panel::default();
+    let mut surface = create(&json!([]));
+    let nodes = surface["createSurface"]["components"]
+        .as_array_mut()
+        .unwrap();
+    nodes[0]["children"] = json!(["groups", "later"]);
+    nodes[2]["children"]["path"] = json!("labels");
+    nodes.push(json!({"id":"later","component":"TextField","label":"Later",
+        "value":{"@path":"/groups/1/name"}}));
+    nodes.iter_mut().find(|node| node["id"] == "field").unwrap()["value"]["@path"] =
+        json!("/groups/0/labels/ja");
+    nodes.iter_mut().find(|node| node["id"] == "save").unwrap()["action"]["event"]["context"]["input"]
+        ["@path"] = json!("/groups/0/labels");
+    panel.apply(&surface).unwrap();
+    panel.edit("main", "later", json!("later")).unwrap();
+    panel.apply(&show(json!(["later"]))).unwrap();
+    panel
+        .apply(&patch("/groups/0/labels", json!({"id":"A","ja":"initial"})))
+        .unwrap();
+    panel.apply(&show(json!(["field", "save"]))).unwrap();
+    panel.edit("main", "field", json!("draft")).unwrap();
+    panel
+        .apply(&patch("/groups/0/labels/id", json!("B")))
+        .unwrap();
+    assert_eq!(
+        panel.action("main", "save").unwrap()["action"]["context"]["input"],
+        json!({"id":"B","ja":"initial"})
+    );
 
     let mut panel = Panel::default();
     let mut surface = create(&json!([null]));
