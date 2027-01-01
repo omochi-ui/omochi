@@ -873,7 +873,9 @@ class WireTests(unittest.TestCase):
                     "version": "1.0",
                     "updateComponents": {
                         "surfaceId": "main",
-                        "components": [{"id": "root", "component": "Text", "text": {"@path": path}}],
+                        "components": [
+                            {"id": "root", "component": "Text", "text": {"@path": path}}
+                        ],
                     },
                 }
                 if entry["accepted"]:
@@ -1093,6 +1095,75 @@ class WireTests(unittest.TestCase):
         self.assertEqual(len(messages), 398)
         self.assertEqual(checkpoints, [])
         self.assertEqual(replay.call_count, 0)
+
+    def test_replay_anonymous_row_shifts_without_cloning_the_model(self) -> None:
+        from unittest.mock import patch
+
+        from omochi_ui.reconcile import _InputHistory, _update_at_pointer
+
+        root = node(fixture("draft-delivery")["views"]["nested"]["root"])
+        rows = [{"n": i, "items": [{"name": "x"}]} for i in range(400)]
+        before = Declaration("main", STANDARD_CATALOG, root, {"rows": rows})
+        after = replace(
+            before, data={"rows": [{**row, "n": i + 1} for i, row in enumerate(rows)]}
+        )
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(before)
+        retain = _InputHistory.retain_templates
+        full_checks = 0
+
+        def track(history, before, after, *, before_patch=False):
+            nonlocal full_checks
+            if before_patch:
+                full_checks += 1
+            return retain(history, before, after, before_patch=before_patch)
+
+        with (
+            patch.object(_InputHistory, "retain_templates", track),
+            patch(
+                "omochi_ui.reconcile._update_at_pointer", wraps=_update_at_pointer
+            ) as replay,
+        ):
+            messages = reconciler.render(after)
+        self.assertEqual(len(messages), len(rows))
+        self.assertGreaterEqual(replay.call_count, len(rows))
+        self.assertEqual(full_checks, 0)
+        self.assertTrue(
+            all(
+                call.kwargs.get("owned") or call.kwargs.get("copy_path")
+                for call in replay.call_args_list
+            )
+        )
+
+    def test_row_id_validation_uses_live_template_registrations(self) -> None:
+        cases = fixture("draft-delivery")["mapIdChanges"]
+        r = Reconciler(version="1.0")
+        mounted = Declaration(
+            "main", STANDARD_CATALOG, node(cases["readOnlyRoot"]), cases["hidden"]
+        )
+        r.render(mounted)
+        hidden = replace(mounted, root=node("loadingText"))
+        r.render(hidden)
+        r.sync_data("main", cases["confirmed"])
+        self.assertEqual(
+            [m["updateDataModel"] for m in r.render(hidden)],
+            [{"surfaceId": "main", "path": "/n", "value": 0}],
+        )
+
+        r = Reconciler(version="1.0")
+        before = Declaration(
+            "main", STANDARD_CATALOG, node("mapWithName"), cases["beforeRedirect"]
+        )
+        r.render(before)
+        redirect = replace(
+            before, root=node("redirectMap"), data=cases["unsafeRedirect"]
+        )
+        with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+            r.render(redirect)
+        self.assertEqual(r.render(before), [])
+        safe = replace(redirect, data=cases["safeRedirect"])
+        self.assertTrue(r.render(safe))
+        self.assertEqual(r.render(safe), [])
 
     def test_replays_python_tuple_rows_after_sync(self) -> None:
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])

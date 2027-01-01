@@ -517,6 +517,7 @@ def _update_at_pointer(
     modern: bool = False,
     *,
     owned: bool = False,
+    copy_path: bool = False,
 ) -> Any:
     if not isinstance(path, str) or len(path.encode()) > 8192:
         raise ValueError("invalid path")
@@ -543,7 +544,12 @@ def _update_at_pointer(
             raise ValueError("array index limit exceeded")
         return position
 
-    result: Any = None if root is _MISSING else root if owned else _clone(root)
+    if root is _MISSING:
+        result: Any = None
+    elif copy_path:
+        result = root.copy() if isinstance(root, (dict, list)) else root
+    else:
+        result = root if owned else _clone(root)
     if not _is_container(result):
         result = [] if _is_array_index(parts[0]) else {}
     current: Any = result
@@ -572,6 +578,12 @@ def _update_at_pointer(
                 if modern and child is not None:
                     raise ValueError("cannot traverse scalar")
                 child = [] if _is_array_index(next_part) else {}
+                current[part] = child
+        if copy_path:
+            child = child.copy()
+            if isinstance(current, list):
+                current[position] = child
+            else:
                 current[part] = child
         current = child
 

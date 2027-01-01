@@ -1249,6 +1249,34 @@ test('drafts survive loading screens and each intermediate row update', () => {
   inputRuntime.render(form);
   inputRuntime.syncData(form.surfaceId, input.client);
   assert.deepEqual(patches(inputRuntime.render(form)), input.patches);
+  const maps = cases.mapIdChanges;
+  const views = readFixture('draft-views');
+  const hiddenRuntime = new Reconciler([], '1.0');
+  const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
+  hiddenRuntime.render(mounted);
+  const hidden = { ...mounted, root: views.loadingText };
+  hiddenRuntime.render(hidden);
+  hiddenRuntime.syncData(hidden.surfaceId, maps.confirmed);
+  assert.deepEqual(patches(hiddenRuntime.render(hidden)), [['/n', 0]]);
+
+  const redirectRuntime = new Reconciler([], '1.0');
+  const beforeRedirect = {
+    ...form,
+    root: views.mapWithName,
+    data: maps.beforeRedirect,
+  };
+  redirectRuntime.render(beforeRedirect);
+  const unsafe = {
+    ...form,
+    root: views.redirectMap,
+    data: maps.unsafeRedirect,
+  };
+  assert.throws(() => redirectRuntime.render(unsafe), /integer row ID/);
+  assert.deepEqual(redirectRuntime.render(beforeRedirect), []);
+  const safe = { ...unsafe, data: maps.safeRedirect };
+  assert.ok(redirectRuntime.render(safe).length);
+  assert.deepEqual(redirectRuntime.render(safe), []);
+
   for (const c of cases.transitions) {
     const r = new Reconciler([], '1.0');
     const { root, afterRoot = root } =

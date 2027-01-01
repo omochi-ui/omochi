@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -14,6 +15,9 @@ from .row_order import (
     order_rows,
     possible_collision_rows,
     row_id,
+)
+from .row_order import (
+    _key as row_key,
 )
 from .snapshot import _clone, _update_at_pointer
 from .v1 import BASIC_V1, IndexScope, _is_array_index
@@ -1104,6 +1108,91 @@ def _owner_replay_indices(
     ]
 
 
+def _replay_template_owners(
+    history: _InputHistory,
+    initial: dict[str, Any],
+    changes: list[tuple[str, bool, Any]],
+    checkpoints: list[int],
+) -> None:
+    applied = _clone(initial)
+    selected = set(checkpoints)
+    owner_paths = {
+        path
+        for chain in history.map_bindings
+        for _, base, _ in chain
+        for path in _prefixes(base)
+    }
+    identities: dict[str, Counter[Any]] = {}
+    for index, (path, present, value) in enumerate(changes[: checkpoints[-1] + 1]):
+        if not history.map_bindings:
+            return
+        if index not in selected:
+            identities.clear()
+            applied = _update_at_pointer(
+                applied, path, present, value, True, owned=True
+            )
+            continue
+
+        # Existing scalar writes cannot replace an owner or change its ID.
+        # Index affected sibling identities once and update only changed rows.
+        ancestors = _ancestors(path)
+        simple = (
+            present
+            and not isinstance(value, (dict, list, tuple))
+            and not path.endswith("/id")
+            and path not in owner_paths
+            and all(
+                isinstance(_lookup(applied, key), (dict, list)) for key in ancestors
+            )
+        )
+        if simple:
+            stable = True
+            for parent in ancestors:
+                siblings = _lookup(applied, parent)
+                if not isinstance(siblings, list):
+                    continue
+                position, _, tail = path[len(parent) + 1 :].partition("/")
+                if not tail or not _is_array_index(position):
+                    stable = False
+                    break
+                row = siblings[int(position)]
+                if not isinstance(row, dict):
+                    continue
+                counts = identities.get(parent)
+                if counts is None:
+                    counts = identities[parent] = Counter(
+                        row_key(item) for item in siblings if isinstance(item, dict)
+                    )
+                before = row_key(row)
+                after = row_key(
+                    _update_at_pointer(
+                        row, "/" + tail, present, value, True, copy_path=True
+                    )
+                )
+                if before != after:
+                    if counts[after]:
+                        stable = False
+                        break
+                    counts[before] -= 1
+                    if not counts[before]:
+                        del counts[before]
+                    counts[after] += 1
+            if stable:
+                applied = _update_at_pointer(
+                    applied, path, present, value, True, owned=True
+                )
+                continue
+
+        # Keep the old values for a real collision or a structural change.
+        # Untouched branches are shared until this comparison completes.
+        candidate = _update_at_pointer(
+            applied, path, present, value, True, copy_path=True
+        )
+        history.retain_templates(applied, candidate, before_patch=True)
+        identities.clear()
+        applied = candidate
+
+
 def _finish_inputs(
     inputs: _InputHistory, changes: list[tuple[str, bool, Any]], before: dict[str, Any]
 ) -> None:
@@ -1287,7 +1376,7 @@ def _has_unsafe_row_id(
     locals_: dict[str, dict[str, Any]],
     components: dict[str, dict[str, Any]],
     scopes: dict[str, IndexScope],
-    collections: set[str],
+    live_maps: Callable[[], set[str]],
 ) -> bool:
     def child(path: str, key: str) -> str:
         return path + "/" + key.replace("~", "~0").replace("/", "~1")
@@ -1304,14 +1393,15 @@ def _has_unsafe_row_id(
         elif isinstance(value, dict):
             identity = row_id(value)
             if (
-                path not in collections
-                and path not in ("/inputs", "/$local")
+                path not in ("/inputs", "/$local")
                 and isinstance(identity, (int, float))
                 and abs(identity) > 2**53 - 1
                 and (isinstance(identity, int) or identity.is_integer())
             ):
                 unsafe.add(path)
             pending.extend((child(path, key), item) for key, item in value.items())
+    if unsafe:
+        unsafe.difference_update(live_maps())
     if unsafe:
         _bindings(
             components,
@@ -1441,29 +1531,8 @@ class Reconciler:
                     else []
                 )
                 if checkpoints:
-                    # Apply the actual wire prefix, checking ownership only
-                    # where a patch can affect an owner or a collision group.
                     replay = _InputHistory(map_bindings=protection.registered)
-                    applied = _clone(previous.data)
-                    selected = set(checkpoints)
-                    for index, (path, present, value) in enumerate(
-                        changes[: checkpoints[-1] + 1]
-                    ):
-                        if not replay.map_bindings:
-                            break
-                        candidate = _update_at_pointer(
-                            applied,
-                            path,
-                            present,
-                            value,
-                            True,
-                            owned=index not in selected,
-                        )
-                        if index in selected:
-                            replay.retain_templates(
-                                applied, candidate, before_patch=True
-                            )
-                        applied = candidate
+                    _replay_template_owners(replay, previous.data, changes, checkpoints)
                     protection.inputs.map_bindings.intersection_update(
                         replay.map_bindings
                     )
@@ -1475,7 +1544,7 @@ class Reconciler:
             locals_,
             components,
             scopes,
-            protection.collections,
+            lambda: {chain[-1][2] for chain in protection.inputs.map_bindings},
         ):
             raise DeclarationError(
                 "use a string for an integer row ID outside the safe range"
@@ -1520,12 +1589,20 @@ class Reconciler:
         if surface is not None:
             if self._version == "1.0":
                 try:
+
+                    def live_maps() -> set[str]:
+                        retained = _InputHistory(
+                            map_bindings=surface.inputs.map_bindings
+                        )
+                        retained.retain_templates(surface.data, data)
+                        return {chain[-1][2] for chain in retained.map_bindings}
+
                     if _has_unsafe_row_id(
                         data,
                         surface.locals,
                         surface.components,
                         surface.scopes,
-                        surface.inputs.collections,
+                        live_maps,
                     ):
                         return
                 except DeclarationError:
