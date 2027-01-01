@@ -1207,11 +1207,32 @@ fn select_conversions<'a>(
         .iter()
         .filter(|(_, scope)| scope.kinds() & kind != 0);
     let binding = alternatives.clone().any(|(_, scope)| scope.binding(kind));
+    let split_arguments = binding
+        && alternatives.clone().any(|(branch, _)| {
+            branch["additionalProperties"] == false && branch["properties"].get("args").is_some()
+        });
     let mut literal_string = false;
     let mut candidates = Vec::new();
     for (branch, scope) in alternatives {
-        let candidate = scope.conversions(path, layers.to_vec(), kind)?;
-        let sites = conversion_sites(&candidate, path)?;
+        // A child of this candidate sees the chosen branch, not competing
+        // definitions of the same property from sibling branches.
+        let shared: Vec<_> = layers
+            .iter()
+            .copied()
+            .filter(|layer| {
+                !split_arguments
+                    || !layer[keyword].as_array().is_some_and(|group| {
+                        group.iter().any(|member| std::ptr::eq(member, *branch))
+                    })
+            })
+            .collect();
+        let own = scope.conversions(path, shared.clone(), kind)?;
+        let mut sites = conversion_sites(&own, path)?;
+        let candidate: Vec<_> = layers
+            .iter()
+            .copied()
+            .chain(own[shared.len()..].iter().copied())
+            .collect();
         let shapes = scope.kinds() & kind;
         if sites.is_empty() && shapes & (analysis::OBJECT | analysis::ARRAY) == 0 {
             literal_string |= shapes & analysis::STRING != 0;
@@ -1219,6 +1240,16 @@ fn select_conversions<'a>(
         }
         if binding && expression_fields(branch, &sites, path) {
             continue;
+        }
+        if sites.get(path).is_some_and(|role| is_expression_site(role)) {
+            // Expression encoding already visits call arguments. Only the
+            // selected branch needs to keep their additional validators.
+            let args = format!("{path}.args");
+            let argument = format!("{args}.");
+            sites.retain(|site, role| {
+                !(site == &args && *role == "fields"
+                    || site.starts_with(&argument) && is_expression_site(role))
+            });
         }
         // Scalar siblings do not change which container a nested site consumes.
         let container_kinds = shapes & (analysis::ARRAY | analysis::OBJECT);
@@ -1590,6 +1621,7 @@ fn render(m: &Model, lang: Language) -> Result<String> {
                     "DynamicStringList",
                     "DynamicValue",
                     "FunctionCall",
+                    "V1CheckRule",
                     "WireAction",
                 ]
                 .into_iter()
@@ -1640,6 +1672,14 @@ type ExpressionChoice<E, L = never> =
             )
         }
         Py => {
+            let check_rule = if body
+                .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                .any(|word| word == "V1CheckRule")
+            {
+                ", V1CheckRule"
+            } else {
+                ""
+            };
             // Catalog builders deliberately replace the built-in component set.
             // Keep that narrowing explicit without weakening call-site checks.
             let override_comment = "    # This catalog replaces UI.component's built-in signatures.\n    # Only the intentional override mismatch is suppressed; calls stay typed.\n";
@@ -1654,7 +1694,7 @@ type ExpressionChoice<E, L = never> =
             // Mixed case and a Base suffix keep the SDK alias distinct from
             // uppercase catalog constants and generated Props/UI classes.
             format!(
-                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
+                "{header}from typing import Any, Literal, Never, Required, TypedDict, Unpack, overload\nfrom omochi_ui import Catalog, UI as _UIBase\nfrom omochi_ui.catalog import DataBinding, DynamicBoolean, DynamicNumber, DynamicString, DynamicStringList, FunctionCall{check_rule}\n\n{body}\n\nclass {name}UI(_UIBase):\n{override_comment}{component}\n\n{constant} = Catalog(id={id}, name={}, ui_type={name}UI{sites})\n",
                 quote(name)
             )
         }
@@ -1989,7 +2029,10 @@ mod tests {
                     wire_sites(&json!({keyword:pair}), "name", &mut sites).unwrap();
                     assert_eq!(
                         sites,
-                        Sites::from([("name".into(), "expression"), ("name.svgPath".into(), role)])
+                        Sites::from([
+                            ("name".into(), "expression"),
+                            ("name.~4.svgPath".into(), role)
+                        ])
                     );
                 }
             }
@@ -2068,6 +2111,7 @@ mod tests {
         assert_eq!(sites["action.functionCall"], "call");
         wire_sites(&common_ref("CheckRule"), "rule", &mut sites).unwrap();
         assert_eq!(sites["rule.condition"], "expression-object");
+        assert_eq!(sites["rule.condition.~5"], "check-condition");
         let mut sites = Sites::new();
         wire_sites(
             &json!({"allOf":[common_ref("Action"),{"properties":{
@@ -2112,6 +2156,14 @@ mod tests {
             &json!({"allOf":[common_ref("DynamicString"),{
                 "type":"object","required":["@path"],"properties":{"@path":{"enum":["/name"]}}
             }]}),
+            "value",
+            &mut sites,
+        )
+        .unwrap();
+        assert_eq!(sites["value"], "binding");
+        let mut sites = Sites::new();
+        wire_sites(
+            &json!({"anyOf":[binding,call],"required":["@path"],"properties":{"@path":{"enum":["/name"]}}}),
             "value",
             &mut sites,
         )

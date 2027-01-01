@@ -49,6 +49,9 @@ class CheckRule(TypedDict, total=False):
     message: str
 
 
+V1CheckRule = CheckRule
+
+
 class CommonProps(TypedDict, total=False):
     accessibility: Accessibility
     weight: float
