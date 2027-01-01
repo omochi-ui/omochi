@@ -1,3 +1,4 @@
+import { checkResultHints } from './catalog.js';
 import { a2uiIdentifier, validCheckPattern } from '@omochi-ui/core/browser';
 import type { WireSites } from './catalog.js';
 import { DeclarationError, ProtocolError } from './errors.js';
@@ -333,14 +334,11 @@ function validateCheckCall(value: JsonValue, catalog: string): void {
     typeof value.call === 'string' &&
     (value.call === '@index' ||
       (value.call === 'omochiMergeObjects' && !maySupplyValid(value)) ||
-      (catalog !== BASIC_V1 &&
-        isCall(
-          value,
-          definedEntries(value).map(([k]) => k),
-        ) &&
-        (value.returnType === 'string' ||
-          value.returnType === 'number' ||
-          value.returnType === 'array')) ||
+      (value.returnType !== undefined &&
+        !checkResultHints.some((hint) => hint === value.returnType) &&
+        !(
+          value.call === 'omochiMergeObjects' && value.returnType === 'object'
+        )) ||
       (catalog === BASIC_V1 &&
         (nonConditionCalls.has(value.call) || invalidCheckHint(value))))
   )

@@ -230,12 +230,11 @@ fn validate_check_call(value: &Value, catalog: &str) -> Result<()> {
     // itself must return a boolean or validation result regardless of IR hints.
     if value["call"] == "@index"
         || (value["call"] == "omochiMergeObjects" && !may_supply_valid(value))
-        || (catalog != BASIC_V1
-            && value.as_object().is_some_and(is_call)
-            && matches!(
-                value["returnType"].as_str(),
-                Some("string" | "number" | "array")
-            ))
+        || (value.as_object().is_some_and(is_call)
+            && value.get("returnType").is_some_and(|hint| {
+                !matches!(hint.as_str(), Some("boolean" | "validationResult" | "any"))
+                    && !(value["call"] == "omochiMergeObjects" && hint == "object")
+            }))
         || catalog == BASIC_V1
             && match value["call"].as_str() {
                 Some(

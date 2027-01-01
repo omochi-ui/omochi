@@ -6,9 +6,10 @@ from collections.abc import Container
 from copy import deepcopy
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
-from typing import Any
+from typing import Any, get_args
 
 from ._xid import IDENTIFIER
+from .catalog import _CheckReturn
 from .errors import DeclarationError, ProtocolError
 from .expression import encode_input
 
@@ -497,9 +498,10 @@ def _validate_check_call(value: Any, catalog: str) -> None:
         call == "@index"
         or (call == "omochiMergeObjects" and not _may_supply_valid(value))
         or (
-            catalog != BASIC_V1
-            and _is_call(value)
-            and value.get("returnType") in ("string", "number", "array")
+            _is_call(value)
+            and "returnType" in value
+            and value["returnType"] not in get_args(_CheckReturn)
+            and not (call == "omochiMergeObjects" and value["returnType"] == "object")
         )
         or (
             catalog == BASIC_V1
