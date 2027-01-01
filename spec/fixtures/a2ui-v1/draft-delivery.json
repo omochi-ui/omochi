@@ -1,5 +1,11 @@
 {
   "transitions": [
+    {
+      "source":"siblingMap", "loading":1,
+      "before":{"profile":{"rows":[{"id":1,"fr":"a","name":"init"},{"id":1.0,"fr":"b","name":"init"}]}},
+      "retry":{"profile":{"rows":[{"id":1,"fr":"b","name":"init"},{"id":1.0,"fr":"c","name":"init"}]}},
+      "patches":[["/profile/rows/1/fr","c"],["/profile/rows/0/fr","b"]]
+    },
     {"source":"edit a sibling column","loading":1,"before":{"rows":[{"n":1,"name":"same"},{"n":2,"name":"same"}]},"unsafe":{"rows":[{"n":2,"name":"same"},{"n":2,"name":"same"}]},"unsafeRoot":{"key":"root","component":"Text","props":{"text":"Loading 0"}},"error":"ambiguous intermediate array rows","retry":{"rows":[{"n":3,"name":"same"},{"n":2,"name":"same"}]},"patches":[["/rows/0/n",3]]},
     {
       "source": "coalescedMapRelease",
