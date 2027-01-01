@@ -352,16 +352,20 @@ impl<'a> Constraints<'a> {
     fn sites_for(&self, path: &str, out: &mut Sites, inherited: Kinds) -> Result<()> {
         let kinds = self.kinds() & inherited;
         let expression = self.expression_site(kinds);
+        let selected_calls = if self.alternatives.is_empty() {
+            None
+        } else {
+            self.branch_call_names(kinds, false)
+                .filter(|names| !names.is_empty())
+        };
         if let Some(role @ ("call" | "nullable-call" | "call-value")) = expression
-            && !self.alternatives.is_empty()
-            && let Some(names) = self.branch_call_names(kinds, true)
-            && !names.is_empty()
+            && let Some(names) = selected_calls
         {
             add_site(out, path.to_owned(), role)?;
             return self.selected_call_sites(path, out, kinds, names);
         }
         let layers = self.conversions(path, Vec::new(), kinds)?;
-        let named = self.has_named_calls(kinds);
+        let named = selected_calls.is_some() || self.has_named_calls(kinds);
         if named {
             // The root conversion and any conjunctive sites are shared.
             // Chosen conversion layers must not publish one call's arguments
@@ -380,7 +384,11 @@ impl<'a> Constraints<'a> {
         // for the same child. Keep the union of those admissible forms.
         for (_, branches) in &self.alternatives {
             let mut merged = Sites::new();
-            let named = Self::named_call_branches(branches, kinds, self.direct_call());
+            let named = if selected_calls.is_none() {
+                Self::named_call_branches(branches, kinds, self.direct_call())
+            } else {
+                None
+            };
             for (index, (schema, branch)) in branches
                 .iter()
                 .filter(|(_, branch)| branch.kinds() & kinds != 0)
@@ -423,9 +431,11 @@ impl<'a> Constraints<'a> {
                     );
                 for (site, role) in sites {
                     let suffix = &site[path.len()..];
-                    let scoped = names.is_some_and(|names| !names.is_empty())
-                        && (suffix == ".args" || suffix.starts_with(".args."));
+                    let argument = suffix == ".args" || suffix.starts_with(".args.");
+                    let scoped = names.is_some_and(|names| !names.is_empty()) && argument;
                     if site == path
+                        || selected_calls.is_some()
+                            && (suffix.starts_with(".~6.") || argument && !record)
                         || !(is_expression_site(role)
                             || role == "check-condition"
                             || role == "literal" && (scoped || suffix.starts_with(".~6.")))
@@ -468,9 +478,7 @@ impl<'a> Constraints<'a> {
         // Literal and binding alternatives may share this field with calls.
         // Keep their conversions, but project the selected call through every
         // layer so combining sibling conversions cannot widen its arguments.
-        if named && let Some(names) = self.branch_call_names(kinds, false) {
-            let prefix = format!("{path}.~6.");
-            out.retain(|site, _| !site.starts_with(&prefix));
+        if let Some(names) = selected_calls {
             self.selected_call_sites(path, out, kinds, names)?;
         }
         if !self.alternatives.is_empty() {
