@@ -71,15 +71,26 @@ void Function() watchDraftBinding(
     ...?initial.rows?.keys,
     ...owners.map((owner) => owner.row),
   };
-  return watchDraftVersion(
-    model,
-    initial.maps,
-    vacancies,
-    (invalidated) => check(
+  return watchDraftVersion(model, initial.maps, vacancies, (
+    invalidated,
+    firstNamedId,
+  ) {
+    final rows = initial.rows;
+    if (firstNamedId != null &&
+        rows != null &&
+        rows[firstNamedId]?.snapshot == false) {
+      // Keep the captured key through this confirmed fill. Later ID changes
+      // still compare against the recorded value and invalidate the owner.
+      rows[firstNamedId] = (
+        snapshot: false,
+        identity: jsonEncode([false, recordId(model.get('$firstNamedId/id'))]),
+      );
+    }
+    check(
       invalidated.isNotEmpty &&
           watched.any((key) => invalidatesDraft(invalidated, key)),
-    ),
-  );
+    );
+  });
 }
 
 // A rollback can replace rows outside the directly changed subtree.
@@ -131,6 +142,7 @@ DraftInvalidation _invalidatedRows(
       plan.invalidated.record,
       retiredRows: retired,
       filledRows: plan.invalidated.filledRows,
+      firstNamedId: plan.invalidated.firstNamedId,
     );
   } finally {
     next.dispose();
@@ -483,12 +495,7 @@ DraftBinding draftBinding(
       if (snapshots != null && rows[prefix]?.snapshot == true) break;
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      // The map key survives the first child write to a null value.
-      // Later record replacements still invalidate live watchers.
-      final key =
-          row is Map &&
-              (snapshots != null || parent is! Map || !collection) &&
-              isRecordPath(prefix, owners, collections)
+      final key = row is Map && isRecordPath(prefix, owners, collections)
           ? recordId(row['id'])
           : null;
       final template = owned.contains(prefix);
