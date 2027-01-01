@@ -87,12 +87,14 @@ class DraftInvalidation {
     : record = null,
       retiredRows = null,
       filledRows = const {},
+      firstNamedId = null,
       _recordPaths = paths;
   DraftInvalidation.patch(
     this.paths,
     this.record, {
     this.retiredRows,
     this.filledRows = const {},
+    this.firstNamedId,
   }) : _recordPaths = record == null ? paths : {...paths, record};
   final Set<String> paths;
   final String? record;
@@ -100,6 +102,7 @@ class DraftInvalidation {
   // A write supersedes edits below it, but can preserve template owners.
   final Set<String>? retiredRows;
   final Set<String> filledRows;
+  final String? firstNamedId;
 
   Set<String> forMaps(Set<String> maps) =>
       record == null || maps.contains(record) ? paths : _recordPaths;
@@ -239,11 +242,16 @@ DraftInvalidation _invalidated(
     for (final owner in owners) owner.collection,
   };
   bool fillsKnownNamedRow(String row) =>
-      rowMaps.contains(_parent(row)) && fillsNamedRow(before, after, row, path);
+      row.isNotEmpty &&
+      rowMaps.contains(_parent(row)) &&
+      fillsNamedRow(before, after, row, path);
+  final firstNamedId = path.endsWith('/id') && fillsKnownNamedRow(_parent(path))
+      ? _parent(path)
+      : null;
   final changedId =
       path.endsWith('/id') &&
       _recordCandidate(_parent(path)) &&
-      !fillsKnownNamedRow(_parent(path)) &&
+      firstNamedId == null &&
       (recordId(before.get(path)) != recordId(after.get(path)) ||
           // Reverting a temporary ID removes a local-only record, but
           // earlier edits on an existing anonymous row still belong to it.
@@ -336,6 +344,7 @@ DraftInvalidation _invalidated(
     record,
     retiredRows: retired,
     filledRows: filledRows,
+    firstNamedId: firstNamedId,
   );
 }
 
@@ -944,7 +953,7 @@ class _DraftVersion {
   final number = core.signal(0);
   final watchers =
       <
-        void Function(Set<String>),
+        void Function(Set<String>, String?),
         ({Set<String> maps, Set<String> vacantRows})
       >{};
 }
@@ -969,7 +978,7 @@ void Function() watchDraftVersion(
   core.DataModel model,
   Set<String> maps,
   Set<String> vacantRows,
-  void Function(Set<String> invalidated) check,
+  void Function(Set<String> invalidated, String? firstNamedId) check,
 ) {
   final watchers = _version(model).watchers
     ..[check] = (maps: maps, vacantRows: vacantRows);
@@ -988,6 +997,6 @@ void advanceDraftVersion(
     entry.key({
       ...invalidated.forMaps(site.maps),
       ...invalidated.filledRows.intersection(site.vacantRows),
-    });
+    }, invalidated.firstNamedId);
   }
 }
