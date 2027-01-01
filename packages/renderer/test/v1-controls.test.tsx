@@ -1297,20 +1297,41 @@ test('a mounted constraint reports an oversized draft without unmounting the sur
   await view.save(0, '3');
 });
 
-test('a rejected text edit restores the displayed value before saving', async (t) => {
-  const view = editableRows({ items: [{}] });
-  t.after(view.dispose);
-  await view.edit(0, 'confirmed');
-  await view.edit(0, 'x'.repeat(4 * 1024 * 1024 + 2));
-  expect(view.errors).toContain(
-    new core.SessionFault('CapacityExceeded').message,
-  );
-  expect(view.inputs()[0]!.value).toBe('confirmed');
-  await view.save(0, 'confirmed');
-});
+for (const variant of ['shortText', 'number']) {
+  test(`a rejected ${variant} edit restores the displayed value before saving`, async (t) => {
+    const view = editableRows({ items: [{}] });
+    t.after(view.dispose);
+    view.replace([
+      {
+        id: 'field',
+        component: 'TextField',
+        label: 'Name',
+        variant,
+        value: { '@path': '/selection' },
+      },
+    ]);
+    const saved = variant === 'number' ? '7' : 'confirmed';
+    await view.edit(0, saved);
+    await view.edit(
+      0,
+      variant === 'number'
+        ? '0'.repeat(4 * 1024 * 1024 + 2) + '8'
+        : 'x'.repeat(4 * 1024 * 1024 + 2),
+    );
+    expect(view.errors).toContain(
+      new core.SessionFault('CapacityExceeded').message,
+    );
+    expect(view.inputs()[0]!.value).toBe(saved);
+    await view.save(0, saved);
+  });
+}
 
-for (const sparse of [false, true]) {
-  test(`filling a vacant row expires its external draft alongside a relative edit (${sparse})`, async (t) => {
+for (const [sparse, confirm] of [
+  [false, false],
+  [true, false],
+  [true, true],
+]) {
+  test(`filling a vacant row expires its external draft alongside a relative edit (sparse=${sparse}, confirm=${confirm})`, async (t) => {
     const view = editableRows({ items: sparse ? [] : [null] });
     if (sparse) view.model.set('/items/1/name', 'later');
     t.after(view.dispose);
@@ -1325,7 +1346,8 @@ for (const sparse of [false, true]) {
     ]);
     await view.edit(0, 'memo');
     await view.edit(1, 'local note');
-    view.update('/items/0/name', 'A');
+    if (confirm) view.update('/items/0/note', 'local note');
+    else view.update('/items/0/name', 'A');
     expect(view.model.get('/items/0/note')).toBe('local note');
     await view.save(0, 'original');
   });

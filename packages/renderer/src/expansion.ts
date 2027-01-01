@@ -119,7 +119,12 @@ export function validateExpansion<T extends ComponentApi>(
     owners: readonly DraftOwner[],
     path: string,
   ) => void,
-  activeTabs?: (id: string, path: string, count: number) => ReadonlySet<number>,
+  activeTabs?: (
+    id: string,
+    path: string,
+    owners: readonly DraftOwner[],
+    count: number,
+  ) => ReadonlySet<number>,
 ): number {
   const legacy = surface.protocolVersion === 'v0.9';
   const options = legacy ? V09_CHILD_REF_OPTIONS : V10_CHILD_REF_OPTIONS;
@@ -174,7 +179,7 @@ export function validateExpansion<T extends ComponentApi>(
     }
     let selected = props;
     if (activeTabs && api.name === 'Tabs' && Array.isArray(props.tabs)) {
-      const indices = activeTabs(id, path, props.tabs.length);
+      const indices = activeTabs(id, path, owners, props.tabs.length);
       selected = {
         ...props,
         tabs: props.tabs.filter((_, index) => indices.has(index)),
