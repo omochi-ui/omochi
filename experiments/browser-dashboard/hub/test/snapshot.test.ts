@@ -366,3 +366,85 @@ test('Basic creation and patches validate the candidate before replacing the rep
     state.dispose();
   }
 });
+
+test('Basic replay shares resolved template validation and rolls back reservations', async () => {
+  const { messages, templatePathKeyLengths } = await Bun.file(
+    new URL('../../../../spec/fixtures/a2ui-v1/snapshot.json', import.meta.url),
+  ).json();
+  const { surfaceId, catalogId } = messages[0].createSurface;
+  const components = [
+    {
+      id: 'root',
+      component: 'Column',
+      children: { path: '/rows', componentId: 'inner' },
+    },
+    {
+      id: 'inner',
+      component: 'Column',
+      children: { path: 'items', componentId: 'leaf' },
+    },
+    { id: 'leaf', component: 'Text', text: 'Leaf' },
+  ];
+  const create = {
+    version: '1.0' as const,
+    createSurface: { surfaceId, catalogId },
+  };
+  const nodes = {
+    version: '1.0' as const,
+    updateComponents: { surfaceId, components },
+  };
+  for (const { length, accepted } of templatePathKeyLengths) {
+    const dataModel = { rows: { ['あ'.repeat(length)]: { items: [{}] } } };
+    const model = {
+      version: '1.0' as const,
+      updateDataModel: { surfaceId, path: '/', value: dataModel },
+    };
+    const inline = {
+      ...create,
+      createSurface: { ...create.createSurface, components, dataModel },
+    };
+    for (const [initial, update] of [
+      [[], inline],
+      [[create, nodes], model],
+      [[create, model], nodes],
+    ] as const) {
+      const native = new A2uiSnapshot();
+      const { state, snapshots } = setup();
+      const replay = () => {
+        const payload = state.renderPayload(prefix);
+        try {
+          return [...payload.messages];
+        } finally {
+          payload.release();
+        }
+      };
+      for (const message of initial) {
+        native.apply(message);
+        state.apply(message);
+      }
+      const before = replay();
+      const bytes = state.byteSize;
+      const reserved = snapshots.usedBytes;
+      if (accepted) {
+        native.apply(update);
+        state.apply(update);
+        assert.deepEqual(
+          replay(),
+          JSON.parse(
+            JSON.stringify(native.messages(), (key, value) =>
+              key === 'surfaceId' ? prefix + value : value,
+            ),
+          ),
+        );
+      } else {
+        assert.throws(() => native.apply(update), /resolved template path/);
+        assert.throws(() => state.apply(update), { code: 'ProtocolError' });
+        assert.deepEqual(replay(), before);
+        assert.equal(state.byteSize, bytes);
+        assert.equal(snapshots.usedBytes, reserved);
+      }
+      state.dispose();
+      assert.equal(snapshots.usedBytes, 0);
+    }
+  }
+});

@@ -1438,7 +1438,7 @@ for (const [count, topology] of [
     await view.submit('draft', true);
     view.update('/items/A0/id', 'A');
     await view.submit('draft', true);
-    view.update('/items', {});
+    view.update('/items', { B: null });
     if (topology === 'siblings') {
       await view.submit('draft', true);
       view.update('/other', {});
@@ -1714,6 +1714,39 @@ for (const [sparse, noteFirst, confirm] of [
   });
 }
 
+for (const [initial, draft] of [
+  [[null], 'original'],
+  [[{}], 'memo'],
+  [{ A: null }, 'memo'],
+] as const) {
+  test(`a local child write preserves only the new row's draft (${JSON.stringify(initial)})`, async (t) => {
+    const view = editableRows({ items: initial });
+    t.after(view.dispose);
+    view.replace([
+      { id: 'row', component: 'Column', children: ['field', 'note', 'save'] },
+      { ...rawInput('note'), id: 'note' },
+    ]);
+    await view.edit(0, 'memo');
+    await view.edit(1, 'added');
+    expect(
+      view.model.get(`/items/${Array.isArray(initial) ? '0' : 'A'}/note`),
+    ).toBe('added');
+    await view.save(0, draft);
+  });
+}
+
+for (const local of [true, false]) {
+  test(`equal rows do not retain drafts across a collection kind change (${local})`, async (t) => {
+    const row = { id: 'A' };
+    const view = editableRows({ items: [row] });
+    t.after(view.dispose);
+    await view.edit(0, 'old');
+    if (local) view.model.set('/items', { '0': row });
+    else view.update('/items', { '0': row });
+    await view.save(0, 'original');
+  });
+}
+
 for (const initially of [null, {}]) {
   test(`a child write only expires a draft from a vacant row (${initially === null})`, async (t) => {
     const view = editableRows({ items: [initially] });
@@ -1815,28 +1848,40 @@ test('a number edited through a text alias must be complete', async (t) => {
   await view.submit('1e2');
 });
 
-test('id identifies a map key when comparing anonymous rows', async (t) => {
-  const rows = [
-    { id: 'common', ja: 'A' },
-    { id: 'common', ja: 'B' },
-  ];
-  const view = fieldView(rows, {
-    component: 'TextField',
-    label: 'Name',
-    value: { '@path': '/$local/book/0/ja' },
+for (const hidden of [false, true])
+  test(`compare anonymous rows using the edit's map roles (hidden: ${hidden})`, async (t) => {
+    const rows = [
+      { id: 'common', ja: 'A' },
+      { id: 'common', ja: 'B' },
+    ];
+    const view = fieldView(rows, {
+      component: 'TextField',
+      label: 'Name',
+      value: { '@path': '/$local/book/0/ja' },
+    });
+    t.after(view.dispose);
+    view.replace([
+      { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
+      template('list', 'inner', '/$local/book'),
+      template('inner', 'text', '.'),
+      { id: 'text', component: 'Text', text: { '@path': '.' } },
+    ]);
+    await view.type('draft');
+    await view.submit([{ ...rows[0], ja: 'draft' }, rows[1]]);
+    if (hidden) {
+      view.replace([
+        { id: 'root', component: 'Column', children: ['when', 'save'] },
+        { id: 'inner', component: 'Column', children: [] },
+        { ...rawInput('/$local/book/1/n'), id: 'when' },
+      ]);
+      await view.type('memo');
+    }
+    view.update('/$local/book/1/ja', 'A');
+    await view.submit([
+      rows[0],
+      { ...rows[0], ...(hidden ? { n: 'memo' } : {}) },
+    ]);
   });
-  t.after(view.dispose);
-  view.replace([
-    { id: 'root', component: 'Column', children: ['list', 'when', 'save'] },
-    template('list', 'inner', '/$local/book'),
-    template('inner', 'text', '.'),
-    { id: 'text', component: 'Text', text: { '@path': '.' } },
-  ]);
-  await view.type('draft');
-  await view.submit([{ ...rows[0], ja: 'draft' }, rows[1]]);
-  view.update('/$local/book/1/ja', 'A');
-  await view.submit([rows[0], rows[0]]);
-});
 
 for (const local of [false, true])
   test(`removing a ${local ? 'local' : 'confirmed'} row releases its numeric constraint`, async (t) => {

@@ -10,7 +10,7 @@ import {
 } from '@a2ui/web_core';
 import {
   SessionFault,
-  ambiguousRows,
+  changedDuplicateRowGroups,
   replacedRowValue,
   dataPath,
   isArrayIndex,
@@ -80,14 +80,21 @@ function fillsMapRow(
   collection: unknown,
 ) {
   return (
-    row !== write &&
-    covers(row, write) &&
     before === null &&
-    after != null &&
+    fillsVacantRow(row, write, before, after != null) &&
     collection != null &&
     typeof collection === 'object' &&
     !Array.isArray(collection)
   );
+}
+
+function fillsVacantRow(
+  row: string,
+  write: string,
+  before: unknown,
+  populated: boolean,
+) {
+  return row !== write && covers(row, write) && before == null && populated;
 }
 
 function covers(parent: string, path: string) {
@@ -442,10 +449,7 @@ function dropBranch(edits: Map<string, Draft>, key: string) {
 }
 
 // A template has one declaration even if many edited rows use it.
-function checkDraftBudget(
-  edits: Map<string, Draft>,
-  replacement?: [string, Draft],
-) {
+function checkDraftBudget(edits: Map<string, Draft>) {
   const seen = new Set<ReturnType<typeof saveRule>>();
   let total = 0;
   function count(draft: Draft) {
@@ -457,9 +461,7 @@ function checkDraftBudget(
       }
     }
   }
-  if (replacement) count(replacement[1]);
-  for (const [path, draft] of edits)
-    if (path !== replacement?.[0]) count(draft);
+  for (const draft of edits.values()) count(draft);
   if (total > draftLimit) throw new SessionFault('CapacityExceeded');
   return total;
 }
@@ -579,7 +581,6 @@ function remember(
     editors,
     capacityBlocked,
   };
-  checkDraftBudget(edits, [path, draft]);
   edits.set(path, draft);
 }
 
@@ -599,6 +600,7 @@ function invalidatedBranches(
   collections: ReadonlySet<string>,
 ) {
   const rows = new Set<string>();
+  const identifiedGroups = new Map<string, ReadonlySet<string>>();
   const arrays = new Set<string>();
   let prefix = '';
   for (const key of path.split('/').filter(Boolean)) {
@@ -630,15 +632,20 @@ function invalidatedBranches(
       if (parent === path) break;
     }
   for (const parent of arrays) {
-    for (const row of ambiguousRows(
+    for (const group of changedDuplicateRowGroups(
       parent,
       before.get(parent),
       lookup(after, parent),
-      collections,
-    ))
-      rows.add(row);
+    )) {
+      if (!group.identified) {
+        for (const row of group.rows) rows.add(row);
+      } else if (group.rows.some((row) => collections.has(row))) {
+        const members = new Set(group.rows);
+        for (const row of members) identifiedGroups.set(row, members);
+      }
+    }
   }
-  return rows;
+  return { rows, identifiedGroups };
 }
 
 const states = new WeakMap<DataModel, SurfaceDrafts>();
@@ -688,26 +695,37 @@ class SurfaceDrafts {
     ownerBytes: number;
   };
 
-  private releaseEmptyOverflowOwners(edits: Map<string, Draft>) {
+  private releaseOverflowOwners(
+    edits: Map<string, Draft>,
+    previous: ReadonlyMap<string, unknown>,
+  ) {
     const overflow = this.overflow;
     if (!overflow) return;
-    const empty = new Map<string, boolean>();
-    function hasNoRows(model: DataModel, collection: string) {
-      const known = empty.get(collection);
+    const replaced = new Map<string, boolean>();
+    function hasNoSurvivingRows(model: DataModel, collection: string) {
+      const known = replaced.get(collection);
       if (known !== undefined) return known;
       const rows = model.get(collection);
+      const old = previous.get(collection);
       const absent =
         !rows ||
         typeof rows !== 'object' ||
-        (Array.isArray(rows) ? !rows.length : !Object.keys(rows).some(Boolean));
-      empty.set(collection, absent);
+        (Array.isArray(rows)
+          ? !rows.length || (old != null && !Array.isArray(old))
+          : Array.isArray(old) ||
+            !Object.keys(old ?? rows).some(
+              (key) => key && Object.hasOwn(rows, key),
+            ));
+      replaced.set(collection, absent);
       return absent;
     }
     const guarded = new Set<string>();
     for (const [key, { path, collections, bytes }] of overflow.owners) {
       if (
         !edits.get(path)?.capacityBlocked ||
-        collections.some((collection) => hasNoRows(this.model, collection))
+        collections.some((collection) =>
+          hasNoSurvivingRows(this.model, collection),
+        )
       ) {
         overflow.owners.delete(key);
         overflow.ownerBytes -= bytes;
@@ -1482,11 +1500,27 @@ class SurfaceDrafts {
     const edits = new Map(this.edits);
     let nested = false;
     let discarded = false;
-    const replaced = ({ row }: DraftOwner) =>
-      covers(target, row) &&
-      !equal(this.model.get(row), lookup(value, row.slice(target.length)));
+    const projected = (path: string) =>
+      present ? lookup(value, path.slice(target.length)) : undefined;
+    const expires = (path: string, owner: Ownership) =>
+      owner.owners.some(({ row }) => {
+        if (covers(target, row)) {
+          const collection = parentPath(row);
+          return (
+            (covers(target, collection) &&
+              Array.isArray(this.model.get(collection)) !==
+                Array.isArray(projected(collection))) ||
+            !equal(this.model.get(row), projected(row))
+          );
+        }
+        return (
+          owner.vacantRows.has(row) &&
+          !covers(row, path) &&
+          fillsVacantRow(row, target, this.model.get(row), present)
+        );
+      });
     for (const [key, draft] of edits) {
-      if (draft.owners.some(replaced)) {
+      if (expires(key, draft)) {
         edits.delete(key);
         discarded = true;
       } else if (target === key) edits.delete(key);
@@ -1508,7 +1542,7 @@ class SurfaceDrafts {
           .map((editor) => [editor.key, this.retain(editor, collections)]),
       ),
     });
-    dropEditors(edits, (editor) => editor.owners.some(replaced));
+    dropEditors(edits, (editor) => expires(editor.path, editor));
     const restore =
       discarded ||
       nested ||
@@ -1517,7 +1551,7 @@ class SurfaceDrafts {
     const fields = new Set(
       [...this.fields].filter(
         (field) =>
-          field.owners.some(replaced) ||
+          expires(field.path, field) ||
           (!field.mounted && covers(target, field.path)),
       ),
     );
@@ -1537,6 +1571,10 @@ class SurfaceDrafts {
     }
     if (restore && measureJson(projection, 'literal').byteSize > modelLimit)
       throw new SessionFault('CapacityExceeded');
+    const blocked = [...this.blockedEditors].filter(
+      ([, editor]) =>
+        covers(target, editor.path) || expires(editor.path, editor),
+    );
     this.publish(
       base,
       edits,
@@ -1555,9 +1593,7 @@ class SurfaceDrafts {
             Array.isArray(value) ||
             Array.isArray(this.model.get(parentPath(target))),
         );
-        for (const [key, editor] of this.blockedEditors)
-          if (covers(target, editor.path) || editor.owners.some(replaced))
-            this.clearBlockedEditor(key);
+        for (const [key] of blocked) this.clearBlockedEditor(key);
         this.liveBytes = restore ? undefined : bytes;
         this.resetFields(fields);
       },
@@ -1626,7 +1662,7 @@ class SurfaceDrafts {
       (firstNamedId && liveCollections.has(parentPath(affected)))
         ? update
         : affected;
-    const invalidated =
+    const { rows: invalidated, identifiedGroups } =
       this.base || this.fields.size || this.templateScopes.size
         ? invalidatedBranches(
             old,
@@ -1636,17 +1672,17 @@ class SurfaceDrafts {
             value !== null,
             collections,
           )
-        : new Set<string>();
+        : {
+            rows: new Set<string>(),
+            identifiedGroups: new Map<string, ReadonlySet<string>>(),
+          };
     const replacedConfirmedRow = (row: string) =>
       row !== update &&
       covers(row, update) &&
       !filledNamedRows.has(row) &&
       replacedRowValue(old.get(row), lookup(after, row));
     const fillsVacancy = (row: string) =>
-      row !== update &&
-      covers(row, update) &&
-      old.get(row) == null &&
-      lookup(after, row) != null;
+      fillsVacantRow(row, update, old.get(row), lookup(after, row) != null);
     const replacedByChildWrite = (row: string) =>
       replacedConfirmedRow(row) &&
       replacedRowValue(this.model.get(row), lookup(after, row));
@@ -1661,7 +1697,11 @@ class SurfaceDrafts {
     // first edit. Check their IDs before apply mutates the live model.
     function replacedOwner({ row }: DraftOwner) {
       for (let record = row; ; record = parentPath(record)) {
-        if (invalidated.has(record) || replacedByChildWrite(record))
+        if (
+          invalidated.has(record) ||
+          collides(record, liveCollections) ||
+          replacedByChildWrite(record)
+        )
           return true;
         if (covers(update, record)) {
           const previous = old.get<unknown>(record);
@@ -1691,27 +1731,39 @@ class SurfaceDrafts {
           scope.owners.some(replacedOwner)) &&
         !visible(scope),
     );
-    const remount = invalidated.size > 0 || liveTarget !== update;
+    const remount =
+      invalidated.size > 0 ||
+      identifiedGroups.size > 0 ||
+      liveTarget !== update;
     function affectedFor({ maps }: Ownership) {
       return affected !== update &&
         (maps.has(affected) || (firstNamedId && maps.has(parentPath(affected))))
         ? update
         : affected;
     }
-    function invalidates(path: string, target: string) {
+    function collides(path: string, maps: ReadonlySet<string>) {
+      const group = identifiedGroups.get(path);
+      if (!group) return false;
+      for (const map of maps) if (group.has(map)) return true;
+      return false;
+    }
+    function invalidates(
+      path: string,
+      target: string,
+      maps: ReadonlySet<string>,
+    ) {
       for (;;) {
-        if (path === target || invalidated.has(path)) return true;
+        if (path === target || invalidated.has(path) || collides(path, maps))
+          return true;
         if (!path) return false;
         path = parentPath(path);
       }
     }
-    const lostRow = (owners: Owners, target: string) =>
-      owners.some(({ row }) => invalidates(row, target));
     const expired = (path: string, edit: Ownership) => {
       const target = affectedFor(edit);
       return (
-        invalidates(path, target) ||
-        lostRow(edit.owners, target) ||
+        invalidates(path, target, edit.maps) ||
+        edit.owners.some(({ row }) => invalidates(row, target, edit.maps)) ||
         [...edit.vacantRows].some(
           (row) => !covers(row, path) && fillsVacancy(row),
         ) ||
@@ -1729,9 +1781,16 @@ class SurfaceDrafts {
       } else {
         // Apply authoritative descendants to the parent itself, without
         // folding later edits or their ownership into that parent.
-        const replacements = [...invalidated, affectedFor(draft)].filter(
-          (row) => covers(key, row),
-        );
+        const collisions = new Set<ReadonlySet<string>>();
+        for (const map of draft.maps) {
+          const group = identifiedGroups.get(map);
+          if (group) collisions.add(group);
+        }
+        const replacements = [
+          ...invalidated,
+          affectedFor(draft),
+          ...[...collisions].flatMap((group) => [...group]),
+        ].filter((row) => covers(key, row));
         if (!replacements.length) continue;
         const patched = overlay(after, [[key, draft]], replacements);
         edits.set(key, { ...draft, value: lookup(patched, key) });
@@ -1808,12 +1867,27 @@ class SurfaceDrafts {
     apply: () => void,
     write?: string,
   ) {
+    // The candidate is rebuilt in delivery order. Account for every saved
+    // constraint once before publishing it, even after rebasing many drafts.
+    const bytes = checkDraftBudget(edits);
     this.writing = true;
     try {
       batchWrite(() => {
         // A server update or a screen transition can roll back a local
         // selection without writing to the collection that displayed it.
         const displayed = new Map<string, { value: unknown; map: unknown }>();
+        const protectedCollections = new Map<string, unknown>();
+        if (write !== undefined && this.overflow)
+          for (const { collections } of this.overflow.owners.values())
+            for (const collection of collections)
+              if (
+                covers(write, collection) &&
+                !protectedCollections.has(collection)
+              )
+                protectedCollections.set(
+                  collection,
+                  this.model.get(collection),
+                );
         const collections = this.collections();
         for (const { owners } of this.templateScopes.values())
           for (const { row } of owners)
@@ -1846,9 +1920,10 @@ class SurfaceDrafts {
             }),
           ),
         );
-        this.releaseEmptyOverflowOwners(edits);
+        this.releaseOverflowOwners(edits, protectedCollections);
         this.base = edits.size ? base : undefined;
         this.installEdits(edits);
+        this.draftBytes = bytes;
         this.version++;
       });
     } finally {

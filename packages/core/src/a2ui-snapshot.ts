@@ -1228,6 +1228,47 @@ function validBasicProperties(kind: string, node: Record<string, unknown>) {
       return true;
   }
 }
+function componentExpressions(
+  node: Record<string, unknown>,
+  basic: boolean,
+  visit: (value: unknown, action?: boolean) => void,
+) {
+  visit(node['@accessibility']);
+  visit(node['@checks']);
+  if (!basic) return;
+  if (record(node.action)) {
+    visit(node.action.functionCall, true);
+    const event = node.action.event;
+    if (record(event)) {
+      visit(event.userMessage);
+      if (record(event.context))
+        Object.values(event.context).forEach((item) => visit(item));
+    }
+  }
+  for (const key of [
+    'text',
+    'url',
+    'description',
+    'name',
+    'posterUrl',
+    'tabs',
+    'label',
+    'value',
+    'placeholder',
+    'options',
+    'min',
+    'max',
+  ])
+    visit(node[key]);
+}
+
+function expressionChildren(value: Record<string, unknown>): unknown[] {
+  // Argument names, like context keys, are literal.
+  return Object.values(
+    '@call' in value && record(value.args) ? value.args : value,
+  );
+}
+
 export function validateCatalog(
   node: Record<string, unknown>,
   catalog: string,
@@ -1253,16 +1294,14 @@ export function validateCatalog(
         if (!validBasicArguments(v['@call'], record(v.args) ? v.args : {}))
           throw new Error('invalid Basic function argument');
       }
-      // Visit the argument values, not the argument map as an expression.
-      if ('@call' in v && record(v.args))
-        Object.values(v.args).forEach((item) => calls(item));
-      else Object.values(v).forEach((item) => calls(item));
+      expressionChildren(v).forEach((item) => calls(item));
     }
   }
-  calls(node['@accessibility']);
-  calls(node['@checks']);
   // Custom catalog payloads are opaque here. Their producer validates typed sites.
-  if (catalog !== basicCatalog) return;
+  if (catalog !== basicCatalog) {
+    componentExpressions(node, false, calls);
+    return;
+  }
   const kind = String(node.component);
   const allowed = basicFields.get(kind);
   if (
@@ -1278,30 +1317,7 @@ export function validateCatalog(
     (kind === 'Button' && !validAction(node.action))
   )
     throw new Error('invalid Basic component');
-  if (record(node.action)) {
-    calls(node.action.functionCall, true);
-    const event = node.action.event;
-    if (record(event)) {
-      calls(event.userMessage);
-      if (record(event.context))
-        Object.values(event.context).forEach((item) => calls(item));
-    }
-  }
-  for (const k of [
-    'text',
-    'url',
-    'description',
-    'name',
-    'posterUrl',
-    'tabs',
-    'label',
-    'value',
-    'placeholder',
-    'options',
-    'min',
-    'max',
-  ])
-    calls(node[k]);
+  componentExpressions(node, true, calls);
 }
 function basicChildren(
   node: Record<string, unknown>,
@@ -1330,40 +1346,73 @@ function checkBindingPath(path: string): string[] {
   return parts;
 }
 
-// Validate only the row keys reached through an actual Basic template.
-// The paths are decoded segments, so the wire byte budget applies only to
-// the declaration, never to the prefix assembled from the model.
-function validateTemplatePaths(
+function readTemplateModel(data: unknown, parts: readonly string[]): unknown {
+  let value = data;
+  for (const part of parts) {
+    value = Array.isArray(value)
+      ? isArrayIndex(part) && Object.hasOwn(value, part)
+        ? value[Number(part)]
+        : undefined
+      : record(value) && Object.hasOwn(value, part)
+        ? value[part]
+        : undefined;
+  }
+  return value;
+}
+
+function relativeBindingDepth(node: Record<string, unknown>): number {
+  let depth = 0;
+  function visit(value: unknown) {
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (record(value)) {
+      const path = value['@path'];
+      if (typeof path === 'string' && path !== '.' && !path.startsWith('/'))
+        depth = Math.max(depth, checkBindingPath(path).length);
+      expressionChildren(value).forEach(visit);
+    }
+  }
+  componentExpressions(node, true, visit);
+  return depth;
+}
+
+// Wire-length limits apply to declarations. Validate composed paths by the
+// number and size of their decoded segments, including actual template keys.
+export function validateTemplatePaths(
   nodes: ReadonlyMap<string, Record<string, unknown>>,
   data: unknown,
 ) {
-  if (!data || ![...nodes.values()].some((node) => record(node.children)))
-    return;
-  const pending: [string, readonly string[]][] = [['root', []]];
-  let visited = 0;
-  // The renderer budgets at most 10,000 occurrences. Stop probing beyond
-  // that point without changing replay acceptance of oversized graphs.
-  while (pending.length && visited++ < 10000) {
+  if (![...nodes.values()].some((node) => record(node.children))) return;
+  const limit = 10_000;
+  const pending: [string, readonly string[]][] = [];
+  let count = 0;
+  const add = (id: string, base: readonly string[]) => {
+    // Every expanded occurrence counts, including missing definitions.
+    if (++count > limit)
+      throw new Error('Basic template expansion limit exceeded');
+    pending.push([id, base]);
+  };
+  add('root', []);
+  const depths = new Map<string, number>();
+  while (pending.length) {
     const [id, base] = pending.pop()!;
     const node = nodes.get(id);
     if (!node) continue;
+    if (base.length) {
+      const depth = depths.get(id) ?? relativeBindingDepth(node);
+      depths.set(id, depth);
+      if (base.length + depth > 127)
+        throw new Error('invalid resolved binding path');
+    }
     basicChildren(node, (child, path) => {
       if (path === undefined) {
-        pending.push([child, base]);
+        add(child, base);
         return;
       }
       const parts = path === '.' ? [] : checkBindingPath(path);
       const resolved = path.startsWith('/') ? parts : [...base, ...parts];
       if (resolved.length > MAX_V1_PATH_SEGMENTS)
         throw new Error('invalid resolved template path');
-      let rows: unknown = data;
-      for (const key of resolved) {
-        if (Array.isArray(rows))
-          rows = isArrayIndex(key) ? rows[Number(key)] : undefined;
-        else
-          rows =
-            record(rows) && Object.hasOwn(rows, key) ? rows[key] : undefined;
-      }
+      const rows = readTemplateModel(data, resolved);
       const keys = Array.isArray(rows)
         ? rows.keys()
         : record(rows)
@@ -1377,11 +1426,29 @@ function validateTemplatePaths(
           !validBindingSegment(segment)
         )
           throw new Error('invalid resolved template path');
-        if (pending.length + visited >= 10000) break;
-        pending.push([child, [...resolved, segment]]);
+        add(child, [...resolved, segment]);
       }
     });
   }
+}
+
+/** Replay candidate data prefixes without traversing templates for scalar-only edits. */
+export function validateTemplateDataUpdates(
+  nodes: ReadonlyMap<string, Record<string, unknown>>,
+  data: unknown,
+  updates: readonly { path: string; value: unknown }[],
+): unknown {
+  const scalar = (value: unknown) =>
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean';
+  for (const { path, value } of updates) {
+    if (scalar(value) && scalar(readTemplateModel(data, pointerParts(path))))
+      continue;
+    data = updateAtPointer(data, path, value !== null, value, true);
+    validateTemplatePaths(nodes, data);
+  }
+  return data;
 }
 
 // Revisit boolean consumers after the enclosing template paths are known.
