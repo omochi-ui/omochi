@@ -1503,7 +1503,15 @@ fn ordinary_children(node: &Map<String, Value>) -> impl Iterator<Item = &str> {
 }
 
 // Revisit boolean consumers once the enclosing template paths are known.
-fn check_binding_path(path: &str) -> std::result::Result<(), &'static str> {
+fn check_binding_path(path: &str, sdk_input: bool) -> std::result::Result<(), &'static str> {
+    if sdk_input
+        && matches!(
+            path.split('/').next().zip(path.split('/').nth(1)),
+            Some(("", "inputs" | "$local"))
+        )
+    {
+        return Ok(());
+    }
     if path.split('/').any(|part| {
         matches!(
             part.replace("~1", "/").replace("~0", "~").as_str(),
@@ -1536,7 +1544,7 @@ fn validate_scoped_calls(
         .get("children")
         .and_then(|children| children["path"].as_str())
     {
-        check_binding_path(path)?;
+        check_binding_path(path, false)?;
     }
     let scope = MergeScope {
         basic: true,
@@ -1604,7 +1612,7 @@ fn validate_scoped_calls(
         match value {
             Value::Object(o) => {
                 if let Some(path) = o.get("@path").and_then(Value::as_str) {
-                    check_binding_path(path)?;
+                    check_binding_path(path, true)?;
                 }
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
