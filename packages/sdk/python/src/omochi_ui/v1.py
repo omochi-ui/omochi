@@ -563,7 +563,11 @@ def _validate_hints(
     elif catalog == BASIC_V1 and not _extension(name):
         return
     if (
-        (role == "url" and hint not in (None, "string", "any"))
+        (
+            role == "url"
+            and ("returnType" in value or name == "@index")
+            and hint not in ("string", "any")
+        )
         or (role == "number" and hint == "string")
         or role in ("number", "number_or_string")
         and hint in ("boolean", "object", "validationResult", "array")
@@ -740,6 +744,33 @@ class _MergeBindings:
         return bool(self.types[path])
 
     def incompatible(self, together: _MountTest | None) -> bool:
+        if together is not None and self.excluded_by:
+
+            def fails_with(paths: tuple[_Path, ...]) -> bool:
+                return _MergeBindings(
+                    forbidden=self.forbidden.union(paths),
+                    required=[set(group) for group in self.required],
+                    exclusive=[set(group) for group in self.exclusive],
+                ).incompatible(None)
+
+            pending = [tuple(sorted(self.excluded_by))]
+            seen = set()
+            while pending:
+                paths = pending.pop()
+                if paths in seen or not fails_with(paths):
+                    continue
+                seen.add(paths)
+                conflict = paths
+                for path in paths:
+                    smaller = tuple(p for p in conflict if p != path)
+                    if fails_with(smaller):
+                        conflict = smaller
+                if not conflict or together([self.excluded_by[p] for p in conflict]):
+                    return True
+                pending.extend(
+                    tuple(p for p in paths if p != path) for path in conflict
+                )
+
         # When a check has one choice left, exclude its peers in every merge.
         uses: dict[_Path, list[int]] = {}
         groups = self.required + self.exclusive

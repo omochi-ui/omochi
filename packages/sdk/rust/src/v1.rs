@@ -276,7 +276,9 @@ fn validate_hints(value: &Value, catalog: &str, scope: &mut IndexScope, role: Ro
     } else {
         hint
     };
-    if (role == Url && hint.is_some_and(|value| !matches!(value, "string" | "any")))
+    if (role == Url
+        && (value.get("returnType").is_some() || name == "@index")
+        && !matches!(hint, Some("string" | "any")))
         || matches!(
             (&role, hint),
             (Number, Some("string"))

@@ -759,6 +759,17 @@ def _validate_scoped_calls(
     collections: set[_Path] | None = None,
     together: _MountTest | None = None,
 ) -> None:
+    value = node.get("value")
+    if node["component"] in (
+        "TextField",
+        "CheckBox",
+        "ChoicePicker",
+        "Slider",
+        "DateTimeInput",
+    ) and isinstance(value, dict):
+        path = value.get("@path")
+        if isinstance(path, str) and _merge_path(path, at_root) == ("/",):
+            raise ValueError("input cannot replace the model root")
     # Revisit merges and boolean consumers once the enclosing template paths are known.
     action = node.get("action", {})
     event = action.get("event", {})
@@ -798,6 +809,13 @@ def _validate_scoped_calls(
 
     def visit(value: Any, within_call: bool) -> None:
         if isinstance(value, dict):
+            path = value.get("@path") if value is not context else None
+            if isinstance(path, str) and any(
+                part.replace("~1", "/").replace("~0", "~")
+                in ("__proto__", "constructor", "prototype")
+                for part in path.split("/")
+            ):
+                raise ValueError("invalid data binding path")
             name = value.get("@call") if value is not context else None
             if at_root and name == "@index":
                 raise ValueError("@index outside a template")

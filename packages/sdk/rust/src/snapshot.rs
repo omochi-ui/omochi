@@ -1014,6 +1014,47 @@ fn can_supply(edges: &[Vec<usize>], choices: &[Vec<usize>], start: Option<usize>
 
 impl MergeBindings {
     fn incompatible(&mut self, together: &dyn Fn(&[MountGroup]) -> bool) -> bool {
+        if !self.excluded_by.is_empty() {
+            let fails_with = |paths: &[Vec<String>]| {
+                let mut bindings = MergeBindings {
+                    forbidden: self.forbidden.iter().chain(paths).cloned().collect(),
+                    required: self.required.clone(),
+                    exclusive: self.exclusive.clone(),
+                    ..Default::default()
+                };
+                bindings.incompatible(&|_| false)
+            };
+            let mut paths: Vec<_> = self.excluded_by.keys().cloned().collect();
+            paths.sort();
+            let mut pending = vec![paths];
+            let mut seen = HashSet::new();
+            while let Some(paths) = pending.pop() {
+                if seen.contains(&paths) || !fails_with(&paths) {
+                    continue;
+                }
+                seen.insert(paths.clone());
+                let mut conflict = paths.clone();
+                for path in &paths {
+                    let smaller: Vec<_> = conflict.iter().filter(|p| *p != path).cloned().collect();
+                    if fails_with(&smaller) {
+                        conflict = smaller;
+                    }
+                }
+                if conflict.is_empty()
+                    || together(
+                        &conflict
+                            .iter()
+                            .map(|path| self.excluded_by[path].clone())
+                            .collect::<Vec<_>>(),
+                    )
+                {
+                    return true;
+                }
+                for path in conflict {
+                    pending.push(paths.iter().filter(|p| **p != path).cloned().collect());
+                }
+            }
+        }
         // When a check has one choice left, exclude its peers in every merge.
         let count = self.required.len();
         let groups = &mut self.required;
@@ -1442,6 +1483,16 @@ fn validate_scoped_calls(
     collections: &MountGroup,
     together: impl Fn(&[MountGroup]) -> bool,
 ) -> std::result::Result<(), &'static str> {
+    if matches!(
+        node["component"].as_str(),
+        Some("TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput")
+    ) && node
+        .get("value")
+        .and_then(|value| value["@path"].as_str())
+        .is_some_and(|path| merge_path(path, at_root) == ["/"])
+    {
+        return Err("input cannot replace the model root");
+    }
     let scope = MergeScope {
         basic: true,
         at_root,
@@ -1507,6 +1558,16 @@ fn validate_scoped_calls(
     while let Some((value, mut within_call)) = pending.pop() {
         match value {
             Value::Object(o) => {
+                if value["@path"].as_str().is_some_and(|path| {
+                    path.split('/').any(|part| {
+                        matches!(
+                            part.replace("~1", "/").replace("~0", "~").as_str(),
+                            "__proto__" | "constructor" | "prototype"
+                        )
+                    })
+                }) {
+                    return Err("invalid data binding path");
+                }
                 if at_root && value["@call"] == "@index" {
                     return Err("@index outside a template");
                 }

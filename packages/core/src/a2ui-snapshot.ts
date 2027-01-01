@@ -5,6 +5,7 @@ import {
 import { validCheckPattern } from './validation-pattern.js';
 import { identifier } from './xid.js';
 import { isArrayIndex, updateAtPointer } from './data-model.js';
+import { PROHIBITED_KEYS } from './data-path.js';
 import {
   A2uiMessageSchema,
   type A2uiMessage,
@@ -463,6 +464,42 @@ function compatibleProviders(
   { required, exclusive, forbidden, excludedBy }: MergeBindings,
   together: CheckScope['together'],
 ) {
+  // A mount can forbid providers in several different merges. Test
+  // conflicts in the combined constraints against the actual mount chains.
+  const failsWith = (paths: string[]) =>
+    !compatibleProviders(
+      {
+        reads: new Set(),
+        types: new Map(),
+        forbidden: new Set([...forbidden, ...paths]),
+        excludedBy: new Map(),
+        required: required.map((group) => new Set(group)),
+        exclusive: exclusive.map((group) => new Set(group)),
+      },
+      undefined,
+    );
+  if (together && excludedBy.size) {
+    const pending = [[...excludedBy.keys()].sort()];
+    const seen = new Set<string>();
+    while (pending.length) {
+      const paths = pending.pop()!;
+      const key = JSON.stringify(paths);
+      if (seen.has(key) || !failsWith(paths)) continue;
+      seen.add(key);
+      let conflict = paths;
+      for (const path of paths) {
+        const smaller = conflict.filter((p) => p !== path);
+        if (failsWith(smaller)) conflict = smaller;
+      }
+      if (
+        !conflict.length ||
+        together(conflict.map((path) => excludedBy.get(path)!))
+      )
+        return false;
+      for (const path of conflict)
+        pending.push(paths.filter((p) => p !== path));
+    }
+  }
   const uses = new Map<string, Set<string>[]>();
   const checks = new Set(required);
   const pending: string[] = [];
@@ -1247,6 +1284,19 @@ function validateScopedCalls(
   scope: CheckScope,
   hintedChecks?: readonly unknown[],
 ) {
+  if (
+    [
+      'TextField',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ].includes(String(node.component)) &&
+    record(node.value) &&
+    typeof node.value['@path'] === 'string' &&
+    mergePath(node.value['@path'], scope.atRoot ?? false) === ''
+  )
+    throw new Error('input cannot replace the model root');
   const event =
     record(node.action) && record(node.action.event)
       ? node.action.event
@@ -1268,6 +1318,18 @@ function validateScopedCalls(
   function visit(value: unknown, withinCall: boolean) {
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
+      const path = value['@path'];
+      if (
+        typeof path === 'string' &&
+        path
+          .split('/')
+          .some((part) =>
+            PROHIBITED_KEYS.has(
+              part.replaceAll('~1', '/').replaceAll('~0', '~'),
+            ),
+          )
+      )
+        throw new Error('invalid data binding path');
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
