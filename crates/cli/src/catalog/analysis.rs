@@ -323,6 +323,10 @@ impl<'a> Constraints<'a> {
                 .any(|(_, branches)| branches.iter().any(|(_, b)| b.has_child_array(child_items)))
     }
 
+    pub(super) fn conjunctive_layers(&mut self) {
+        self.alternatives.clear();
+    }
+
     pub(super) fn sites(&self, path: &str, out: &mut Sites) -> Result<()> {
         self.sites_for(path, out, ALL)
     }
@@ -335,10 +339,10 @@ impl<'a> Constraints<'a> {
             // The root conversion and any conjunctive sites are shared.
             // Chosen conversion layers must not publish one call's arguments
             // as constraints on all other calls.
-            layer_sites(&self.layers, path, out, kinds, self.inherited)?;
+            layer_sites(&self.layers, path, out, kinds, self.inherited, true)?;
             add_site(out, path.to_owned(), "expression")?;
         } else {
-            layer_sites(&layers, path, out, kinds, self.inherited)?;
+            layer_sites(&layers, path, out, kinds, self.inherited, false)?;
         }
         if out.get(path).is_some_and(|role| is_expression_site(role))
             && let Some(role) = self.expression_site(kinds)
@@ -367,11 +371,18 @@ impl<'a> Constraints<'a> {
                         path,
                     );
                 for (site, role) in sites {
-                    if site == path || !(is_expression_site(role) || role == "check-condition") {
+                    let names = named.as_ref().map(|names| &names[index]);
+                    let scoped = names.is_some_and(|names| !names.is_empty());
+                    if site == path
+                        || !(is_expression_site(role)
+                            || role == "check-condition"
+                            || role == "literal"
+                                && (scoped || site[path.len()..].starts_with(".~6.")))
+                    {
                         continue;
                     }
-                    if let Some(names) = &named {
-                        for name in &names[index] {
+                    if let Some(names) = names.filter(|_| scoped) {
+                        for name in names {
                             let selector = site_segment(name);
                             let site = format!("{path}.~6.{selector}{}", &site[path.len()..]);
                             merged.insert(site, role);
@@ -626,7 +637,7 @@ impl<'a> Constraints<'a> {
         )
     }
 
-    fn has_named_calls(&self, kinds: Kinds) -> bool {
+    pub(super) fn has_named_calls(&self, kinds: Kinds) -> bool {
         self.alternatives.iter().any(|(_, branches)| {
             Self::named_call_branches(branches, kinds).is_some()
                 || branches
@@ -665,12 +676,27 @@ impl<'a> Constraints<'a> {
         kinds: Kinds,
     ) -> Option<Vec<BTreeSet<&'a str>>> {
         let mut used = BTreeSet::new();
-        let names: Vec<_> = alternatives
+        let mut call_branches = 0;
+        let mut names = Vec::new();
+        for (_, branch) in alternatives
             .iter()
             .filter(|(_, branch)| branch.kinds() & kinds != 0)
-            .map(|(_, branch)| branch.call_names(kinds))
-            .collect::<Option<_>>()?;
-        if names.len() < 2 || names.iter().flatten().any(|name| !used.insert(*name)) {
+        {
+            if branch
+                .required_masks(["@path", "@call"], Some("@call"))
+                .is_empty()
+            {
+                names.push(BTreeSet::new());
+                continue;
+            }
+            let branch_names = branch.call_names(kinds)?;
+            if branch_names.iter().any(|name| !used.insert(*name)) {
+                return None;
+            }
+            call_branches += 1;
+            names.push(branch_names);
+        }
+        if call_branches < 2 {
             return None;
         }
         Some(names)

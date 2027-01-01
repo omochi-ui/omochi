@@ -444,6 +444,32 @@ fn sparse_patches_charge_only_new_null_gaps() {
 }
 
 #[test]
+fn snapshot_binding_path_lengths() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../spec/fixtures/a2ui-v1/snapshot.json"
+    ))
+    .unwrap();
+    for case in cases["bindingPathLengths"].as_array().unwrap() {
+        let mut snapshot = omochi_ui::A2uiSnapshot::new();
+        snapshot.apply(&cases["messages"][0]).unwrap();
+        let mut path = if case["absolute"] == true {
+            "/".to_owned()
+        } else {
+            String::new()
+        };
+        path.push_str(&("x".repeat(1024) + "/").repeat(7));
+        path.push_str(&"x".repeat(case["bytes"].as_u64().unwrap() as usize - path.len()));
+        let result = snapshot.apply(&json!({
+            "version":"1.0",
+            "updateComponents": {"surfaceId":"main", "components":[
+                {"id":"root", "component":"Text", "text":{"@path":path}}
+            ]},
+        }));
+        assert_eq!(result.is_ok(), case["accepted"], "{case}");
+    }
+}
+
+#[test]
 fn v1_replay() {
     use omochi_ui::{A2uiSnapshot, SnapshotCursor};
     let case: Value = serde_json::from_str(include_str!(
