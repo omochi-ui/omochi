@@ -576,6 +576,24 @@ impl Drafts {
                     .any(|owner| owner.local_ids.contains(path)))
     }
 
+    // A newly mounted named member may reuse an earlier structural key.
+    // Advance the generation before it can resolve a previous callback.
+    pub fn introduces_named_row(
+        &self,
+        before: &Value,
+        path: &str,
+        present: impl Fn(&str) -> bool,
+    ) -> bool {
+        prefixes(path).any(|row| {
+            row.rsplit_once('/').is_some_and(|(parent, _)| {
+                self.collections.contains_key(parent)
+                    && before.pointer(parent).is_some_and(Value::is_object)
+                    && before.pointer(row).is_none()
+                    && present(row)
+            })
+        })
+    }
+
     fn field_ownership(
         &self,
         confirmed: &Value,
@@ -1030,6 +1048,8 @@ impl Drafts {
             && id_change.as_ref().is_some_and(|change| {
                 !change.keeps_map(|record| self.collections.contains_key(record)) || had_local_id
             });
+        let revokes_identity = revokes_identity
+            || self.introduces_named_row(before, &path, |row| after.pointer(row).is_some());
         let invalidation = |paths| Invalidation {
             paths,
             local_rows,

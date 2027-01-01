@@ -487,8 +487,12 @@ impl PanelHandle {
         if let Some(path) = path {
             let message = json!({"version":s.version,"updateDataModel":{"path":path}});
             data_path::validate(&message).map_err(|e| e.to_string())?;
-            let revoke =
-                s.revokes_row_callbacks(path, scope) || s.changes_identity(confirmed, path, &value);
+            let revoke = s.revokes_row_callbacks(path, scope)
+                || s.changes_identity(confirmed, path, &value)
+                || (!value.is_null()
+                    && drafts.introduces_named_row(confirmed, path, |row| {
+                        !s.mounted_rows().any(|mounted| mounted == row)
+                    }));
             // Editing the current scalar row replaces its other drafts
             // and callbacks only when the value actually changes.
             let replaces_rows = revoke || path == scope;

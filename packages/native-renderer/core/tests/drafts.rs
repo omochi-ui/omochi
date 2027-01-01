@@ -1238,7 +1238,7 @@ fn deleting_a_map_key_does_not_retarget_a_sibling_callback() {
         "B"
     );
     panel
-        .apply(&patch("/groups/A", json!({"name":"another"})))
+        .apply(&patch("/groups/A/name", json!("another")))
         .unwrap();
     assert!(panel.activate_instance("main", removed).is_err());
 }
