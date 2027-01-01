@@ -1325,7 +1325,9 @@ function basicChildren(
 
 // Revisit boolean consumers after the enclosing template paths are known.
 // A formatter can be coerced here, but a merge must yield a validation result.
-function checkBindingPath(path: string) {
+function checkBindingPath(path: string, sdkInput = false) {
+  // SDK-owned inputs are read through the renderer's own-property access.
+  if (sdkInput && /^\/(?:inputs|\$local)(?:\/|$)/.test(path)) return;
   if (
     path
       .split('/')
@@ -1378,7 +1380,7 @@ function validateScopedCalls(
     if (!value || typeof value !== 'object') return;
     if (record(value) && value !== context) {
       const path = value['@path'];
-      if (typeof path === 'string') checkBindingPath(path);
+      if (typeof path === 'string') checkBindingPath(path, true);
       const name = value['@call'];
       if (scope.atRoot && name === '@index')
         throw new Error('@index outside a template');
