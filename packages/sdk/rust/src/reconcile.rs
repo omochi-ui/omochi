@@ -102,7 +102,10 @@ impl InputHistory {
                     return true;
                 }
                 let (prior, next) = (before.pointer(base), after.pointer(base));
-                if prior.is_some() && (next.is_none() || replaced_row_value(prior, next)) {
+                if prior.is_some()
+                    && (next.is_none() || replaced_row_value(prior, next))
+                    && !named_row_fill(before, after, base, before_maps.contains(parent_path(base)))
+                {
                     removed.extend(prefixes(base).map(str::to_owned));
                     return false;
                 }
@@ -113,7 +116,14 @@ impl InputHistory {
                         removed.extend(prefixes(key).map(str::to_owned));
                         return false;
                     }
-                    if !same_identity(&before_maps, key, old, new) {
+                    if !same_identity(&before_maps, key, old, new)
+                        && !named_row_fill(
+                            before,
+                            after,
+                            key,
+                            before_maps.contains(parent_path(key)),
+                        )
+                    {
                         removed.extend(prefixes(&format!("{key}/id")).map(str::to_owned));
                         return false;
                     }
@@ -272,17 +282,14 @@ fn order_template_updates(
     let nodes = values.iter().map(|(id, node)| (*id, node)).collect();
     let data = previous.map(|surface| {
         let mut data = surface.data.clone();
-        data.insert(
-            "$local".into(),
-            Value::Object(
-                surface
-                    .locals
-                    .iter()
-                    .map(|(key, local)| (key.clone(), local.initial.clone()))
-                    .collect(),
-            ),
+        data["$local"] = Value::Object(
+            surface
+                .locals
+                .iter()
+                .map(|(key, local)| (key.clone(), local.initial.clone()))
+                .collect(),
         );
-        Value::Object(data)
+        data
     });
     let updates: Vec<_> = messages
         .iter()
@@ -539,7 +546,7 @@ impl Reconciler {
                         .map_bindings
                         .retain(|chain| replay.map_bindings.contains(chain));
                 }
-                finish_inputs(&mut protection.inputs, &changes, before)?;
+                finish_inputs(&mut protection.inputs, &changes, before, &after)?;
             }
             messages.extend(local_updates);
         } else {
@@ -629,39 +636,33 @@ impl Reconciler {
     pub fn sync_data(&mut self, surface_id: &str, data: JsonObject) {
         if let Some(surface) = self.surfaces.get_mut(surface_id) {
             let data = Value::Object(data);
-            if self.version == WireVersion::V1
-                && has_unsafe_row_id(
+            if self.version == WireVersion::V1 {
+                let mut retained = InputHistory {
+                    rows: surface.inputs.rows.clone(),
+                    collections: surface.inputs.collections.clone(),
+                    map_bindings: surface.inputs.map_bindings.clone(),
+                    ..Default::default()
+                };
+                retained.retain_templates(&surface.data, &data, false);
+                if has_unsafe_row_id(
                     &data,
                     &surface.locals,
                     &surface.components,
                     &surface.scopes,
-                    &surface
-                        .inputs
-                        .rows
-                        .iter()
-                        .filter(|path| {
-                            optional_equal(surface.data.pointer(path), data.pointer(path))
-                        })
-                        .cloned()
-                        .collect(),
-                    || {
-                        let mut retained = InputHistory {
-                            map_bindings: surface.inputs.map_bindings.clone(),
-                            ..Default::default()
-                        };
-                        retained.retain_templates(&surface.data, &data, false);
-                        registration_paths(&retained.map_bindings)
-                    },
+                    &retained_rows(&retained, &surface.data, &data),
+                    || registration_paths(&retained.map_bindings),
                 )
                 .unwrap_or(true)
-            {
-                return;
+                {
+                    return;
+                }
             }
             if !json_equal(&surface.data, &data) {
                 // A sync confirms only changed values. Other hidden inputs
                 // may still be needed by a later confirmation screen.
                 let inputs = &mut surface.inputs;
                 inputs.retain_templates(&surface.data, &data, false);
+                inputs.rows = retained_rows(inputs, &surface.data, &data);
                 let collections = &inputs.collections;
                 let unambiguous = collision_matcher(&surface.data, &data);
                 let same = |path: &str, maps: &[usize]| {
@@ -669,9 +670,6 @@ impl Reconciler {
                         && same_record_with_maps(collections, path, &surface.data, &data, maps)
                         && optional_equal(surface.data.pointer(path), data.pointer(path))
                 };
-                inputs
-                    .rows
-                    .retain(|row| same(row, &map_depths(collections, row)));
                 let owners = std::mem::take(&mut inputs.owners);
                 inputs
                     .paths
@@ -708,7 +706,11 @@ impl Reconciler {
                 // original collection layout immutable until projection finishes.
                 inputs.ranges.clear();
                 for ((binding, _, _, maps), (_, chain)) in selected {
-                    same_owners(collections, &chain, &maps, Some(&mut projection));
+                    let target = match chain.last() {
+                        Some(owner) if owner.relative_field => format!("{}{binding}", owner.row),
+                        _ => binding.clone(),
+                    };
+                    same_owners(collections, &chain, &maps, &target, Some(&mut projection));
                     if projection.count > HISTORY_LIMIT {
                         // sync_data is infallible. Never publish a partial projection.
                         inputs.overflow = true;
@@ -929,23 +931,24 @@ fn owner_matcher<'a>(
     before: &'a Value,
     after: &'a Value,
     synchronized: bool,
-) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, Option<&mut Projection>) -> bool + 'a {
+) -> impl Fn(&BTreeSet<String>, &[Owner], &MapDepths, &str, Option<&mut Projection>) -> bool + 'a {
     let cache = std::cell::RefCell::new(BTreeMap::new());
     let unambiguous = collision_matcher(before, after);
-    move |collections, chain, depths, mut confirmed| {
+    move |collections, chain, depths, binding, mut confirmed| {
         // A changed scalar replaces an owner, but not a field of the same row.
         // Pre-existing gaps can still contain local edits.
-        let same_owner = |row: &str, maps: &[usize]| {
+        let same_owner = |row: &str, maps: &[usize], inside: bool| {
             let prior = before.pointer(row);
             (prior.is_none_or(Value::is_null) || !replaced_row_value(prior, after.pointer(row)))
                 && same_record_with_maps(collections, row, before, after, maps)
+                && (inside || !filled_array_row(before, after, row))
                 && (!synchronized || unambiguous(collections, row))
         };
         if confirmed.is_none()
             && chain
                 .iter()
                 .zip(&depths.owners)
-                .all(|(owner, maps)| same_owner(&owner.row, maps))
+                .all(|(owner, maps)| same_owner(&owner.row, maps, inside_row(binding, &owner.row)))
         {
             return true;
         }
@@ -954,6 +957,7 @@ fn owner_matcher<'a>(
         for (i, owner) in chain.iter().enumerate() {
             let mut rows = Vec::new();
             let maps = &depths.owners[i];
+            let inside = inside_row(binding, &owner.row);
             let last = confirmed.is_none() && i + 1 == chain.len();
             for prefix in &prefixes {
                 let base = prefix.last().map_or("", |o| o.row.as_str());
@@ -982,10 +986,10 @@ fn owner_matcher<'a>(
                     // One missing row represents the unobserved remainder.
                     let stop = start.max(end.min(len));
                     let (cursor, survivors) = cache
-                        .entry((parent.to_owned(), maps.clone()))
+                        .entry((parent.to_owned(), maps.clone(), inside))
                         .or_insert_with(|| (start, Vec::new()));
                     while *cursor <= stop {
-                        if same_owner(&format!("{parent}/{cursor}"), maps) {
+                        if same_owner(&format!("{parent}/{cursor}"), maps, inside) {
                             survivors.push(*cursor);
                         }
                         *cursor += 1;
@@ -1002,7 +1006,7 @@ fn owner_matcher<'a>(
                             return false;
                         }
                     }
-                } else if same_owner(&row, maps) {
+                } else if same_owner(&row, maps, inside) {
                     if last {
                         return true;
                     }
@@ -1024,6 +1028,20 @@ fn owner_matcher<'a>(
         }
         true
     }
+}
+
+fn retained_rows(inputs: &InputHistory, before: &Value, after: &Value) -> BTreeSet<String> {
+    let unambiguous = collision_matcher(before, after);
+    inputs
+        .rows
+        .iter()
+        .filter(|path| {
+            optional_equal(before.pointer(path), after.pointer(path))
+                && same_record(&inputs.collections, path, before, after)
+                && unambiguous(&inputs.collections, path)
+        })
+        .cloned()
+        .collect()
 }
 
 fn protect_inputs(
@@ -1138,12 +1156,8 @@ fn protect_inputs(
     if !resets.is_empty() {
         inputs.retire_writes(resets);
     }
-    let inherited = inputs
-        .rows
-        .iter()
-        .filter(|p| optional_equal(before.pointer(p), after.pointer(p)))
-        .cloned()
-        .collect();
+    inputs.index_maps();
+    let inherited = retained_rows(&inputs, before, after);
     let current = input_paths(
         components,
         scopes,
@@ -1155,7 +1169,6 @@ fn protect_inputs(
             protection.live_maps.insert(path.to_owned());
         },
     )?;
-    inputs.index_maps();
     protection.collections.extend(
         inputs
             .collections
@@ -1209,6 +1222,11 @@ fn protect_inputs(
     };
     let mut parents = BTreeSet::new();
     let mut gap_sources = Vec::new();
+    inputs.prune_owners(|path, site, _| {
+        site.chain.iter().any(|owner| {
+            !inside_row(path, &owner.row) && filled_array_row(before, after, &owner.row)
+        })
+    });
     let mut candidates = inputs.paths.clone();
     let mut include = |row: String, field: String| {
         if (read_parents.contains(field.as_str()) || submits_path(&reads, &field))
@@ -1308,7 +1326,7 @@ fn protect_inputs(
                     "replacement would rebind an input".into(),
                 ));
             }
-            if hidden && !same_owners(&inputs.collections, owners, &site.maps, None) {
+            if hidden && !same_owners(&inputs.collections, owners, &site.maps, path, None) {
                 continue;
             }
             retained = true;
@@ -1484,7 +1502,7 @@ fn protect_inputs(
     inputs.prune_owners(|path, site, collections| {
         !same_record_with_maps(collections, path, before, after, &site.maps.target)
             || site.chain.iter().any(rebound)
-            || !same_owners(collections, &site.chain, &site.maps, None)
+            || !same_owners(collections, &site.chain, &site.maps, path, None)
     });
     // The range calculation covers provisional sparse positions. Reuse the
     // visible field's owner and ancestor checks for all other live inputs.
@@ -1642,12 +1660,24 @@ fn replay_checks_intermediate_collisions_with_equivalent_numeric_ids() {
     );
 }
 
-fn finish_inputs(inputs: &mut InputHistory, changes: &[Change], before: &Value) -> Result<()> {
+fn finish_inputs(
+    inputs: &mut InputHistory,
+    changes: &[Change],
+    before: &Value,
+    after: &Value,
+) -> Result<()> {
     let mut writes: BTreeSet<_> = changes.iter().map(|c| c.path.clone()).collect();
     // A changed record ID retires hidden inputs on the whole record.
     for change in changes {
         if let Some(parent) = change.path.strip_suffix("/id") {
-            if inputs.collections.contains(parent) {
+            if inputs.collections.contains(parent)
+                || named_row_fill(
+                    before,
+                    after,
+                    parent,
+                    inputs.collections.contains(parent_path(parent)),
+                )
+            {
                 continue;
             }
             if before.pointer(parent).and_then(row_id).is_some()
@@ -1980,6 +2010,35 @@ fn has_unsafe_row_id(
     Ok(!unsafe_ids.is_empty())
 }
 
+fn parent_path(row: &str) -> &str {
+    row.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn named_row_fill(before: &Value, after: &Value, row: &str, named: bool) -> bool {
+    if !named || row.is_empty() || !before.pointer(row).is_some_and(Value::is_null) {
+        return false;
+    }
+    let parent = parent_path(row);
+    before.pointer(parent).is_some_and(Value::is_object)
+        && after.pointer(parent).is_some_and(Value::is_object)
+        && after.pointer(row).is_some_and(Value::is_object)
+}
+
+fn filled_array_row(before: &Value, after: &Value, row: &str) -> bool {
+    before.pointer(row).is_some_and(Value::is_null)
+        && after.pointer(row).is_some_and(|row| !row.is_null())
+        && before
+            .pointer(parent_path(row))
+            .is_some_and(Value::is_array)
+}
+
+fn inside_row(binding: &str, row: &str) -> bool {
+    binding == row
+        || binding
+            .strip_prefix(row)
+            .is_some_and(|tail| tail.starts_with('/'))
+}
+
 fn row_id(row: &Value) -> Option<&Value> {
     row.get("id").filter(|id| id.is_number() || id.is_string())
 }
@@ -2060,6 +2119,10 @@ fn same_record_with_maps(
                 before.pointer(key).and_then(row_id),
                 after.pointer(key).and_then(row_id),
             )
+            || (depth
+                .checked_sub(1)
+                .is_some_and(|parent_depth| map_depths.contains(&parent_depth))
+                && named_row_fill(before, after, key, true))
     })
 }
 
@@ -2130,11 +2193,18 @@ fn plan_changes(
         // Publish releases before changes interpreted under the new map roles.
         let released = release_stage(before, after, &protection.removed, "");
         let attempt = (|| {
-            let mut changes = data_diff(Some(before), &released, "", protection, modern)?;
+            let mut changes = data_diff(Some(before), &released, "", protection, modern, false)?;
             protection
                 .collections
                 .retain(|key| !protection.retiring.contains(key));
-            changes.extend(data_diff(Some(&released), after, "", protection, modern)?);
+            changes.extend(data_diff(
+                Some(&released),
+                after,
+                "",
+                protection,
+                modern,
+                false,
+            )?);
             Ok(changes)
         })();
         if attempt.is_ok() {
@@ -2144,21 +2214,28 @@ fn plan_changes(
             .collections
             .extend(protection.retiring.iter().cloned());
     }
-    let result = data_diff(Some(before), after, "", protection, modern);
+    let result = data_diff(Some(before), after, "", protection, modern, false);
     if !protection.retiring.is_empty()
         && matches!(&result, Err(Error::Declaration(reason)) if reason == row_order::AMBIGUOUS_ROWS)
     {
         // Find a safe prefix ending at the last release. Verify both
         // halves under the collection roles in effect for each.
         protection.prerequisites = Some(protection.removed.clone());
-        data_diff(Some(before), after, "", protection, modern)?;
+        data_diff(Some(before), after, "", protection, modern, false)?;
         let paths = protection.prerequisites.take().unwrap();
         let stage = release_stage(before, after, &paths, "");
-        let mut changes = data_diff(Some(before), &stage, "", protection, modern)?;
+        let mut changes = data_diff(Some(before), &stage, "", protection, modern, false)?;
         protection
             .collections
             .retain(|key| !protection.retiring.contains(key));
-        changes.extend(data_diff(Some(&stage), after, "", protection, modern)?);
+        changes.extend(data_diff(
+            Some(&stage),
+            after,
+            "",
+            protection,
+            modern,
+            false,
+        )?);
         return Ok(changes);
     }
     result
@@ -2170,14 +2247,17 @@ fn data_diff(
     path: &str,
     protection: &mut InputProtection,
     modern: bool,
+    named_row: bool,
 ) -> Result<Vec<Change>> {
     if before.is_some_and(|v| json_equal(v, after)) {
         return Ok(vec![]);
     }
     // A record ID change invalidates all its drafts, including map rows.
     let protected = &protection.parents;
+    let fills_named_row = named_row && before.is_some_and(Value::is_null) && after.is_object();
     if protected.contains(path)
         && !same_identity(&protection.inputs.collections, path, before, Some(after))
+        && !fills_named_row
     {
         return Err(Error::Declaration("edited row identity changed".into()));
     }
@@ -2196,12 +2276,13 @@ fn data_diff(
                 continue;
             }
             let row_path = format!("{path}/{index}");
-            changes.extend(data_diff(Some(a), b, &row_path, protection, modern)?);
+            changes.extend(data_diff(Some(a), b, &row_path, protection, modern, false)?);
         }
         return row_order::order_rows(left, right, path, protection, changes);
     }
     let empty = JsonObject::new();
-    let creating = before.is_none_or(Value::is_null) && protected.contains(path);
+    let creating = before.is_none_or(Value::is_null)
+        && (protected.contains(path) || (fills_named_row && row_id(after).is_some()));
     let left = before
         .and_then(Value::as_object)
         .or(creating.then_some(&empty));
@@ -2229,6 +2310,7 @@ fn data_diff(
             None
         };
         let mut changes = Vec::new();
+        let named = modern && protection.collections.contains(path);
         for key in first.into_iter().chain(keys) {
             let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
             match right.get(key) {
@@ -2242,6 +2324,7 @@ fn data_diff(
                     &child_path,
                     protection,
                     modern,
+                    named,
                 )?),
             }
         }

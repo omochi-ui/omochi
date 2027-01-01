@@ -1012,6 +1012,80 @@ fn draft_delivery() {
         prospective.render(prospect).unwrap()[0]["updateDataModel"],
         json!({"surfaceId":"main", "path":"/n", "value":0})
     );
+    let vacancies = &cases["rowVacancies"];
+    let root = &cases["views"]["absolute"]["root"];
+    for hidden in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        reconciler
+            .render(declaration(root, &vacancies["named"]))
+            .unwrap();
+        let target = if hidden { &views["loadingText"] } else { root };
+        if hidden {
+            reconciler
+                .render(declaration(target, &vacancies["named"]))
+                .unwrap();
+        }
+        let messages = reconciler
+            .render(declaration(target, &vacancies["namedFilled"]))
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0]["updateDataModel"],
+            json!({"surfaceId":"main", "path":"/rows/A/id", "value":"A"})
+        );
+    }
+    for synchronized in [false, true] {
+        let mut reconciler = Reconciler::with_version([], WireVersion::V1);
+        let hidden = &views["loadingText"];
+        reconciler
+            .render(declaration(root, &vacancies["array"]))
+            .unwrap();
+        reconciler
+            .render(declaration(hidden, &vacancies["array"]))
+            .unwrap();
+        if synchronized {
+            reconciler.sync_data(
+                "main",
+                vacancies["arrayFilled"].as_object().unwrap().clone(),
+            );
+        } else {
+            reconciler
+                .render(declaration(hidden, &vacancies["arrayFilled"]))
+                .unwrap();
+        }
+        assert!(
+            !reconciler
+                .render(declaration(hidden, &vacancies["arrayReplaced"]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let mut switched = Reconciler::with_version([], WireVersion::V1);
+    let writer = declaration(&maps["prospectiveWriter"], &maps["prospectiveBefore"]);
+    switched.render(writer.clone()).unwrap();
+    let error = switched
+        .render(declaration(
+            &maps["prospectiveRoot"],
+            &vacancies["collectionChanged"],
+        ))
+        .unwrap_err();
+    assert!(error.to_string().contains("integer row ID"));
+    assert!(switched.render(writer).unwrap().is_empty());
+
+    let mut parent = Reconciler::with_version([], WireVersion::V1);
+    let mut parent_writer = declaration(&maps["prospectiveWriter"], &vacancies["parentBefore"]);
+    parent_writer.root.props.get_mut("value").unwrap()["path"] = json!("/parent/rows/0/name");
+    let mut parent_view = declaration(&maps["prospectiveRoot"], &vacancies["parentBefore"]);
+    parent_view.root.slots[0].data_path = Some("/parent/rows".to_owned());
+    parent.render(parent_writer).unwrap();
+    parent.render(parent_view.clone()).unwrap();
+    parent.sync_data(
+        "main",
+        vacancies["parentConfirmed"].as_object().unwrap().clone(),
+    );
+    assert!(parent.render(parent_view).unwrap().is_empty());
+
     let mut reconciler = Reconciler::with_version([], WireVersion::V1);
     reconciler
         .render(declaration(&maps["readOnlyRoot"], &maps["hidden"]))

@@ -207,6 +207,14 @@ class _InputHistory:
                 else key.count("/") in map_depths
             )
             or _json_equal(row_id(_lookup(before, key)), row_id(_lookup(after, key)))
+            or _named_row_fill(
+                before,
+                after,
+                key,
+                key.rpartition("/")[0] in self.collections
+                if map_depths is None
+                else key.count("/") - 1 in map_depths,
+            )
             for key in _prefixes(path)
         )
 
@@ -232,7 +240,13 @@ class _InputHistory:
 
         def live(base: str) -> bool:
             prior, current = _lookup(before, base), _lookup(after, base)
-            if prior is not ... and _replaced_row_value(prior, current):
+            if (
+                prior is not ...
+                and _replaced_row_value(prior, current)
+                and not _named_row_fill(
+                    before, after, base, base.rpartition("/")[0] in collections
+                )
+            ):
                 removed.update(_prefixes(base))
                 return False
             for path in sorted(_prefixes(base), key=len):
@@ -242,8 +256,12 @@ class _InputHistory:
                 ):
                     removed.update(_prefixes(path))
                     return False
-                if path not in collections and not _json_equal(
-                    row_id(old), row_id(new)
+                if (
+                    path not in collections
+                    and not _json_equal(row_id(old), row_id(new))
+                    and not _named_row_fill(
+                        before, after, path, path.rpartition("/")[0] in collections
+                    )
                 ):
                     removed.update(_prefixes(path + "/id"))
                     return False
@@ -369,6 +387,31 @@ def _vacated(prior: Any, current: Any) -> bool:
     return prior is not ... and (
         current is ... or (current is None and prior is not None)
     )
+
+
+def _named_row_fill(
+    before: dict[str, Any], after: dict[str, Any], row: str, named: bool
+) -> bool:
+    if not named or not row or _lookup(before, row) is not None:
+        return False
+    parent = row.rpartition("/")[0]
+    return (
+        isinstance(_lookup(before, parent), dict)
+        and isinstance(_lookup(after, parent), dict)
+        and isinstance(_lookup(after, row), dict)
+    )
+
+
+def _filled_array_row(before: dict[str, Any], after: dict[str, Any], row: str) -> bool:
+    return (
+        _lookup(before, row) is None
+        and _lookup(after, row) not in (..., None)
+        and isinstance(_lookup(before, row.rpartition("/")[0]), (list, tuple))
+    )
+
+
+def _inside_row(binding: str, row: str) -> bool:
+    return binding == row or binding.startswith(row + "/")
 
 
 def _lookup(data: Any, path: str) -> Any:
@@ -604,11 +647,11 @@ def _owner_matcher(
     *,
     synchronized: bool = False,
 ) -> tuple[
-    Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
+    Callable[[_Chain, _Depths, str, set[_Chain] | None], bool], Callable[[str], bool]
 ]:
     # Each render or sync has its own projection. Endpoints in the same
     # collection share a sorted prefix of surviving sparse positions.
-    cache: dict[tuple[str, tuple[int, ...]], tuple[int, list[int]]] = {}
+    cache: dict[tuple[str, tuple[int, ...], bool], tuple[int, list[int]]] = {}
     collisions: dict[str, set[str]] = {}
 
     def unambiguous(row: str) -> bool:
@@ -628,24 +671,25 @@ def _owner_matcher(
 
     # A changed scalar replaces an owner, but not a field of the same row.
     # Pre-existing gaps can still contain local edits.
-    def same_owner(row: str, maps: tuple[int, ...]) -> bool:
+    def same_owner(row: str, maps: tuple[int, ...], inside: bool) -> bool:
         old = _lookup(before, row)
         return (
             (old in (..., None) or not _replaced_row_value(old, _lookup(after, row)))
             and inputs.same_record(row, before, after, maps)
+            and (inside or not _filled_array_row(before, after, row))
             and (not synchronized or unambiguous(row))
         )
 
-    def surviving(row: str, maps: tuple[int, ...]) -> Iterator[str]:
+    def surviving(row: str, maps: tuple[int, ...], inside: bool) -> Iterator[str]:
         if positions := _sparse_positions(row, before, after):
             parent, start, end, length = positions
             # One missing row represents the unobserved remainder.
             stop = max(start, min(end, length))
-            key = (parent, maps)
+            key = (parent, maps, inside)
             cursor, rows = cache.get(key, (start, []))
             if cursor <= stop:
                 for index in range(cursor, stop + 1):
-                    if same_owner(f"{parent}/{index}", maps):
+                    if same_owner(f"{parent}/{index}", maps, inside):
                         rows.append(index)
                 cache[key] = (stop + 1, rows)
             for index in rows:
@@ -653,17 +697,18 @@ def _owner_matcher(
                     break
                 yield row if index == length else f"{parent}/{index}"
             return
-        if same_owner(row, maps):
+        if same_owner(row, maps, inside):
             yield row
 
     projected = 0
 
     def same_owners(
-        chain: _Chain, depths: _Depths, confirmed: set[_Chain] | None
+        chain: _Chain, depths: _Depths, binding: str, confirmed: set[_Chain] | None
     ) -> bool:
         nonlocal projected
         if confirmed is None and all(
-            same_owner(o.row, depths.owners[i]) for i, o in enumerate(chain)
+            same_owner(o.row, depths.owners[i], _inside_row(binding, o.row))
+            for i, o in enumerate(chain)
         ):
             return True
         prefixes: list[_Chain] = [()]
@@ -674,7 +719,7 @@ def _owner_matcher(
             for prefix in prefixes:
                 base = prefix[-1].row if prefix else ""
                 target = base + suffix if owner.relative else suffix
-                for row in surviving(target, maps):
+                for row in surviving(target, maps, _inside_row(binding, owner.row)):
                     if confirmed is None and i + 1 == len(chain):
                         return True
                     if confirmed is not None:
@@ -693,6 +738,19 @@ def _owner_matcher(
         return True
 
     return same_owners, unambiguous
+
+
+def _retained_rows(
+    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any]
+) -> set[str]:
+    _, unambiguous = _owner_matcher(inputs, before, after, synchronized=True)
+    return {
+        path
+        for path in inputs.rows
+        if _json_equal(_lookup(before, path), _lookup(after, path))
+        and inputs.same_record(path, before, after)
+        and unambiguous(path)
+    }
 
 
 def _protect_inputs(
@@ -791,11 +849,8 @@ def _protect_inputs(
     inputs.rows = previous.inputs.rows | rows
     if resets:
         _retire_writes(inputs, resets)
-    inherited = {
-        p
-        for p in inputs.rows
-        if _json_equal(_lookup(previous.data, p), _lookup(data, p))
-    }
+    inputs.index_maps()
+    inherited = _retained_rows(inputs, previous.data, data)
     active, submitted, _ = _bindings(
         components,
         scopes,
@@ -805,7 +860,6 @@ def _protect_inputs(
         lambda _id, _base, path, _owners: protection.live_maps.add(path),
     )
 
-    inputs.index_maps()
     protection.collections.update(inputs.collections, protection.live_maps)
     protection.retiring = retiring - protection.collections
     reads = active | submitted
@@ -869,10 +923,13 @@ def _protect_inputs(
 
     # Builder inputs can also be consumed directly by action contexts.
     builder_inputs = previous.data.get("inputs")
-    if isinstance(builder_inputs, dict):
-        protected.update(
-            "/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs
-        )
+    builder_paths = (
+        {"/inputs/" + k.replace("~", "~0").replace("/", "~1") for k in builder_inputs}
+        if isinstance(builder_inputs, dict)
+        else set()
+    )
+    protected.update(builder_paths)
+    prior_owned = set(inputs.owners)
 
     changed = inputs.changed_maps(previous.data, data)
 
@@ -880,6 +937,16 @@ def _protect_inputs(
         return rebinds(_source(owner))
 
     same_owners, _ = _owner_matcher(inputs, previous.data, data)
+
+    def filled_external(path: str, occurrence: _Occurrence) -> bool:
+        return any(
+            not _inside_row(path, owner.row)
+            and _filled_array_row(previous.data, data, owner.row)
+            for owner in occurrence.chain
+        )
+
+    inputs.prune_owners(filled_external)
+    protected.difference_update(prior_owned - inputs.paths - builder_paths)
 
     def protect_owners(
         path: str, source: str | None = None, *, hidden: bool = False
@@ -905,7 +972,7 @@ def _protect_inputs(
                 if hidden:
                     continue
                 raise DeclarationError("replacement would rebind an input")
-            if hidden and not same_owners(outer, occurrence.maps, None):
+            if hidden and not same_owners(outer, occurrence.maps, path, None):
                 continue
             retained = True
             # The addressed gap replaces the endpoint row. Keep outer owners.
@@ -1015,7 +1082,7 @@ def _protect_inputs(
         lambda path, site: (
             not inputs.same_record(path, previous.data, data, site.maps.target)
             or any(map(rebound, site.chain))
-            or not same_owners(site.chain, site.maps, None)
+            or not same_owners(site.chain, site.maps, path, None)
         )
     )
     # Unconfirmed sparse positions are covered by the range calculation.
@@ -1200,7 +1267,10 @@ def _replay_template_owners(
 
 
 def _finish_inputs(
-    inputs: _InputHistory, changes: list[tuple[str, bool, Any]], before: dict[str, Any]
+    inputs: _InputHistory,
+    changes: list[tuple[str, bool, Any]],
+    before: dict[str, Any],
+    after: dict[str, Any],
 ) -> None:
     # Prune actual overwrites, not temporarily hidden fields.
     writes = {path for path, _, _ in changes}
@@ -1208,7 +1278,11 @@ def _finish_inputs(
     for path, _, value in changes:
         if path.endswith("/id"):
             parent = path[:-3]
-            if not inputs.same_identity(parent, _lookup(before, parent), {"id": value}):
+            if not inputs.same_identity(
+                parent, _lookup(before, parent), {"id": value}
+            ) and not _named_row_fill(
+                before, after, parent, parent.rpartition("/")[0] in inputs.collections
+            ):
                 writes.add(parent)
     count = size = 0
     _retire_writes(inputs, writes)
@@ -1318,13 +1392,23 @@ def _plan_changes(
 
 
 def _data_diff(
-    before: Any, after: Any, protection: _InputProtection, modern: bool, path: str = ""
+    before: Any,
+    after: Any,
+    protection: _InputProtection,
+    modern: bool,
+    path: str = "",
+    *,
+    named_row: bool = False,
 ) -> list[tuple[str, bool, Any]]:
     if _json_equal(before, after):
         return []
     # A record ID change invalidates all its drafts, including map rows.
     protected = protection.parents
-    if path in protected and not protection.inputs.same_identity(path, before, after):
+    if (
+        path in protected
+        and not protection.inputs.same_identity(path, before, after)
+        and not (named_row and before is None and isinstance(after, dict))
+    ):
         raise DeclarationError("edited row identity changed")
     # Keep array positions stable when patching siblings of a live input.
     if (
@@ -1342,7 +1426,15 @@ def _data_diff(
             row_path = f"{path}/{index}"
             patches.extend(_data_diff(left, right, protection, modern, row_path))
         return order_rows(before, after, path, protection, patches)
-    creating = (before is ... or before is None) and path in protected
+    creating = (before is ... or before is None) and (
+        path in protected
+        or (
+            named_row
+            and before is None
+            and isinstance(after, dict)
+            and row_id(after) is not ...
+        )
+    )
     if creating:
         before = {}
     if isinstance(before, dict) and isinstance(after, dict):
@@ -1370,7 +1462,12 @@ def _data_diff(
             else:
                 changes.extend(
                     _data_diff(
-                        before.get(key, ...), after[key], protection, modern, child_path
+                        before.get(key, ...),
+                        after[key],
+                        protection,
+                        modern,
+                        child_path,
+                        named_row=modern and path in protection.collections,
                     )
                 )
         return changes
@@ -1600,7 +1697,7 @@ class Reconciler:
                     protection.inputs.map_bindings.intersection_update(
                         replay.map_bindings
                     )
-                _finish_inputs(protection.inputs, changes, previous.data)
+                _finish_inputs(protection.inputs, changes, previous.data, data)
             messages.extend(local_updates)
 
         if self._version == "1.0" and _has_unsafe_row_id(
@@ -1661,25 +1758,19 @@ class Reconciler:
         if surface is not None:
             if self._version == "1.0":
                 try:
-
-                    def live_maps() -> set[str]:
-                        retained = _InputHistory(
-                            map_bindings=surface.inputs.map_bindings
-                        )
-                        retained.retain_templates(surface.data, data)
-                        return {chain[-1][2] for chain in retained.map_bindings}
-
+                    retained = _InputHistory(
+                        rows=surface.inputs.rows,
+                        collections=surface.inputs.collections,
+                        map_bindings=surface.inputs.map_bindings,
+                    )
+                    retained.retain_templates(surface.data, data)
                     if _has_unsafe_row_id(
                         data,
                         surface.locals,
                         surface.components,
                         surface.scopes,
-                        live_maps,
-                        {
-                            p
-                            for p in surface.inputs.rows
-                            if _json_equal(_lookup(surface.data, p), _lookup(data, p))
-                        },
+                        lambda: {chain[-1][2] for chain in retained.map_bindings},
+                        _retained_rows(retained, surface.data, data),
                     ):
                         return
                 except DeclarationError:
@@ -1690,6 +1781,7 @@ class Reconciler:
                 history = surface.inputs
                 history.retain_templates(surface.data, data)
 
+                history.rows = _retained_rows(history, surface.data, data)
                 same_owners, unambiguous = _owner_matcher(
                     history, surface.data, data, synchronized=True
                 )
@@ -1703,7 +1795,6 @@ class Reconciler:
                         )
                     )
 
-                history.rows = {p for p in history.rows if unchanged(p)}
                 # An endpoint stands for the entire prefix of new positions.
                 # Project each shared binding only once, at its furthest endpoint.
                 selected: dict[
@@ -1740,7 +1831,12 @@ class Reconciler:
                     if history.overflow:
                         break
                     projected: set[_Chain] = set()
-                    same_owners(chain, maps, projected)
+                    target = (
+                        chain[-1].row + binding
+                        if chain and chain[-1].relative_field
+                        else binding
+                    )
+                    same_owners(chain, maps, target, projected)
                     for current in projected:
                         target = (
                             current[-1].row + binding

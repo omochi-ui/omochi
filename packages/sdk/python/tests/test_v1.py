@@ -1216,6 +1216,7 @@ class WireTests(unittest.TestCase):
 
     def test_draft_delivery_rechecks_only_possible_row_collisions(self) -> None:
         from unittest.mock import patch
+
         from omochi_ui.reconcile import _InputHistory, _update_at_pointer
 
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])
@@ -1337,6 +1338,63 @@ class WireTests(unittest.TestCase):
         safe = replace(redirect, data=cases["safeRedirect"])
         self.assertTrue(r.render(safe))
         self.assertEqual(r.render(safe), [])
+
+    def test_row_ownership_for_vacancies_and_prospective_rows(self) -> None:
+        delivery = fixture("draft-delivery")
+        cases, maps = delivery["rowVacancies"], delivery["mapIdChanges"]
+        root = node(delivery["views"]["absolute"]["root"])
+        for hidden in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["named"])
+            reconciler.render(before)
+            target = replace(before, root=node("loadingText")) if hidden else before
+            if hidden:
+                reconciler.render(target)
+            changes = reconciler.render(replace(target, data=cases["namedFilled"]))
+            self.assertEqual(
+                [m["updateDataModel"] for m in changes],
+                [{"surfaceId": "main", "path": "/rows/A/id", "value": "A"}],
+            )
+
+        for synchronized in (False, True):
+            reconciler = Reconciler(version="1.0")
+            before = Declaration("main", STANDARD_CATALOG, root, cases["array"])
+            reconciler.render(before)
+            hidden = replace(before, root=node("loadingText"))
+            reconciler.render(hidden)
+            filled = replace(hidden, data=cases["arrayFilled"])
+            if synchronized:
+                reconciler.sync_data("main", filled.data)
+            else:
+                reconciler.render(filled)
+            self.assertTrue(
+                reconciler.render(replace(filled, data=cases["arrayReplaced"]))
+            )
+
+        reconciler = Reconciler(version="1.0")
+        writer = Declaration(
+            "main",
+            STANDARD_CATALOG,
+            node(maps["prospectiveWriter"]),
+            maps["prospectiveBefore"],
+        )
+        reconciler.render(writer)
+        rejected = replace(
+            writer, root=node(maps["prospectiveRoot"]), data=cases["collectionChanged"]
+        )
+        with self.assertRaisesRegex(DeclarationError, "integer row ID"):
+            reconciler.render(rejected)
+        self.assertEqual(reconciler.render(writer), [])
+
+        writer = replace(writer, data=cases["parentBefore"])
+        writer.root.props["value"]["path"] = "/parent/rows/0/name"
+        view = replace(writer, root=node(maps["prospectiveRoot"]))
+        view.root.slots[0].data_path = "/parent/rows"
+        reconciler = Reconciler(version="1.0")
+        reconciler.render(writer)
+        reconciler.render(view)
+        reconciler.sync_data("main", cases["parentConfirmed"])
+        self.assertEqual(reconciler.render(view), [])
 
     def test_replays_python_tuple_rows_after_sync(self) -> None:
         root = node(fixture("draft-delivery")["views"]["nested"]["root"])

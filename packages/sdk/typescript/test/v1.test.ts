@@ -1461,6 +1461,59 @@ test('drafts survive loading screens and each intermediate row update', () => {
   assert.ok(prospective.render(prospect).length);
   prospective.syncData(prospect.surfaceId, maps.prospectiveConfirmed);
   assert.deepEqual(patches(prospective.render(prospect)), [['/n', 0]]);
+  const vacancies = cases.rowVacancies;
+  const root = cases.views.absolute.root;
+  for (const hidden of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.named };
+    reconciler.render(before);
+    const target = hidden ? { ...before, root: views.loadingText } : before;
+    if (hidden) reconciler.render(target);
+    assert.deepEqual(
+      patches(reconciler.render({ ...target, data: vacancies.namedFilled })),
+      [['/rows/A/id', 'A']],
+    );
+  }
+
+  for (const synchronized of [false, true]) {
+    const reconciler = new Reconciler([], '1.0');
+    const before = { ...form, root, data: vacancies.array };
+    reconciler.render(before);
+    const hidden = { ...before, root: views.loadingText };
+    reconciler.render(hidden);
+    const filled = { ...hidden, data: vacancies.arrayFilled };
+    if (synchronized) reconciler.syncData(filled.surfaceId, filled.data);
+    else reconciler.render(filled);
+    assert.ok(
+      reconciler.render({ ...filled, data: vacancies.arrayReplaced }).length,
+    );
+  }
+
+  const switched = new Reconciler([], '1.0');
+  const writer = {
+    ...form,
+    root: maps.prospectiveWriter,
+    data: maps.prospectiveBefore,
+  };
+  switched.render(writer);
+  assert.throws(
+    () => switched.render({ ...prospect, data: vacancies.collectionChanged }),
+    /integer row ID/,
+  );
+  assert.deepEqual(switched.render(writer), []);
+
+  const parent = new Reconciler([], '1.0');
+  const parentWriter = structuredClone(writer);
+  parentWriter.data = vacancies.parentBefore;
+  parentWriter.root.props.value.path = '/parent/rows/0/name';
+  const parentView = structuredClone(prospect);
+  parentView.data = parentWriter.data;
+  parentView.root.slots[0].dataPath = '/parent/rows';
+  parent.render(parentWriter);
+  parent.render(parentView);
+  parent.syncData(parentView.surfaceId, vacancies.parentConfirmed);
+  assert.deepEqual(parent.render(parentView), []);
+
   const hiddenRuntime = new Reconciler([], '1.0');
   const mounted = { ...form, root: maps.readOnlyRoot, data: maps.hidden };
   hiddenRuntime.render(mounted);
