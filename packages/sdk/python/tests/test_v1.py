@@ -1431,6 +1431,49 @@ class WireTests(unittest.TestCase):
                 ],
             )
 
+        standalone = Reconciler(version="1.0")
+        old_field = Declaration(
+            "main", STANDARD_CATALOG, node(cases["standaloneWriter"]), cases["named"]
+        )
+        standalone.render(old_field)
+        with self.assertRaisesRegex(DeclarationError, "edited row identity changed"):
+            standalone.render(
+                replace(
+                    old_field,
+                    root=node(cases["namedWriter"]),
+                    data=cases["namedFilled"],
+                )
+            )
+        self.assertEqual(standalone.render(old_field), [])
+        for unsafe in (True, False):
+            runtime = Reconciler(version="1.0")
+            before = Declaration(
+                "main",
+                STANDARD_CATALOG,
+                node(delivery["views"]["nested"]["root"]),
+                cases["nestedNamedBefore" if unsafe else "nestedNamedSafeBefore"],
+            )
+            after = replace(
+                before,
+                data=cases["nestedNamedUnsafe" if unsafe else "nestedNamedSafeAfter"],
+            )
+            runtime.render(before)
+            if unsafe:
+                with self.assertRaisesRegex(
+                    DeclarationError, "ambiguous intermediate array rows"
+                ):
+                    runtime.render(after)
+                self.assertEqual(runtime.render(before), [])
+            else:
+                self.assertEqual(
+                    [
+                        (p["path"], p["value"])
+                        for m in runtime.render(after)
+                        if (p := m.get("updateDataModel"))
+                    ],
+                    [("/rows/0/items/A/id", "A"), ("/rows/0/items/A/caption", "note")],
+                )
+
         for synchronized in (False, True):
             reconciler = Reconciler(version="1.0")
             before = Declaration("main", STANDARD_CATALOG, root, cases["array"])

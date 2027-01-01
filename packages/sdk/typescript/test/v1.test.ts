@@ -1557,6 +1557,52 @@ test('drafts survive loading screens and each intermediate row update', () => {
     );
   }
 
+  const standalone = new Reconciler([], '1.0');
+  const oldField = {
+    ...form,
+    root: vacancies.standaloneWriter,
+    data: vacancies.named,
+  };
+  standalone.render(oldField);
+  assert.throws(
+    () =>
+      standalone.render({
+        ...oldField,
+        root: vacancies.namedWriter,
+        data: vacancies.namedFilled,
+      }),
+    /edited row identity changed/,
+  );
+  assert.deepEqual(standalone.render(oldField), []);
+  for (const unsafe of [true, false]) {
+    const runtime = new Reconciler([], '1.0');
+    const before = {
+      ...form,
+      root: cases.views.nested.root,
+      data: unsafe
+        ? vacancies.nestedNamedBefore
+        : vacancies.nestedNamedSafeBefore,
+    };
+    const after = {
+      ...before,
+      data: unsafe
+        ? vacancies.nestedNamedUnsafe
+        : vacancies.nestedNamedSafeAfter,
+    };
+    runtime.render(before);
+    if (unsafe) {
+      assert.throws(
+        () => runtime.render(after),
+        /ambiguous intermediate array rows/,
+      );
+      assert.deepEqual(runtime.render(before), []);
+    } else
+      assert.deepEqual(patches(runtime.render(after)), [
+        ['/rows/0/items/A/id', 'A'],
+        ['/rows/0/items/A/caption', 'note'],
+      ]);
+  }
+
   for (const synchronized of [false, true]) {
     const reconciler = new Reconciler([], '1.0');
     const before = { ...form, root, data: vacancies.array };

@@ -231,6 +231,22 @@ def _pending_state(done: bytearray) -> bytes:
     return bytes(done).lstrip(b"\x01")
 
 
+def _model_at(value: Any, relative: str) -> Any:
+    for encoded in relative.split("/")[1:]:
+        key = encoded.replace("~1", "/").replace("~0", "~")
+        if (
+            isinstance(value, (list, tuple))
+            and _is_array_index(key)
+            and int(key) < len(value)
+        ):
+            value = value[int(key)]
+        elif isinstance(value, dict):
+            value = value.get(key, ...)
+        else:
+            return ...
+    return value
+
+
 def order_rows(
     before: list[Any] | tuple[Any, ...],
     after: list[Any] | tuple[Any, ...],
@@ -271,6 +287,18 @@ def order_rows(
     # A stable identified row cannot collide at this level. Preserve its
     # already-validated inner order without charging it to the search budget.
     fixed = {i for i, row in enumerate(rows) if stable(row)}
+    initial_ids = set()
+    for write, present, value in changes:
+        if not (present and write.endswith("/id") and row_id({"id": value}) is not ...):
+            continue
+        row = write[:-3]
+        parent = row.rpartition("/")[0]
+        if (
+            parent in protection.collections
+            and isinstance(_model_at(before, parent[len(path) :]), dict)
+            and _model_at(before, row[len(path) :]) is None
+        ):
+            initial_ids.add(write)
     ops: list[tuple[int, list[str]]] = []
     for pointer, _, _ in changes:
         parts = pointer[len(path) + 1 :].split("/")
@@ -305,7 +333,19 @@ def order_rows(
 
     def candidate(i: int) -> Any:
         index, keys = ops[i]
-        return _apply(rows[index], keys, 0, changes[i], f"{path}/{index}", protection)
+        write = changes[i][0]
+        base = f"{path}/{index}"
+        parent = write.rpartition("/")[0]
+        while len(parent) > len(base):
+            identity = parent + "/id"
+            if (
+                identity != write
+                and identity in initial_ids
+                and _model_at(rows[index], identity[len(base) :]) is ...
+            ):
+                return ...
+            parent = parent.rpartition("/")[0]
+        return _apply(rows[index], keys, 0, changes[i], base, protection)
 
     def replace(index: int, row: Any) -> None:
         remove(index)

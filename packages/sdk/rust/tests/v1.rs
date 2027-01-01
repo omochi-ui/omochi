@@ -1141,6 +1141,58 @@ fn draft_delivery() {
             json!({"surfaceId":"main", "path":"/rows/A/caption", "value":"note"})
         );
     }
+    let mut standalone = Reconciler::with_version([], WireVersion::V1);
+    let old_field = declaration(&vacancies["standaloneWriter"], &vacancies["named"]);
+    standalone.render(old_field.clone()).unwrap();
+    assert!(
+        standalone
+            .render(declaration(
+                &vacancies["namedWriter"],
+                &vacancies["namedFilled"]
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("edited row identity changed")
+    );
+    assert!(standalone.render(old_field).unwrap().is_empty());
+    for unsafe_order in [true, false] {
+        let mut runtime = Reconciler::with_version([], WireVersion::V1);
+        let root = &cases["views"]["nested"]["root"];
+        let before = declaration(
+            root,
+            &vacancies[if unsafe_order {
+                "nestedNamedBefore"
+            } else {
+                "nestedNamedSafeBefore"
+            }],
+        );
+        let after = declaration(
+            root,
+            &vacancies[if unsafe_order {
+                "nestedNamedUnsafe"
+            } else {
+                "nestedNamedSafeAfter"
+            }],
+        );
+        runtime.render(before.clone()).unwrap();
+        if unsafe_order {
+            assert!(
+                runtime
+                    .render(after)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("ambiguous intermediate array rows")
+            );
+            assert!(runtime.render(before).unwrap().is_empty());
+        } else {
+            let messages = runtime.render(after).unwrap();
+            let paths: Vec<_> = messages
+                .iter()
+                .map(|m| m["updateDataModel"]["path"].as_str().unwrap())
+                .collect();
+            assert_eq!(paths, ["/rows/0/items/A/id", "/rows/0/items/A/caption"]);
+        }
+    }
     for synchronized in [false, true] {
         let mut reconciler = Reconciler::with_version([], WireVersion::V1);
         let hidden = &views["loadingText"];

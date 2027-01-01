@@ -13,6 +13,7 @@ struct Operation {
     index: usize,
     keys: Vec<String>,
     nested: Vec<NestedArray>,
+    initial_ids: Vec<String>,
 }
 
 struct NestedArray {
@@ -70,6 +71,9 @@ impl RowKinds {
 // A numeric key cannot create a missing object. Its non-numeric sibling
 // must have run first.
 fn apply(row: &Value, op: &Operation, change: &Change) -> Option<Value> {
+    if op.initial_ids.iter().any(|id| row.pointer(id).is_none()) {
+        return None;
+    }
     let mut result = row.clone();
     let mut node = &mut result;
     for (at, key) in op.keys.iter().enumerate() {
@@ -445,6 +449,7 @@ pub(super) fn possible_collision_rows(
             index,
             keys,
             nested: Vec::new(),
+            initial_ids: Vec::new(),
         })
         .collect();
     ops.sort_by_key(|op| op.index);
@@ -487,6 +492,31 @@ pub(super) fn order_rows(
         }
     }
     let mut fixed: Vec<_> = rows.iter().map(|row| kinds.stable(row)).collect();
+    let initial_ids: HashSet<_> = changes
+        .iter()
+        .filter_map(|change| {
+            let row = change.path.strip_suffix("/id")?;
+            let (parent, _) = row.rsplit_once('/')?;
+            let model_at = |key: &str| {
+                let relative = key.strip_prefix(path)?.strip_prefix('/')?;
+                let (index, rest) = relative.split_once('/').unwrap_or((relative, ""));
+                let item = rows.get(index.parse::<usize>().ok()?)?;
+                if rest.is_empty() {
+                    Some(item)
+                } else {
+                    item.pointer(&format!("/{rest}"))
+                }
+            };
+            (protection.collections.contains(parent)
+                && model_at(parent).is_some_and(Value::is_object)
+                && model_at(row).is_some_and(Value::is_null)
+                && change
+                    .value
+                    .as_ref()
+                    .is_some_and(|v| v.is_string() || v.is_number()))
+            .then_some(change.path.as_str())
+        })
+        .collect();
     let mut ops = Vec::new();
     for change in &changes {
         let mut parts = change.path[path.len() + 1..].split('/');
@@ -516,10 +546,19 @@ pub(super) fn order_rows(
         if keys.is_empty() || keys == ["id"] {
             fixed[index] = false;
         }
+        let dependencies = change
+            .path
+            .match_indices('/')
+            .filter(|(at, _)| *at > base)
+            .map(|(at, _)| format!("{}/id", &change.path[..at]))
+            .filter(|id| id != &change.path && initial_ids.contains(id.as_str()))
+            .map(|id| id[base..].to_owned())
+            .collect();
         ops.push(Operation {
             index,
             keys,
             nested,
+            initial_ids: dependencies,
         });
     }
     let groups = collision_groups(&rows, after, &ops, &fixed, false);
