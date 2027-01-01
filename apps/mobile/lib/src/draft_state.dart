@@ -232,21 +232,24 @@ DraftInvalidation _invalidated(
   Iterable<String> templateRows,
   Set<String> filledRows,
 ) {
-  final changedId =
-      path.endsWith('/id') &&
-      _recordCandidate(_parent(path)) &&
-      (recordId(before.get(path)) != recordId(after.get(path)) ||
-          // Reverting a temporary ID removes a local-only record, but
-          // earlier edits on an existing anonymous row still belong to it.
-          before.get(_parent(path)) == null &&
-              recordId(after.get(path)) == null &&
-              recordId(live.get(path)) != null);
   // Either sibling can carry the last reference to a retired map.
   late final rowMaps = {
     ...collections,
     ...previousMaps,
     for (final owner in owners) owner.collection,
   };
+  bool fillsKnownNamedRow(String row) =>
+      rowMaps.contains(_parent(row)) && fillsNamedRow(before, after, row, path);
+  final changedId =
+      path.endsWith('/id') &&
+      _recordCandidate(_parent(path)) &&
+      !fillsKnownNamedRow(_parent(path)) &&
+      (recordId(before.get(path)) != recordId(after.get(path)) ||
+          // Reverting a temporary ID removes a local-only record, but
+          // earlier edits on an existing anonymous row still belong to it.
+          before.get(_parent(path)) == null &&
+              recordId(after.get(path)) == null &&
+              recordId(live.get(path)) != null);
   bool identifiedById(String row) => isRecordPath(row, const [], rowMaps);
   final invalidated = <String>{};
   final arrays = <String>{};
@@ -317,6 +320,7 @@ DraftInvalidation _invalidated(
                 (!childWrite || (live.get(record) is List) != (next is List));
       if (replaced ||
           isRecordPath(record, const [], collections) &&
+              !fillsKnownNamedRow(record) &&
               recordId(before.get('$record/id')) !=
                   recordId(after.get('$record/id'))) {
         if (replaced && childWrite) invalidated.add(record);

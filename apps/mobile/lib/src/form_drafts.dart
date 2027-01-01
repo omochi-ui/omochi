@@ -483,7 +483,12 @@ DraftBinding draftBinding(
       if (snapshots != null && rows[prefix]?.snapshot == true) break;
       if (rows.containsKey(prefix)) continue;
       final row = model.get(prefix);
-      final key = row is Map && isRecordPath(prefix, owners, collections)
+      // The map key survives the first child write to a null value.
+      // Later record replacements still invalidate live watchers.
+      final key =
+          row is Map &&
+              (snapshots != null || parent is! Map || !collection) &&
+              isRecordPath(prefix, owners, collections)
           ? recordId(row['id'])
           : null;
       final template = owned.contains(prefix);
