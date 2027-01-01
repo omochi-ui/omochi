@@ -1370,38 +1370,41 @@ fn needs_owner_replay(
         .iter()
         .filter_map(|chain| chain.last().map(|(_, _, path)| path.as_str()))
         .collect();
-    let ambiguous: BTreeSet<_> = owners
-        .iter()
-        .copied()
-        .filter(|path| {
-            [before, after].iter().any(|model| {
-                model
-                    .pointer(path)
-                    .and_then(Value::as_array)
-                    .is_some_and(|rows| {
-                        let mut anonymous = 0;
-                        rows.len() > 1
-                            && rows
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, row)| row.is_object())
-                                .any(|(index, row)| {
-                                    anonymous += usize::from(row_id(row).is_none());
-                                    anonymous >= 2
-                                        || maps.contains(format!("{path}/{index}").as_str())
-                                })
-                    })
-            })
-        })
-        .collect();
+    let mut collisions = BTreeSet::new();
+    let mut arrays = BTreeSet::new();
+    for path in &owners {
+        for model in [before, after] {
+            let Some(rows) = model.pointer(path).and_then(Value::as_array) else {
+                continue;
+            };
+            arrays.insert(*path);
+            let mut groups: HashMap<_, Vec<_>> = HashMap::new();
+            for (index, row) in rows.iter().enumerate().filter(|(_, row)| row.is_object()) {
+                groups
+                    .entry(row_id(row))
+                    .or_default()
+                    .push(format!("{path}/{index}"));
+            }
+            for (id, siblings) in groups {
+                if siblings.len() > 1
+                    && (id.is_none() || siblings.iter().any(|row| maps.contains(row.as_str())))
+                {
+                    collisions.extend(siblings);
+                }
+            }
+        }
+    }
     changes.iter().any(|change| {
         let path = change.path.as_str();
         owners.contains(path)
-            || path
-                .strip_suffix("/id")
-                .is_some_and(|parent| owners.contains(parent))
+            || path.strip_suffix("/id").is_some_and(|row| {
+                owners.contains(row)
+                    || row
+                        .rsplit_once('/')
+                        .is_some_and(|(array, _)| arrays.contains(array))
+            })
             || prefixes(path).any(|parent| {
-                ambiguous.contains(parent)
+                collisions.contains(parent)
                     || (owners.contains(parent)
                         && replaced_row_value(before.pointer(parent), after.pointer(parent)))
             })

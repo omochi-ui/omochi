@@ -207,7 +207,11 @@ class _InputHistory:
         removed: set[str] = set()
 
         def mapped_paths() -> set[str]:
-            return {"/inputs", "/$local", *(chain[-1][2] for chain in self.map_bindings)}
+            return {
+                "/inputs",
+                "/$local",
+                *(chain[-1][2] for chain in self.map_bindings),
+            }
 
         collections = mapped_paths()
 
@@ -218,10 +222,14 @@ class _InputHistory:
                 return False
             for path in sorted(_prefixes(base), key=len):
                 old, new = _lookup(before, path), _lookup(after, path)
-                if old is not ... and isinstance(old, (list, tuple)) != isinstance(new, (list, tuple)):
+                if old is not ... and isinstance(old, (list, tuple)) != isinstance(
+                    new, (list, tuple)
+                ):
                     removed.update(_prefixes(path))
                     return False
-                if path not in collections and not _json_equal(row_id(old), row_id(new)):
+                if path not in collections and not _json_equal(
+                    row_id(old), row_id(new)
+                ):
                     removed.update(_prefixes(path + "/id"))
                     return False
             return True
@@ -574,8 +582,11 @@ def _sparse_positions(
 
 
 def _owner_matcher(
-    inputs: _InputHistory, before: dict[str, Any], after: dict[str, Any],
-    *, synchronized: bool = False,
+    inputs: _InputHistory,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    synchronized: bool = False,
 ) -> tuple[
     Callable[[_Chain, _Depths, set[_Chain] | None], bool], Callable[[str], bool]
 ]:
@@ -590,7 +601,9 @@ def _owner_matcher(
                 parent, _ = position
                 if parent not in collisions:
                     collisions[parent] = ambiguous_rows(
-                        parent, _lookup(before, parent), _lookup(after, parent),
+                        parent,
+                        _lookup(before, parent),
+                        _lookup(after, parent),
                         inputs.collections,
                     )
                 if path in collisions[parent]:
@@ -737,7 +750,11 @@ def _protect_inputs(
             )
         }
         inputs.retain_templates(
-            {"$local": {key: local["initial"] for key, local in previous.locals.items()}},
+            {
+                "$local": {
+                    key: local["initial"] for key, local in previous.locals.items()
+                }
+            },
             {"$local": {key: local["initial"] for key, local in locals_.items()}},
         )
     # Capture only this screen's roles, after visiting all sibling templates.
@@ -1019,33 +1036,39 @@ def _needs_owner_replay(
     if not changes:
         return False
     owners = {
-        path for chain in registered for _, base, _ in chain if base
+        path
+        for chain in registered
+        for _, base, _ in chain
+        if base
         for path in _prefixes(base)
     }
     maps = {chain[-1][2] for chain in registered}
-    ambiguous = set()
-    # Only equal rows can collide. With no map role, they must both lack IDs.
+    collisions = set()
+    arrays = set()
     for path in owners:
         for model in (before, after):
             rows = _lookup(model, path)
-            if not isinstance(rows, (list, tuple)) or len(rows) < 2:
+            if not isinstance(rows, (list, tuple)):
                 continue
-            anonymous = 0
+            arrays.add(path)
+            groups: dict[Any, list[str]] = {}
             for index, row in enumerate(rows):
-                if not isinstance(row, dict):
-                    continue
-                anonymous += row_id(row) is ...
-                if anonymous >= 2 or f"{path}/{index}" in maps:
-                    ambiguous.add(path)
-                    break
+                if isinstance(row, dict):
+                    groups.setdefault(row_id(row), []).append(f"{path}/{index}")
+            for identity, siblings in groups.items():
+                if len(siblings) > 1 and (
+                    identity is ... or not maps.isdisjoint(siblings)
+                ):
+                    collisions.update(siblings)
     return any(
         path in owners
-        or path.endswith("/id") and path[:-3] in owners
+        or path.endswith("/id")
+        and (path[:-3] in owners or path[:-3].rsplit("/", 1)[0] in arrays)
         or any(
-            parent in ambiguous
+            parent in collisions
             or parent in owners
             and _replaced_row_value(_lookup(before, parent), _lookup(after, parent))
-            for parent in _ancestors(path)
+            for parent in _ancestors(path) | {path}
         )
         for path, _, _ in changes
     )
@@ -1347,10 +1370,14 @@ class Reconciler:
                     for path, present, value in changes:
                         if not replay.map_bindings:
                             break
-                        candidate = _update_at_pointer(applied, path, present, value, True)
+                        candidate = _update_at_pointer(
+                            applied, path, present, value, True
+                        )
                         replay.retain_templates(applied, candidate, before_patch=True)
                         applied = candidate
-                    protection.inputs.map_bindings.intersection_update(replay.map_bindings)
+                    protection.inputs.map_bindings.intersection_update(
+                        replay.map_bindings
+                    )
                 _finish_inputs(protection.inputs, changes, previous.data)
             messages.extend(local_updates)
 
@@ -1405,7 +1432,9 @@ class Reconciler:
                     return (
                         unambiguous(path)
                         and history.same_record(path, surface.data, data, maps)
-                        and _json_equal(_lookup(surface.data, path), _lookup(data, path))
+                        and _json_equal(
+                            _lookup(surface.data, path), _lookup(data, path)
+                        )
                     )
 
                 history.rows = {p for p in history.rows if unchanged(p)}
